@@ -26,19 +26,22 @@ Rules for editing this file:
 | `CLAUDE.md` | Non-negotiable rules, current phase, skill index |
 | `docs/architecture/architecture-and-build-plan.md` | Components, ingestion, retrieval, agent, build phases, ARCH-n decisions |
 | `docs/security/database-security.md` | DB security architecture, OPEN-n business decisions, risks |
-| `docs/security/rbac-authorization.md` | RBAC + contract-level access design |
+| `docs/security/rbac-authorization.md` | RBAC + department-based access design |
+| `docs/adr/` | Accepted decisions (ADRs) and the ADR template |
 | `.claude/skills/*/SKILL.md` | Task-specific rules (read the relevant one before working) |
 
 ## 3. Current state
 
 | | |
 |---|---|
-| Phase | **0 — Initialization** (documentation only) |
-| Branch | `docs/database-security` — no commits yet; all files untracked |
+| Phase | **1 — Decisions and data reality check** (documentation and spike planning; no schema, migrations, or code) |
+| Branch | `docs/phase1-decisions` (from `main`); PR to `main` for review |
+| Remote | `origin` → github.com/moyassin273101-svg/lease-rag (private) |
+| Commits | `main` = `docs/database-security` = `7534755` (baseline: `070d5ac` security baseline, `7534755` architecture/handoff/ADR template). P-03 Part B: five commits on `docs/phase1-decisions` (see `git log main..docs/phase1-decisions`) |
 | Code / DB / schema | None |
-| Last prompt executed | **P-02** — apply Architect decisions D-1..D-8 on P-01 findings (2026-12-13), not committed |
-| Next prompt | P-03 — to be written by the Architect after reviewing the P-02 report |
-| Blocking decisions | OPEN-1, OPEN-2 (block schema); OPEN-11 (blocks sending any contract text anywhere) |
+| Last prompt executed | **P-03** — baseline commits, GitHub connection, Phase-1 business decisions (2026-12-13) |
+| Next prompt | P-04 — to be written by the Architect after reviewing the P-03 report |
+| Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15 (block Phase 3); OPEN-16 (blocks go-live) |
 
 ## 4. Decisions
 
@@ -47,10 +50,15 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | Date | Decision | Status | Where recorded |
 |---|---|---|---|
 | 2026-12-13 | Stack direction: FastAPI, PostgreSQL, pgvector; vectors stay in PostgreSQL under RLS | Proposed | CLAUDE.md, database-security.md |
-| 2026-12-13 | Permission-based RBAC + explicit per-contract grants; deny by default | Proposed | rbac-authorization.md |
+| 2026-12-13 | Permission-based RBAC + explicit per-contract grants; deny by default | Superseded by ADR-0002 (RBAC kept; per-contract grants replaced by department access) | rbac-authorization.md |
 | 2026-12-13 | Two question families: clause retrieval vs structured-field queries; LLM never writes SQL | Proposed | architecture-and-build-plan.md §2, §5 |
 | 2026-12-13 | Ingestion runs outside the API process; PostgreSQL job table, no extra queue infrastructure | Proposed | architecture-and-build-plan.md §4 |
 | 2026-12-13 | Build in 8 phases with entry/exit criteria | Proposed | architecture-and-build-plan.md §8 |
+| 2026-12-13 | Single organization (OPEN-1) | Accepted | [ADR-0001](docs/adr/0001-single-organization.md) |
+| 2026-12-13 | Department-based access; `contract:read_all`; no per-contract or temporary grants (OPEN-2, OPEN-3) | Accepted | [ADR-0002](docs/adr/0002-department-based-access.md) |
+| 2026-12-13 | Hosted LLM / embedding / OCR allowed, conditional on written legal confirmation (OPEN-11, OPEN-7) | Accepted | [ADR-0003](docs/adr/0003-hosted-models-with-conditions.md) |
+| 2026-12-13 | Mixed PDFs; three-step sandboxed Stage A, page-count cross-check, scratch rules (ARCH-10) | Accepted | [ADR-0004](docs/adr/0004-mixed-pdfs-sandboxed-stage-a.md) |
+| 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
 
@@ -65,6 +73,22 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-03 — Baseline commits, GitHub connection, Phase-1 business decisions — 2026-12-13
+- Branch: baseline commits on `docs/database-security` (`070d5ac`, `7534755`); `main` bootstrapped
+  from it and pushed; Part B on `docs/phase1-decisions`. Remote `origin` added (private repo,
+  `git ls-remote` showed no refs before the first push).
+- Changed files: new `docs/adr/0001`–`0004`, `docs/adr/README.md` (index);
+  `docs/security/database-security.md` (header, §1, §3 rewritten, §4, §5.1, §5.2, §5.4, §6, §9,
+  §10, §11, §14, §15 T5–T7, T13, T16, T17 + new T18–T22, §16 status column + OPEN-16, §17 R1, R4,
+  R12, R14 + new R15–R17); `docs/security/rbac-authorization.md` (rewritten for ADR-0002);
+  `docs/architecture/architecture-and-build-plan.md` (§1, §3 diagram/text, §4 A0/A1/A2 + scratch +
+  page-count check + job INSERT rule, §5 hosted models, §6, §7, §8 phases, §9 ARCH-1/2/4/8/9/10);
+  `CLAUDE.md` (phase, rules 1–3 per B5); skills rbac-authorization, idor-prevention,
+  database-security, db-indexing; `HANDOFF.md` §2–§6.
+- Verification run: see P-03 report (wc, link check, ID/ADR/T checks, greps, git state).
+- Not done / deferred: nothing implemented; all design text. Phase-1 spike not started.
+- Questions for the Architect: F-06, F-07, F-08 (§6).
+
 ### P-02 — Apply Architect decisions on P-01 findings — 2026-12-13
 - Branch: `docs/database-security` (no commits; no remote; files unchanged since P-01 before this session).
 - Changed files:
@@ -72,8 +96,8 @@ Newest first. One entry per executed prompt.
     ingestion), §4 rewritten (Stage A parse / Stage B load, job table rules) (D-1); §8 Phase 2
     notebook rule (D-7), Phase 4 exit adds T16/T17; §9 ARCH-1 note, new ARCH-10.
   - `docs/security/database-security.md`: §4 `lease_app_rw`, `lease_ingest_rw`, `lease_ingest`
-    rows + `contract_access` read rule (D-1, D-2, D-3); §5.2 per-role policies (D-2); §5.4
-    `contract_access` SELECT policy + measured fallback note (D-3); §15 T2, T3, T13 extended,
+    rows + `contract_access` read rule (D-1, D-2, D-3; superseded by ADR-0002 in P-03); §5.2
+    per-role policies (D-2); §5.4 `contract_access` SELECT policy (superseded by ADR-0002) + measured fallback note (D-3); §15 T2, T3, T13 extended,
     T16, T17 added (D-1, D-2, D-4); §17 R14 (D-1).
   - `docs/security/rbac-authorization.md` §8 (D-3, wording); `.claude/skills/database-security/SKILL.md`
     (D-1, D-2, D-3, T1–T17); `CLAUDE.md` branch prefixes (D-5); `.gitignore` `*.ipynb` (D-7);
@@ -106,8 +130,11 @@ Newest first. One entry per executed prompt.
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
-| F-01 | Medium | `lease_ingest` parses untrusted PDFs (OCR, text extraction) in a process that holds DB credentials and may set `app.user_id` to any submitting user. A parser exploit there acts as any user with a job (database-security.md §5.6 limit applies). Proposed: parse in a sandboxed step without DB credentials; the job's user comes only from the job row written by the API from the session | Mitigated in design (P-02); verify in Phase 4 with T16/T17 |
+| F-01 | Medium | `lease_ingest` parses untrusted PDFs (OCR, text extraction) in a process that holds DB credentials and may set `app.user_id` to any submitting user. A parser exploit there acts as any user with a job (database-security.md §5.6 limit applies). Proposed: parse in a sandboxed step without DB credentials; the job's user comes only from the job row written by the API from the session | Mitigated in design (P-02; Stage A split into A0/A1/A2 in P-03, ADR-0004); verify in Phase 4 with T16/T17/T22 |
 | F-02 | Low | database-security.md §5.2 and the database-security skill say policies are `TO lease_app_rw`; the `lease_ingest_rw` row says policies also name the ingestion role. Needs one consistent statement if the role is adopted | Resolved in design (P-02, D-2); verify in Phase 3 with T3 |
-| F-03 | Low | Neither group role is listed with `SELECT` on `contract_access`, which every RLS predicate subquery reads with the invoker's rights (and `contract_access` is itself RLS-protected). Grants and a matching policy must be specified | Resolved in design (P-02, D-3); verify in Phase 3 (T4, T5, T13 as `lease_app`; measure predicate cost) |
+| F-03 | Low | Neither group role is listed with `SELECT` on `contract_access`, which every RLS predicate subquery reads with the invoker's rights (and `contract_access` is itself RLS-protected). Grants and a matching policy must be specified | Superseded by ADR-0002 |
 | F-04 | Info | Tests T2 and T13 (database-security.md §15) name only `lease_app` / `lease_readonly`; they should cover `lease_ingest` if adopted | Resolved in docs (P-02, D-4); tests not yet implemented |
-| F-05 | Low | Stage B must check "page count equals the PDF's page count", but every way to get that count outside Stage A parses the untrusted PDF again, outside the sandbox. Source not specified. Tracked as ARCH-10 | Open — Architect |
+| F-05 | Low | Stage B must check "page count equals the PDF's page count", but every way to get that count outside Stage A parses the untrusted PDF again, outside the sandbox. Source not specified. Tracked as ARCH-10 | Resolved in design (P-03, ADR-0004); verify in Phase 4 |
+| F-06 | Low | rbac-authorization.md §7 loads permissions (step 2) before setting `app.user_id` (step 4), but `user_roles` and now `users` are RLS-protected to own rows for the group roles, so step 2 returns nothing outside a context-set transaction. Login also needs to find a user by `external_subject` before the user ID is known. Needs a defined path (authz function or reorder) | Open — Architect |
+| F-07 | Low | CLAUDE.md "Before starting database or infrastructure work" still says "During initialization, do not start a PostgreSQL server…". The phase is now Phase 1, so the sentence can be read as no longer applying. Not changed (outside the B5 authorization) | Open — Architect |
+| F-08 | Info | Design interpretation to confirm: `contract:read_all` widens `SELECT` policies only (write policies use the department branch), and contracts are created in the uploader's department (B4 WITH CHECK). Example permission `contract:change_department` introduced for moves; holders per OPEN-15 | Open — Architect |
