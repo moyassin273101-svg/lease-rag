@@ -1,0 +1,48 @@
+# Architecture Decision Records
+
+An ADR records one decision that has been **made**: what was decided, why, and what follows from
+it. Open questions stay in the open-decision tables until they are answered:
+
+- business decisions: `OPEN-n` in [database-security.md §16](../security/database-security.md#16-open-business-decisions)
+- architecture decisions: `ARCH-n` in [architecture-and-build-plan.md §9](../architecture/architecture-and-build-plan.md#9-architecture-decisions-open)
+
+Once an `OPEN-n` or `ARCH-n` item is decided, write an ADR, reference it from the open-decision
+table, and record it in `HANDOFF.md` §4.
+
+## Rules
+
+- File name: `NNNN-short-title.md`, numbered in order (`0001-…`, `0002-…`).
+- An accepted ADR is not rewritten. To change a decision, write a new ADR that supersedes it and
+  set the old one's status to `Superseded by NNNN`.
+- Security decisions must not contradict `docs/security/`. If they need to change, the security
+  document is updated in the same pull request, with a security review.
+- No secrets, contract text, or personal data.
+
+_No ADRs yet._
+
+## Template
+
+```markdown
+# NNNN — <Title>
+
+| | |
+|---|---|
+| Status | Proposed · Accepted · Superseded by NNNN · Rejected |
+| Date | YYYY-MM-DD |
+| Deciders | <names / roles> |
+| Related | OPEN-n, ARCH-n, other ADRs |
+
+## Context
+
+What problem or question this answers, and the constraints that apply
+(security rules, business decisions, measured data).
+
+## Decision
+
+What was decided, stated so it can be checked.
+
+## Consequences
+
+What becomes easier, what becomes harder, what new work or risk follows,
+and which documents or rules change as a result.
+```
