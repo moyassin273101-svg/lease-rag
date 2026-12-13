@@ -1,0 +1,35 @@
+# Local hooks for Lease-RAG. Install once per clone (see docs/devsecops/ci-cd.md):
+#   pre-commit install
+# Revisions are pinned to full commit SHAs; the comment gives the release tag.
+# CI runs the same checks (and more); hooks are a fast first line, not a replacement.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
+    hooks:
+      - id: gitleaks # scans staged changes (gitleaks git --pre-commit --staged); uses .gitleaks.toml
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: check-yaml
+      - id: check-added-large-files
+        args: [--maxkb=500]
+
+  - repo: local
+    hooks:
+      - id: block-sensitive-files
+        name: block PDFs, notebooks, and .env files
+        # Contracts (PDF), notebooks (cell outputs can hold contract text), and .env files are
+        # never committed, even with `git add -f`. .env.example is allowed.
+        language: fail
+        entry: "Blocked: do not commit PDFs, notebooks, or .env files (only .env.example is allowed)"
+        files: '(?i)(\.pdf$|\.ipynb$|(^|/)\.env$|(^|/)\.env\.(?!example$))'
+      - id: check-docs
+        name: docs consistency check (scripts/ci/check_docs.py)
+        language: python
+        entry: python scripts/ci/check_docs.py
+        pass_filenames: false
+        files: '\.md$'
