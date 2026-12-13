@@ -1,0 +1,21 @@
+# Gitleaks configuration for Lease-RAG.
+# Extends the built-in default rules; nothing in the defaults is disabled.
+title = "lease-rag"
+
+[extend]
+useDefault = true
+
+# The only allowlist: the placeholder values in .env.example. Both conditions must hold
+# (the file is .env.example AND the matched secret is one of these exact placeholders),
+# so a real value pasted into .env.example is still reported.
+[[allowlists]]
+description = ".env.example placeholders (not secrets)"
+condition = "AND"
+paths = ['''^\.env\.example$''']
+regexTarget = "secret"
+regexes = [
+  '''^<database-name>$''',                    # LEASE_DB_NAME placeholder
+  '''^<set-locally>$''',                      # LEASE_DB_APP_PASSWORD placeholder
+  '''^<prefer\|verify-full>$''',              # LEASE_DB_SSLMODE placeholder
+  '''^<set-in-migration-pipeline-only>$''',   # LEASE_DB_MIGRATOR_PASSWORD placeholder (commented out)
+]
