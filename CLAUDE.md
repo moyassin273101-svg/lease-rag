@@ -43,9 +43,9 @@ no schema, migrations, or application code yet.
 
 ## Non-negotiable security rules
 
-1. **Deny by default.** No access without an explicit permission AND membership of the
-   contract's department (or the `contract:read_all` permission).
-2. **Single organization; department-based access per ADR-0002.** Do not assume every user can
+1. **Deny by default.** No access without an explicit permission AND access to the
+   contract's city (or the `contract:read_all` permission).
+2. **Single organization; city-based access per ADR-0008.** Do not assume every user can
    read every contract.
 3. **Do not create tables or migrations** before Phase 3 of the build plan.
 4. **IDOR / BOLA:** an ID or contract number is never proof of access. Every lookup is scoped to

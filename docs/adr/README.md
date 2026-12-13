@@ -23,10 +23,14 @@ table, and record it in `HANDOFF.md` §4.
 | ADR | Title | Status | Related |
 |---|---|---|---|
 | [0001](0001-single-organization.md) | Single organization | Accepted | OPEN-1 |
-| [0002](0002-department-based-access.md) | Department-based access model | Accepted | OPEN-2, OPEN-3 |
+| [0002](0002-department-based-access.md) | Department-based access model | Superseded in part by 0008 (department scope) | OPEN-2, OPEN-3 |
 | [0003](0003-hosted-models-with-conditions.md) | Hosted LLM / embedding / OCR allowed with conditions | Accepted | OPEN-11, OPEN-7 |
 | [0004](0004-mixed-pdfs-sandboxed-stage-a.md) | Mixed PDFs and three-step sandboxed Stage A | Accepted | ARCH-10 |
 | [0005](0005-public-repository.md) | Public repository | Accepted | Finding F-09, risk R18 |
+| [0006](0006-contract-lifecycle-renewals.md) | Contract lifecycle: renewals and history | Accepted | OPEN-5 |
+| [0007](0007-folder-sync-microsoft-graph.md) | Ingestion source: folder sync through Microsoft Graph | Accepted | OPEN-17, OPEN-18, OPEN-19, ARCH-8 |
+| [0008](0008-city-based-access.md) | City-based access | Accepted | OPEN-2, OPEN-20, OPEN-21, ARCH-11 |
+| [0009](0009-text-extraction-and-ocr-pipeline.md) | Text extraction and OCR pipeline | Accepted | ARCH-1 |
 
 ## Template
 

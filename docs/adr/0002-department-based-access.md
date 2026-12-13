@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted |
+| Status | Superseded in part by [ADR-0008](0008-city-based-access.md) (department scope replaced by city; other decisions kept) |
 | Date | 2026-12-13 |
 | Deciders | Project lead (business decision); Architect (design) |
 | Related | OPEN-2, OPEN-3, OPEN-15, OPEN-16, [ADR-0001](0001-single-organization.md); supersedes P-02 decision D-3 (finding F-03) |
@@ -82,3 +82,9 @@ access granularity was unknown (OPEN-2). The project lead has now decided:
   for the actor, rejects inactive actors and unknown departments, and audits in the same
   transaction; `lease_app` cannot `UPDATE contracts.department_id` — see
   [database-security.md §4](../security/database-security.md#4-database-roles-and-privileges).
+- 2026-12-13 (P-08): the **department** scope is superseded by city-based access —
+  [ADR-0008](0008-city-based-access.md). `departments`, `users.department_id`,
+  `contracts.department_id`, and `contract:change_department` are replaced by `cities`,
+  `user_cities`, `contracts.city_id`, and `contract:change_city`. The other decisions here still
+  stand: RLS `ENABLE` + `FORCE`, the composite foreign key with `ON UPDATE CASCADE`,
+  `contract:read_all` (read only), no per-contract or temporary grants, the `authz` functions, audit.
