@@ -68,8 +68,9 @@ no schema, migrations, or application code yet.
 
 ## Before starting database or infrastructure work
 
-Check the current phase at the top of this file. During initialization, do not start a PostgreSQL
-server, install database infrastructure, add dependencies, or write authorization code.
+Check the current phase at the top of this file. Until Phase 3: do not start a PostgreSQL server,
+install database infrastructure, or write authorization code. Add a dependency only when the
+current prompt approves it by name.
 
 ## Security findings
 

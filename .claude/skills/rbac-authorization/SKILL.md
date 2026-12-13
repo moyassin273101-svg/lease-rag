@@ -20,13 +20,19 @@ Roles and permission codes are proposals.
 
 ## Writing an endpoint
 
-1. Authenticate server-side and derive `user_id`.
-2. Declare the required permission on the route, for example `require_permission("contract:read")`.
-   A route with no declaration must fail CI.
-3. Open a transaction and set the user context (see the `database-security` skill).
-4. Load the resource through the scoped repository. RLS filters it.
-5. No row → `404`, identical for missing and forbidden.
-6. Audit denials and sensitive operations with IDs only.
+Declare the required permission on the route, for example `require_permission("contract:read")`.
+A route with no declaration must fail CI. Per request, in this order (`rbac-authorization.md` §7):
+
+1. Authenticate server-side; `user_id` comes from the server-side session only.
+2. Open one transaction and set the user context (see the `database-security` skill).
+3. Load the user's active status and permissions inside that transaction (RLS: own rows only).
+4. Check the declared permission. Inactive → deny. This happens before any resource query.
+5. Load the resource through the scoped repository. RLS filters it.
+6. No row → `404`, identical for missing and forbidden.
+7. Audit denials and sensitive operations with IDs only.
+
+Login: map the identity-provider subject with `authz.resolve_login(external_subject)` only. It
+returns a user ID for an active user, else `NULL` (unknown and inactive look the same).
 
 ## Rules
 
@@ -48,6 +54,10 @@ Roles and permission codes are proposals.
 - The last administrator cannot be removed.
 - Changes go through the permission-checked `authz` database functions (or admin service), not
   direct DML from the runtime role.
+- Moving a contract between departments: **only** `authz.move_contract(contract_id,
+  target_department_id)`. It checks `contract:change_department` for the actor, rejects inactive
+  actors and unknown departments, and audits in the same transaction. `lease_app` has no `UPDATE`
+  on `contracts.department_id`.
 - `contract:read_all` is high-risk: every assignment and removal is audited; holder count reportable.
 - Every change writes an audit row: actor, target, action, time.
 - Invalidate cached permissions on every change. Moves take effect on the next request.
@@ -59,10 +69,13 @@ Roles and permission codes are proposals.
 - No department → nothing; inactive → nothing; `contract:read_all` → read all, write none outside
   own department.
 - Self-assignment, over-granting, and mass-assignment attempts are rejected.
-- Moving a user or a contract takes effect on the next request.
+- Moving a user or a contract takes effect on the next request; `authz.move_contract` rejects
+  actors without `contract:change_department`, inactive actors, and unknown departments.
+- `authz.resolve_login` returns `NULL` for unknown and inactive subjects alike.
 - Forged identity fields (including `department_id`) in body, query, and headers are ignored.
 
 ## Undecided — do not decide in code
 
-Authentication method (OPEN-14), administrators and second approver (OPEN-15), who holds
-`contract:read_all` (OPEN-16). See `docs/security/database-security.md` §16.
+Authentication method and first-login user creation (OPEN-14), administrators, second approver,
+and holders of `contract:change_department` (OPEN-15), who holds `contract:read_all` (OPEN-16).
+See `docs/security/database-security.md` §16.

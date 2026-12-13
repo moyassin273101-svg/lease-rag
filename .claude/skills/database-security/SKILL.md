@@ -102,5 +102,5 @@ Encryption at rest, TLS, or backups as "enabled" unless verified in that environ
 
 ## Tests to add with any database change
 
-See the T1–T22 list in `docs/security/database-security.md` §15. Run them as `lease_app`, never as
+See the T1–T23 list in `docs/security/database-security.md` §15. Run them as `lease_app`, never as
 a superuser — superusers bypass RLS and make the tests meaningless.
