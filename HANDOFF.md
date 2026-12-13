@@ -36,12 +36,12 @@ Rules for editing this file:
 |---|---|
 | Phase | **1 — Decisions and data reality check** (documentation and spike planning; no schema, migrations, or code) |
 | Branch | `docs/phase1-decisions` → PR #1 (Phase-1 decisions + P-04 Part 1); `chore/ci-pipeline` → PR #2 (CI + CD design, P-04 Part 2). Both open, not merged |
-| Remote | `origin` → github.com/moyassin273101-svg/lease-rag (private) |
-| Commits | `main` = `docs/database-security` = `7534755` (baseline: `070d5ac`, `7534755`). PR #1: P-03 five commits + P-04 `fd1ca90`, `43f81b2` + this HANDOFF commit. PR #2: `638a530`, `94bf61a`, `863bcba`, `34b0086` |
-| CI | `.github/workflows/ci.yml` on PR #2 only (not yet on `main`). **First GitHub run did not start: account billing / spending limit** (F-09). Local runs all pass |
+| Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
+| Commits | `main` = `docs/database-security` = `7534755` (baseline: `070d5ac`, `7534755`). PR #1: P-03 five commits, P-04 `fd1ca90`, `43f81b2`, `49d528c`, P-05 `1677c66`, `412bd5c` + this HANDOFF commit. PR #2: P-04 `638a530`, `94bf61a`, `863bcba`, `34b0086`; P-05 `e7a3c85`, `0887ecb` |
+| CI | `.github/workflows/ci.yml` on PR #2 only (not yet on `main`, so PR #1 has no CI until PR #2 merges). **Passing on PR #2**: run 49092300743 all 7 jobs green (re-run by the Architect after the repo went public); run 49093829341 on `0887ecb` all 7 green (python-quality skipped as designed) |
 | Code / DB / schema | None |
-| Last prompt executed | **P-04** — F-06/F-07/F-08 resolved on PR #1; CI pipeline + CD design on PR #2 (2026-12-13) |
-| Next prompt | P-05 — to be written by the Architect after reviewing the P-04 report. Merge order: PR #2, then merge `main` into `docs/phase1-decisions` (merge commit), then PR #1 — after CI can run (F-09) |
+| Last prompt executed | **P-05** — public-repository safeguards (rule 15, ADR-0005, SECURITY.md), F-09/F-10/F-11 closed (2026-12-13) |
+| Next prompt | P-06 — to be written by the Architect after reviewing the P-05 report. Merge order: PR #2, then merge `main` into `docs/phase1-decisions` (merge commit), then PR #1 |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15 (block Phase 3); OPEN-16 (blocks go-live) |
 
 ## 4. Decisions
@@ -59,6 +59,7 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-13 | Department-based access; `contract:read_all`; no per-contract or temporary grants (OPEN-2, OPEN-3) | Accepted | [ADR-0002](docs/adr/0002-department-based-access.md) |
 | 2026-12-13 | Hosted LLM / embedding / OCR allowed, conditional on written legal confirmation (OPEN-11, OPEN-7) | Accepted | [ADR-0003](docs/adr/0003-hosted-models-with-conditions.md) |
 | 2026-12-13 | Mixed PDFs; three-step sandboxed Stage A, page-count cross-check, scratch rules (ARCH-10) | Accepted | [ADR-0004](docs/adr/0004-mixed-pdfs-sandboxed-stage-a.md) |
+| 2026-12-13 | Repository made public; safeguards per CLAUDE.md rule 15 | Accepted | [ADR-0005](docs/adr/0005-public-repository.md) |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -73,6 +74,22 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-05 — Public-repository safeguards; F-09/F-10/F-11 closed — 2026-12-13
+- Branches: `docs/phase1-decisions` (PR #1) and `chore/ci-pipeline` (PR #2). No workflow logic changed.
+- PR #1 changed files: `CLAUDE.md` (Dependabot branch exception D-12; rule 15 D-13);
+  `.claude/skills/git-workflow/SKILL.md` (D-12); new `docs/adr/0005-public-repository.md` and the
+  ADR index (D-14); `docs/security/database-security.md` §17 R18 (D-14);
+  `docs/architecture/architecture-and-build-plan.md` §8 Phase 1, 2, 3 rows (D-15); `HANDOFF.md`.
+- PR #2 changed files: `docs/devsecops/ci-cd.md` (F-10 decision, §5 branch protection, new §7
+  Public repository, new §8 Maintenance) (D-17); new `SECURITY.md` (D-18).
+- Verification run: `check_docs.py` OK on both trees (PR #1 tree via a temporary worktree);
+  unit tests 13/13 OK; `wc -l CLAUDE.md` → 89; PR #2 CI run 49093829341: 7/7 pass.
+- GitHub settings read (read-only `gh api`, nothing changed): private vulnerability reporting
+  enabled; secret scanning and push protection disabled; `main` not protected, no rulesets;
+  fork-PR approval `first_time_contributors` (F-12).
+- Not done / deferred: GitHub settings (project lead); link to `docs/devsecops/ci-cd.md` after PR #2 merges (F-13).
+- Questions for the Architect: F-12, F-13, F-14, F-15 (§6).
 
 ### P-04 — F-06/F-07/F-08 resolutions (PR #1) + CI pipeline and CD design (PR #2) — 2026-12-13
 - Branches: Part 1 on `docs/phase1-decisions` (PR #1); Part 2 on `chore/ci-pipeline` from
@@ -160,6 +177,10 @@ Newest first. One entry per executed prompt.
 | F-06 | Low | rbac-authorization.md §7 loads permissions (step 2) before setting `app.user_id` (step 4), but `user_roles` and now `users` are RLS-protected to own rows for the group roles, so step 2 returns nothing outside a context-set transaction. Login also needs to find a user by `external_subject` before the user ID is known. Needs a defined path (authz function or reorder) | Resolved in design (P-04: reordered flow, `authz.resolve_login`, T23); verify in Phase 3 |
 | F-07 | Low | CLAUDE.md "Before starting database or infrastructure work" still says "During initialization, do not start a PostgreSQL server…". The phase is now Phase 1, so the sentence can be read as no longer applying. Not changed (outside the B5 authorization) | Resolved (P-04) |
 | F-08 | Info | Design interpretation to confirm: `contract:read_all` widens `SELECT` policies only (write policies use the department branch), and contracts are created in the uploader's department (B4 WITH CHECK). Example permission `contract:change_department` introduced for moves; holders per OPEN-15 | Confirmed (P-04); moves only via `authz.move_contract` (ADR-0002 addendum, T21) |
-| F-09 | Medium | GitHub Actions jobs are not started on this account ("recent account payments have failed or your spending limit needs to be increased"). Until fixed, no CI check runs on any PR, so `ci-summary` cannot gate merges | Open — project lead (GitHub billing) |
-| F-10 | Low | Semgrep registry rulesets (`p/python`, `p/secrets`, `p/github-actions`) are under the Semgrep Rules License v1.0, not an OSI license (engine is LGPL-2.1). Needs confirmation that internal CI use is acceptable; they are also pinned by name only (content not versioned) | Open — project lead |
-| F-11 | Info | Dependabot creates `dependabot/…` branches, outside the CLAUDE.md branch-prefix list; and CLI versions/checksums, the Semgrep digest, and pre-commit revisions need manual updates (`docs/devsecops/ci-cd.md` §3). Architecture §8 Phase 3 exit lists T18–T21 but not the new T23 | Open — Architect |
+| F-09 | Medium | GitHub Actions jobs are not started on this account ("recent account payments have failed or your spending limit needs to be increased"). Until fixed, no CI check runs on any PR, so `ci-summary` cannot gate merges | Resolved (2026-12-13): repository made public; CI verified green on PR #2 by the Architect |
+| F-10 | Low | Semgrep registry rulesets (`p/python`, `p/secrets`, `p/github-actions`) are under the Semgrep Rules License v1.0, not an OSI license (engine is LGPL-2.1). Needs confirmation that internal CI use is acceptable; they are also pinned by name only (content not versioned) | Accepted (P-05): Semgrep Rules License v1.0 acceptable for internal scanning of our own code; registry drift accepted; project-specific local rules planned for Phase 2 |
+| F-11 | Info | Dependabot creates `dependabot/…` branches, outside the CLAUDE.md branch-prefix list; and CLI versions/checksums, the Semgrep digest, and pre-commit revisions need manual updates (`docs/devsecops/ci-cd.md` §3). Architecture §8 Phase 3 exit lists T18–T21 but not the new T23 | Resolved (P-05) |
+| F-12 | Medium | ADR-0005 relies on four GitHub settings. Read-only check on 2026-12-13 (`gh api`): private vulnerability reporting **enabled**; secret scanning and push protection **disabled**; `main` **not protected** (no branch protection, no rulesets); fork-PR workflow approval `first_time_contributors` (ADR-0005 implies approval for outside contributors — confirm the intended level). Until fixed, `ci-summary` does not gate merges and pushes are not secret-scanned by GitHub (Gitleaks in CI still runs) | Open — project lead (GitHub settings) |
+| F-13 | Info | Architecture §8 Phase 2 names `docs/devsecops/ci-cd.md` as code text, and `ci-cd.md` names `docs/adr/0005-public-repository.md` as code text, because each file is on the other PR. Convert both to Markdown links after both PRs merge | Open — after PR #2 and PR #1 merge |
+| F-14 | Low | Architecture §7 says "Test data: synthetic or anonymized contracts in the repository". Rule 15 and ADR-0005 allow synthetic only; "anonymized" real contracts in a public repository can be re-identified. Not changed (outside D-12..D-18) | Open — Architect |
+| F-15 | Low | ci-cd.md §5 asks for "at least one approval" on `main`. If the project lead is the only maintainer and also opens the PRs (as now, same GitHub account), GitHub does not let an author approve their own PR, so merges would need a bypass. Decide reviewer setup before enabling | Open — Architect / project lead |
