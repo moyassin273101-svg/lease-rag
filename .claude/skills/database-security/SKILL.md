@@ -15,7 +15,8 @@ Full design and rationale: `docs/security/database-security.md`. This file is th
 | `lease_migrator` (LOGIN) | Runs reviewed migrations via `SET ROLE lease_db_owner` | Available to the API process |
 | `lease_app` (LOGIN, member of `lease_app_rw`) | FastAPI runtime | Owns tables, has `BYPASSRLS`, `SUPERUSER`, `CREATE`, DDL |
 | `lease_readonly` | Approved reporting, only if confirmed | Bypasses RLS |
-| `lease_ingest` (proposed, member of `lease_ingest_rw`) | Folder sync and ingestion Stage B ("load"), acting as the job's `submitted_by` (the service principal for sync jobs, ADR-0007) | Runs in the API process, bypasses RLS, writes RBAC or chat tables, changes `submitted_by`, is available to Stage A (A0 validate, A1 parse/render, A2 OCR), which has no DB credentials |
+| `lease_ingest` (proposed, member of `lease_ingest_rw`) | Loader: ingestion Stage B ("load"), acting as the service principal under the job-scoped RLS branch (ADR-0007) | Runs in the API process, bypasses RLS, writes RBAC or chat tables, creates jobs or changes a job's `submitted_by` / `contract_id`, holds a Graph credential, has internet egress, is available to Stage A (A0 validate, A1 parse/render, A2 OCR), which has no DB credentials |
+| `lease_fetch` (proposed, member of `lease_fetch_x`) | Fetcher: talks to Microsoft Graph; may only `EXECUTE` `ingest.enqueue_document(...)` | Has any table privilege, reaches anything but Microsoft Graph and the database, holds the `lease_ingest` credential |
 
 - Grants go to NOLOGIN group roles; login roles are members.
 - Revoke `PUBLIC` privileges on database, schema, and functions. Every grant is explicit.
@@ -30,7 +31,8 @@ Full design and rationale: `docs/security/database-security.md`. This file is th
 - `contract_access` is not part of v1 (superseded by ADR-0002). Departments are not part of the
   access model (superseded by ADR-0008).
 - The service principal (for example `svc_sync`) is a `users` row with ingestion permissions only
-  (for example `contract:ingest`): no `contract:read_all`, no cities, no interactive login.
+  (for example `contract:ingest`): no `contract:read_all`, no cities, no chat tables, no
+  interactive login. Its access is job-scoped: only while an open, claimed job exists for the contract.
 - If something fails on privileges, fix the design. Do not widen the grant.
 
 ## Row Level Security
@@ -39,18 +41,21 @@ Full design and rationale: `docs/security/database-security.md`. This file is th
   grants, and policies per command and per group role — all in the migration that creates the table.
   A role gets a policy only for commands it is granted on that table (`lease_app_rw`, and
   `lease_ingest_rw` if adopted). `lease_app_rw` uses the city predicate; `lease_ingest_rw` uses only
-  the ingestion branch: `city_id IS NULL` and the actor holds `contract:ingest`.
-- Child tables carry `contract_id` (`NOT NULL`) and `city_id`, with a composite foreign key
-  `(contract_id, city_id)` → `contracts (id, city_id)` `ON UPDATE CASCADE`. `city_id` is `NULL`
-  while the contract is unassigned; how derived rows follow the first assignment is ARCH-11.
+  the job-scoped branch: the actor holds `contract:ingest` and an open, claimed job exists for the
+  row's contract. Jobs are created only by `ingest.enqueue_document` and `authz.request_reprocess`.
+- Child tables carry `contract_id` and `city_id` (`NOT NULL`), with a composite foreign key
+  `(contract_id, city_id)` → `contracts (id, city_id)` `ON UPDATE CASCADE`. `city_id` is never
+  `NULL`: an unassigned contract references the reserved system city `UNASSIGNED`, and the first
+  assignment is an ordinary move through the cascade.
 - City predicate (`docs/security/database-security.md` §5.4, ADR-0008): row's `city_id` is `IN`
   the current active user's cities (`user_cities`), **or** (in `SELECT` policies only) the current
-  active user holds `contract:read_all`, **or** (in `SELECT` policies only) the row is unassigned
-  and the user holds `contract:assign_city`. Subqueries uncorrelated; confirm with `EXPLAIN`.
+  active user holds `contract:read_all`, **or** (in `SELECT` policies only) the row is in the reserved
+  `UNASSIGNED` city and the user holds `contract:assign_city`. Subqueries uncorrelated; confirm with `EXPLAIN`.
   Write policies use the city branch only.
-- A new contract is unassigned (`city_id` `NULL`). A city suggestion is data, never applied
-  without `authz.assign_contract_city`. Automatic assignment is disabled by configuration and may
-  only move `NULL` → city (ADR-0008). Never take a city from a path or from the client.
+- A new contract is in the reserved `UNASSIGNED` city, which can never be granted
+  (`authz.grant_city` rejects system cities). A city suggestion is data, never applied without
+  `authz.assign_contract_city`. Automatic assignment is disabled by configuration and may only
+  move `UNASSIGNED` → city, never city → city (ADR-0008). Never take a city from a path or from the client.
 - Renewals (ADR-0006): `contracts.renews_contract_id`, written only by `authz.link_renewal`. RLS
   applies to each contract of a chain on its own.
 - No catch-all policy: never `USING (true)` or `WITH CHECK (true)`.
@@ -120,5 +125,5 @@ Encryption at rest, TLS, or backups as "enabled" unless verified in that environ
 
 ## Tests to add with any database change
 
-See the T1–T34 list in `docs/security/database-security.md` §15. Run them as `lease_app`, never as
+See the T1–T39 list in `docs/security/database-security.md` §15. Run them as `lease_app`, never as
 a superuser — superusers bypass RLS and make the tests meaningless.

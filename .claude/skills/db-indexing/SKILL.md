@@ -31,7 +31,7 @@ Proposed index table and rationale: `docs/security/database-security.md` §10.
 |---|---|
 | Equality, range, sort | B-tree |
 | Composite filter | B-tree, equality columns first, then range / sort column |
-| Subset of rows (live rows, failed runs, unassigned contracts `WHERE city_id IS NULL`) | Partial index with `WHERE` |
+| Subset of rows (live rows, failed runs, contracts in the reserved `UNASSIGNED` city, open ingestion jobs by `contract_id`) | Partial index with `WHERE` |
 | Vector similarity | HNSW with the operator class of the model's metric (`vector_cosine_ops`, `vector_l2_ops`, `vector_ip_ops`) |
 | Arabic keyword search | GIN on `tsvector` (`arabic` configuration) and/or `pg_trgm` — evaluate on real contract text first |
 | Large append-only time series (audit) | B-tree on time; consider BRIN when it grows |

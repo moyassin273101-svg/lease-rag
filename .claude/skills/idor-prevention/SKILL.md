@@ -9,8 +9,8 @@ IDOR (Insecure Direct Object Reference), called BOLA in the OWASP API Top 10, ha
 server uses an ID from the request to fetch an object without checking that this user may access
 that object. In this system the object is usually a contract or something derived from one, and
 "may access" means: the contract's city is one of the user's cities, or `contract:read_all` for
-reads (`docs/adr/0008-city-based-access.md`). A contract with no city yet is outside every
-user's cities.
+reads (`docs/adr/0008-city-based-access.md`). A contract with no confirmed city yet sits in the
+reserved `UNASSIGNED` city, which no user can hold.
 
 ## Core rule
 
@@ -42,7 +42,7 @@ contract's city only from an admin-confirmed assignment.
 | Unassigned contracts | Invisible to normal users by ID, number, search, and counts until an admin confirms the city |
 | File downloads | Same check as the API. No guessable or permanent storage URLs |
 | Chat history | Sessions belong to one user. Citations are re-checked when read |
-| Background jobs, exports | Run as the requesting user, not with broader access. Sync and ingestion run as the service principal, limited to unassigned rows (ADR-0007) |
+| Background jobs, exports | Run as the requesting user, not with broader access. Ingestion runs as the service principal, which reaches a contract only while an open job exists for it; the fetcher has no table access (ADR-0007) |
 | LLM tools | IDs in tool arguments are untrusted. The acting user is fixed by the server |
 | Error messages | No difference in text or status that reveals existence |
 | Alternate keys | Contract number, file hash, external reference: same checks as the UUID |

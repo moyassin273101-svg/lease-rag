@@ -16,8 +16,9 @@ Roles and permission codes are proposals.
   cities (`user_cities`), or the user holds `contract:read_all` (read only, never writes).
 - A contract has at most one city (the property city); a user may hold many. No city → no
   contracts (unless `contract:read_all`). Inactive → nothing.
-- A new contract is **unassigned**: visible only to `contract:read_all`, to admins with
-  `contract:assign_city`, and to the service principal's ingestion branch.
+- A new contract is **unassigned**: it references the reserved `UNASSIGNED` system city (`city_id`
+  is never `NULL`), visible only to `contract:read_all`, to admins with `contract:assign_city`
+  (read only), and to the service principal while an open ingestion job exists for it.
 - Both must pass. Absence means deny. There are no deny rules.
 - No per-contract or temporary grants in v1 (`contract_access` superseded by ADR-0002).
 
@@ -58,14 +59,18 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
 - Changes go through the permission-checked `authz` database functions (or admin service), not
   direct DML from the runtime role.
 - City grants: **only** `authz.grant_city` / `authz.revoke_city` (for example `user:manage_cities`).
+  A system city (`UNASSIGNED`) can never be granted.
 - A contract's first city: **only** `authz.assign_contract_city` (`contract:assign_city`), by which
   an admin confirms or corrects the stored suggestion. A suggestion is never applied by itself.
-  Automatic assignment is disabled by configuration; if ever enabled it may only move `NULL` → city.
+  Automatic assignment is disabled by configuration; if ever enabled it may only move
+  `UNASSIGNED` → city, never city → city.
 - Moving a contract between cities: **only** `authz.move_contract(contract_id, target_city_id)`.
   It checks `contract:change_city` for the actor, rejects inactive actors and unknown cities, and
   audits in the same transaction. `lease_app` has no `UPDATE` on `contracts.city_id`.
 - Renewal links: **only** `authz.link_renewal` (`contract:link_renewal`), after a user confirms a
   suggestion; the actor must be able to access both contracts (ADR-0006).
+- Re-processing: **only** `authz.request_reprocess` (`contract:reprocess`), audited; it opens an
+  ingestion job. No per-user upload in v1.
 - `contract:read_all` is high-risk: every assignment and removal is audited; holder count reportable.
 - Every change writes an audit row: actor, target, action, time.
 - Invalidate cached permissions on every change. Moves take effect on the next request.

@@ -92,7 +92,7 @@ protected, with name and columns still open **[ARCH-9]**.
 | Agent service | Plan the answer, call tools, assemble cited answer, refuse when evidence is missing | Hold DB credentials, write SQL, choose the user identity |
 | Tools | Fixed, typed, parameterized operations (§5) | Accept free-form SQL, user IDs, or scope from the LLM |
 | Retrieval / query layer | Hybrid search, field queries, re-check authorization of results | Run outside the user's transaction context |
-| Folder sync | Fetch new and changed PDFs from the one configured library through Microsoft Graph, record provenance, create contract, document, and job rows as the service principal (§4) | Write to or delete from the source; delete contract data; derive a city from a path; hold `contract:read_all` |
+| Folder sync (fetcher) | Fetch new and changed PDFs from the one configured library through Microsoft Graph and hand each to `ingest.enqueue_document` (§4) | Read or write any table; reach anything but Microsoft Graph and the database; write to or delete from the source; derive a city from a path |
 | Ingestion pipeline | Turn PDFs into pages, fields, chunks, embeddings with lineage, in two stages (§4) | Run inside the API process; give the parse stage DB credentials or network; take the acting user from anything but the job row; drop failures silently |
 | PostgreSQL | Single source of truth incl. vectors; RLS enforcement | Be reachable by the LLM |
 
@@ -103,21 +103,33 @@ contracts from **one** document library or folder through Microsoft Graph delta 
 (location **[OPEN-17]**; SharePoint recommended; never the local sync client). The Azure
 application has `Sites.Selected` with **read** on that one site or library and a certificate
 credential from the secrets manager (**[OPEN-18]**, **[OPEN-12]**). The system never writes to or
-deletes from the source.
+deletes from the source. There is no per-user upload in version 1.
+
+The sync is **two processes** (decided P-09):
+
+| Process | Holds | May reach | Database rights |
+|---|---|---|---|
+| **Fetcher** | The Graph certificate | Microsoft Graph endpoints only, plus the database | Role `lease_fetch`: may only `EXECUTE` `ingest.enqueue_document(...)`, which records the document reference and provenance and opens a job. No table access |
+| **Loader** (Stage B) | `lease_ingest` database credentials | The database and the local Stage A scratch directory. **No Graph credential, no internet egress** | Job-scoped RLS branch (below) |
 
 | Event in the source | Action |
 |---|---|
-| File added | Contract (unassigned), document, and job rows created; provenance stored (source item id, eTag, path, last-modified time and by, SHA-256) |
+| File added | Contract (in the reserved `UNASSIGNED` city), document reference, and job created by `ingest.enqueue_document`; provenance stored (source item id, eTag, path, last-modified time and by, SHA-256) |
 | Content hash already known | Ignored, logged |
-| Content of a known item changed | New document version under the same contract, old version kept, contract flagged ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)) |
-| Moved or renamed | Metadata updated only; a city is never derived from a path |
-| Deleted | Contract flagged `source_missing`, admin notified; **no data is deleted** |
+| Content of a known item changed | Job opened: new document version under the same contract, old version kept, contract flagged ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)) |
+| Moved or renamed | Job opened: metadata updated only; a city is never derived from a path |
+| Deleted | Job opened: contract flagged `source_missing`, admin notified; **no data is deleted** |
 | Outside the configured folder | Ignored |
 
-Sync and ingestion jobs act as a **service principal** (for example `svc_sync`) holding only
-ingestion permissions (for example `contract:ingest`), never `contract:read_all`. Under RLS it
-reaches only the in-flight, unassigned rows it creates
-([database-security.md §5.4](../security/database-security.md#54-policy-shape)). Anyone who can
+The loader acts as a **service principal** (for example `svc_sync`) holding only ingestion
+permissions (for example `contract:ingest`), never `contract:read_all`, never chat tables. Its
+RLS branch is **job-scoped**: it may read and write a contract's rows only while an open ingestion
+job, claimed by the worker, exists for that contract. No job, no access
+([database-security.md §5.4](../security/database-security.md#54-policy-shape)). A job is opened
+by a sync event (new file, new content version, rename, `source_missing`) or by an admin through
+`authz.request_reprocess(contract_id, reason)` (audited); bulk re-processing after a model change
+is an admin-requested batch of jobs. A job keeps running if its contract is assigned or moved
+meanwhile; derived rows follow through the composite foreign key cascade. Anyone who can
 write to the source folder can insert a document; that risk and its controls are R19 in
 [database-security.md §17](../security/database-security.md#17-risks-identified) (**[OPEN-19]**).
 
@@ -134,7 +146,7 @@ possibly in one file), so every decision is made per page. Stage A design:
 | **A0. Validate** | Fresh isolated process per document, non-root, read-only input, CPU / memory / time limits. Uses **pypdf**, a different PDF library from A1 ([ADR-0009](../adr/0009-text-extraction-and-ocr-pipeline.md)). Enforces size and page limits | **No database credentials, no network** | `page_count`, `sha256`, flags (encrypted / JavaScript / embedded files), file size |
 | **A1. Parse / render** | Fresh isolated process, same limits. **pypdfium2** for page count, per-page classification, and rendering; **pdfminer.six** text layer followed by the reading-order repair for text-layer pages (ADR-0009) | **No database credentials, no network** | Repaired text layer per page, with the result of the reading-order gate; pages that need OCR rendered to images at 300 dpi |
 | **A2. OCR** | Fresh isolated process, only for pages that need OCR. Tesseract, fast models, `ara+eng`, page-segmentation mode 4, run locally (ADR-0009) | **No database credentials.** Local OCR: no network. Hosted OCR (not part of the ADR-0009 decision) ([ADR-0003](../adr/0003-hosted-models-with-conditions.md)): egress **only** to the approved endpoint | Per-page OCR text and confidence |
-| **B. Load** | DB role `lease_ingest` (proposed, see [database-security.md §4](../security/database-security.md#4-database-roles-and-privileges)) | PostgreSQL, under RLS | Pages, fields, chunks, embeddings, `extraction_runs` rows |
+| **B. Load** | DB role `lease_ingest` (proposed, see [database-security.md §4](../security/database-security.md#4-database-roles-and-privileges)); no Graph credential | PostgreSQL, under RLS (job-scoped). No internet egress | Pages, fields, chunks, embeddings, `extraction_runs` rows |
 
 **Scratch location** (Stage A output is contract text: Confidential)
 
@@ -153,25 +165,26 @@ possibly in one file), so every decision is made per page. Stage A design:
   writing anything. Output that fails is rejected and recorded.
 - Never executes or interprets anything from the Stage A output as code or SQL. It is data, written
   through parameterized queries only.
-- Sets `app.user_id` (transaction-local) **only** from the job row's `submitted_by`, which for
-  sync jobs is the service principal. The role has no `BYPASSRLS`, so RLS applies to ingestion too
-  ([rbac-authorization.md §10](../security/rbac-authorization.md#10-preventing-idor--bola): a job
-  never runs with broader access than the user who started it).
+- Acts as the service principal and touches only the contract of the job it has claimed. The role
+  has no `BYPASSRLS`, so RLS applies to ingestion too: the job-scoped branch gives access to that
+  contract and to nothing else
+  ([rbac-authorization.md §10](../security/rbac-authorization.md#10-preventing-idor--bola)).
 
 **Job table** (name and columns **[ARCH-9]**)
 
-- `submitted_by` is `NOT NULL`. For sync jobs it is the service principal, written by the sync
-  process in the same transaction as the contract and document rows (ADR-0007).
-- `lease_app_rw` has no `INSERT` on the job table in v1 and no `UPDATE` on status/progress
-  columns. A re-run requested by an admin through the API is not designed yet (**[ARCH-8]**).
-- `lease_ingest` may `UPDATE` only the status/progress columns (column-level grant), never
-  `submitted_by`.
+- Job rows are created only by `ingest.enqueue_document` (sync events) and
+  `authz.request_reprocess` (an admin holding, for example, `contract:reprocess`). `submitted_by`
+  is `NOT NULL` and records who asked: the service principal for sync events, the admin for a
+  re-run. It is a record, not the source of the loader's access.
+- `lease_app_rw` and `lease_ingest_rw` have no `INSERT` on the job table.
+- `lease_ingest` may `UPDATE` only the claim/status/progress columns (column-level grant), never
+  `submitted_by` or `contract_id`.
 - Worker arguments and file content never determine the acting user.
 - Queueing: for ~1,000 documents the job table with `FOR UPDATE SKIP LOCKED` is enough. No
   Redis/Celery/Kafka unless a measured need appears.
 
-Re-processing contracts that already have a city (re-OCR, re-chunk, re-embed) is open
-**[ARCH-8]**: the service principal reaches only unassigned rows. Every step writes an
+Re-processing a contract that already has a city (re-OCR, re-chunk, re-embed) is an ordinary job
+opened through `authz.request_reprocess` (ARCH-8, decided). Every step writes an
 `extraction_runs` record (Stage B records the Stage A outcome); a failed document is visible and
 re-runnable, never silently skipped. The Stage A → B hand-off is decided in ADR-0004 (ARCH-10).
 
@@ -185,7 +198,7 @@ re-runnable, never silently skipped. The Stage A → B hand-off is decided in AD
 | 6 | B | **Normalize Arabic** | Unicode NFKC, presentation forms → base letters, remove tatweel and (for search copy) diacritics, unify alef/hamza variants, ya/alef maqsura, ta marbuta for matching, Persian yeh and keheh → Arabic ya and kaf, Arabic-Indic and Persian digits ↔ Western digits, Hijri and Gregorian dates both kept. Store **original** and **normalized** text separately |
 | 7 | B | **Store pages** | One row per page with page number — the unit of citation — plus its text source (`text_layer_repaired` or `ocr`) and, for OCR pages, the OCR confidence |
 | 8 | B | **Extract structured fields** | Rule-based first (regex on normalized text for dates, amounts, IDs), LLM-assisted allowed ([ADR-0003](../adr/0003-hosted-models-with-conditions.md); hosted only after OPEN-7 confirmation for real contracts). Each value stores page + offsets + confidence; low confidence → human review queue. A value taken from an OCR page carries the **unverified** flag (ADR-0009). `effective_from` / `effective_to` and the fields used for renewal-link suggestions are extracted here (ADR-0006) |
-| 9 | B | **Chunk** | Clause-aware (split on Arabic clause headings such as "البند", "المادة", numbered items), with size cap and small overlap. Each chunk keeps `contract_id`, `city_id` (`NULL` until the contract is assigned), page range, offsets |
+| 9 | B | **Chunk** | Clause-aware (split on Arabic clause headings such as "البند", "المادة", numbered items), with size cap and small overlap. Each chunk keeps `contract_id`, `city_id` (the reserved `UNASSIGNED` city until the contract is assigned), page range, offsets |
 | 10 | B | **Embed** | Multilingual model with strong Arabic support, local or hosted ([ADR-0003](../adr/0003-hosted-models-with-conditions.md)), chosen by the Phase 1/5 evaluation **[ARCH-2]**. Model name + version stored per embedding row |
 | 11 | B | **Quality gate** | Per-document metrics: empty pages, OCR confidence, % Arabic characters, fields found. Below threshold → flagged, not indexed for chat |
 | 12 | B | **Suggest the property city** | Label-anchored extraction against the canonical city list (owner **[OPEN-20]**). Stored as a **suggestion** with method, source (text layer or OCR), and confidence — never applied. An admin confirms or corrects it through `authz.assign_contract_city`; only then do the city's users see the contract. Automatic assignment is built but disabled ([ADR-0008](../adr/0008-city-based-access.md), **[OPEN-21]**) |
@@ -279,8 +292,8 @@ A phase starts only when its entry condition holds.
 | **0. Initialization** *(done, P-01–P-03)* | Security docs, skills, architecture, handoff | — | Docs reviewed, committed on a docs branch |
 | **1. Decisions + data reality check** *(current)* | OPEN-1, 2, 3, 11 answered (ADR-0001–0003). Answer OPEN-5, 6, 7, 8, 14, 15; local spike on 10–20 approved sample PDFs: mixed text/scanned pages, extraction/OCR quality, Arabic normalization issues, A0/A1 library pair (ADR-0004). Real sample PDFs are read only from a folder **outside** the repository; the spike report in the repository contains only aggregate numbers, never contract text ([ADR-0005](../adr/0005-public-repository.md)) | Project lead approves sample + confirms data may be processed locally (hosted processing of real contracts waits for OPEN-7) | Spike report with measured numbers (done: [spike report](../spikes/2026-12-pdf-extraction.md)); ARCH-1 decided (done: [ADR-0009](../adr/0009-text-extraction-and-ocr-pipeline.md)) and ARCH-2 decided (not yet); CLAUDE.md phase updated |
 | **2. Repository skeleton + DevSecOps** | `pyproject`, layout §6, typed config, health endpoint, pre-commit, Gitleaks, Semgrep, Ruff, mypy, pytest, Trivy, CI. Notebooks stay git-ignored; if they are ever needed, output stripping is enforced by a pre-commit hook before they may be un-ignored. CI per [docs/devsecops/ci-cd.md](../devsecops/ci-cd.md) (PR #2); enable python-quality; add project-specific Semgrep rules enforcing CLAUDE.md rules (parameterized SQL only, no role-name checks, no session-level SET, no LLM-built SQL) | Phase 1 done; dependency list approved | CI green; scanners run locally and in CI; no secrets |
-| **3. Database + authorization** | Roles, schema (cities, city grants, renewal link, provenance, city suggestion), RLS, `authz` functions, migrations, auth integration | OPEN-5, OPEN-14, OPEN-15 answered (OPEN-1, 2, 3 decided); ARCH-11 decided; OPEN-20 answered | RLS + IDOR + escalation tests pass, including cross-city T5, T6, T18–T21, T24–T26, T28, T34, and T23 (`authz.resolve_login`); security review signed |
-| **4. Ingestion** | Folder sync (ADR-0007), pipeline §4 end-to-end on sample, quality gate, job table, city and renewal suggestions, admin confirmation queue with bulk confirmation | Phase 3 done; OPEN-17, OPEN-18, OPEN-19 answered; ARCH-8 decided | Sample ingested with lineage and provenance; failures visible; extraction metrics recorded; tests T16, T17, T22, T27, T29–T33 pass |
+| **3. Database + authorization** | Roles, schema (cities, city grants, renewal link, provenance, city suggestion), RLS, `authz` functions, migrations, auth integration | OPEN-5, OPEN-14, OPEN-15 answered (OPEN-1, 2, 3 decided; ARCH-11 decided); OPEN-20 answered | RLS + IDOR + escalation tests pass, including cross-city T5, T6, T18–T21, T24–T26, T28, T34, T35, and T23 (`authz.resolve_login`); security review signed |
+| **4. Ingestion** | Folder sync (ADR-0007), pipeline §4 end-to-end on sample, quality gate, job table, city and renewal suggestions, admin confirmation queue with bulk confirmation | Phase 3 done; OPEN-17, OPEN-18, OPEN-19 answered (ARCH-8 decided) | Sample ingested with lineage and provenance; failures visible; extraction metrics recorded; tests T16, T17, T22, T27, T29–T33, T36–T39 pass |
 | **5. Retrieval + evaluation harness** | Hybrid search, golden set, metrics, model comparison | Golden set v1 exists | Recall@k target agreed and met |
 | **6. Agent + chat API** | Tools §5 (active default, history mode, provenance, unverified flag), cited answers, refusal, chat history per OPEN-4 | Phase 5 targets met; OPEN-4 answered | Answer/citation targets met; security set 100% pass |
 | **7. Hardening + release prep** | ZAP, Schemathesis, rate limits, audit, backups, runbooks, load test | Phase 6 done; OPEN-7, OPEN-10, OPEN-12, OPEN-13, OPEN-16 answered | No open Critical/High; restore tested; go-live checklist signed |
@@ -296,9 +309,9 @@ A phase starts only when its entry condition holds.
 | ARCH-5 | Who builds and owns the golden question set | Phase 1 |
 | ARCH-6 | Frontend: internal web UI, existing portal integration, or API only | Before Phase 6 |
 | ARCH-7 | Agent topology: stay with one bounded tool-calling agent, or add more agents / a framework (default: one agent) | Phase 5–6, only on evaluation evidence |
-| ARCH-8 | How ingestion and bulk re-processing (re-OCR, re-chunk, re-embed after a model change) run under RLS when no single requesting user exists | **Partly decided 2026-12-13** — [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md): sync and first ingestion run as a service principal with `contract:ingest`, limited by RLS to unassigned rows. **Still open, before Phase 4:** re-processing contracts that already have a city; sync events on a contract that already has a city (new document version, moved or renamed, `source_missing` flag); a job still running when its contract is assigned; an admin-requested re-run through the API (`contract:read_all` is read-only and does not cover writes) |
-| ARCH-9 | Ingestion job table: name, columns, and its place in the protected-table set of [database-security.md §5.1](../security/database-security.md#51-protected-tables) (it references contracts and file names, so the security docs' RLS rule applies). In v1 the folder sync inserts the job row as the service principal (ADR-0007); `lease_app_rw` gets no `INSERT` on it and no `UPDATE` on status/progress columns. The earlier rule (the API inserts the job for a contract in the user's department) is superseded by ADR-0007 and ADR-0008 | Phase 3, with the schema |
+| ARCH-8 | How ingestion and bulk re-processing (re-OCR, re-chunk, re-embed after a model change) run under RLS when no single requesting user exists | **Decided 2026-12-13** — [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md) and its addendum (P-09): the loader acts as a service principal whose RLS branch is **job-scoped** — access to a contract only while an open, claimed job exists for it. Jobs are opened by sync events or by an admin through the audited `authz.request_reprocess`; bulk re-processing is a batch of such jobs; a job survives assignment or a move of its contract. Details: [database-security.md §5.4](../security/database-security.md#54-policy-shape) |
+| ARCH-9 | Ingestion job table: name, columns, and its place in the protected-table set of [database-security.md §5.1](../security/database-security.md#51-protected-tables) (it references contracts and file names, so the security docs' RLS rule applies). In v1 job rows are created only by `ingest.enqueue_document` and `authz.request_reprocess` (ADR-0007 and its addendum); no group role gets `INSERT` on it, and the loader gets column-level `UPDATE` on claim/status/progress columns only. Open detail: the set of open statuses and whether the job-scoped branch names the specific worker. The earlier rule (the API inserts the job for a contract in the user's department) is superseded by ADR-0007 and ADR-0008 | Phase 3, with the schema |
 | ARCH-10 | Stage A → B hand-off (§4): where Stage B gets a trusted PDF page count without parsing the PDF outside the sandbox; scratch location, who can read it, and when Stage A output is deleted (it is contract text, Confidential) | **Decided 2026-12-13** — [ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md) |
-| ARCH-11 | How derived rows follow a contract's **first** city assignment (`NULL` → city): a composite foreign key with `ON UPDATE CASCADE` does not cascade from `NULL`. Options: the assignment function updates the derived rows in the same transaction; or unassigned contracts carry a reserved "unassigned" city row instead of `NULL` ([ADR-0008](../adr/0008-city-based-access.md)) | Phase 3, with the schema |
+| ARCH-11 | How derived rows follow a contract's **first** city assignment, given that a composite foreign key with `ON UPDATE CASCADE` does not cascade from `NULL` | **Decided 2026-12-13 (P-09)** — [ADR-0008](../adr/0008-city-based-access.md) addendum: `contracts.city_id` is `NOT NULL`; unassigned contracts reference a reserved system city (`UNASSIGNED`), so the composite foreign key is always enforced and the first assignment is an ordinary move through the cascade. The reserved city can never be granted |
 
 Decisions, once made, are recorded as ADRs in `docs/adr/` and reflected in HANDOFF.md.
