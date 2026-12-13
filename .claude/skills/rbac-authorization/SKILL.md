@@ -1,20 +1,24 @@
 ---
 name: rbac-authorization
-description: Permission-based RBAC and department-based contract access rules for Lease-RAG. Read before adding or changing endpoints, permission checks, role or permission management, department membership, or contract department moves.
+description: Permission-based RBAC and city-based contract access rules for Lease-RAG. Read before adding or changing endpoints, permission checks, role or permission management, city grants, contract city assignment or moves, or renewal links.
 ---
 
-# RBAC and department-based authorization
+# RBAC and city-based authorization
 
-Full design: `docs/security/rbac-authorization.md`. Access model: `docs/adr/0002-department-based-access.md`.
+Full design: `docs/security/rbac-authorization.md`. Access model: `docs/adr/0008-city-based-access.md`
+(it supersedes the department scope of ADR-0002).
 Roles and permission codes are proposals.
 
 ## Model
 
 - **RBAC** answers *what* a user may do: `users → user_roles → roles → role_permissions → permissions`.
-- **Department membership** answers *which contracts*: the active user's `users.department_id`
-  equals the contract's `department_id`, or the user holds `contract:read_all` (read only, never writes).
-- A contract is in exactly one department; a user in at most one. No department → no contracts
-  (unless `contract:read_all`). Inactive → nothing.
+- **City grants** answer *which contracts*: the contract's `city_id` is one of the active user's
+  cities (`user_cities`), or the user holds `contract:read_all` (read only, never writes).
+- A contract has at most one city (the property city); a user may hold many. No city → no
+  contracts (unless `contract:read_all`). Inactive → nothing.
+- A new contract is **unassigned**: it references the reserved `UNASSIGNED` system city (`city_id`
+  is never `NULL`), visible only to `contract:read_all`, to admins with `contract:assign_city`
+  (read only), and to the service principal while an open ingestion job exists for it.
 - Both must pass. Absence means deny. There are no deny rules.
 - No per-contract or temporary grants in v1 (`contract_access` superseded by ADR-0002).
 
@@ -39,25 +43,34 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
 - Check **permissions**, never role names. No `if user.role == "admin"`.
 - Keep permission checks in one module (dependency or decorator).
 - Permission codes are defined in code and seeded. Do not create permissions at runtime.
-- Ignore any role, permission, user ID, department ID, or scope sent by the client.
-- Request schemas list allowed fields explicitly. `role`, `is_admin`, `user_id`, `department_id`,
+- Ignore any role, permission, user ID, city ID, or scope sent by the client.
+- Request schemas list allowed fields explicitly. `role`, `is_admin`, `user_id`, `city_id`,
   `granted_by` are never accepted from input.
 - Hiding a button in the frontend is not authorization.
 
-## Managing roles, permissions, and departments
+## Managing roles, permissions, cities, and renewals
 
-- New users have no roles and no department.
+- New users have no roles and no cities.
 - Only actors with the matching management permission may change roles, permissions, a user's
-  department, or a contract's department.
-- A user cannot assign a role, a department, or `contract:read_all` to themselves.
+  cities, a contract's city, or a renewal link.
+- A user cannot assign a role, a city, or `contract:read_all` to themselves.
 - An actor cannot grant more than they hold.
 - The last administrator cannot be removed.
 - Changes go through the permission-checked `authz` database functions (or admin service), not
   direct DML from the runtime role.
-- Moving a contract between departments: **only** `authz.move_contract(contract_id,
-  target_department_id)`. It checks `contract:change_department` for the actor, rejects inactive
-  actors and unknown departments, and audits in the same transaction. `lease_app` has no `UPDATE`
-  on `contracts.department_id`.
+- City grants: **only** `authz.grant_city` / `authz.revoke_city` (for example `user:manage_cities`).
+  A system city (`UNASSIGNED`) can never be granted.
+- A contract's first city: **only** `authz.assign_contract_city` (`contract:assign_city`), by which
+  an admin confirms or corrects the stored suggestion. A suggestion is never applied by itself.
+  Automatic assignment is disabled by configuration; if ever enabled it may only move
+  `UNASSIGNED` → city, never city → city.
+- Moving a contract between cities: **only** `authz.move_contract(contract_id, target_city_id)`.
+  It checks `contract:change_city` for the actor, rejects inactive actors and unknown cities, and
+  audits in the same transaction. `lease_app` has no `UPDATE` on `contracts.city_id`.
+- Renewal links: **only** `authz.link_renewal` (`contract:link_renewal`), after a user confirms a
+  suggestion; the actor must be able to access both contracts (ADR-0006).
+- Re-processing: **only** `authz.request_reprocess` (`contract:reprocess`), audited; it opens an
+  ingestion job. No per-user upload in v1.
 - `contract:read_all` is high-risk: every assignment and removal is audited; holder count reportable.
 - Every change writes an audit row: actor, target, action, time.
 - Invalidate cached permissions on every change. Moves take effect on the next request.
@@ -65,17 +78,21 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
 ## Tests required with any authorization change
 
 - Endpoint × role matrix.
-- Cross-department access by ID and by contract number returns `404`.
-- No department → nothing; inactive → nothing; `contract:read_all` → read all, write none outside
-  own department.
+- Cross-city access by ID and by contract number returns `404`; so does an unassigned contract.
+- No city → nothing; several cities → exactly their union; inactive → nothing;
+  `contract:read_all` → read all, write none outside own cities.
+- A suggestion never changes a contract's city; automatic assignment is off by default.
+- A renewal chain shows only the contracts the user may see.
 - Self-assignment, over-granting, and mass-assignment attempts are rejected.
-- Moving a user or a contract takes effect on the next request; `authz.move_contract` rejects
-  actors without `contract:change_department`, inactive actors, and unknown departments.
+- Granting or revoking a city, or moving a contract, takes effect on the next request;
+  `authz.move_contract` rejects actors without `contract:change_city`, inactive actors, and
+  unknown cities.
 - `authz.resolve_login` returns `NULL` for unknown and inactive subjects alike.
-- Forged identity fields (including `department_id`) in body, query, and headers are ignored.
+- Forged identity fields (including `city_id`) in body, query, and headers are ignored.
 
 ## Undecided — do not decide in code
 
 Authentication method and first-login user creation (OPEN-14), administrators, second approver,
-and holders of `contract:change_department` (OPEN-15), who holds `contract:read_all` (OPEN-16).
+and holders of the city and renewal permissions (OPEN-15), who holds `contract:read_all` (OPEN-16),
+owner of the city list (OPEN-20), the labelled set for automatic city assignment (OPEN-21).
 See `docs/security/database-security.md` §16.

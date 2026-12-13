@@ -27,3 +27,8 @@ department ([ADR-0002](0002-department-based-access.md)).
 - If a second organization is ever added, a new ADR supersedes this one and the schema gains an
   organization scope through a reviewed migration with a security review.
 - Rule 5 in `CLAUDE.md` (never trust the client for organization or scope) still applies.
+
+## Addendum
+
+- 2026-12-13 (P-08): isolation inside the organization is now by **city**, not department —
+  [ADR-0008](0008-city-based-access.md). The single-organization decision is unchanged.
