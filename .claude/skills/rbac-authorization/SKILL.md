@@ -1,17 +1,22 @@
 ---
 name: rbac-authorization
-description: Permission-based RBAC and contract-level access rules for Lease-RAG. Read before adding or changing endpoints, permission checks, role or permission management, or contract access grants.
+description: Permission-based RBAC and department-based contract access rules for Lease-RAG. Read before adding or changing endpoints, permission checks, role or permission management, department membership, or contract department moves.
 ---
 
-# RBAC and contract-level authorization
+# RBAC and department-based authorization
 
-Full design: `docs/security/rbac-authorization.md`. Roles and permission codes there are proposals.
+Full design: `docs/security/rbac-authorization.md`. Access model: `docs/adr/0002-department-based-access.md`.
+Roles and permission codes are proposals.
 
 ## Model
 
 - **RBAC** answers *what* a user may do: `users → user_roles → roles → role_permissions → permissions`.
-- **Contract access** answers *which contracts*: `contract_access (user_id, contract_id)`.
+- **Department membership** answers *which contracts*: the active user's `users.department_id`
+  equals the contract's `department_id`, or the user holds `contract:read_all` (read only, never writes).
+- A contract is in exactly one department; a user in at most one. No department → no contracts
+  (unless `contract:read_all`). Inactive → nothing.
 - Both must pass. Absence means deny. There are no deny rules.
+- No per-contract or temporary grants in v1 (`contract_access` superseded by ADR-0002).
 
 ## Writing an endpoint
 
@@ -28,32 +33,36 @@ Full design: `docs/security/rbac-authorization.md`. Roles and permission codes t
 - Check **permissions**, never role names. No `if user.role == "admin"`.
 - Keep permission checks in one module (dependency or decorator).
 - Permission codes are defined in code and seeded. Do not create permissions at runtime.
-- Ignore any role, permission, user ID, or scope sent by the client.
-- Request schemas list allowed fields explicitly. `role`, `is_admin`, `user_id`, `granted_by`
-  are never accepted from input.
+- Ignore any role, permission, user ID, department ID, or scope sent by the client.
+- Request schemas list allowed fields explicitly. `role`, `is_admin`, `user_id`, `department_id`,
+  `granted_by` are never accepted from input.
 - Hiding a button in the frontend is not authorization.
 
-## Managing roles, permissions, and grants
+## Managing roles, permissions, and departments
 
-- New users have no roles and no contract access.
-- Only actors with the matching management permission may change roles, permissions, or grants.
-- A user cannot assign a role or grant contract access to themselves.
+- New users have no roles and no department.
+- Only actors with the matching management permission may change roles, permissions, a user's
+  department, or a contract's department.
+- A user cannot assign a role, a department, or `contract:read_all` to themselves.
 - An actor cannot grant more than they hold.
 - The last administrator cannot be removed.
-- Changes go through the permission-checked database functions (or admin service), not direct
-  DML from the runtime role.
+- Changes go through the permission-checked `authz` database functions (or admin service), not
+  direct DML from the runtime role.
+- `contract:read_all` is high-risk: every assignment and removal is audited; holder count reportable.
 - Every change writes an audit row: actor, target, action, time.
-- Invalidate cached permissions on every change.
+- Invalidate cached permissions on every change. Moves take effect on the next request.
 
 ## Tests required with any authorization change
 
 - Endpoint × role matrix.
-- Cross-user access by ID and by contract number returns `404`.
+- Cross-department access by ID and by contract number returns `404`.
+- No department → nothing; inactive → nothing; `contract:read_all` → read all, write none outside
+  own department.
 - Self-assignment, over-granting, and mass-assignment attempts are rejected.
-- Revocation takes effect on the next request.
-- Forged identity fields in body, query, and headers are ignored.
+- Moving a user or a contract takes effect on the next request.
+- Forged identity fields (including `department_id`) in body, query, and headers are ignored.
 
 ## Undecided — do not decide in code
 
-Organization model, grant granularity (user / department / portfolio), read-all role, authentication
-method, approval rules. See open decisions in `docs/security/database-security.md` §16.
+Authentication method (OPEN-14), administrators and second approver (OPEN-15), who holds
+`contract:read_all` (OPEN-16). See `docs/security/database-security.md` §16.

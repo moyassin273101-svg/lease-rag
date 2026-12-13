@@ -5,8 +5,8 @@ The contracts are confidential legal documents and may contain personal data.
 
 **Read `HANDOFF.md` first in every session** — current state, last prompt, open findings.
 
-**Current phase: project initialization.** Documentation only. There is no application code,
-no database, no schema, and no migrations yet.
+**Current phase: Phase 1 — decisions and data reality check.** Documentation and spike planning;
+no schema, migrations, or application code yet.
 
 ## Rules for this file
 
@@ -41,11 +41,11 @@ no database, no schema, and no migrations yet.
 
 ## Non-negotiable security rules
 
-1. **Deny by default.** No access without an explicit permission and an explicit contract grant.
-2. **Authorization is not designed yet.** The organization / tenant model is undecided. Do not
-   invent one, and do not assume every user can read every contract.
-3. **Do not create tables or migrations** until the open decisions OPEN-1 and OPEN-2 in
-   `docs/security/database-security.md` are answered.
+1. **Deny by default.** No access without an explicit permission AND membership of the
+   contract's department (or the `contract:read_all` permission).
+2. **Single organization; department-based access per ADR-0002.** Do not assume every user can
+   read every contract.
+3. **Do not create tables or migrations** before Phase 3 of the build plan.
 4. **IDOR / BOLA:** an ID or contract number is never proof of access. Every lookup is scoped to
    the authenticated user. Missing and forbidden both return `404`.
 5. **Never trust the client** for user ID, role, permission, organization, or access scope.
