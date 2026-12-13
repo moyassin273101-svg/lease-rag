@@ -1,8 +1,8 @@
-# Lease-RAG — RBAC and Contract-Level Authorization
+# Lease-RAG — RBAC and Department-Based Authorization
 
 | | |
 |---|---|
-| Status | **Proposed** — design only. No tables, migrations, or authorization code exist. |
+| Status | **Proposed** — design only. No tables, migrations, or authorization code exist. Access model decided in [ADR-0002](../adr/0002-department-based-access.md) |
 | Companion | [database-security.md](database-security.md) — roles, RLS mechanics, vector security, indexing |
 
 Role names, permission codes, and table shapes below are proposals. They are not final.
@@ -15,10 +15,10 @@ Role names, permission codes, and table shapes below are proposals. They are not
 | Question | Answered by | Example |
 |---|---|---|
 | **What** may this user do? | RBAC: user → roles → permissions | "May upload contracts", "may manage users" |
-| **Which contracts** may they do it to? | Contract-level access: `contract_access` | "Contracts 12, 40, and 77" |
+| **Which contracts** may they do it to? | Department membership: the user's department equals the contract's department, or the user holds `contract:read_all` (read only) | "All contracts of department X" |
 
-Both must pass. A permission without a contract grant gives access to nothing. A contract grant
-without the permission does not allow the operation.
+Both must pass. A permission without department membership (or `contract:read_all`) gives access
+to nothing. Department membership without the permission does not allow the operation.
 
 Five concerns are kept in separate modules, so that none of them can quietly do another's job:
 
@@ -28,7 +28,7 @@ Five concerns are kept in separate modules, so that none of them can quietly do 
 | Authorization | Decides allow/deny for an operation on a resource |
 | Role management | Assigning roles to users |
 | Permission management | Defining permissions and attaching them to roles |
-| Contract-level access | Granting and revoking access to specific contracts |
+| Department management | Assigning users to a department; moving contracts between departments |
 
 ## 2. Proposed entities
 
@@ -36,28 +36,33 @@ Illustrative. Column lists show the security-relevant fields only.
 
 | Table | Key columns | Constraints | Indexes |
 |---|---|---|---|
-| `users` | `id uuid PK`, `external_subject`, `email`, `is_active`, `created_at` | `UNIQUE (external_subject)`, `UNIQUE (lower(email))` | PK, unique indexes |
+| `departments` | `id uuid PK`, `name` | `UNIQUE (name)` | PK, unique |
+| `users` | `id uuid PK`, `external_subject`, `email`, `department_id FK departments NULL`, `is_active`, `created_at` | `UNIQUE (external_subject)`, `UNIQUE (lower(email))` | PK, unique indexes, `(department_id)` |
 | `roles` | `id uuid PK`, `name`, `description`, `is_system` | `UNIQUE (name)` | PK, unique |
 | `permissions` | `id uuid PK`, `code`, `description` | `UNIQUE (code)`, `CHECK` on code format (`resource:action`) | PK, unique |
 | `user_roles` | `user_id FK`, `role_id FK`, `granted_by FK users`, `granted_at` | `PK (user_id, role_id)`, FKs `ON DELETE CASCADE` from user and role | PK, `(role_id)` |
 | `role_permissions` | `role_id FK`, `permission_id FK` | `PK (role_id, permission_id)` | PK, `(permission_id)` |
-| `contracts` | `id uuid PK`, `contract_number`, `status`, `created_by FK users`, `created_at`, `deleted_at?` | `UNIQUE (contract_number)` (scope per **[OPEN-1]**) | PK, unique, partial on live rows |
-| `contract_access` | `id uuid PK`, `contract_id FK`, `user_id FK`, `access_level`, `granted_by FK users`, `granted_at`, `expires_at?` | `UNIQUE (user_id, contract_id)`, `CHECK (access_level IN (…))`, `CHECK (expires_at > granted_at)` | unique `(user_id, contract_id)`, `(contract_id)` |
+| `contracts` | `id uuid PK`, `contract_number`, `department_id FK departments NOT NULL`, `status`, `created_by FK users`, `created_at`, `deleted_at?` | `UNIQUE (contract_number)` (whole database, [ADR-0001](../adr/0001-single-organization.md)), `UNIQUE (id, department_id)` | PK, unique, `(department_id)`, partial on live rows |
+
+Every contract-derived child table (documents, pages, fields, chunks, embeddings, extraction runs)
+carries `contract_id` **and** `department_id` with a composite foreign key
+`(contract_id, department_id)` → `contracts (id, department_id)` `ON UPDATE CASCADE`. See
+[database-security.md §3](database-security.md#3-authorization-and-isolation-model).
 
 Notes:
 
 - Primary keys are UUIDs. This avoids enumeration but is **not** an access control.
-- `contract_number` is a business identifier. It is never used as proof of access.
-- `access_level` (for example `read`, `manage`) is proposed so that contract grants can differ in
-  strength. Whether more than one level is needed is open **[OPEN-2]**.
-- If department or portfolio access is confirmed, a group-grant table is added instead of
-  generating per-user rows. Not designed yet.
-- No `organization_id` column is proposed, because no tenant model is confirmed **[OPEN-1]**.
+- `contract_number` and `department_id` are identifiers. Neither is ever used as proof of access.
+- No `organization_id` column: single organization ([ADR-0001](../adr/0001-single-organization.md)).
+- Superseded by ADR-0002: the per-contract grant table `contract_access` (with `access_level` and
+  `expires_at`) is removed from the v1 design.
 
 ### Example permission codes (not final)
 
-`contract:read`, `contract:upload`, `contract:delete`, `contract:grant_access`, `chat:query`,
-`user:manage`, `role:manage`, `audit:read`.
+`contract:read`, `contract:upload`, `contract:delete`, `contract:read_all`,
+`contract:change_department`, `chat:query`, `user:manage`, `role:manage`, `audit:read`.
+
+(`contract:grant_access` was removed with per-contract grants — superseded by ADR-0002.)
 
 Possible starting roles — to be confirmed with the business: administrator, contract manager,
 reader, auditor. The code must work unchanged if these are renamed or split.
@@ -65,10 +70,10 @@ reader, auditor. The code must work unchanged if these are renamed or split.
 ## 3. How users receive roles
 
 1. A user record is created on first successful authentication or by an administrator **[OPEN-14]**.
-   A new user has **no roles and no contract access**.
+   A new user has **no roles and no department**, so they see nothing.
 2. An actor holding `user:manage` assigns a role through the role-management API.
-3. The service verifies the actor's permission, writes `user_roles` with `granted_by`, and records
-   an audit event.
+3. The service verifies the actor's permission, writes `user_roles` with `granted_by` through the
+   `authz` functions, and records an audit event.
 4. Guards:
    - A user cannot assign a role to themselves.
    - An actor cannot assign a role carrying permissions the actor does not hold.
@@ -85,34 +90,45 @@ reader, auditor. The code must work unchanged if these are renamed or split.
 - A user's effective permissions are the union of the permissions of their roles. There are no
   deny rules; absence means deny.
 
-## 5. How contract-level access is granted
+## 5. How department access works
 
-1. An actor needs **both** `contract:grant_access` and their own `manage`-level grant on that
-   contract (unless a global administration rule is approved, **[OPEN-3]**).
-2. The service writes a `contract_access` row with `granted_by`, optional `expires_at`, and an audit event.
-3. Revocation deletes the row. The next query by that user no longer sees the contract or anything
-   derived from it, including in vector search.
-4. Whether the uploader gets access automatically is a business decision; proposed default is yes,
-   written in the same transaction as the contract row.
-5. Users cannot grant access to themselves.
+Decided in [ADR-0002](../adr/0002-department-based-access.md).
+
+1. **Users.** An actor holding `user:manage` sets a user's department (at most one) through an
+   `authz` function, with an audit event. A user cannot change their own department. Without a
+   department, a user sees no contracts unless they hold `contract:read_all`.
+2. **Contracts.** A contract belongs to exactly one department. On upload it is created in the
+   uploader's department; the `INSERT` policy's `WITH CHECK` rejects any other department.
+3. **Moving a contract.** An actor holding `contract:change_department` moves a contract through an
+   `authz` function, with an audit event. `ON UPDATE CASCADE` moves all derived rows in the same
+   transaction. The move takes effect on the next query, including vector search.
+4. **Deactivation.** An inactive user sees nothing, whatever their department or permissions.
+5. **`contract:read_all`** lets an active user read every contract and its derived data. It never
+   allows writes. It is high-risk: assigned only through the `authz` functions, every assignment
+   and removal audited, holder count reportable. Second approver: **[OPEN-15]**. Holders and their
+   review: **[OPEN-16]**.
+6. **Per-contract and temporary grants** are not part of v1 (superseded by ADR-0002). The earlier
+   grant procedure (grant row, `manage` level, expiry) was removed. Adding them needs a new ADR.
 
 ## 6. Who can change authorization data
 
 The runtime database role (`lease_app`) has **no** `INSERT`, `UPDATE`, or `DELETE` privilege on
-`roles`, `permissions`, `role_permissions`, `user_roles`, or `contract_access`.
+`roles`, `permissions`, `role_permissions`, `user_roles`, `departments`, `users.department_id`,
+`users.is_active`, or `contracts.department_id` (a contract gets its department on insert, checked
+by `WITH CHECK`).
 
 Proposed mechanism: a small set of `SECURITY DEFINER` functions (for example `authz.grant_role`,
-`authz.grant_contract_access`), owned by a `NOLOGIN` role, with pinned `search_path` and `EXECUTE`
-granted only to `lease_app_rw`. Each function:
+`authz.set_user_department`, `authz.move_contract`), owned by a `NOLOGIN` role, with pinned
+`search_path` and `EXECUTE` granted only to `lease_app_rw`. Each function:
 
 - reads the actor from the transaction context,
 - re-checks the actor's permission inside the database,
 - applies the guards in sections 3 and 5,
 - writes the change and the audit row together.
 
-Result: even a bug or injection in the API layer cannot insert an arbitrary grant with plain SQL.
-The alternative (a separate admin service with its own database role) is equally acceptable and
-will be chosen at implementation.
+Result: even a bug or injection in the API layer cannot change a role, a department membership,
+or a contract's department with plain SQL. The alternative (a separate admin service with its own
+database role) is equally acceptable and will be chosen at implementation.
 
 ## 7. API authorization flow
 
@@ -124,7 +140,7 @@ For every protected request, in this order:
 3. **Check the operation permission** declared on the endpoint, for example
    `require_permission("contract:read")`. Endpoints without a declared permission fail a CI check.
 4. **Open a transaction and set context** with `set_config('app.user_id', <user_id>, true)`.
-5. **Fetch the resource through the scoped data layer.** RLS filters the rows.
+5. **Fetch the resource through the scoped data layer.** RLS filters the rows by department.
 6. **No row → 404.** The response is identical for "does not exist" and "not yours".
 7. **Record** denials and sensitive operations in the audit log, with IDs only.
 
@@ -133,8 +149,8 @@ Rules:
 - Authorization is expressed as permission checks, never as `if user.role == "admin"`. Role names
   appear only in seed data and admin screens.
 - The frontend may hide buttons, but that is presentation. Every decision is re-made on the server.
-- Roles, permissions, user IDs, and scope sent by the client are ignored. Only the contract ID is
-  taken from the request, and only as a lookup key that must pass steps 3–6.
+- Roles, permissions, user IDs, department IDs, and scope sent by the client are ignored. Only the
+  contract ID is taken from the request, and only as a lookup key that must pass steps 3–6.
 - Permission checks live in one module (dependency / decorator), not scattered through handlers.
 
 ## 8. PostgreSQL RLS enforcement
@@ -142,28 +158,34 @@ Rules:
 Mechanics are specified in [database-security.md §5](database-security.md#5-row-level-security). In short:
 
 - RLS is enabled and forced on contracts and every derived table.
-- Policies allow a row only when a current `contract_access` grant exists for
-  `current_setting('app.user_id', true)`.
+- `SELECT` policies allow a row when the current active user's department equals the row's
+  `department_id`, or the current active user holds `contract:read_all`. Write policies use the
+  department branch only.
 - The runtime role has no `BYPASSRLS` and owns no tables.
 - Context is transaction-local, so pooled connections do not carry it between requests.
 - No context means no rows.
-- The database resolves roles and permissions from its own tables. The application does not tell
-  the database what the user is allowed to do; it only says who the user is.
+- The database resolves department and permissions from its own tables. The application does not
+  tell the database what the user is allowed to do; it only says who the user is.
 
-`contract_access`, `user_roles`, and `chat_sessions` are themselves RLS-protected: a user sees
-their own rows; administrative listing goes through permission-checked functions. The runtime
-(and, if adopted, ingestion) group role reads `contract_access` only through column-level `SELECT`
-on `(user_id, contract_id, access_level, expires_at)`, limited to the current user's rows
+`users`, `user_roles`, and `chat_sessions` are themselves RLS-protected: a user sees their own
+rows; administrative listing goes through permission-checked functions. The runtime (and, if
+adopted, ingestion) group role reads only the access-lookup columns — `users (id, department_id,
+is_active)`, `user_roles (user_id, role_id)`, `role_permissions (role_id, permission_id)`,
+`permissions (id, code)` — through column-level `SELECT`
 ([database-security.md §5.4](database-security.md#54-policy-shape)).
+
+Superseded by ADR-0002: the column-level `SELECT` on `contract_access` and its own-rows policy (P-02 D-3).
 
 ## 9. Vector retrieval
 
-- Chunks and embeddings carry `contract_id` and use the same policy as contracts, so similarity
-  search runs only over rows the user may see.
+- Chunks and embeddings carry `contract_id` and `department_id` and use the same policy as
+  contracts, so similarity search runs only over rows the user may see.
 - The retrieval service runs inside the user's transaction context. It has no privileged path.
-- The retrieval service re-verifies returned chunk → contract → access before building the prompt.
+- The retrieval service re-verifies returned chunk → contract → department access before building
+  the prompt.
 - The LLM receives only authorized chunks. It cannot request chunks by ID outside the scoped tools.
-- Citations returned to the user are re-checked when chat history is read later.
+- Citations returned to the user are re-checked when chat history is read later (the contract may
+  have moved department since).
 
 Details: [database-security.md §9](database-security.md#9-vector-retrieval-security-pgvector).
 
@@ -173,31 +195,33 @@ Details: [database-security.md §9](database-security.md#9-vector-retrieval-secu
 |---|---|
 | Every object lookup is scoped | No `get_by_id(id)` in the data layer without user context. Repositories require it by signature |
 | Same response for missing and forbidden | `404` in both cases, same body, comparable timing. No "exists but forbidden" signal |
-| Child objects are checked through their parent | Chunk, page, field, document file, chat message: access derives from the contract or owning user, not from knowing the child ID |
-| Identifiers are not credentials | UUIDs, contract numbers, file names, and chunk IDs grant nothing |
+| Child objects are checked through their parent | Chunk, page, field, document file, chat message: access derives from the contract's department or the owning user, not from knowing the child ID |
+| Identifiers are not credentials | UUIDs, contract numbers, department IDs, file names, and chunk IDs grant nothing |
 | Lists and search are filtered | Including counts, facets, autocomplete, and "similar contracts" |
 | Bulk operations check every item | One unauthorized ID fails or is silently excluded, consistently |
 | File downloads use the same check | No direct or guessable storage URLs. Signed URLs, if used, are short-lived and issued after the check |
-| Write paths check the target too | Moving or linking a record to another contract requires access to both |
+| Write paths check the target too | Moving or linking a record to another contract or department requires the matching permission and access to both |
 | Exports and background jobs carry the requesting user | A job never runs with broader access than the user who started it |
 
 ## 11. Preventing privilege escalation
 
-- New users start with nothing.
-- Self-assignment of roles and self-granting of contract access are rejected in the service and in
-  the database functions.
-- An actor cannot grant permissions or access levels they do not hold.
+- New users start with nothing: no roles, no department.
+- Self-assignment of roles, of a department, and of `contract:read_all` is rejected in the service
+  and in the database functions.
+- An actor cannot grant permissions they do not hold.
 - Mass assignment is blocked: request schemas list allowed fields explicitly, so fields like
-  `role`, `is_admin`, `user_id`, `granted_by` cannot be set from input.
-- Permission caches are invalidated on change; deactivating a user takes effect on the next request.
-- The runtime database role cannot write authorization tables directly (section 6).
-- All changes to roles, permissions, and grants are audited with actor and target.
+  `role`, `is_admin`, `user_id`, `department_id`, `granted_by` cannot be set from input.
+- Permission caches are invalidated on change; deactivating a user or changing their department
+  takes effect on the next request.
+- The runtime database role cannot write authorization data directly (section 6).
+- All changes to roles, permissions, department membership, and contract departments are audited
+  with actor and target.
 
 ## 12. Authorization events logged
 
-Logged: role assigned/removed, permission attached/detached, contract access granted/revoked/expired,
-denied requests (user, permission, resource ID, reason code), administrator actions, authentication
-failures.
+Logged: role assigned/removed, permission attached/detached, user department set/changed/cleared,
+contract moved between departments, `contract:read_all` assigned/removed (always), denied requests
+(user, permission, resource ID, reason code), administrator actions, authentication failures.
 
 Not logged: contract text, chunk text, extracted fields, question text, tokens, passwords.
 
@@ -207,28 +231,35 @@ Not logged: contract text, chunk text, extracted fields, question text, tokens, 
 |---|---|
 | Permission matrix | Each endpoint × each role: allowed or denied as specified. Generated from the endpoint declarations so new endpoints are covered automatically |
 | Undeclared endpoints | CI fails if a route has no permission declaration and is not on the public allow-list |
-| IDOR / BOLA | User A requests every object type belonging to user B by ID and by contract number: `404`, identical to a non-existent ID |
-| Child objects | Chunk, page, field, file, chat message fetched directly by ID across users |
-| RLS at SQL level | As `lease_app` with user A's context: zero rows from B's contracts in every protected table; zero rows with no context |
-| Vector retrieval | A query that semantically matches B's contract returns nothing from it for user A, at SQL level and through the retrieval service |
-| Revocation | Access removed → next request denied, including retrieval and cached permissions |
-| Escalation | Self-role-assignment, self-grant, granting a higher role than held, mass-assignment payloads, removing the last administrator |
-| Client-supplied identity | Forged `user_id`, role, or permission in body, query, and headers is ignored |
+| IDOR / BOLA | A user in department A requests every object type of department B by ID and by contract number: `404`, identical to a non-existent ID |
+| Child objects | Chunk, page, field, file, chat message fetched directly by ID across departments and users |
+| RLS at SQL level | As `lease_app` with a department-A user's context: zero rows from department B in every protected table; zero rows with no context, with no department, and for an inactive user |
+| `contract:read_all` | Holder reads all departments; cannot write outside own department; inactive holder sees nothing |
+| Vector retrieval | A query that semantically matches a department-B contract returns nothing from it for a department-A user, at SQL level and through the retrieval service |
+| Moves | Contract moved or user moved → the next request reflects it, including retrieval and cached permissions |
+| Escalation | Self-role-assignment, self-department-assignment, self-assigning `contract:read_all`, granting a higher role than held, mass-assignment payloads, removing the last administrator |
+| Client-supplied identity | Forged `user_id`, role, permission, or `department_id` in body, query, and headers is ignored |
 | Pool isolation | Alternating users on a single pooled connection never see each other's rows |
 | Audit | Each denial and each authorization change produces exactly one audit row with no contract content |
 
+SQL-level tests T1–T22 are listed in [database-security.md §15](database-security.md#15-security-testing).
 Tests run against a real PostgreSQL instance with the real roles, not against a superuser
 connection and not against mocks, because superusers bypass RLS and would make every test pass.
 
-## 14. Unresolved authorization decisions
+## 14. Authorization decisions
 
-See [database-security.md §16](database-security.md#16-open-business-decisions). The ones that block
-this design directly: OPEN-1 (organizations), OPEN-2 (grant granularity), OPEN-3 (read-all role),
-OPEN-14 (authentication method), OPEN-15 (administrators and approval).
+Decided 2026-12-13: OPEN-1 (single organization, [ADR-0001](../adr/0001-single-organization.md)),
+OPEN-2 (per department) and OPEN-3 (`contract:read_all` exists)
+([ADR-0002](../adr/0002-department-based-access.md)).
+
+Still open (see [database-security.md §16](database-security.md#16-open-business-decisions)):
+OPEN-14 (authentication method), OPEN-15 (administrators and second approver), OPEN-16 (who holds
+`contract:read_all` and how holders are reviewed).
 
 Additional RBAC-specific questions:
 
 - What are the real job functions that map to roles?
-- Does the uploader automatically get access to the contract they upload?
-- Are time-limited grants needed (external auditors, temporary staff)?
 - Does access to a contract include its chat history from other users? Proposed: no.
+
+Answered by ADR-0002: the uploader's department owns an uploaded contract; no time-limited grants
+are needed.
