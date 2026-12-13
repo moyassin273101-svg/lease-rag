@@ -34,14 +34,14 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **1 — Decisions and data reality check** (documentation and spike planning; no schema, migrations, or code) |
-| Branch | `docs/phase1-decisions` → PR #1 (open, up to date with `main`, awaiting the Architect's final review). `chore/ci-pipeline` → PR #2 **merged** into `main` with merge commit `94a0069` (2026-12-13; remote branch kept) |
+| Phase | **1 — Decisions and data reality check** (documentation and spikes; no schema, migrations, or application code) |
+| Branch | `chore/spike-pdf-extraction` → PR #3 (open, awaiting the Architect's review; not merged by Claude Code). PR #1 (`docs/phase1-decisions`) **merged** as `cd1059e`; PR #2 (`chore/ci-pipeline`) **merged** as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
-| Commits | `main` = `94a0069` (PR #2 merge; baseline `070d5ac`, `7534755`). `docs/database-security` = `7534755`. PR #1: P-03 five commits, P-04 `fd1ca90`, `43f81b2`, `49d528c`, P-05 `1677c66`, `412bd5c`, `0d4a4d2`, `76cf070`, `3312919`; P-06 `9e74bc7` (merge of `main`), `01aecf4`, `bf534c0` + this HANDOFF commit. PR #2: P-04 `638a530`, `94bf61a`, `863bcba`, `34b0086`; P-05 `e7a3c85`, `0887ecb`, `da2be2d` |
-| CI | `.github/workflows/ci.yml` on `main`. **`main`**: run 49095059277 on `94a0069` 7/7 green; CodeQL (python) green. **PR #1**: run 49095242870 on `bf534c0` 7/7 green, CodeQL green, merge state `CLEAN`. python-quality skips as designed. `main` protected: PR + `ci-summary` required (ADR-0005 addendum) |
-| Code / DB / schema | None |
-| Last prompt executed | **P-06** — PR #2 merged, PR #1 brought up to date with `main`, F-13/F-14 closed, Cost section updated (2026-12-13) |
-| Next prompt | P-07 — after the Architect's final review of PR #1 (not merged by Claude Code) |
+| Commits | `main` = `cd1059e` (PR #1 merge). PR #3: `7bf1a0c` (spike code + tests), `9fbb315` (Dockerfile + requirements), `83e5412` (report) + the architecture/HANDOFF commit. Earlier history: see the P-03 to P-06 log entries |
+| CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). PR #3 results: see the P-07 entry |
+| Code / DB / schema | No application code, database, or schema. Spike code only: `spikes/pdf_extraction/` (throwaway, PR #3) |
+| Last prompt executed | **P-07** — Phase 1 spike: Arabic PDF extraction and OCR measurement; report with aggregate results (2026-12-13) |
+| Next prompt | P-08 — after the Architect reviews PR #3 and decides ARCH-1 |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15 (block Phase 3); OPEN-16 (blocks go-live) |
 
 ## 4. Decisions
@@ -74,6 +74,33 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-07 — Phase 1 spike: Arabic PDF extraction and OCR measurement — 2026-12-13
+- Branch: `chore/spike-pdf-extraction` from `main` (`cd1059e`; PR #1 was already merged) → PR #3,
+  https://github.com/moyassin273101-svg/lease-rag/pull/3. Not merged.
+- New files: `spikes/pdf_extraction/` (`run_spike.py`, `normalize.py`, `classify.py`, `metrics.py`,
+  `guard.py`, `tests/test_spike.py`, `Dockerfile`, `requirements.in`, `requirements.txt`,
+  `README.md`); `docs/spikes/2026-12-pdf-extraction.md`. Changed: architecture §9 ARCH-1 row
+  (link to the report; evidence available, decision pending); `HANDOFF.md`.
+- Sample: 11 PDFs, 6.29 MB, 99 pages, read from a folder outside the repository through a
+  read-only mount, in a container with `--network none`, read-only root, all capabilities dropped.
+  Per-page output stayed in a work folder outside the repository and outside OneDrive.
+- Result in one line: 88 text-layer pages, 11 pages need OCR; neither pypdfium2 nor pdfminer.six
+  returns the Arabic text layer in reading order (F-16); local Tesseract looks usable by proxy
+  measures but is not proven (F-17). Numbers and the proposed ARCH-1 recommendation:
+  [spike report](docs/spikes/2026-12-pdf-extraction.md).
+- Verification run: 41 spike unit tests OK in the container; the spike ran 4 times on the sample
+  (0 errors each; runs 1–2 had method flaws described in the report §2; runs 3 and 4 gave
+  identical results apart from timing); `check_docs.py` OK (18 files); CI unit tests 13/13;
+  Trivy and Semgrep with the CI flags, run locally: no findings. After the run: `git status` showed
+  only the new spike and report files; no document hash and no Arabic text other than the two
+  allow-listed keywords under `spikes/`.
+- Data rules: Claude Code read only `summary.json` and the run log. It did not open, list, or
+  print any file in the sample folder, nor the text, image, CSV, or lexicon files in the work folder.
+- Not done / deferred: ARCH-1 decision (Architect); human-transcribed evaluation pages; hosted OCR
+  (blocked by OPEN-7); a real bidirectional-text library (needs approval by name). The work folder
+  and the local Docker image were left in place; nothing was deleted.
+- Questions for the Architect: F-16 to F-21 (§6).
 
 ### P-06 — Merge PR #2, update PR #1, close F-13/F-14 — 2026-12-13
 - PR #2: already merged when this session started (09:52:29Z, by the project lead's account) as a
@@ -211,3 +238,9 @@ Newest first. One entry per executed prompt.
 | F-13 | Info | Architecture §8 Phase 2 names `docs/devsecops/ci-cd.md` as code text, and `ci-cd.md` names `docs/adr/0005-public-repository.md` as code text, because each file is on the other PR. Convert both to Markdown links after both PRs merge | Resolved (P-06) |
 | F-14 | Low | Architecture §7 says "Test data: synthetic or anonymized contracts in the repository". Rule 15 and ADR-0005 allow synthetic only; "anonymized" real contracts in a public repository can be re-identified. Not changed (outside D-12..D-18) | Resolved (P-06) |
 | F-15 | Low | ci-cd.md §5 asks for "at least one approval" on `main`. If the project lead is the only maintainer and also opens the PRs (as now, same GitHub account), GitHub does not let an author approve their own PR, so merges would need a bypass. Decide reviewer setup before enabling | Resolved (2026-12-13): branch protection requires a PR with 0 approvals (single maintainer); `ci-summary` required |
+| F-16 | High | Phase 1 spike: on the sample, neither text extractor returns the Arabic text layer in reading order. pdfminer.six is in visual order on every text page (and returns presentation forms); pypdfium2 mixes logical and reversed runs on the same page. Text-layer pages indexed as extracted would break search, clause-aware chunking (one clause keyword was found 0 times in pypdfium2 text, 126 times after repair), and field extraction. Architecture §4 step 6 does not list visual-order repair. A simple repair of pdfminer.six text worked for measurement; production needs a real bidirectional-text implementation (library not yet approved) and a reading-order gate | Open — ARCH-1 decision; [spike report](docs/spikes/2026-12-pdf-extraction.md) §6, §13 |
+| F-17 | Medium | The spike cannot state OCR accuracy. The only reference is the PDF text layer after an approximate repair; CER/WER against it are dominated by line-order differences. No page was transcribed by a person, and field-level accuracy (dates, amounts, names, ID numbers) was not measured. A small human-transcribed set, kept outside the repository, is needed before choosing between local and hosted OCR (relates to ARCH-5) | Open |
+| F-18 | Medium | The sample is 11 contracts (99 pages); one contract supplies 10 of the 11 scanned pages, and how the files were chosen is not recorded. The text / scanned shares and the scanned-page results must not be projected onto the ~1,000 contracts. A larger, deliberately chosen sample is needed | Open |
+| F-19 | Low | The sample folder is inside a OneDrive-synced directory, so these contracts are already stored with a cloud provider. This spike sent nothing anywhere (container without network), but the fact is relevant to OPEN-7 and to where sample contracts should be kept | Open — project lead |
+| F-20 | Info | Confidential spike output (per-page text, page images, lexicon, per-page CSV, including leftovers from the earlier runs) remains in the work folder outside the repository; Claude Code deleted nothing. It should be deleted by the project lead when no longer needed (same reasoning as the ADR-0004 scratch rule). A local Docker image `lease-spike:p07` also remains | Open — project lead |
+| F-21 | Info | Only Debian's `tessdata_fast` Arabic model (4.1.0) was measured; `tessdata_best`, image preprocessing, and other OCR engines were not approved for this spike. Persian letter and digit code points occur in 8 of 10 text-layer contracts and are missing from the normalization list in architecture §4 step 6. Image coverage did not identify scanned pages (at most 3.5 % on pages that need OCR) | Open — input to ARCH-1 |

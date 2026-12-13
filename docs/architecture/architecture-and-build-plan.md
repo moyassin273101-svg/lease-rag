@@ -245,7 +245,7 @@ A phase starts only when its entry condition holds.
 
 | ID | Question | Decided in |
 |---|---|---|
-| ARCH-1 | Text extraction and OCR approach for mixed Arabic PDFs: the A0 and A1 PDF libraries (must differ, ADR-0004), per-page OCR rules, local or hosted OCR (ADR-0003; hosted OCR in A2 gets egress only to the approved endpoint) | Phase 1 spike |
+| ARCH-1 | Text extraction and OCR approach for mixed Arabic PDFs: the A0 and A1 PDF libraries (must differ, ADR-0004), per-page OCR rules, local or hosted OCR (ADR-0003; hosted OCR in A2 gets egress only to the approved endpoint) | Phase 1 spike — **evidence available, decision pending**: [spike report](../spikes/2026-12-pdf-extraction.md) |
 | ARCH-2 | Embedding model and dimension; hosted options allowed alongside local ones ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), conditional on OPEN-7) | Phase 1 shortlist, Phase 5 measurement |
 | ARCH-3 | Structured field list and validation rules for Family B questions | Phase 1, with the rent department (depends on OPEN-6) |
 | ARCH-4 | LLM for answering and its hosting; hosted options allowed alongside local ones ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), conditional on OPEN-7; provider and region recorded in an ADR) | Phase 1 |
