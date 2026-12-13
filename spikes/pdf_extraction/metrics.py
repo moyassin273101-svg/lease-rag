@@ -46,9 +46,10 @@ def percentile(values: Sequence[float], pct: float) -> float | None:
 
 
 def describe(values: Sequence[float], digits: int = 4) -> dict[str, float | int | None]:
-    """n, mean, median, p90, p95, min, max, rounded. Empty input gives n=0 and None values."""
+    """n, mean, median, p25, p75, p90, p95, min, max, rounded. Empty input gives n=0 and None values."""
     if not values:
-        return {"n": 0, "mean": None, "median": None, "p90": None, "p95": None, "min": None, "max": None}
+        return {"n": 0, "mean": None, "median": None, "p25": None, "p75": None, "p90": None,
+                "p95": None, "min": None, "max": None}
 
     def r(x: float | None) -> float | None:
         return None if x is None else round(x, digits)
@@ -57,6 +58,8 @@ def describe(values: Sequence[float], digits: int = 4) -> dict[str, float | int 
         "n": len(values),
         "mean": r(statistics.fmean(values)),
         "median": r(statistics.median(values)),
+        "p25": r(percentile(values, 25)),
+        "p75": r(percentile(values, 75)),
         "p90": r(percentile(values, 90)),
         "p95": r(percentile(values, 95)),
         "min": r(min(values)),
