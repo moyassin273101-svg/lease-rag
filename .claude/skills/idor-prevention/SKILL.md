@@ -7,12 +7,15 @@ description: IDOR / BOLA prevention rules for Lease-RAG. Read before writing or 
 
 IDOR (Insecure Direct Object Reference), called BOLA in the OWASP API Top 10, happens when the
 server uses an ID from the request to fetch an object without checking that this user may access
-that object. In this system the object is usually a contract or something derived from one.
+that object. In this system the object is usually a contract or something derived from one, and
+"may access" means: same department as the contract, or `contract:read_all` for reads
+(`docs/adr/0002-department-based-access.md`).
 
 ## Core rule
 
-**An identifier is a lookup key, never a credential.** Contract UUIDs, contract numbers, chunk IDs,
-file names, and session IDs grant nothing.
+**An identifier is a lookup key, never a credential.** Contract UUIDs, contract numbers, department
+IDs, chunk IDs, file names, and session IDs grant nothing. A client-supplied `department_id` is
+ignored; the user's department comes from the `users` table.
 
 ## Checklist for every ID that enters the system
 
@@ -32,7 +35,7 @@ file names, and session IDs grant nothing.
 | Lists, search, autocomplete | Filtered by access, including counts and facets |
 | Vector search | Runs under RLS; the service re-checks results before use |
 | Bulk endpoints | Every ID in the list is checked |
-| Writes | Updating, moving, or linking requires access to the source **and** the target |
+| Writes | Updating, moving, or linking requires access to the source **and** the target; moving a contract between departments only through the `authz` function |
 | File downloads | Same check as the API. No guessable or permanent storage URLs |
 | Chat history | Sessions belong to one user. Citations are re-checked when read |
 | Background jobs, exports | Run as the requesting user, not with broader access |
@@ -50,7 +53,7 @@ file names, and session IDs grant nothing.
 
 For each object type and each endpoint that takes an ID:
 
-1. User A requests an object owned by user B → `404`.
+1. A user in department A requests an object of department B (or another user's chat) → `404`.
 2. Compare with a random non-existent ID → identical status and body.
 3. Repeat using alternate keys (contract number).
 4. Repeat for update and delete.

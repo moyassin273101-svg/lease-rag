@@ -12,8 +12,12 @@ Proposed index table and rationale: `docs/security/database-security.md` §10.
 - **Every foreign key column.** PostgreSQL does not do this automatically. Without it, joins and
   cascade deletes scan the child table.
 - **Every column used in an RLS policy predicate.** The policy runs for every row access.
-  `contract_access (user_id, contract_id)` unique plus `(contract_id)` is the most important
-  index in the system.
+  The most important indexes (ADR-0002): `department_id` on `contracts` and every contract-derived
+  child table; `users (department_id)` with the PK on `users.id`; `user_roles (user_id, role_id)`
+  and `role_permissions (role_id, permission_id)` for the `contract:read_all` lookup.
+- **Composite foreign keys** `(contract_id, department_id)` on child tables, plus
+  `UNIQUE (id, department_id)` on `contracts` as their target. An existing index leading with
+  `contract_id` may serve the FK; confirm with `EXPLAIN`.
 - **Every business key** with a `UNIQUE` constraint (`contract_number`, `permissions.code`,
   `roles.name`, user login identifier).
 - **Junction tables** in both directions: composite primary key plus an index on the second column.

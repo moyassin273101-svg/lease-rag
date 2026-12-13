@@ -5,8 +5,8 @@ The contracts are confidential legal documents and may contain personal data.
 
 **Read `HANDOFF.md` first in every session** — current state, last prompt, open findings.
 
-**Current phase: project initialization.** Documentation only. There is no application code,
-no database, no schema, and no migrations yet.
+**Current phase: Phase 1 — decisions and data reality check.** Documentation and spike planning;
+no schema, migrations, or application code yet.
 
 ## Rules for this file
 
@@ -35,17 +35,19 @@ no database, no schema, and no migrations yet.
 
 - **Every feature, fix, or document change goes on its own branch.** Never work on `main`.
 - Branch names: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`, `security/<topic>`.
+- Exception: branches created by Dependabot (`dependabot/…`) are allowed; they still merge only by
+  reviewed PR.
 - `main` changes only by reviewed merge.
 - Do not commit or push unless the user asks.
 - Never commit `.env`, credentials, real contracts, or extracted contract text.
 
 ## Non-negotiable security rules
 
-1. **Deny by default.** No access without an explicit permission and an explicit contract grant.
-2. **Authorization is not designed yet.** The organization / tenant model is undecided. Do not
-   invent one, and do not assume every user can read every contract.
-3. **Do not create tables or migrations** until the open decisions OPEN-1 and OPEN-2 in
-   `docs/security/database-security.md` are answered.
+1. **Deny by default.** No access without an explicit permission AND membership of the
+   contract's department (or the `contract:read_all` permission).
+2. **Single organization; department-based access per ADR-0002.** Do not assume every user can
+   read every contract.
+3. **Do not create tables or migrations** before Phase 3 of the build plan.
 4. **IDOR / BOLA:** an ID or contract number is never proof of access. Every lookup is scoped to
    the authenticated user. Missing and forbidden both return `404`.
 5. **Never trust the client** for user ID, role, permission, organization, or access scope.
@@ -65,11 +67,16 @@ no database, no schema, and no migrations yet.
     with a real query plan.
 14. **Do not claim a control is in place** (encryption, TLS, backups) unless it was verified in the
     actual environment.
+15. **The repository is public.** Never commit real contracts, extracted contract text, real
+    names, IDs, phone numbers, IBANs, or any personal data — not in code, tests, fixtures, docs,
+    issues, PR text, or CI logs. Tests use synthetic contracts only. Real sample PDFs live outside
+    the repository.
 
 ## Before starting database or infrastructure work
 
-Check the current phase at the top of this file. During initialization, do not start a PostgreSQL
-server, install database infrastructure, add dependencies, or write authorization code.
+Check the current phase at the top of this file. Until Phase 3: do not start a PostgreSQL server,
+install database infrastructure, or write authorization code. Add a dependency only when the
+current prompt approves it by name.
 
 ## Security findings
 

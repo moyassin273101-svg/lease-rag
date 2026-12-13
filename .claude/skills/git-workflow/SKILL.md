@@ -21,6 +21,9 @@ description: Branching and commit rules for Lease-RAG. Read before starting any 
 
 Names are lowercase with hyphens, for example `feat/contract-upload`, `docs/database-security`.
 
+Exception: branches created by Dependabot (`dependabot/…`) are allowed; they still merge only by
+reviewed PR.
+
 ## Before starting
 
 1. `git status` — confirm a clean tree and the current branch.

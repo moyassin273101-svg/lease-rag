@@ -18,7 +18,15 @@ table, and record it in `HANDOFF.md` §4.
   document is updated in the same pull request, with a security review.
 - No secrets, contract text, or personal data.
 
-_No ADRs yet._
+## Index
+
+| ADR | Title | Status | Related |
+|---|---|---|---|
+| [0001](0001-single-organization.md) | Single organization | Accepted | OPEN-1 |
+| [0002](0002-department-based-access.md) | Department-based access model | Accepted | OPEN-2, OPEN-3 |
+| [0003](0003-hosted-models-with-conditions.md) | Hosted LLM / embedding / OCR allowed with conditions | Accepted | OPEN-11, OPEN-7 |
+| [0004](0004-mixed-pdfs-sandboxed-stage-a.md) | Mixed PDFs and three-step sandboxed Stage A | Accepted | ARCH-10 |
+| [0005](0005-public-repository.md) | Public repository | Accepted | Finding F-09, risk R18 |
 
 ## Template
 

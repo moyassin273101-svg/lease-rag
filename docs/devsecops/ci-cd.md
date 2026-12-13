@@ -145,9 +145,9 @@ build ──▶ scan ──▶ staging ──▶ manual approval ──▶ produ
 
 ## 5. Branch protection (applied 2026-12-13)
 
-The repository is **public** (public-repository ADR `docs/adr/0005-public-repository.md`, added
-on PR #1), so branch protection is available on any GitHub plan. Applied to `main` by the
-Architect on 2026-12-13 and verified read-only (`gh api …/branches/main/protection`):
+The repository is **public** ([ADR-0005](../adr/0005-public-repository.md)), so branch protection
+is available on any GitHub plan. Applied to `main` by the Architect on 2026-12-13 and verified
+read-only (`gh api …/branches/main/protection`):
 
 - Pull request required before merging, with **0 required approvals** (single maintainer: GitHub
   does not let a PR author approve their own PR). The maintainer still reviews every PR before
@@ -163,14 +163,16 @@ second maintainer joins, revisit required approvals.
 
 ## 6. Cost
 
-GitHub Actions minutes on private repositories count against the account's monthly quota. Jobs
-run in parallel on `ubuntu-24.04`, each with a `timeout-minutes` limit, and superseded PR runs are
-cancelled. Keep new jobs fast; prefer path filters or conditional steps over always-on heavy scans.
+The repository is public ([ADR-0005](../adr/0005-public-repository.md)). GitHub-hosted runner
+minutes for public repositories are not billed to the account's private-repository quota. Keep
+jobs fast anyway: jobs run in parallel on `ubuntu-24.04`, each with a `timeout-minutes` limit, and
+superseded PR runs are cancelled; prefer path filters or conditional steps over always-on heavy
+scans. If the repository ever becomes private again, the billing block of finding F-09 (Actions
+jobs not started because of the account's spending limit) applies again.
 
 ## 7. Public repository
 
-The repository is public (public-repository ADR `docs/adr/0005-public-repository.md`, added on
-PR #1). Consequences for CI:
+The repository is public ([ADR-0005](../adr/0005-public-repository.md)). Consequences for CI:
 
 - **CI logs are public.** No step may print contract data, environment dumps (`env`, `printenv`,
   `set`), runner or host details beyond what the tools print by default, or any file from outside
