@@ -517,6 +517,7 @@ Cross-department isolation is covered by T5, T6, and T18–T21.
 | OPEN-10 | Backup retention, RPO, and RTO targets? | Backup design | Open |
 | OPEN-11 | Which embedding model and dimension? Is contract text allowed to leave the network for embedding or generation? | Vector column, index, data flow | **Decided 2026-12-13:** allowed, conditional on OPEN-7 — [ADR-0003](../adr/0003-hosted-models-with-conditions.md). Model and dimension: architecture ARCH-2 |
 | OPEN-12 | Hosting: on-premises, private cloud, or managed PostgreSQL? Which secrets manager? | Encryption, network, secrets | Open |
+| OPEN-22 | Number of users, peak concurrent users, expected questions per user per day, and growth projection (sizes limits, instances, LLM budget) | Rate limits, API instances, language-model budget | **Decided 2026-12-13:** about 20 users, treated as the worst case for concurrent users; initial limits in [ADR-0010](../adr/0010-right-sized-scalability.md), set by configuration and reviewed after the first month of real use |
 | OPEN-13 | Must every contract read be audited, or only denials and admin actions? Log retention period? | Audit volume and design | Open |
 | OPEN-14 | How do users authenticate (corporate SSO / local accounts)? | `users` table, identity mapping | Open |
 | OPEN-15 | Who are the administrators, and is a second approver required for granting access? | Separation of duties | Open |
