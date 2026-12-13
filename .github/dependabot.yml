@@ -1,0 +1,34 @@
+# Dependabot version updates. No auto-merge: every update is a normal PR that must pass ci-summary
+# and be reviewed. Not covered here (update by hand, see docs/devsecops/ci-cd.md): the pinned
+# CLI versions/SHA-256 values in .github/workflows/ci.yml, the Semgrep image digest, and the
+# pre-commit hook revisions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait 7 days after a release before proposing it, so a compromised release has time to be
+    # detected and pulled (supply-chain hardening).
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci)"
+
+  # Enable in Phase 2, when pyproject.toml and the lock file exist.
+  # - package-ecosystem: pip
+  #   directory: /
+  #   schedule:
+  #     interval: weekly
+  #   cooldown:
+  #     default-days: 7
+  #   groups:
+  #     python:
+  #       patterns: ["*"]
+  #   open-pull-requests-limit: 5
+  #   commit-message:
+  #     prefix: "chore(deps)"
