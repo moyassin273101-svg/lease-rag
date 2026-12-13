@@ -1,0 +1,9 @@
+# Phase 1 spike only (P-07). Approved by name in the P-07 prompt.
+# Lock: requirements.txt, generated with pip-tools in a build container (see README.md).
+pypdf
+pypdfium2
+pdfminer.six
+pytesseract
+Pillow
+numpy
+rapidfuzz
