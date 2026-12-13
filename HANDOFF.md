@@ -35,12 +35,13 @@ Rules for editing this file:
 | | |
 |---|---|
 | Phase | **1 — Decisions and data reality check** (documentation and spike planning; no schema, migrations, or code) |
-| Branch | `docs/phase1-decisions` (from `main`); PR to `main` for review |
+| Branch | `docs/phase1-decisions` → PR #1 (Phase-1 decisions + P-04 Part 1); `chore/ci-pipeline` → PR #2 (CI + CD design, P-04 Part 2). Both open, not merged |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (private) |
-| Commits | `main` = `docs/database-security` = `7534755` (baseline: `070d5ac` security baseline, `7534755` architecture/handoff/ADR template). P-03 Part B: five commits on `docs/phase1-decisions` (see `git log main..docs/phase1-decisions`) |
+| Commits | `main` = `docs/database-security` = `7534755` (baseline: `070d5ac`, `7534755`). PR #1: P-03 five commits + P-04 `fd1ca90`, `43f81b2` + this HANDOFF commit. PR #2: `638a530`, `94bf61a`, `863bcba`, `34b0086` |
+| CI | `.github/workflows/ci.yml` on PR #2 only (not yet on `main`). **First GitHub run did not start: account billing / spending limit** (F-09). Local runs all pass |
 | Code / DB / schema | None |
-| Last prompt executed | **P-03** — baseline commits, GitHub connection, Phase-1 business decisions (2026-12-13) |
-| Next prompt | P-04 — to be written by the Architect after reviewing the P-03 report |
+| Last prompt executed | **P-04** — F-06/F-07/F-08 resolved on PR #1; CI pipeline + CD design on PR #2 (2026-12-13) |
+| Next prompt | P-05 — to be written by the Architect after reviewing the P-04 report. Merge order: PR #2, then merge `main` into `docs/phase1-decisions` (merge commit), then PR #1 — after CI can run (F-09) |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15 (block Phase 3); OPEN-16 (blocks go-live) |
 
 ## 4. Decisions
@@ -72,6 +73,27 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-04 — F-06/F-07/F-08 resolutions (PR #1) + CI pipeline and CD design (PR #2) — 2026-12-13
+- Branches: Part 1 on `docs/phase1-decisions` (PR #1); Part 2 on `chore/ci-pipeline` from
+  `origin/main` (PR #2, https://github.com/moyassin273101-svg/lease-rag/pull/2). No file overlap.
+- Part 1 changed files: `docs/security/rbac-authorization.md` (§3, §5, §6 `authz.move_contract`,
+  §7 reordered flow + Login / `authz.resolve_login`, §13, §14); `docs/security/database-security.md`
+  (§4 `authz` functions, §5.3 order + login, §5.4 move bullet, §15 T21 + new T23);
+  `docs/adr/0002` (addendum); `CLAUDE.md` ("Until Phase 3" sentence, D-10); skills
+  rbac-authorization (request order, login, moves), database-security (T1–T23).
+- Part 2 new files: `.github/workflows/ci.yml`, `.gitleaks.toml`, `scripts/ci/check_docs.py`,
+  `tests/ci/test_check_docs.py`, `.github/dependabot.yml`, `.pre-commit-config.yaml`,
+  `docs/devsecops/ci-cd.md`.
+- Verification run: docs-check unit tests 13/13 OK (Python 3.11, 3.14); `check_docs.py` OK on
+  `main`+CI tree and on the PR #1 tree; link check 0 broken; T1–T23 gapless; `wc -l CLAUDE.md` → 83.
+  Via official Docker images: actionlint clean, zizmor no findings, Gitleaks no leaks (full
+  history), Trivy exit 0, Semgrep 0 findings.
+- CI on GitHub (run 49092300743): **all 7 jobs not started** — "recent account payments have
+  failed or your spending limit needs to be increased". Not a check failure; no code change made.
+- Not done / deferred: green CI on GitHub (needs billing fix, F-09); `pre-commit install` not run
+  (per prompt); architecture §8 not linked to `docs/devsecops/ci-cd.md` (Architect to wire).
+- Questions for the Architect: F-09, F-10, F-11 (§6).
 
 ### P-03 — Baseline commits, GitHub connection, Phase-1 business decisions — 2026-12-13
 - Branch: baseline commits on `docs/database-security` (`070d5ac`, `7534755`); `main` bootstrapped
@@ -135,6 +157,9 @@ Newest first. One entry per executed prompt.
 | F-03 | Low | Neither group role is listed with `SELECT` on `contract_access`, which every RLS predicate subquery reads with the invoker's rights (and `contract_access` is itself RLS-protected). Grants and a matching policy must be specified | Superseded by ADR-0002 |
 | F-04 | Info | Tests T2 and T13 (database-security.md §15) name only `lease_app` / `lease_readonly`; they should cover `lease_ingest` if adopted | Resolved in docs (P-02, D-4); tests not yet implemented |
 | F-05 | Low | Stage B must check "page count equals the PDF's page count", but every way to get that count outside Stage A parses the untrusted PDF again, outside the sandbox. Source not specified. Tracked as ARCH-10 | Resolved in design (P-03, ADR-0004); verify in Phase 4 |
-| F-06 | Low | rbac-authorization.md §7 loads permissions (step 2) before setting `app.user_id` (step 4), but `user_roles` and now `users` are RLS-protected to own rows for the group roles, so step 2 returns nothing outside a context-set transaction. Login also needs to find a user by `external_subject` before the user ID is known. Needs a defined path (authz function or reorder) | Open — Architect |
-| F-07 | Low | CLAUDE.md "Before starting database or infrastructure work" still says "During initialization, do not start a PostgreSQL server…". The phase is now Phase 1, so the sentence can be read as no longer applying. Not changed (outside the B5 authorization) | Open — Architect |
-| F-08 | Info | Design interpretation to confirm: `contract:read_all` widens `SELECT` policies only (write policies use the department branch), and contracts are created in the uploader's department (B4 WITH CHECK). Example permission `contract:change_department` introduced for moves; holders per OPEN-15 | Open — Architect |
+| F-06 | Low | rbac-authorization.md §7 loads permissions (step 2) before setting `app.user_id` (step 4), but `user_roles` and now `users` are RLS-protected to own rows for the group roles, so step 2 returns nothing outside a context-set transaction. Login also needs to find a user by `external_subject` before the user ID is known. Needs a defined path (authz function or reorder) | Resolved in design (P-04: reordered flow, `authz.resolve_login`, T23); verify in Phase 3 |
+| F-07 | Low | CLAUDE.md "Before starting database or infrastructure work" still says "During initialization, do not start a PostgreSQL server…". The phase is now Phase 1, so the sentence can be read as no longer applying. Not changed (outside the B5 authorization) | Resolved (P-04) |
+| F-08 | Info | Design interpretation to confirm: `contract:read_all` widens `SELECT` policies only (write policies use the department branch), and contracts are created in the uploader's department (B4 WITH CHECK). Example permission `contract:change_department` introduced for moves; holders per OPEN-15 | Confirmed (P-04); moves only via `authz.move_contract` (ADR-0002 addendum, T21) |
+| F-09 | Medium | GitHub Actions jobs are not started on this account ("recent account payments have failed or your spending limit needs to be increased"). Until fixed, no CI check runs on any PR, so `ci-summary` cannot gate merges | Open — project lead (GitHub billing) |
+| F-10 | Low | Semgrep registry rulesets (`p/python`, `p/secrets`, `p/github-actions`) are under the Semgrep Rules License v1.0, not an OSI license (engine is LGPL-2.1). Needs confirmation that internal CI use is acceptable; they are also pinned by name only (content not versioned) | Open — project lead |
+| F-11 | Info | Dependabot creates `dependabot/…` branches, outside the CLAUDE.md branch-prefix list; and CLI versions/checksums, the Semgrep digest, and pre-commit revisions need manual updates (`docs/devsecops/ci-cd.md` §3). Architecture §8 Phase 3 exit lists T18–T21 but not the new T23 | Open — Architect |
