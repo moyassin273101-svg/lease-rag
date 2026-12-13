@@ -1,4 +1,4 @@
-# Spike: Arabic PDF extraction and OCR measurement (P-07, P-07b)
+# Spike: Arabic PDF extraction and OCR measurement (P-07, P-07b, P-07c)
 
 **Spike, not production. Delete or replace in Phase 4.** Nothing here is imported by the
 application, and none of it is a design decision. It exists to put numbers behind ARCH-1
@@ -42,6 +42,9 @@ Real contracts must not reach any hosted service before OPEN-7 is approved (ADR-
 | `cities.py` | P-07b: Saudi city list (escaped code points) and per-contract city counts |
 | `diagnose_numbers.py` | P-07b: counts by token shape that explain the number-fidelity result |
 | `tests/test_followup.py` | Unit tests for the P-07b modules, synthetic strings only |
+| `city_extract.py` | P-07c: property-section headings, label-anchored city extraction, layout signatures |
+| `run_city.py` | P-07c: page text per the ARCH-1 decision, city methods M1–M5, counts only |
+| `tests/test_city.py` | Unit tests for the P-07c modules, synthetic strings only |
 
 ## Build
 
@@ -111,6 +114,18 @@ with Debian's `eng` model. Run with the same hardened flags as above, replacing 
 Outputs in the work folder: `summary_b.json`, `summary_b_numbers.json`, `run_b.log` (aggregates,
 guarded); `b/text/`, `b/img/` (confidential). `python-bidi` is not used (LGPL v3); `order.py` is
 an in-house approximation, not a bidirectional-text implementation.
+
+## P-07c city extraction
+
+Same image (tag `lease-spike:p07c`), same hardened flags, last line:
+
+```sh
+  --entrypoint python lease-spike:p07c /app/run_city.py --workers 8
+```
+
+Outputs in the work folder: `summary_c.json`, `run_c.log` (aggregates, guarded); `c/text/`,
+`c/img/`, `c/signatures.csv` (confidential). City keys, label texts, and layout signatures never
+appear in the summary.
 
 ## Known limits
 

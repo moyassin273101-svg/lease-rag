@@ -114,14 +114,17 @@ _CITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 _CUE_PATTERN = _word_pattern([normalize_search(c) for c in _CUES])
 
 
-def city_counts(text: str) -> tuple[int, int]:
-    """(distinct cities anywhere, distinct cities within WINDOW_CHARS of a cue word)."""
+def city_sets(text: str) -> tuple[set[str], set[str]]:
+    """(canonical keys of cities anywhere, keys of cities within WINDOW_CHARS of a cue word).
+
+    The keys are for in-process comparison only (P-07c); callers report counts, never keys.
+    """
     search = normalize_search(text)
     spans: list[tuple[str, int, int]] = [
         (key, m.start(), m.end()) for key, pattern in _CITY_PATTERNS for m in pattern.finditer(search)
     ]
     if not spans:
-        return 0, 0
+        return set(), set()
     # A cue inside a city name (the word "city" in a two-word city name) is not a cue.
     cue_positions = [
         m.start() for m in _CUE_PATTERN.finditer(search)
@@ -131,7 +134,19 @@ def city_counts(text: str) -> tuple[int, int]:
         key for key, start, end in spans
         if any(start - WINDOW_CHARS <= cue <= end + WINDOW_CHARS for cue in cue_positions)
     }
-    return len({key for key, _, _ in spans}), len(near)
+    return {key for key, _, _ in spans}, near
+
+
+def city_counts(text: str) -> tuple[int, int]:
+    """(distinct cities anywhere, distinct cities within WINDOW_CHARS of a cue word)."""
+    anywhere, near = city_sets(text)
+    return len(anywhere), len(near)
+
+
+def find_cities(normalized_line: str) -> list[tuple[str, int, int]]:
+    """(canonical key, start, end) of every city in a line that is already search-normalized."""
+    return [(key, m.start(), m.end()) for key, pattern in _CITY_PATTERNS
+            for m in pattern.finditer(normalized_line)]
 
 
 def bucket(count: int) -> str:
