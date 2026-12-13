@@ -41,7 +41,7 @@ Rules for editing this file:
 | Commits | `main` = `f6c1e05` (PR #4 merge). P-08 commits on `docs/adr-0006-0009`: ADRs 0006–0009, security documents, architecture, skills + CLAUDE.md, HANDOFF; then the P-09 Part A commits (decisions on F-31 to F-35). Earlier history: see the log entries |
 | CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). Results for the P-08 PR: see the PR checks |
 | Code / DB / schema | No application code, database, or schema. Spike code only: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-09** — Part A: decisions on F-31 to F-35 applied on the P-08 PR (reserved `UNASSIGNED` city, job-scoped service principal, fetcher / loader split). Part B: ADR-0010 (scalability) on its own branch `docs/adr-0010-scalability` and PR, not reflected in this file until merged (2026-12-13) |
+| Last prompt executed | **P-09** — Part A: decisions on F-31 to F-35 applied on the P-08 PR (reserved `UNASSIGNED` city, job-scoped service principal, fetcher / loader split). Part B: the scalability ADR on its own branch `docs/adr-0010-scalability` and PR, not reflected in this file until merged (2026-12-13) |
 | Next prompt | P-10 — to be defined by the Architect after the P-08/P-09 PRs are reviewed and merged |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15, OPEN-20 (block Phase 3); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live). OPEN-21 does not block v1 (automatic city assignment stays disabled). ARCH-8 and ARCH-11 are decided |
 
