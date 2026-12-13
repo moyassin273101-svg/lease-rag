@@ -8,14 +8,16 @@ description: IDOR / BOLA prevention rules for Lease-RAG. Read before writing or 
 IDOR (Insecure Direct Object Reference), called BOLA in the OWASP API Top 10, happens when the
 server uses an ID from the request to fetch an object without checking that this user may access
 that object. In this system the object is usually a contract or something derived from one, and
-"may access" means: same department as the contract, or `contract:read_all` for reads
-(`docs/adr/0002-department-based-access.md`).
+"may access" means: the contract's city is one of the user's cities, or `contract:read_all` for
+reads (`docs/adr/0008-city-based-access.md`). A contract with no city yet is outside every
+user's cities.
 
 ## Core rule
 
-**An identifier is a lookup key, never a credential.** Contract UUIDs, contract numbers, department
-IDs, chunk IDs, file names, and session IDs grant nothing. A client-supplied `department_id` is
-ignored; the user's department comes from the `users` table.
+**An identifier is a lookup key, never a credential.** Contract UUIDs, contract numbers, city IDs,
+chunk IDs, source item ids, source paths, file names, and session IDs grant nothing. A
+client-supplied `city_id` is ignored; the user's cities come from the `user_cities` table, and a
+contract's city only from an admin-confirmed assignment.
 
 ## Checklist for every ID that enters the system
 
@@ -35,10 +37,12 @@ ignored; the user's department comes from the `users` table.
 | Lists, search, autocomplete | Filtered by access, including counts and facets |
 | Vector search | Runs under RLS; the service re-checks results before use |
 | Bulk endpoints | Every ID in the list is checked |
-| Writes | Updating, moving, or linking requires access to the source **and** the target; moving a contract between departments only through the `authz` function |
+| Writes | Updating, moving, or linking requires access to the source **and** the target; assigning or changing a contract's city and linking a renewal only through the `authz` functions |
+| Renewal chains | History mode checks every contract of the chain on its own; hidden ones are neither returned nor counted (ADR-0006) |
+| Unassigned contracts | Invisible to normal users by ID, number, search, and counts until an admin confirms the city |
 | File downloads | Same check as the API. No guessable or permanent storage URLs |
 | Chat history | Sessions belong to one user. Citations are re-checked when read |
-| Background jobs, exports | Run as the requesting user, not with broader access |
+| Background jobs, exports | Run as the requesting user, not with broader access. Sync and ingestion run as the service principal, limited to unassigned rows (ADR-0007) |
 | LLM tools | IDs in tool arguments are untrusted. The acting user is fixed by the server |
 | Error messages | No difference in text or status that reveals existence |
 | Alternate keys | Contract number, file hash, external reference: same checks as the UUID |
@@ -53,7 +57,8 @@ ignored; the user's department comes from the `users` table.
 
 For each object type and each endpoint that takes an ID:
 
-1. A user in department A requests an object of department B (or another user's chat) → `404`.
+1. A user holding only city A requests an object of city B, or of an unassigned contract (or
+   another user's chat) → `404`.
 2. Compare with a random non-existent ID → identical status and body.
 3. Repeat using alternate keys (contract number).
 4. Repeat for update and delete.

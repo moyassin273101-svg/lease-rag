@@ -15,18 +15,22 @@ Full design and rationale: `docs/security/database-security.md`. This file is th
 | `lease_migrator` (LOGIN) | Runs reviewed migrations via `SET ROLE lease_db_owner` | Available to the API process |
 | `lease_app` (LOGIN, member of `lease_app_rw`) | FastAPI runtime | Owns tables, has `BYPASSRLS`, `SUPERUSER`, `CREATE`, DDL |
 | `lease_readonly` | Approved reporting, only if confirmed | Bypasses RLS |
-| `lease_ingest` (proposed, member of `lease_ingest_rw`) | Ingestion Stage B ("load") only, acting as the job's `submitted_by` | Runs in the API process, bypasses RLS, writes RBAC or chat tables, changes `submitted_by`, is available to Stage A (A0 validate, A1 parse/render, A2 OCR), which has no DB credentials |
+| `lease_ingest` (proposed, member of `lease_ingest_rw`) | Folder sync and ingestion Stage B ("load"), acting as the job's `submitted_by` (the service principal for sync jobs, ADR-0007) | Runs in the API process, bypasses RLS, writes RBAC or chat tables, changes `submitted_by`, is available to Stage A (A0 validate, A1 parse/render, A2 OCR), which has no DB credentials |
 
 - Grants go to NOLOGIN group roles; login roles are members.
 - Revoke `PUBLIC` privileges on database, schema, and functions. Every grant is explicit.
-- `lease_app` cannot write `roles`, `permissions`, `role_permissions`, `user_roles`, `departments`,
-  `users.department_id`, `users.is_active`, or `contracts.department_id` (set on insert only, via
-  `WITH CHECK`). Changes go through the `authz` functions.
+- `lease_app` cannot write `roles`, `permissions`, `role_permissions`, `user_roles`, `cities`,
+  `user_cities`, `users.is_active`, `contracts.city_id`, or `contracts.renews_contract_id`.
+  Changes go through the `authz` functions (`grant_city`, `revoke_city`, `assign_contract_city`,
+  `move_contract`, `link_renewal`).
 - `lease_app_rw` / `lease_ingest_rw` get column-level `SELECT` only on the access-lookup columns:
-  `users (id, department_id, is_active)`, `user_roles (user_id, role_id)`,
-  `role_permissions (role_id, permission_id)`, `permissions (id, code)`. RLS on `users` and
-  `user_roles`: own rows only.
-- `contract_access` is not part of v1 (superseded by ADR-0002).
+  `users (id, is_active)`, `user_cities (user_id, city_id)`, `user_roles (user_id, role_id)`,
+  `role_permissions (role_id, permission_id)`, `permissions (id, code)`. RLS on `users`,
+  `user_cities`, and `user_roles`: own rows only.
+- `contract_access` is not part of v1 (superseded by ADR-0002). Departments are not part of the
+  access model (superseded by ADR-0008).
+- The service principal (for example `svc_sync`) is a `users` row with ingestion permissions only
+  (for example `contract:ingest`): no `contract:read_all`, no cities, no interactive login.
 - If something fails on privileges, fix the design. Do not widen the grant.
 
 ## Row Level Security
@@ -34,13 +38,21 @@ Full design and rationale: `docs/security/database-security.md`. This file is th
 - Any new table holding contract-derived data: `ENABLE` + `FORCE ROW LEVEL SECURITY`, explicit
   grants, and policies per command and per group role — all in the migration that creates the table.
   A role gets a policy only for commands it is granted on that table (`lease_app_rw`, and
-  `lease_ingest_rw` if adopted). For a given command, the predicate text is identical across roles.
-- Child tables carry `contract_id` and `department_id` (`NOT NULL`), with a composite foreign key
-  `(contract_id, department_id)` → `contracts (id, department_id)` `ON UPDATE CASCADE`.
-- Department predicate (`docs/security/database-security.md` §5.4, ADR-0002): row's `department_id`
-  equals the current active user's department, **or** (in `SELECT` policies only) the current
-  active user holds `contract:read_all`. Both subqueries uncorrelated; confirm with `EXPLAIN`.
-  Write policies never use the `contract:read_all` branch.
+  `lease_ingest_rw` if adopted). `lease_app_rw` uses the city predicate; `lease_ingest_rw` uses only
+  the ingestion branch: `city_id IS NULL` and the actor holds `contract:ingest`.
+- Child tables carry `contract_id` (`NOT NULL`) and `city_id`, with a composite foreign key
+  `(contract_id, city_id)` → `contracts (id, city_id)` `ON UPDATE CASCADE`. `city_id` is `NULL`
+  while the contract is unassigned; how derived rows follow the first assignment is ARCH-11.
+- City predicate (`docs/security/database-security.md` §5.4, ADR-0008): row's `city_id` is `IN`
+  the current active user's cities (`user_cities`), **or** (in `SELECT` policies only) the current
+  active user holds `contract:read_all`, **or** (in `SELECT` policies only) the row is unassigned
+  and the user holds `contract:assign_city`. Subqueries uncorrelated; confirm with `EXPLAIN`.
+  Write policies use the city branch only.
+- A new contract is unassigned (`city_id` `NULL`). A city suggestion is data, never applied
+  without `authz.assign_contract_city`. Automatic assignment is disabled by configuration and may
+  only move `NULL` → city (ADR-0008). Never take a city from a path or from the client.
+- Renewals (ADR-0006): `contracts.renews_contract_id`, written only by `authz.link_renewal`. RLS
+  applies to each contract of a chain on its own.
 - No catch-all policy: never `USING (true)` or `WITH CHECK (true)`.
 - Context per request, inside one transaction:
   `SELECT set_config('app.user_id', $1, true)` — value from the authenticated session only.
@@ -70,12 +82,18 @@ Full design and rationale: `docs/security/database-security.md`. This file is th
 - Hosted LLM / embedding / OCR allowed per ADR-0003, but **no real contract is sent before written
   legal confirmation (OPEN-7)**. Send only the chunks/pages needed; keys only from env/secrets manager.
 
-## Ingestion (ADR-0004)
+## Ingestion (ADR-0004, ADR-0007, ADR-0009)
 
 - Stage A (A0 validate, A1 parse/render, A2 OCR) holds no DB credentials. A0/A1: no network.
   A2: no network with local OCR; egress only to the approved endpoint with hosted OCR.
 - Stage B fails the job with `integrity_mismatch` and loads nothing if A0's page count differs from
   the pages produced by A1/A2.
+- Source: folder sync through Microsoft Graph, read-only on one library. The sync never writes
+  to or deletes from the source and never deletes contract data: a deleted source file only sets
+  `source_missing`; changed content adds a document version. A known content hash is ignored.
+- Text: repaired text layer first; local Tesseract only for pages failing the classification rule
+  or the reading-order gate. Store each page's text source; fields from OCR pages are flagged
+  **unverified**.
 - Scratch: per-job `0700` directory on local disk, own job mounted only, deleted after commit (or
   within 24 h of failure), excluded from backups, never logged.
 
@@ -102,5 +120,5 @@ Encryption at rest, TLS, or backups as "enabled" unless verified in that environ
 
 ## Tests to add with any database change
 
-See the T1–T23 list in `docs/security/database-security.md` §15. Run them as `lease_app`, never as
+See the T1–T34 list in `docs/security/database-security.md` §15. Run them as `lease_app`, never as
 a superuser — superusers bypass RLS and make the tests meaningless.
