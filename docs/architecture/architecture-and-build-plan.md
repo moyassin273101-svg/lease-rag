@@ -222,7 +222,8 @@ touching services ([ADR-0003](../adr/0003-hosted-models-with-conditions.md)).
 | Security set | Cross-department questions that must return nothing (and the same as a user with no department); prompt-injection text planted in a test contract | Automated, blocks merge |
 | Extraction metrics | Field precision/recall on a hand-labelled sample | Automated |
 
-Test data: synthetic or anonymized contracts in the repository; real contracts never committed.
+Test data: synthetic contracts only (rule 15, [ADR-0005](../adr/0005-public-repository.md)). Real sample PDFs stay
+outside the repository; anonymized real contracts are not allowed in the repository.
 
 ## 8. Build plan
 
@@ -233,7 +234,7 @@ A phase starts only when its entry condition holds.
 |---|---|---|---|
 | **0. Initialization** *(done, P-01–P-03)* | Security docs, skills, architecture, handoff | — | Docs reviewed, committed on a docs branch |
 | **1. Decisions + data reality check** *(current)* | OPEN-1, 2, 3, 11 answered (ADR-0001–0003). Answer OPEN-5, 6, 7, 8, 14, 15; local spike on 10–20 approved sample PDFs: mixed text/scanned pages, extraction/OCR quality, Arabic normalization issues, A0/A1 library pair (ADR-0004). Real sample PDFs are read only from a folder **outside** the repository; the spike report in the repository contains only aggregate numbers, never contract text ([ADR-0005](../adr/0005-public-repository.md)) | Project lead approves sample + confirms data may be processed locally (hosted processing of real contracts waits for OPEN-7) | Spike report with measured numbers; ARCH-1, ARCH-2 decided; CLAUDE.md phase updated |
-| **2. Repository skeleton + DevSecOps** | `pyproject`, layout §6, typed config, health endpoint, pre-commit, Gitleaks, Semgrep, Ruff, mypy, pytest, Trivy, CI. Notebooks stay git-ignored; if they are ever needed, output stripping is enforced by a pre-commit hook before they may be un-ignored. CI per `docs/devsecops/ci-cd.md` (PR #2); enable python-quality; add project-specific Semgrep rules enforcing CLAUDE.md rules (parameterized SQL only, no role-name checks, no session-level SET, no LLM-built SQL) | Phase 1 done; dependency list approved | CI green; scanners run locally and in CI; no secrets |
+| **2. Repository skeleton + DevSecOps** | `pyproject`, layout §6, typed config, health endpoint, pre-commit, Gitleaks, Semgrep, Ruff, mypy, pytest, Trivy, CI. Notebooks stay git-ignored; if they are ever needed, output stripping is enforced by a pre-commit hook before they may be un-ignored. CI per [docs/devsecops/ci-cd.md](../devsecops/ci-cd.md) (PR #2); enable python-quality; add project-specific Semgrep rules enforcing CLAUDE.md rules (parameterized SQL only, no role-name checks, no session-level SET, no LLM-built SQL) | Phase 1 done; dependency list approved | CI green; scanners run locally and in CI; no secrets |
 | **3. Database + authorization** | Roles, schema, RLS, `authz` functions, migrations, auth integration | OPEN-5, OPEN-14, OPEN-15 answered (OPEN-1, 2, 3 decided) | RLS + IDOR + escalation tests pass, including cross-department T5, T6, T18–T21, and T23 (`authz.resolve_login`); security review signed |
 | **4. Ingestion** | Pipeline §4 end-to-end on sample, quality gate, job table | Phase 3 done | Sample ingested with lineage; failures visible; extraction metrics recorded; tests T16, T17, T22 pass |
 | **5. Retrieval + evaluation harness** | Hybrid search, golden set, metrics, model comparison | Golden set v1 exists | Recall@k target agreed and met |
