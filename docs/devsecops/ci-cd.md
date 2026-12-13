@@ -143,19 +143,23 @@ build ──▶ scan ──▶ staging ──▶ manual approval ──▶ produ
   follows the backup procedure ([database-security.md §13](../security/database-security.md#13-encryption-backups-and-recovery)),
   which must be tested before go-live.
 
-## 5. Branch protection (to be applied on GitHub by the project lead)
+## 5. Branch protection (applied 2026-12-13)
 
 The repository is **public** (public-repository ADR `docs/adr/0005-public-repository.md`, added
-on PR #1), so branch protection and rulesets are available on any GitHub plan. For `main`:
+on PR #1), so branch protection is available on any GitHub plan. Applied to `main` by the
+Architect on 2026-12-13 and verified read-only (`gh api …/branches/main/protection`):
 
-- Require a pull request before merging (at least one approval).
-- Require status check **`ci-summary`** to pass, and branches to be up to date before merging.
-- Block force pushes and branch deletion.
-- Do not allow bypassing the above (including administrators), except for a documented emergency.
+- Pull request required before merging, with **0 required approvals** (single maintainer: GitHub
+  does not let a PR author approve their own PR). The maintainer still reviews every PR before
+  merging (CLAUDE.md rule 15).
+- Required status check **`ci-summary`**, source GitHub Actions (the job that fails if any other
+  job fails, is cancelled, or is skipped unexpectedly); branch must be up to date before merging.
+- Conversation resolution required.
+- No bypass for administrators.
+- Force pushes and branch deletion blocked.
 
-The required status check is **`ci-summary`** (the job that fails if any other job fails, is
-cancelled, or is skipped unexpectedly). Until protection is applied and verified, the rule "merge
-to `main` only by reviewed PR" is procedural only.
+Not enabled, deliberately: required approvals (single maintainer) and signed commits. When a
+second maintainer joins, revisit required approvals.
 
 ## 6. Cost
 
@@ -174,8 +178,8 @@ PR #1). Consequences for CI:
 - Scanners run with redaction where available (Gitleaks `--redact`); findings show file and line,
   not secret values.
 - No job reads data from outside the repository, and no job uses secrets; pull requests from forks
-  run with a read-only token and need approval before workflows run (GitHub setting, configured by
-  the project lead).
+  run with a read-only token and, for **all external contributors**, need approval before
+  workflows run (GitHub setting, applied 2026-12-13, §9).
 - Gitleaks finds secrets, **not** Arabic contract text or personal data in prose. Human review of
   every pull request remains the control for that (CLAUDE.md rule 15).
 
@@ -198,3 +202,25 @@ Monthly checklist (one `chore/` branch and one PR per update):
 6. **Never update a pin without verifying it.** Record the version, hash, and how it was verified
    in the PR description. Read the release notes for security advisories and breaking changes.
 7. Review and merge Dependabot's grouped GitHub Actions PR like any other PR (no auto-merge).
+
+## 9. GitHub repository settings (applied 2026-12-13)
+
+Applied by the Architect on 2026-12-13; read back the same day with read-only `gh api` calls.
+Malware alerts have no read API and were not independently verified.
+
+| Area | Setting |
+|---|---|
+| Reporting | Private vulnerability reporting (see `SECURITY.md`) |
+| Supply chain | Dependency graph, Dependabot alerts, malware alerts, Dependabot security updates |
+| Secrets | Secret scanning with push protection (GitHub side; Gitleaks in CI remains) |
+| Code scanning | CodeQL default setup (configured; analyzes nothing until a supported language is present) |
+| Actions | Only owner and GitHub-created actions allowed; full-SHA pinning required; approval required for workflows from all external contributors; default workflow token read-only; Actions cannot create or approve pull requests |
+| `main` | Branch protection as in §5 |
+| Releases | Release immutability |
+
+Deliberately not enabled: AI scanning / agentic autofix (paid credits), required approvals
+(single maintainer), signed commits.
+
+Consequence for this workflow: any new third-party action must be both on the allow-list (only
+owner and GitHub-created actions today) and pinned to a full commit SHA, or the run fails. Adding
+a non-GitHub action needs the allow-list changed on GitHub by the project lead.
