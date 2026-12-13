@@ -5,6 +5,7 @@
 | Date | 2026-12-13 |
 | Question | ARCH-1 in [architecture §9](../architecture/architecture-and-build-plan.md#9-architecture-decisions-open): A0 and A1 PDF libraries, per-page OCR rules, local or hosted OCR |
 | Status | Evidence available. **Recommendation: Proposed — for Architect decision** |
+| Follow-up | **P-07b** (same date): number fidelity, OCR accuracy for two models, city signal, OCR-every-page cost — [section 14](#14-p-07b-follow-up-repair-the-text-layer-or-ocr-every-page) |
 | Code | `spikes/pdf_extraction/` (spike, not production) |
 | Data handling | Aggregate numbers only. No contract text, file names, or document hashes appear here ([ADR-0005](../adr/0005-public-repository.md), CLAUDE.md rule 15). The sample was read locally in a container with no network; nothing was sent to a hosted service ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), OPEN-7) |
 
@@ -316,3 +317,217 @@ PyMuPDF was not used (AGPL). No copyleft license was found among the Python pack
    approved, and compare.
 7. **Extend the normalization list** (architecture §4, step 6) with visual-order repair and Persian
    letter and digit variants.
+
+## 14. P-07b follow-up: repair the text layer or OCR every page
+
+**Status: evidence for the open part of ARCH-1. Recommendation in 14.9 is Proposed — for
+Architect decision.**
+
+Accepted before this follow-up: A0 = pypdf; A1 = pypdfium2 for page count, classification, and
+rendering; the OCR rule (fewer than 50 letters or more than 5 % broken characters); Tesseract
+`ara+eng`, psm 4, 300 dpi as the starting point. Open: where the text of a text-layer page comes
+from — the repaired text layer, OCR of every page, or a hybrid.
+
+### 14.1 What was run
+
+Same sample (11 PDFs, 6.29 MB, 99 pages: 88 text-layer, 11 need OCR), same container rules as
+section 2 (no network, read-only root, sample mounted read-only, aggregates only).
+
+- Every page rendered at 300 dpi. Every text-layer page read by Tesseract with two Arabic models
+  (`tessdata_fast` from Debian; `tessdata_best` tag 4.1.0), clean and at the three degradation
+  levels of section 7. Scanned pages read clean with both models. 726 OCR jobs, 0 errors,
+  13 minutes wall clock with 12 workers.
+- "Best" means the `tessdata_best` Arabic model together with Debian's (fast) English model;
+  only the Arabic best model was approved.
+- Text-layer readings compared: pypdfium2 as extracted; pdfminer.six repaired with the P-07
+  function (v1); pdfminer.six repaired with the new function (v2, `order.py`).
+
+### 14.2 W1 and W2 — reading-order repair v2 and Persian normalization
+
+`order.py` converts each line from visual to logical order and keeps left-to-right runs as they
+are: Western, Arabic-Indic, and Persian digits; decimal and thousands separators; dates in both
+part orders; Latin words; e-mail addresses and identifiers. Paired punctuation is mirrored. It is
+an approximation, not the Unicode bidirectional algorithm. `python-bidi` was not used: its license
+is LGPL v3 (14.8).
+
+Persian ya, kaf, and digits were already mapped to their Arabic and Western forms by the P-07
+normalization; P-07b adds unit tests for it. Unit tests cover grouped amounts with decimals, Hijri
+and Gregorian dates in both digit scripts, a phone-like digit run, mixed Arabic and Latin lines,
+and brackets. 76 tests pass in the container (41 from P-07, 35 new).
+
+Reading-order gate (word-shape evidence from section 6; a page passes with at most 5 % mirrored
+forms and at least 5 pieces of evidence):
+
+| Text source | Pass | Fail | Too little evidence |
+|---|---|---|---|
+| pdfminer.six as extracted (88 text pages) | 0 | 88 | 0 |
+| pypdfium2 as extracted (99 pages) | 0 | 89 | 10 |
+| pdfminer.six after repair v2 (88 text pages) | **88** | 0 | 0 |
+
+### 14.3 W3 — number fidelity: text layer against OCR
+
+Numeric tokens (digits joined by `. , / : -`, all digit scripts unified) were taken per page from
+the repaired text (v2) and from OCR of the same page, and compared as multisets.
+
+| 88 text-layer pages | Tokens in text layer | Found in OCR fast | Found in OCR best | OCR-fast tokens also in text layer |
+|---|---|---|---|---|
+| All numeric tokens | 2,856 | 50.3 % | 49.2 % | 52.2 % of 2,752 |
+| Date-like | 310 | 90.3 % | 77.4 % | 92.4 % of 303 |
+| Amount-like (grouped or decimal) | 383 | 69.7 % | 59.3 % | 94.0 % of 284 |
+| Integers of 5 or more digits | 174 | 100 % | 97.7 % | 96.7 % of 180 |
+
+- **Pages where text layer and OCR give the same set of numbers: 0 of 88**, with either model.
+- The two OCR models agree with each other on 78.6 % of numeric tokens and on 0 of 88 pages.
+- Tokens that differ only by reversed characters: 9 (fast) and 11 (best) with repair v2; 2 with
+  repair v1. Dates with parts in the opposite order: 0.
+
+Where OCR loses numbers (text-layer tokens found in OCR, by token shape):
+
+| Shape | In text layer | OCR fast | OCR best | Either model |
+|---|---|---|---|---|
+| 1-digit integer | 911 | 43 % | 46 % | 51 % |
+| 2-digit integer | 421 | 51 % | 51 % | 52 % |
+| 3-digit integer | 45 | 64 % | 64 % | 64 % |
+| 4-digit integer | 32 | 100 % | 100 % | 100 % |
+| Joined by a slash, not a date | 400 | 5.5 % | 12 % | 14 % |
+| Joined by a hyphen, not a date | 179 | 13 % | 12 % | 15 % |
+
+Ignoring separators altogether (digit runs only), OCR fast reproduces 63.3 % of the 4,637 digit
+runs in the text layer, OCR best 61.9 %, either model 67.3 %. So the gap is not only a matter of
+how separators are read. The text layer holds 9,643 digits, of which 16.7 % are Arabic-Indic or
+Persian; OCR output holds about 8,500 digits, of which 3–4 % are Arabic-Indic. Whether the
+Arabic-Indic digits are the ones OCR loses was not measured.
+
+**Do the text-layer readings agree with each other?** Repair v1 and pypdfium2 give the same
+numeric tokens on all 88 pages. Repair v2 matches them on 78 pages and on 94.6 % of tokens. All
+155 differing tokens are hyphen-joined numbers with their parts in the opposite order (the same
+digits, N-M against M-N), on 10 pages. OCR settles few of them: OCR fast supports the v1 /
+pypdfium2 order for 11 and the v2 order for 5; OCR best 3 and 2. Every other class — dates,
+amounts, long integers, slash-joined tokens, plain integers — is identical in all three
+text-layer readings.
+
+Reading: the digits in the text layer come from the PDF's character codes, and three readings
+agree on them. OCR is the weaker source for numbers: it misses about 30 % of amount-like tokens
+and 10 % of date-like tokens that the text layer holds (fast model), and the best model is worse.
+The part order of hyphen-joined numbers in the repaired text is not settled.
+
+### 14.4 W4 — OCR accuracy against the repaired text
+
+All 88 text-layer pages pass the gate with repair v2, so all 88 are used (0 fail). Median
+(25th–75th percentile) per page; `ara+eng`, psm 4, 300 dpi.
+
+| Model | Degradation | CER | WER | Word recall | Median word confidence |
+|---|---|---|---|---|---|
+| fast | clean | 0.329 (0.190–0.574) | 0.501 (0.335–0.745) | 0.753 (0.708–0.797) | 86.6 |
+| fast | mild | 0.290 (0.142–0.566) | 0.462 (0.300–0.741) | 0.772 (0.732–0.806) | 85.4 |
+| fast | medium | 0.333 (0.247–0.617) | 0.523 (0.421–0.773) | 0.769 (0.723–0.803) | 85.2 |
+| fast | strong | 0.335 (0.259–0.591) | 0.533 (0.429–0.757) | 0.742 (0.703–0.785) | 81.5 |
+| best | clean | 0.284 (0.145–0.574) | 0.468 (0.312–0.735) | 0.780 (0.730–0.812) | 86.5 |
+| best | mild | 0.284 (0.144–0.581) | 0.465 (0.306–0.755) | 0.777 (0.732–0.811) | 85.8 |
+| best | medium | 0.345 (0.248–0.607) | 0.539 (0.420–0.772) | 0.771 (0.728–0.810) | 85.4 |
+| best | strong | 0.342 (0.262–0.606) | 0.533 (0.424–0.766) | 0.746 (0.707–0.788) | 81.9 |
+
+- The best model gains about 3 points of word recall on clean pages and nothing once the image is
+  degraded. It is worse on dates and amounts (14.3) and takes twice as long (14.6).
+- About a quarter of the text layer's words are not found in OCR output of the same page, at any
+  level. CER and WER still include line-order differences (section 12) and overstate the error;
+  word recall does not depend on order.
+- Scanned pages (11, one blank): median word confidence 87.1 (fast) and 86.0 (best); lexicon
+  hit-rate 0.968 and 0.970. No difference between the models.
+
+### 14.5 W5 — city signal
+
+A list of 65 Saudi cities with spelling variants was matched in each contract's normalized text,
+anywhere and within 60 characters after a property or location cue word. Number of contracts by
+count of distinct cities:
+
+| Text source | Where | 0 cities | Exactly 1 | 2 or more |
+|---|---|---|---|---|
+| Repaired text (OCR for scanned pages) | Anywhere | 0 | 3 | 8 |
+| Repaired text (OCR for scanned pages) | Near a cue word | 0 | 5 | 6 |
+| OCR of every page (fast and best give the same) | Anywhere | 0 | 4 | 7 |
+| OCR of every page (fast and best give the same) | Near a cue word | 0 | 4 | 7 |
+
+Every contract names at least one city, but only 3 to 5 of 11 name exactly one. Counting city
+mentions, with or without a cue window, does not identify the property's city for most contracts.
+Whether the single city found is the right one was not checked (no labels). City names that are
+also common words were left out of the list, so the counts are a lower bound.
+
+### 14.6 W6 — cost of OCR on every page
+
+| | Median s/page | 95th percentile | Mean | Projected for 1,000 contracts |
+|---|---|---|---|---|
+| OCR fast | 6.4 | 11.5 | 6.8 | 17 CPU-hours |
+| OCR best | 12.9 | 25.9 | 14.0 | 35 CPU-hours |
+| Text-layer path: pdfminer.six + repair v2 | 0.27 | 3.5 | — | about 1 CPU-hour |
+
+Assumptions: 1,000 contracts at the sample mean of 9.0 pages per contract (9,000 pages), one CPU
+thread per page, clean pages, laptop CPU with 12 parallel workers. The per-page times are about
+twice those of section 10 (8 workers), so contention is part of the figure; treat it as an order
+of magnitude. Rendering adds 0.13 s per page. OCR of every page is affordable as a one-time
+batch; cost does not decide the question.
+
+### 14.7 Limitations
+
+- **Proxy reference.** OCR is still compared with the PDF's own text layer after an approximate
+  repair, not with a human transcription. A token "missing from OCR" is certain only as a
+  disagreement; the text layer is taken as the better witness because three readings agree on its
+  digits, not because a person checked it.
+- **Scanned pages have no reference at all.** The number-fidelity result comes from rendered
+  born-digital pages, which are cleaner than scans. On real scans OCR is the only source, and its
+  number accuracy there is unknown — more likely worse than better.
+- **Sample size and scanned-page share.** 11 contracts; 11 scanned pages, 10 of them from one
+  contract. The 89 % / 11 % split must not be projected onto the corpus. The nine text-layer
+  contracts behave alike, which suggests one producing system; the 10 pages with hyphen-order
+  differences and the city counts rest on very few documents.
+- **Hyphen-joined numbers.** Their part order after repair is undetermined (14.3). Without a
+  bidirectional-text implementation or a person looking at a few pages, neither v1 nor v2 can be
+  called correct.
+- **Tokenization.** A number that OCR splits with a space counts as missing; the separator-free
+  view (63 %) bounds that effect but does not remove it.
+- **City list.** Hand-built, 65 cities, no districts, ambiguous names left out; no ground truth
+  for the property city.
+- **Not tried:** image preprocessing, other page-segmentation modes for numbers, a digits-only
+  second pass, other local engines, hosted OCR (blocked by OPEN-7).
+
+### 14.8 Tools and licenses added
+
+| Component | Version | License | Note |
+|---|---|---|---|
+| `tessdata_best` `ara.traineddata` | tag 4.1.0, 12,603,724 bytes | Apache-2.0 (repository LICENSE) | Downloaded at image build from the official `tesseract-ocr/tessdata_best` repository; SHA-256 `ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896` pinned in the Dockerfile. The upstream project publishes no checksum, so the pin records the first download (same bytes at tag 4.1.0 and on the default branch) |
+| python-bidi | 0.6.12 (inspected, **not used**) | LGPL v3 (package metadata and bundled license files) | Not permissive, so not installed in the image; `order.py` is used instead |
+
+No other dependency was added; `requirements.txt` is unchanged.
+
+### 14.9 Updated recommendation for the open part of ARCH-1
+
+**Proposed — for Architect decision.**
+
+**Hybrid, with the text layer as the primary source: repaired text for text-layer pages, OCR
+only as a fallback. Not "OCR every page".**
+
+1. **Text-layer pages: use the repaired text layer.** It passes the reading-order gate on 88 of
+   88 pages and its digits are confirmed by three readings. OCR of the same pages loses about a
+   quarter of the words, 30 % of amount-like tokens, and 10 % of date-like tokens. For lease
+   contracts, numbers are the content that must not be lost.
+2. **Fallback to OCR on two triggers only:** the page fails the classification rule (fewer than
+   50 letters or more than 5 % broken characters), or the repaired text fails the reading-order
+   gate. Mark the source of each page (text layer or OCR) in its lineage.
+3. **Do not use "numbers differ from OCR" as a fallback trigger.** No page out of 88 passes that
+   check, so it would send every page to the weaker source. If a number check is wanted, compare
+   the two text-layer readings (pypdfium2 against repaired pdfminer.six): they agree on 78 of 88
+   pages and differ only in hyphen-joined tokens. Use a disagreement to flag the page, not to
+   replace its text.
+4. **Use the fast Arabic model.** The best model costs twice the time, gains nothing on degraded
+   pages, and is worse on dates and amounts.
+5. **Treat numbers read by OCR as unverified.** For scanned pages there is no second source.
+   Field extraction (rent, dates, ID numbers) from OCR pages needs its own control before it is
+   trusted — the human-transcribed set of section 13 item 6, measured at field level, and hosted
+   OCR on the same set once OPEN-7 is decided.
+6. **Before production, settle the hyphen order.** Either approve and evaluate a permissively
+   licensed bidirectional-text implementation, or have the project lead compare a few of the 10
+   affected pages with the rendered page locally. Until then keep both readings for
+   hyphen-joined tokens out of structured fields.
+7. **City (input to the pending decision on a contract's city):** do not derive the property city from city mentions in the text;
+   3 to 5 of 11 contracts name exactly one city. It needs either a field taken from the specific
+   property clause and confirmed by a person, or a value from outside the PDF.
