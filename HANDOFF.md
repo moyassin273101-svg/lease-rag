@@ -37,11 +37,11 @@ Rules for editing this file:
 | Phase | **1 — Decisions and data reality check** (documentation and spikes; no schema, migrations, or application code) |
 | Branch | `chore/spike-pdf-extraction` → PR #3 (open, awaiting the Architect's review; not merged by Claude Code). PR #1 (`docs/phase1-decisions`) **merged** as `cd1059e`; PR #2 (`chore/ci-pipeline`) **merged** as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
-| Commits | `main` = `cd1059e` (PR #1 merge). PR #3: `7bf1a0c` (spike code + tests), `9fbb315` (Dockerfile + requirements), `83e5412` (report) + the architecture/HANDOFF commit. Earlier history: see the P-03 to P-06 log entries |
-| CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). PR #3 results: see the P-07 entry |
+| Commits | `main` = `cd1059e` (PR #1 merge). PR #3: `7bf1a0c` (spike code + tests), `9fbb315` (Dockerfile + requirements), `83e5412` (report), `38fa106` (architecture + HANDOFF), then the P-07b commits (follow-up code + tests, image, report section, HANDOFF). Earlier history: see the P-03 to P-06 log entries |
+| CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). PR #3 results: see the P-07 and P-07b entries |
 | Code / DB / schema | No application code, database, or schema. Spike code only: `spikes/pdf_extraction/` (throwaway, PR #3) |
-| Last prompt executed | **P-07** — Phase 1 spike: Arabic PDF extraction and OCR measurement; report with aggregate results (2026-12-13) |
-| Next prompt | P-08 — after the Architect reviews PR #3 and decides ARCH-1 |
+| Last prompt executed | **P-07b** — spike follow-up on PR #3: reading-order repair v2, number fidelity, OCR accuracy for two models, city signal, OCR-every-page cost (2026-12-13) |
+| Next prompt | P-08 — after the Architect reviews PR #3 and decides the open part of ARCH-1 (text source for text-layer pages) |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15 (block Phase 3); OPEN-16 (blocks go-live) |
 
 ## 4. Decisions
@@ -74,6 +74,33 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-07b — Spike follow-up: repair the text layer or OCR every page — 2026-12-13
+- Branch: `chore/spike-pdf-extraction`, same PR #3. Not merged.
+- New files in `spikes/pdf_extraction/`: `order.py` (reading-order repair v2 + gate),
+  `fidelity.py` (numeric-token comparison), `cities.py` (city list as escaped code points),
+  `run_followup.py`, `diagnose_numbers.py`, `tests/test_followup.py`. Changed: `Dockerfile`
+  (adds the `tessdata_best` Arabic model, tag 4.1.0, pinned by SHA-256), `metrics.py` (p25/p75),
+  `README.md`; report section 14; `HANDOFF.md`. `requirements.txt` unchanged.
+- Tool decisions: `python-bidi` not used — LGPL v3; in-house `order.py` instead.
+- Sample unchanged: 11 PDFs, 6.29 MB, 99 pages (88 text-layer, 11 need OCR). 726 OCR jobs
+  (two models; four degradation levels on text pages), 0 errors.
+- Result in one line: repaired text passes the reading-order gate on 88 of 88 pages; text layer
+  and OCR give the same numbers on 0 of 88 pages, and OCR misses about 30 % of amount-like and
+  10 % of date-like tokens (F-22); the best model does not help; the part order of hyphen-joined
+  numbers in the repaired text is undetermined (F-23); city mentions identify one city in only
+  3 to 5 of 11 contracts (F-24). Proposed: hybrid with the text layer as primary source, OCR
+  only as fallback — [report section 14](docs/spikes/2026-12-pdf-extraction.md#14-p-07b-follow-up-repair-the-text-layer-or-ocr-every-page).
+- Verification run: 76 spike unit tests OK in the container; follow-up run and number diagnostic
+  on the sample, 0 errors; `check_docs.py` OK; Trivy and Semgrep with the CI flags run locally;
+  CI on PR #3: see the PR checks.
+- Data rules: Claude Code read only `summary_b.json`, `summary_b_numbers.json`, and the run log.
+  No file in the sample folder or under the work folder's text and image folders was opened or
+  listed. City names exist only as escaped code points in `cities.py`; summaries hold counts.
+- Not done / deferred: decision on the open part of ARCH-1 (Architect); human-transcribed pages;
+  a bidirectional-text library; architecture §4 normalization list (outside this prompt's scope).
+  Nothing was deleted.
+- Questions for the Architect: F-22 to F-26; F-16 to F-21 updated (§6).
 
 ### P-07 — Phase 1 spike: Arabic PDF extraction and OCR measurement — 2026-12-13
 - Branch: `chore/spike-pdf-extraction` from `main` (`cd1059e`; PR #1 was already merged) → PR #3,
@@ -238,9 +265,14 @@ Newest first. One entry per executed prompt.
 | F-13 | Info | Architecture §8 Phase 2 names `docs/devsecops/ci-cd.md` as code text, and `ci-cd.md` names `docs/adr/0005-public-repository.md` as code text, because each file is on the other PR. Convert both to Markdown links after both PRs merge | Resolved (P-06) |
 | F-14 | Low | Architecture §7 says "Test data: synthetic or anonymized contracts in the repository". Rule 15 and ADR-0005 allow synthetic only; "anonymized" real contracts in a public repository can be re-identified. Not changed (outside D-12..D-18) | Resolved (P-06) |
 | F-15 | Low | ci-cd.md §5 asks for "at least one approval" on `main`. If the project lead is the only maintainer and also opens the PRs (as now, same GitHub account), GitHub does not let an author approve their own PR, so merges would need a bypass. Decide reviewer setup before enabling | Resolved (2026-12-13): branch protection requires a PR with 0 approvals (single maintainer); `ci-summary` required |
-| F-16 | High | Phase 1 spike: on the sample, neither text extractor returns the Arabic text layer in reading order. pdfminer.six is in visual order on every text page (and returns presentation forms); pypdfium2 mixes logical and reversed runs on the same page. Text-layer pages indexed as extracted would break search, clause-aware chunking (one clause keyword was found 0 times in pypdfium2 text, 126 times after repair), and field extraction. Architecture §4 step 6 does not list visual-order repair. A simple repair of pdfminer.six text worked for measurement; production needs a real bidirectional-text implementation (library not yet approved) and a reading-order gate | Open — ARCH-1 decision; [spike report](docs/spikes/2026-12-pdf-extraction.md) §6, §13 |
-| F-17 | Medium | The spike cannot state OCR accuracy. The only reference is the PDF text layer after an approximate repair; CER/WER against it are dominated by line-order differences. No page was transcribed by a person, and field-level accuracy (dates, amounts, names, ID numbers) was not measured. A small human-transcribed set, kept outside the repository, is needed before choosing between local and hosted OCR (relates to ARCH-5) | Open |
-| F-18 | Medium | The sample is 11 contracts (99 pages); one contract supplies 10 of the 11 scanned pages, and how the files were chosen is not recorded. The text / scanned shares and the scanned-page results must not be projected onto the ~1,000 contracts. A larger, deliberately chosen sample is needed | Open |
+| F-16 | High | Phase 1 spike: on the sample, neither text extractor returns the Arabic text layer in reading order. pdfminer.six is in visual order on every text page (and returns presentation forms); pypdfium2 mixes logical and reversed runs on the same page. Text-layer pages indexed as extracted would break search, clause-aware chunking (one clause keyword was found 0 times in pypdfium2 text, 126 times after repair), and field extraction. Architecture §4 step 6 does not list visual-order repair. A simple repair of pdfminer.six text worked for measurement; production needs a real bidirectional-text implementation (library not yet approved) and a reading-order gate | Open. P-07b: repair v2 (`order.py`) passes the reading-order gate on 88 of 88 text pages, but it is still an approximation — the order of hyphen-joined numbers is undetermined (F-23) and no bidirectional-text library is approved (`python-bidi` is LGPL v3) |
+| F-17 | Medium | The spike cannot state OCR accuracy. The only reference is the PDF text layer after an approximate repair; CER/WER against it are dominated by line-order differences. No page was transcribed by a person, and field-level accuracy (dates, amounts, names, ID numbers) was not measured. A small human-transcribed set, kept outside the repository, is needed before choosing between local and hosted OCR (relates to ARCH-5) | Open. P-07b measured OCR against the repaired text on all 88 text pages and compared numbers (F-22), still without a human transcription |
+| F-18 | Medium | The sample is 11 contracts (99 pages); one contract supplies 10 of the 11 scanned pages, and how the files were chosen is not recorded. The text / scanned shares and the scanned-page results must not be projected onto the ~1,000 contracts. A larger, deliberately chosen sample is needed | Open. Sample unchanged in P-07b |
 | F-19 | Low | The sample folder is inside a OneDrive-synced directory, so these contracts are already stored with a cloud provider. This spike sent nothing anywhere (container without network), but the fact is relevant to OPEN-7 and to where sample contracts should be kept | Open — project lead |
-| F-20 | Info | Confidential spike output (per-page text, page images, lexicon, per-page CSV, including leftovers from the earlier runs) remains in the work folder outside the repository; Claude Code deleted nothing. It should be deleted by the project lead when no longer needed (same reasoning as the ADR-0004 scratch rule). A local Docker image `lease-spike:p07` also remains | Open — project lead |
-| F-21 | Info | Only Debian's `tessdata_fast` Arabic model (4.1.0) was measured; `tessdata_best`, image preprocessing, and other OCR engines were not approved for this spike. Persian letter and digit code points occur in 8 of 10 text-layer contracts and are missing from the normalization list in architecture §4 step 6. Image coverage did not identify scanned pages (at most 3.5 % on pages that need OCR) | Open — input to ARCH-1 |
+| F-20 | Info | Confidential spike output (per-page text, page images, lexicon, per-page CSV, including leftovers from the earlier runs) remains in the work folder outside the repository; Claude Code deleted nothing. It should be deleted by the project lead when no longer needed (same reasoning as the ADR-0004 scratch rule). A local Docker image `lease-spike:p07` also remains | Open — project lead. P-07b added a `b/` folder and two aggregate summaries to the work folder, and a local image `lease-spike:p07b` |
+| F-21 | Info | Only Debian's `tessdata_fast` Arabic model (4.1.0) was measured; `tessdata_best`, image preprocessing, and other OCR engines were not approved for this spike. Persian letter and digit code points occur in 8 of 10 text-layer contracts and are missing from the normalization list in architecture §4 step 6. Image coverage did not identify scanned pages (at most 3.5 % on pages that need OCR) | Partly addressed (P-07b): the `tessdata_best` Arabic model was measured — no gain on degraded pages, worse on dates and amounts, twice the time; Persian mapping is in the spike with tests. Still open: preprocessing and other engines not tried; architecture §4 step 6 list not yet extended |
+| F-22 | High | P-07b: local Tesseract does not reproduce the numbers of the text layer. On 88 text-layer pages rendered at 300 dpi, text layer and OCR give the same set of numeric tokens on 0 pages; OCR (fast model) misses about 30 % of amount-like and 10 % of date-like tokens, and half of the 1- and 2-digit numbers; the best model is worse. Consequences: "OCR every page" would damage numbers on pages that have a good text layer; and for scanned pages, where OCR is the only source, rent amounts, dates, and ID numbers read by OCR cannot be trusted without a separate control. Measured against a proxy reference (F-17) | Open — input to ARCH-1 and to field extraction |
+| F-23 | Medium | P-07b: the part order of hyphen-joined numbers (N-M against M-N) differs between repair v2 and repair v1 / pypdfium2 for 155 tokens on 10 pages; OCR settles only a few of them, in both directions. All other number classes agree in the three text-layer readings. Needs a bidirectional-text implementation with a permissive license (to be approved by name) or a person comparing a few pages locally | Open |
+| F-24 | Medium | P-07b: every sample contract names at least one city from a 65-city list, but only 3 to 5 of 11 name exactly one, with or without a window near property cue words. City mentions alone cannot give the property's city. The P-07b prompt refers to an ADR (number 0008) and an open decision (number 21) for this; neither exists in the repository yet, so the report does not link them | Open — input to the city decision |
+| F-25 | Low | The `tessdata_best` model is downloaded from GitHub when the spike image is built. Upstream publishes no checksum, so the SHA-256 pinned in the Dockerfile records the first download (trust on first use; same bytes at tag 4.1.0 and on the default branch). The "best" runs pair it with Debian's fast English model. Acceptable for a spike; a production image needs a vetted model source | Open |
+| F-26 | Info | P-07b timing was taken with 12 parallel workers on a laptop and is about twice the per-page time of the P-07 run; the 17 / 35 CPU-hour projection for 1,000 contracts is an order of magnitude. The city list leaves out names that are also common words, so city counts are a lower bound | Open — information |
