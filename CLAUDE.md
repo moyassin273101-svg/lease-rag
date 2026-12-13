@@ -35,6 +35,8 @@ no schema, migrations, or application code yet.
 
 - **Every feature, fix, or document change goes on its own branch.** Never work on `main`.
 - Branch names: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`, `security/<topic>`.
+- Exception: branches created by Dependabot (`dependabot/…`) are allowed; they still merge only by
+  reviewed PR.
 - `main` changes only by reviewed merge.
 - Do not commit or push unless the user asks.
 - Never commit `.env`, credentials, real contracts, or extracted contract text.
@@ -65,6 +67,10 @@ no schema, migrations, or application code yet.
     with a real query plan.
 14. **Do not claim a control is in place** (encryption, TLS, backups) unless it was verified in the
     actual environment.
+15. **The repository is public.** Never commit real contracts, extracted contract text, real
+    names, IDs, phone numbers, IBANs, or any personal data — not in code, tests, fixtures, docs,
+    issues, PR text, or CI logs. Tests use synthetic contracts only. Real sample PDFs live outside
+    the repository.
 
 ## Before starting database or infrastructure work
 
