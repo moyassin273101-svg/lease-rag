@@ -6,6 +6,7 @@
 | Question | ARCH-1 in [architecture §9](../architecture/architecture-and-build-plan.md#9-architecture-decisions-open): A0 and A1 PDF libraries, per-page OCR rules, local or hosted OCR |
 | Status | Evidence available. **Recommendation: Proposed — for Architect decision** |
 | Follow-up | **P-07b** (same date): number fidelity, OCR accuracy for two models, city signal, OCR-every-page cost — [section 14](#14-p-07b-follow-up-repair-the-text-layer-or-ocr-every-page) |
+| Follow-up | **P-07c** (same date): label-anchored property-city extraction — [section 15](#15-p-07c-label-anchored-property-city-extraction) |
 | Code | `spikes/pdf_extraction/` (spike, not production) |
 | Data handling | Aggregate numbers only. No contract text, file names, or document hashes appear here ([ADR-0005](../adr/0005-public-repository.md), CLAUDE.md rule 15). The sample was read locally in a container with no network; nothing was sent to a hosted service ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), OPEN-7) |
 
@@ -531,3 +532,128 @@ only as a fallback. Not "OCR every page".**
 7. **City (input to the pending decision on a contract's city):** do not derive the property city from city mentions in the text;
    3 to 5 of 11 contracts name exactly one city. It needs either a field taken from the specific
    property clause and confirmed by a person, or a value from outside the PDF.
+
+## 15. P-07c: label-anchored property-city extraction
+
+**Status: evidence for the pending decision on a contract's city. The rule in 15.6 is Proposed —
+for Architect decision.**
+
+Question: how often can the *property* city be extracted without ambiguity when contracts come in
+mixed layouts?
+
+### 15.1 Method
+
+Same sample (11 PDFs, 6.29 MB, 99 pages) and container rules as section 2.
+
+- **Text (C1).** Per the ARCH-1 decision: repaired pdfminer.six text (repair v2) for pages that
+  pass the classification rule and the reading-order gate; Tesseract fast `ara+eng`, psm 4,
+  300 dpi for the rest. Result: 88 pages from the text layer, 11 from OCR (none because of the
+  gate). Two contracts have OCR pages.
+- **Section detection (C2).** 5 groups of property-section headings ("property data", "leased
+  property", "unit data", and similar) and 15 groups of other section headings. A heading counts on
+  a line of at most 80 characters. The property section runs from its heading to the next heading
+  of another section, 40 lines at most. A tighter variant counts a heading only when the line is
+  the heading plus at most 12 characters.
+- **Label-anchored extraction (C3).** 5 label classes (city, location, national address,
+  district, region). A value is a city from the 65-city list of 14.5 within 40 characters after
+  the label on the same line, or else at the start of the next line.
+- **Methods.** M1 mention anywhere and M2 mention near a cue word (both from P-07b); M3 label
+  anywhere; M4 label inside the property section; M5 = M4, else M3.
+
+### 15.2 C4 — layout families
+
+A contract's signature is the set of known headings and label classes that occur in it (11 to 14
+of 25 per contract).
+
+| Grouping | Families | Contracts per family |
+|---|---|---|
+| Identical signature | 6 | 4, 2, 2, 1, 1, 1 |
+| Signatures at least 75 % alike | 1 | 11 |
+
+By this vocabulary the sample is one layout family with small variations. It does not contain
+visibly different formats, so it cannot answer the question for mixed layouts.
+
+### 15.3 C5 — results per method (contracts out of 11)
+
+| Method | 0 cities | Exactly 1 | 2 or more | "Exactly 1" resting on OCR text only |
+|---|---|---|---|---|
+| M1 mention anywhere | 0 | 3 | 8 | 0 |
+| M2 mention near a cue word | 0 | 5 | 6 | 0 |
+| M3 label anywhere | 4 | 7 | 0 | 1 |
+| M4 label inside the property section | 11 | 0 | 0 | 0 |
+| M5 = M4, else M3 | 4 | 7 | 0 | 1 |
+
+Restricting the labels to the "city" class changes nothing: all 7 contracts with a label hit have
+one under a "city" label. The tight heading variant also gives 0 for M4.
+
+Agreement where both sides give exactly one city:
+
+| Compared | Both exactly 1 | Agree |
+|---|---|---|
+| M4 and M2 | 0 | — |
+| M5 and M2 | 2 | 2 |
+| M5 and M1 | 1 | 1 |
+| M5 and the only city mentioned inside the property sections | 4 | **2** |
+| Same, tight heading variant | 3 | 2 |
+
+### 15.4 Why M4 finds nothing
+
+- A property heading is found in 11 of 11 contracts, but 146 times in total (60 with the tight
+  variant), with a median section length of 15 lines. In these contracts the heading phrases recur
+  inside clause text; they do not mark one form section.
+- Every label hit lies under a heading of another section. Counted by the nearest heading above
+  the hit: rent (7 contracts), obligations (5), and payment schedule, term, representative (1
+  each). One contract also has a hit before any property heading.
+- City mentions without a label do occur inside the detected property sections: exactly one city
+  in 6 contracts, none in 5.
+
+Reading: the label-anchored step is precise in form (never two cities, 7 of 11 contracts) but
+there is no evidence that the city it finds is the property's. Where it can be compared with the
+only city named inside the property sections, the two differ in 2 of 4 contracts. One of them is
+then a party's or another address's city; which one was not determined, because no page was read
+by a person.
+
+### 15.5 C6 — coverage under "exactly one city"
+
+| Rule | Automatic | Admin queue | Of which no city | Of which conflict |
+|---|---|---|---|---|
+| Exactly one city from M4 | 0 of 11 (0 %) | 11 of 11 (100 %) | 11 | 0 |
+| Exactly one city from M5 | 7 of 11 (64 %) | 4 of 11 (36 %) | 4 | 0 |
+
+Of the 7 automatic results under M5, 1 rests on OCR text only (unverified source). Coverage says
+nothing about correctness: there are no labels, and 15.4 gives a reason to doubt it.
+
+### 15.6 Proposed rule for automatic city assignment
+
+**Proposed — for Architect decision.**
+
+1. **No automatic assignment on this evidence.** The only method with useful coverage (M5, 64 %)
+   disagrees with the property-section signal in 2 of the 4 contracts where the two can be
+   compared.
+2. **Use the extracted city as a suggestion in the admin queue.** Every contract goes to the
+   queue; the queue shows the M5 city, if any, for a person to confirm or correct.
+3. **If automatic assignment is wanted later, require all of:** exactly one city from the
+   label-anchored step; the same single city from an independent signal (M2, or the only city
+   inside the property section); and text-layer source, not OCR. On this sample that covers at
+   most 2 of 11 contracts.
+4. **Before any automatic rule: measure precision.** The project lead records the true property
+   city for the sample contracts (kept outside the repository); the methods are then scored
+   against it. The same set should include contracts in visibly different layouts.
+5. **Do not build on section detection by heading words** for these layouts. A property section
+   needs a structural anchor (a numbered clause, a table, a form field), to be designed after
+   looking at real layouts with the project lead.
+
+### 15.7 Limitations
+
+- **11 contracts, no ground truth.** Not one extracted city was checked against the real property
+  city. All counts measure ambiguity, not correctness.
+- **Mixed layouts are not in the sample.** One layout family (15.2); nine text-layer contracts
+  that behave alike, one scanned, one mixed. Results for other formats are unknown.
+- **Lower-bound city list.** 65 cities, ambiguous names left out, no districts or villages. A
+  property in a place outside the list gives "no city" or, worse, only the other party's city.
+- **Vocabulary built without seeing the contracts.** Headings and labels are generic guesses;
+  the data rules forbid reading the text. Real labels may differ, and 4 contracts have no
+  recognized city label followed by a city.
+- **Line structure.** Extraction depends on the line order that pdfminer.six and the repair
+  produce; a value before its label, or in another table cell, is missed.
+- **OCR pages.** Two contracts depend on OCR text; label and city spellings there are unverified.
