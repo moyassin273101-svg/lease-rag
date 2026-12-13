@@ -18,10 +18,11 @@ the security documents win. `[OPEN-n]` = business decisions in
 
 A chat assistant for the rent department that answers questions from ~1,000 Arabic lease
 contracts (PDF), **with a citation to contract and page for every factual claim**, and only from
-contracts the asking user is allowed to see.
+contracts the asking user is allowed to see: those of their own department, or all contracts for
+holders of `contract:read_all` ([ADR-0002](../adr/0002-department-based-access.md)).
 
 Success is measured, not felt (see §7): answer accuracy, citation accuracy, correct "I don't know",
-and zero cross-user leakage.
+and zero cross-department leakage.
 
 ## 2. The two kinds of questions (the key design driver)
 
@@ -56,24 +57,27 @@ deposit, renewal terms…) are extracted at ingestion time, validated, and store
                                   ┌─────────────────▼──────────────────┐
                                   │ PostgreSQL + pgvector              │
                                   │ contracts · pages · fields ·       │
-                                  │ chunks · embeddings · access · chat│
+                                  │ chunks · embeddings · depts · chat │
                                   └─────────────────▲──────────────────┘
                                                     │ lease_ingest: Stage B only (separate credentials)
                 ┌───────────────────────────────────┴────────────────────────────────────┐
- PDFs ─────────▶│ Stage A — parse (fresh sandbox per document: no DB credentials,        │
-                │   no network, non-root, read-only input, resource limits)              │
-                │   validate file ─▶ text layer / OCR ─▶ JSON (per-page text, layout,    │
-                │   OCR confidence) ─▶ scratch location                                  │
+ PDFs ─────────▶│ Stage A — sandboxed, no DB credentials, non-root, own job dir only     │
+                │   A0 validate (2nd PDF library, no network): page_count, sha256, flags │
+                │   A1 parse/render (no network): text layer per page; images for OCR    │
+                │   A2 OCR (OCR pages only; local: no network; hosted: approved endpoint)│
+                │   ─▶ JSON + images in per-job scratch dir (0700, deleted after load)   │
                 │ Stage B — load (lease_ingest, acts as the job's submitted_by, RLS on)  │
-                │   schema check ─▶ normalize Arabic ─▶ pages ─▶ fields ─▶ chunk ─▶      │
-                │   embed ─▶ quality checks                                              │
+                │   schema + page-count check ─▶ normalize Arabic ─▶ pages ─▶ fields ─▶  │
+                │   chunk ─▶ embed ─▶ quality checks                                     │
                 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 Box labels are short forms of the proposed tables in
 [database-security.md §5.1](../security/database-security.md#51-protected-tables) (`contract_pages`,
-`contract_fields`, `contract_chunks`, `chunk_embeddings`, `contract_access`, `chat_sessions` /
-`chat_messages`). The ingestion job table (§4) is not in that list yet **[ARCH-9]**.
+`contract_fields`, `contract_chunks`, `chunk_embeddings`, `chat_sessions` / `chat_messages`;
+"depts" = `departments` and the department membership in `users`, per
+[ADR-0002](../adr/0002-department-based-access.md)). The ingestion job table (§4) is listed as
+protected, with name and columns still open **[ARCH-9]**.
 
 | Component | Responsibility | Must not |
 |---|---|---|
@@ -87,17 +91,32 @@ Box labels are short forms of the proposed tables in
 ## 4. Ingestion pipeline
 
 Runs outside the API process in **two stages**, so the code that parses untrusted PDFs never
-holds database credentials.
+holds database credentials. The contracts are **mixed PDFs** (text-layer and scanned pages,
+possibly in one file), so every decision is made per page. Stage A design:
+[ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md).
 
 | Stage | Runs as | May reach | Output |
 |---|---|---|---|
-| **A. Parse** | A fresh, isolated process/container per document: non-root, read-only input, CPU / memory / time / page limits | Nothing: **no database credentials, no network** | Only a JSON document (per-page text, layout info, OCR confidence) written to a scratch location |
+| **A0. Validate** | Fresh isolated process per document, non-root, read-only input, CPU / memory / time limits. Uses a **different PDF library from A1**. Enforces size and page limits | **No database credentials, no network** | `page_count`, `sha256`, flags (encrypted / JavaScript / embedded files), file size |
+| **A1. Parse / render** | Fresh isolated process, same limits | **No database credentials, no network** | Text layer per page with layout info; pages that need OCR rendered to images |
+| **A2. OCR** | Fresh isolated process, only for pages that need OCR | **No database credentials.** Local OCR: no network. Hosted OCR ([ADR-0003](../adr/0003-hosted-models-with-conditions.md)): egress **only** to the approved endpoint | Per-page OCR text and confidence |
 | **B. Load** | DB role `lease_ingest` (proposed, see [database-security.md §4](../security/database-security.md#4-database-roles-and-privileges)) | PostgreSQL, under RLS | Pages, fields, chunks, embeddings, `extraction_runs` rows |
+
+**Scratch location** (Stage A output is contract text: Confidential)
+
+- A per-job directory on the ingestion host's local disk; never in the repository or on a network share.
+- Owned by a dedicated OS user, mode `0700`. Each Stage A container mounts only its own job's directory.
+- Deleted immediately after Stage B commits. After a failure, deleted within 24 hours at most;
+  re-runs start again from the stored original PDF.
+- Excluded from backups. Contents never logged. Disk encryption is a requirement to verify per
+  CLAUDE.md rule 14, not a claim.
 
 **Stage B rules**
 
-- Validates the Stage A output against a strict schema (types, maximum sizes, page count equals
-  the PDF's page count) before writing anything. Output that fails is rejected and recorded.
+- Compares `A0.page_count` with the pages produced by A1/A2. On a mismatch the job fails with
+  status `integrity_mismatch`, nothing is loaded, and the job is flagged for review.
+- Validates the Stage A output against a strict schema (types, maximum sizes, page limits) before
+  writing anything. Output that fails is rejected and recorded.
 - Never executes or interprets anything from the Stage A output as code or SQL. It is data, written
   through parameterized queries only.
 - Sets `app.user_id` (transaction-local) **only** from the job row's `submitted_by`. The role has
@@ -109,6 +128,9 @@ holds database credentials.
 
 - `submitted_by` is `NOT NULL` and written by the API from the authenticated session, in the same
   transaction as the document row.
+- The API inserts the job row: `lease_app_rw` gets `INSERT` with
+  `WITH CHECK (submitted_by = current user AND the contract is in the user's department)`, and no
+  `UPDATE` on status/progress columns (specified, not granted until Phase 3).
 - `lease_ingest` may `UPDATE` only the status/progress columns (column-level grant), never
   `submitted_by`.
 - Worker arguments and file content never determine the acting user.
@@ -117,20 +139,21 @@ holds database credentials.
 
 Bulk re-processing without a single requesting user is open **[ARCH-8]**. Every step writes an
 `extraction_runs` record (Stage B records the Stage A outcome); a failed document is visible and
-re-runnable, never silently skipped. Stage A → B hand-off details are open **[ARCH-10]**.
+re-runnable, never silently skipped. The Stage A → B hand-off is decided in ADR-0004 (ARCH-10).
 
 | # | Stage | Step | Notes |
 |---|---|---|---|
-| 1 | A | **Validate file** | Real PDF (magic bytes), size limit, page limit, content hash (de-duplication is checked in Stage B), no encrypted/JS PDFs accepted blindly |
-| 2 | A | **Detect text layer vs scanned** | Arabic PDFs are often scanned images or have broken text order (RTL, ligatures, presentation forms). Decided per page, not per file **[ARCH-1]** |
-| 3 | A | **Extract text / OCR** | Local tools only unless **[OPEN-11]** allows otherwise. Candidates are evaluated in the Phase 1 spike, not chosen in advance |
-| 4 | B | **Validate Stage A output** | Strict schema check (above). Failure → job failed and recorded, nothing loaded |
-| 5 | B | **Normalize Arabic** | Unicode NFKC, presentation forms → base letters, remove tatweel and (for search copy) diacritics, unify alef/hamza variants, ya/alef maqsura, ta marbuta for matching, Arabic-Indic ↔ Western digits, Hijri and Gregorian dates both kept. Store **original** and **normalized** text separately |
-| 6 | B | **Store pages** | One row per page with page number — the unit of citation |
-| 7 | B | **Extract structured fields** | Rule-based first (regex on normalized text for dates, amounts, IDs), LLM-assisted only if approved **[OPEN-11]**. Each value stores page + offsets + confidence; low confidence → human review queue |
-| 8 | B | **Chunk** | Clause-aware (split on Arabic clause headings such as "البند", "المادة", numbered items), with size cap and small overlap. Each chunk keeps `contract_id`, page range, offsets |
-| 9 | B | **Embed** | Multilingual model with strong Arabic support, chosen by the Phase 1/5 evaluation **[OPEN-11]**, **[ARCH-2]**. Model name + version stored per embedding row |
-| 10 | B | **Quality gate** | Per-document metrics: empty pages, OCR confidence, % Arabic characters, fields found. Below threshold → flagged, not indexed for chat |
+| 1 | A0 | **Validate file** | Real PDF (magic bytes), size limit, page limit, `page_count`, `sha256` (de-duplication is checked in Stage B), encrypted / JavaScript / embedded-file flags; such PDFs are not accepted blindly |
+| 2 | A1 | **Detect text layer vs scanned, per page** | Arabic PDFs are often scanned images or have broken text order (RTL, ligatures, presentation forms). Mixed files are normal. Decided per page, not per file **[ARCH-1]** |
+| 3 | A1 | **Extract text layer / render** | Text-layer pages: extract text and layout. Pages needing OCR: render to images |
+| 4 | A2 | **OCR** | Only rendered pages. Local or hosted ([ADR-0003](../adr/0003-hosted-models-with-conditions.md); hosted only after OPEN-7 confirmation for real contracts). Candidates are evaluated in the Phase 1 spike, not chosen in advance **[ARCH-1]** |
+| 5 | B | **Validate Stage A output** | Page-count cross-check and strict schema check (above). Failure → job failed and recorded (`integrity_mismatch` for a page-count difference), nothing loaded |
+| 6 | B | **Normalize Arabic** | Unicode NFKC, presentation forms → base letters, remove tatweel and (for search copy) diacritics, unify alef/hamza variants, ya/alef maqsura, ta marbuta for matching, Arabic-Indic ↔ Western digits, Hijri and Gregorian dates both kept. Store **original** and **normalized** text separately |
+| 7 | B | **Store pages** | One row per page with page number — the unit of citation |
+| 8 | B | **Extract structured fields** | Rule-based first (regex on normalized text for dates, amounts, IDs), LLM-assisted allowed ([ADR-0003](../adr/0003-hosted-models-with-conditions.md); hosted only after OPEN-7 confirmation for real contracts). Each value stores page + offsets + confidence; low confidence → human review queue |
+| 9 | B | **Chunk** | Clause-aware (split on Arabic clause headings such as "البند", "المادة", numbered items), with size cap and small overlap. Each chunk keeps `contract_id`, `department_id`, page range, offsets |
+| 10 | B | **Embed** | Multilingual model with strong Arabic support, local or hosted ([ADR-0003](../adr/0003-hosted-models-with-conditions.md)), chosen by the Phase 1/5 evaluation **[ARCH-2]**. Model name + version stored per embedding row |
+| 11 | B | **Quality gate** | Per-document metrics: empty pages, OCR confidence, % Arabic characters, fields found. Below threshold → flagged, not indexed for chat |
 
 ## 5. Retrieval and the agent
 
@@ -156,6 +179,16 @@ instructions inside a contract are never followed.
 **Agent loop.** Bounded: max tool calls per turn, max tokens, timeout. Starts as a single
 tool-calling agent; no multi-agent framework unless evaluation proves the need **[ARCH-7]**.
 
+**Hosted models** ([ADR-0003](../adr/0003-hosted-models-with-conditions.md)). Hosted LLM,
+embedding, and OCR services may be used alongside local ones, **but no real contract is sent to any
+hosted service before written legal confirmation under OPEN-7**. When used:
+
+- only the chunks or pages needed for the request are sent;
+- the provider's terms exclude training on our data and define retention;
+- provider and region are recorded in an ADR before first use;
+- API keys come only from the environment or the secrets manager;
+- masking of national IDs, IBANs, and phone numbers is evaluated with OPEN-6.
+
 ## 6. Proposed repository layout (created in Phase 2, not before)
 
 ```
@@ -170,14 +203,14 @@ lease-rag/
 │  ├─ ingestion/      # extract, ocr, normalize, fields, chunk, embed, quality
 │  ├─ infrastructure/ # db (pool, transaction+context), repositories, llm & embedding clients
 │  └─ config.py       # typed settings from environment
-├─ migrations/        # created only after OPEN-1 / OPEN-2
+├─ migrations/        # created in Phase 3, not before
 ├─ tests/ (unit/, integration/, security/, evaluation/)
 └─ tooling: pyproject.toml, pre-commit config, Dockerfile, compose (local only)
 ```
 
 Dependency direction: `api → services → domain`; `services → infrastructure` through interfaces.
-LLM and embedding providers sit behind an interface so local vs hosted can change without touching
-services **[OPEN-11]**.
+LLM, embedding, and OCR providers sit behind an interface so local vs hosted can change without
+touching services ([ADR-0003](../adr/0003-hosted-models-with-conditions.md)).
 
 ## 7. Evaluation (built early, run on every change)
 
@@ -186,7 +219,7 @@ services **[OPEN-11]**.
 | Golden set | 100–200 real questions with expected answer + contract + page, both families, plus unanswerable questions | Rent department + project lead **[ARCH-5]** |
 | Retrieval metrics | Recall@k, MRR on the golden set | Automated |
 | Answer metrics | Correctness, citation accuracy, correct refusal rate | Automated check + human spot review |
-| Security set | Cross-user questions that must return nothing; prompt-injection text planted in a test contract | Automated, blocks merge |
+| Security set | Cross-department questions that must return nothing (and the same as a user with no department); prompt-injection text planted in a test contract | Automated, blocks merge |
 | Extraction metrics | Field precision/recall on a hand-labelled sample | Automated |
 
 Test data: synthetic or anonymized contracts in the repository; real contracts never committed.
@@ -198,28 +231,28 @@ A phase starts only when its entry condition holds.
 
 | Phase | Content | Entry condition | Exit criteria |
 |---|---|---|---|
-| **0. Initialization** *(current)* | Security docs, skills, architecture, handoff | — | Docs reviewed, committed on a docs branch |
-| **1. Decisions + data reality check** | Answer OPEN-1, 2, 3, 5, 6, 7, 8, 11, 14, 15; local spike on 10–20 approved sample PDFs: scanned vs text, extraction/OCR quality, Arabic normalization issues | Project lead approves sample + confirms data may be processed locally | Spike report with measured numbers; ARCH-1, ARCH-2 decided; CLAUDE.md phase updated |
+| **0. Initialization** *(done, P-01–P-03)* | Security docs, skills, architecture, handoff | — | Docs reviewed, committed on a docs branch |
+| **1. Decisions + data reality check** *(current)* | OPEN-1, 2, 3, 11 answered (ADR-0001–0003). Answer OPEN-5, 6, 7, 8, 14, 15; local spike on 10–20 approved sample PDFs: mixed text/scanned pages, extraction/OCR quality, Arabic normalization issues, A0/A1 library pair (ADR-0004) | Project lead approves sample + confirms data may be processed locally (hosted processing of real contracts waits for OPEN-7) | Spike report with measured numbers; ARCH-1, ARCH-2 decided; CLAUDE.md phase updated |
 | **2. Repository skeleton + DevSecOps** | `pyproject`, layout §6, typed config, health endpoint, pre-commit, Gitleaks, Semgrep, Ruff, mypy, pytest, Trivy, CI. Notebooks stay git-ignored; if they are ever needed, output stripping is enforced by a pre-commit hook before they may be un-ignored | Phase 1 done; dependency list approved | CI green; scanners run locally and in CI; no secrets |
-| **3. Database + authorization** | Roles, schema, RLS, `authz` functions, migrations, auth integration | OPEN-1, OPEN-2, OPEN-3, OPEN-5, OPEN-14, OPEN-15 answered | RLS + IDOR + escalation tests pass; security review signed |
-| **4. Ingestion** | Pipeline §4 end-to-end on sample, quality gate, job table | Phase 3 done | Sample ingested with lineage; failures visible; extraction metrics recorded; tests T16, T17 pass |
+| **3. Database + authorization** | Roles, schema, RLS, `authz` functions, migrations, auth integration | OPEN-5, OPEN-14, OPEN-15 answered (OPEN-1, 2, 3 decided) | RLS + IDOR + escalation tests pass, including cross-department T5, T6, T18–T21; security review signed |
+| **4. Ingestion** | Pipeline §4 end-to-end on sample, quality gate, job table | Phase 3 done | Sample ingested with lineage; failures visible; extraction metrics recorded; tests T16, T17, T22 pass |
 | **5. Retrieval + evaluation harness** | Hybrid search, golden set, metrics, model comparison | Golden set v1 exists | Recall@k target agreed and met |
 | **6. Agent + chat API** | Tools §5, cited answers, refusal, chat history per OPEN-4 | Phase 5 targets met; OPEN-4 answered | Answer/citation targets met; security set 100% pass |
-| **7. Hardening + release prep** | ZAP, Schemathesis, rate limits, audit, backups, runbooks, load test | Phase 6 done; OPEN-10, OPEN-12, OPEN-13 answered | No open Critical/High; restore tested; go-live checklist signed |
+| **7. Hardening + release prep** | ZAP, Schemathesis, rate limits, audit, backups, runbooks, load test | Phase 6 done; OPEN-7, OPEN-10, OPEN-12, OPEN-13, OPEN-16 answered | No open Critical/High; restore tested; go-live checklist signed |
 
 ## 9. Architecture decisions (open)
 
 | ID | Question | Decided in |
 |---|---|---|
-| ARCH-1 | Text extraction and OCR approach for Arabic (which local tools; per-page fallback rules). Stage A has no network (§4), so a hosted OCR service would need a design change | Phase 1 spike |
-| ARCH-2 | Embedding model and dimension, chosen within the limit set by OPEN-11 (whether contract text may leave the network) | Phase 1 shortlist, Phase 5 measurement |
+| ARCH-1 | Text extraction and OCR approach for mixed Arabic PDFs: the A0 and A1 PDF libraries (must differ, ADR-0004), per-page OCR rules, local or hosted OCR (ADR-0003; hosted OCR in A2 gets egress only to the approved endpoint) | Phase 1 spike |
+| ARCH-2 | Embedding model and dimension; hosted options allowed alongside local ones ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), conditional on OPEN-7) | Phase 1 shortlist, Phase 5 measurement |
 | ARCH-3 | Structured field list and validation rules for Family B questions | Phase 1, with the rent department (depends on OPEN-6) |
-| ARCH-4 | LLM for answering and its hosting (local vs hosted, data residency per OPEN-7/11) | Phase 1 |
+| ARCH-4 | LLM for answering and its hosting; hosted options allowed alongside local ones ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), conditional on OPEN-7; provider and region recorded in an ADR) | Phase 1 |
 | ARCH-5 | Who builds and owns the golden question set | Phase 1 |
 | ARCH-6 | Frontend: internal web UI, existing portal integration, or API only | Before Phase 6 |
 | ARCH-7 | Agent topology: stay with one bounded tool-calling agent, or add more agents / a framework (default: one agent) | Phase 5–6, only on evaluation evidence |
-| ARCH-8 | How bulk re-processing (re-OCR, re-chunk, re-embed after a model change) runs under RLS when no single requesting user exists | Before Phase 4 (depends on OPEN-3) |
-| ARCH-9 | Ingestion job table: name, columns, and its place in the protected-table set of [database-security.md §5.1](../security/database-security.md#51-protected-tables) (it references contracts and file names, so the security docs' RLS rule applies) | Phase 3, with the schema |
-| ARCH-10 | Stage A → B hand-off (§4): where Stage B gets a trusted PDF page count without parsing the PDF outside the sandbox; scratch location, who can read it, and when Stage A output is deleted (it is contract text, Confidential) | Before Phase 4 |
+| ARCH-8 | How bulk re-processing (re-OCR, re-chunk, re-embed after a model change) runs under RLS when no single requesting user exists | Before Phase 4 (OPEN-3 decided: `contract:read_all` is read-only and does not cover writes) |
+| ARCH-9 | Ingestion job table: name, columns, and its place in the protected-table set of [database-security.md §5.1](../security/database-security.md#51-protected-tables) (it references contracts and file names, so the security docs' RLS rule applies). The API inserts the job row: `lease_app_rw` gets `INSERT` with `WITH CHECK (submitted_by = current user AND the contract is in the user's department)` and no `UPDATE` on status/progress columns — specified, not granted until Phase 3 | Phase 3, with the schema |
+| ARCH-10 | Stage A → B hand-off (§4): where Stage B gets a trusted PDF page count without parsing the PDF outside the sandbox; scratch location, who can read it, and when Stage A output is deleted (it is contract text, Confidential) | **Decided 2026-12-13** — [ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md) |
 
 Decisions, once made, are recorded as ADRs in `docs/adr/` and reflected in HANDOFF.md.
