@@ -42,8 +42,11 @@ Notes:
 - **Semgrep rules license.** The Semgrep CE engine is LGPL-2.1, but the registry rulesets fetched
   at run time (`p/...`) are under the *Semgrep Rules License v1.0*
   (https://semgrep.dev/legal/rules-license), which is not an OSI open-source license and carries
-  use restrictions. The project lead should confirm it is acceptable for internal CI use. Rulesets are pinned by name only: their content changes when
-  Semgrep updates the registry. Semgrep runs with `--metrics=off` and no login or token.
+  use restrictions. Rulesets are pinned by name only: their content changes when Semgrep updates
+  the registry. Semgrep runs with `--metrics=off` and no login or token.
+  **Decision (P-05, finding F-10): accepted.** The Semgrep Rules License v1.0 is acceptable for
+  internal scanning of our own code; registry drift is accepted; project-specific local rules
+  (enforcing CLAUDE.md rules) are planned for Phase 2.
 - **Trivy** runs with `--disable-telemetry` (Trivy otherwise sends anonymous usage data) and
   downloads its vulnerability database from the official mirror at run time. Results stay in the
   job log; nothing is uploaded.
@@ -96,9 +99,7 @@ Hooks are a fast first line; CI is the authority.
 ### Updating pinned versions
 
 Dependabot proposes updates for the GitHub Actions only (weekly, grouped, 7-day cooldown, no
-auto-merge). Updated **by hand**, in a `chore/` branch, re-verifying from the official release:
-the CLI versions and SHA-256 values in `ci.yml` (Gitleaks, Trivy, actionlint, zizmor), the
-Semgrep image digest, and the pre-commit hook revisions.
+auto-merge). Everything else is updated **by hand** — see [§8 Maintenance](#8-maintenance).
 
 ## 4. CD design (not implemented)
 
@@ -144,19 +145,56 @@ build ──▶ scan ──▶ staging ──▶ manual approval ──▶ produ
 
 ## 5. Branch protection (to be applied on GitHub by the project lead)
 
-For `main`:
+The repository is **public** (public-repository ADR `docs/adr/0005-public-repository.md`, added
+on PR #1), so branch protection and rulesets are available on any GitHub plan. For `main`:
 
 - Require a pull request before merging (at least one approval).
 - Require status check **`ci-summary`** to pass, and branches to be up to date before merging.
 - Block force pushes and branch deletion.
 - Do not allow bypassing the above (including administrators), except for a documented emergency.
 
-Branch protection rules (or rulesets) on **private** repositories depend on the GitHub plan; on
-some plans they are not enforced for private repositories. Check the account's plan before relying
-on them. Until protection is enforced, the rule "merge to `main` only by reviewed PR" is procedural.
+The required status check is **`ci-summary`** (the job that fails if any other job fails, is
+cancelled, or is skipped unexpectedly). Until protection is applied and verified, the rule "merge
+to `main` only by reviewed PR" is procedural only.
 
 ## 6. Cost
 
 GitHub Actions minutes on private repositories count against the account's monthly quota. Jobs
 run in parallel on `ubuntu-24.04`, each with a `timeout-minutes` limit, and superseded PR runs are
 cancelled. Keep new jobs fast; prefer path filters or conditional steps over always-on heavy scans.
+
+## 7. Public repository
+
+The repository is public (public-repository ADR `docs/adr/0005-public-repository.md`, added on
+PR #1). Consequences for CI:
+
+- **CI logs are public.** No step may print contract data, environment dumps (`env`, `printenv`,
+  `set`), runner or host details beyond what the tools print by default, or any file from outside
+  the repository checkout.
+- Scanners run with redaction where available (Gitleaks `--redact`); findings show file and line,
+  not secret values.
+- No job reads data from outside the repository, and no job uses secrets; pull requests from forks
+  run with a read-only token and need approval before workflows run (GitHub setting, configured by
+  the project lead).
+- Gitleaks finds secrets, **not** Arabic contract text or personal data in prose. Human review of
+  every pull request remains the control for that (CLAUDE.md rule 15).
+
+## 8. Maintenance
+
+Monthly checklist (one `chore/` branch and one PR per update):
+
+1. Check for new releases of: Gitleaks, Trivy, actionlint, zizmor, the Semgrep image, and the
+   pre-commit hook revisions (Gitleaks hook, `pre-commit-hooks`). Prefer a release that is at
+   least 7 days old (same cooldown as Dependabot).
+2. For each CLI binary in `ci.yml`, update the version **and** the SHA-256, taken from the
+   release's official checksum file (download it from the official repository; never copy a hash
+   from a third-party page).
+3. zizmor: update the version and the wheel SHA-256 from PyPI; CI installs it with
+   `--require-hashes`.
+4. Semgrep: update the image tag **and** the digest (`docker buildx imagetools inspect
+   semgrep/semgrep:<version>`); the workflow references the digest.
+5. Pre-commit hooks: update the full commit SHA and the `# frozen:` tag comment, verifying that
+   the tag resolves to that commit in the official repository.
+6. **Never update a pin without verifying it.** Record the version, hash, and how it was verified
+   in the PR description. Read the release notes for security advisories and breaking changes.
+7. Review and merge Dependabot's grouped GitHub Actions PR like any other PR (no auto-merge).
