@@ -111,6 +111,21 @@ Rules:
   `user_roles (user_id, role_id)`, `role_permissions (role_id, permission_id)`,
   `permissions (id, code)`. RLS on `users` and `user_roles` limits these roles to the current
   user's own rows. Writes go only through the `authz` functions.
+- **`authz` functions** (decided P-04). Every one is `SECURITY DEFINER`, owned by a `NOLOGIN` role,
+  has a pinned `search_path`, and has `EXECUTE` revoked from `PUBLIC` and granted only to
+  `lease_app_rw`. It reads the actor from the transaction context and writes its audit row in the
+  same transaction. Named so far:
+  - `authz.resolve_login(external_subject text) RETURNS uuid`: the user ID for an **active** user,
+    otherwise `NULL`, with no distinction between an unknown and an inactive subject. Every call is
+    audited without the subject value in plain text (§5.3). First-login user creation is a separate
+    `authz` function whose rules stay under **[OPEN-14]**.
+  - `authz.move_contract(contract_id, target_department_id)`: the **only** way to move a contract.
+    Checks `contract:change_department` for the actor, rejects inactive actors and unknown
+    departments, performs the move (derived rows follow via the composite FK cascade, §3).
+    `lease_app` has no `UPDATE` privilege on `contracts.department_id`, and the `UPDATE` policy's
+    `WITH CHECK` blocks writing a row into another department.
+  - `authz.grant_role`, `authz.set_user_department` and the other management functions
+    ([rbac-authorization.md §6](rbac-authorization.md#6-who-can-change-authorization-data)).
 - Superseded by ADR-0002: column-level `SELECT` on `contract_access` (P-02 decision D-3).
 - `lease_app` may `INSERT` into the audit table but not `UPDATE` or `DELETE` it.
 - Per-role settings: `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
@@ -167,6 +182,14 @@ COMMIT;                                       -- context is discarded here
 - Roles and permissions are **not** passed as settings. Policies read them from the RBAC tables.
 - Policies read the context with `current_setting('app.user_id', true)`. If it is unset, the value
   is `NULL`, the comparison is not true, and no rows are returned.
+- **Order per request** (decided P-04, finding F-06): authenticate → open the transaction and set
+  `app.user_id` → load the user's active status and permissions inside that transaction (RLS limits
+  `users` and `user_roles` to the user's own rows) → check the endpoint permission (inactive → deny)
+  → query the resource. The permission check still happens before any resource query
+  ([rbac-authorization.md §7](rbac-authorization.md#7-api-authorization-flow)).
+- **Login.** Before the user ID is known, the API calls `authz.resolve_login(external_subject)`
+  (§4) and then sets the context with the returned ID. `NULL` means login fails, with the same
+  response for an unknown and an inactive subject.
 
 ### 5.4 Policy shape
 
@@ -199,7 +222,8 @@ CREATE POLICY contract_chunks_select ON app.contract_chunks
   returns nothing for that user. An unset `app.user_id` makes both branches false.
 - `INSERT`, `UPDATE`, and `DELETE` policies use **branch 1 only**: `contract:read_all` never allows
   writes. `INSERT` and `UPDATE` policies use `WITH CHECK` so a row cannot be written into, or moved
-  into, a department the user does not belong to.
+  into, a department the user does not belong to. A contract changes department only through
+  `authz.move_contract` (§4; decided P-04).
 - **Reading the lookup tables.** The subqueries run with the querying role's rights and are subject
   to RLS. `users` and `user_roles` have RLS `ENABLE` + `FORCE` with a `SELECT` policy per group role
   limited to the current user's own rows, for example
@@ -460,8 +484,9 @@ Required automated tests, run against a real PostgreSQL instance once one exists
 | T18 | A user with no department sees no contracts or derived rows (unless they hold `contract:read_all`) | SQL + API |
 | T19 | A user holding `contract:read_all` can read every contract and derived row, but cannot write outside their own department | SQL + API |
 | T20 | An inactive user sees nothing, including when they hold `contract:read_all` | SQL + API |
-| T21 | Moving a contract to another department moves all derived rows (cascade verified under `FORCE` RLS) and changes who sees it on the next query; moving a user to another department changes what they see on the next query | SQL + API |
+| T21 | Moving a contract with `authz.move_contract` moves all derived rows (cascade verified under `FORCE` RLS) and changes who sees it on the next query; the function rejects an actor without `contract:change_department`, an inactive actor, and an unknown target department, and writes one audit row; a direct `UPDATE` of `contracts.department_id` as `lease_app` fails; moving a user to another department changes what they see on the next query | SQL + API |
 | T22 | A page-count mismatch between ingestion steps A0 and A1 fails the job with status `integrity_mismatch` and loads nothing | Integration |
+| T23 | `authz.resolve_login` returns `NULL` for unknown and inactive subjects and does not reveal which (same result, no distinguishing error or audit detail returned to the caller); `PUBLIC` cannot execute it | SQL |
 
 No cross-organization tests: single organization ([ADR-0001](../adr/0001-single-organization.md)).
 Cross-department isolation is covered by T5, T6, and T18–T21.

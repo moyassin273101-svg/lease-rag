@@ -69,7 +69,8 @@ reader, auditor. The code must work unchanged if these are renamed or split.
 
 ## 3. How users receive roles
 
-1. A user record is created on first successful authentication or by an administrator **[OPEN-14]**.
+1. A user record is created on first successful authentication or by an administrator, in both
+   cases through an `authz` function (section 7) **[OPEN-14]**.
    A new user has **no roles and no department**, so they see nothing.
 2. An actor holding `user:manage` assigns a role through the role-management API.
 3. The service verifies the actor's permission, writes `user_roles` with `granted_by` through the
@@ -99,9 +100,10 @@ Decided in [ADR-0002](../adr/0002-department-based-access.md).
    department, a user sees no contracts unless they hold `contract:read_all`.
 2. **Contracts.** A contract belongs to exactly one department. On upload it is created in the
    uploader's department; the `INSERT` policy's `WITH CHECK` rejects any other department.
-3. **Moving a contract.** An actor holding `contract:change_department` moves a contract through an
-   `authz` function, with an audit event. `ON UPDATE CASCADE` moves all derived rows in the same
-   transaction. The move takes effect on the next query, including vector search.
+3. **Moving a contract.** Only through `authz.move_contract(contract_id, target_department_id)`
+   (section 6), which checks `contract:change_department` for the actor and writes the audit row.
+   `ON UPDATE CASCADE` moves all derived rows in the same transaction. The move takes effect on the
+   next query, including vector search.
 4. **Deactivation.** An inactive user sees nothing, whatever their department or permissions.
 5. **`contract:read_all`** lets an active user read every contract and its derived data. It never
    allows writes. It is high-risk: assigned only through the `authz` functions, every assignment
@@ -126,23 +128,58 @@ Proposed mechanism: a small set of `SECURITY DEFINER` functions (for example `au
 - applies the guards in sections 3 and 5,
 - writes the change and the audit row together.
 
+**`authz.move_contract(contract_id, target_department_id)`** (decided P-04, F-08) is the **only**
+way to move a contract between departments:
+
+- `SECURITY DEFINER`, `NOLOGIN` owner, pinned `search_path`, `EXECUTE` only to `lease_app_rw`.
+- Checks that the actor (from the transaction context) holds `contract:change_department`.
+- Rejects an inactive actor and an unknown target department.
+- Performs the move; derived rows follow through the composite foreign key `ON UPDATE CASCADE`.
+- Writes the audit row in the same transaction.
+
+`lease_app` has no `UPDATE` privilege on `contracts.department_id`, and the `UPDATE` policy's
+`WITH CHECK` blocks writing a row into another department as well. Who holds `contract:change_department` is **[OPEN-15]**.
+
+`authz.resolve_login` (section 7) belongs to the same set.
+
 Result: even a bug or injection in the API layer cannot change a role, a department membership,
 or a contract's department with plain SQL. The alternative (a separate admin service with its own
 database role) is equally acceptable and will be chosen at implementation.
 
 ## 7. API authorization flow
 
-For every protected request, in this order:
+For every protected request, in this order (decided P-04, finding F-06):
 
-1. **Authenticate.** Verify the session or token server-side. Derive `user_id`. Reject if inactive.
-2. **Load permissions** for that `user_id` from the database (short-lived cache allowed; must be
-   invalidated on role or permission change).
-3. **Check the operation permission** declared on the endpoint, for example
-   `require_permission("contract:read")`. Endpoints without a declared permission fail a CI check.
-4. **Open a transaction and set context** with `set_config('app.user_id', <user_id>, true)`.
+1. **Authenticate.** Verify the session or token server-side. `user_id` comes from the server-side
+   session only.
+2. **Open one transaction and set context** with `set_config('app.user_id', <user_id>, true)`.
+3. **Load the user's active status and permissions** inside that transaction. RLS limits `users`
+   and `user_roles` to the user's own rows, which is why the context comes first. A short-lived
+   cache is allowed; it must be invalidated on any role, permission, or department change.
+4. **Check the operation permission** declared on the endpoint, for example
+   `require_permission("contract:read")`. An inactive user is denied. Endpoints without a declared
+   permission fail a CI check.
 5. **Fetch the resource through the scoped data layer.** RLS filters the rows by department.
 6. **No row → 404.** The response is identical for "does not exist" and "not yours".
 7. **Record** denials and sensitive operations in the audit log, with IDs only.
+
+The permission check (step 4) still happens **before any resource query** (step 5). Steps 2–3 read
+only the user's own authorization rows.
+
+### Login
+
+At login the internal `user_id` is not yet known, so the own-rows RLS on `users` would hide the
+row. The mapping from identity-provider subject to user goes through one function:
+
+`authz.resolve_login(external_subject text) RETURNS uuid`
+
+- `SECURITY DEFINER`, owned by a `NOLOGIN` role, pinned `search_path`; `EXECUTE` revoked from
+  `PUBLIC` and granted only to `lease_app_rw`.
+- Returns the `user_id` only for an **active** user; otherwise `NULL`. It does not distinguish an
+  unknown subject from an inactive user.
+- Every call is audited, without the subject value in plain text.
+
+First-login user creation also goes through an `authz` function; its rules stay under **[OPEN-14]**.
 
 Rules:
 
@@ -236,13 +273,14 @@ Not logged: contract text, chunk text, extracted fields, question text, tokens, 
 | RLS at SQL level | As `lease_app` with a department-A user's context: zero rows from department B in every protected table; zero rows with no context, with no department, and for an inactive user |
 | `contract:read_all` | Holder reads all departments; cannot write outside own department; inactive holder sees nothing |
 | Vector retrieval | A query that semantically matches a department-B contract returns nothing from it for a department-A user, at SQL level and through the retrieval service |
-| Moves | Contract moved or user moved → the next request reflects it, including retrieval and cached permissions |
+| Moves | Contract moved (only via `authz.move_contract`) or user moved → the next request reflects it, including retrieval and cached permissions; a move without `contract:change_department`, by an inactive actor, or to an unknown department is rejected |
+| Login | `authz.resolve_login` returns `NULL` for unknown and inactive subjects and does not reveal which |
 | Escalation | Self-role-assignment, self-department-assignment, self-assigning `contract:read_all`, granting a higher role than held, mass-assignment payloads, removing the last administrator |
 | Client-supplied identity | Forged `user_id`, role, permission, or `department_id` in body, query, and headers is ignored |
 | Pool isolation | Alternating users on a single pooled connection never see each other's rows |
 | Audit | Each denial and each authorization change produces exactly one audit row with no contract content |
 
-SQL-level tests T1–T22 are listed in [database-security.md §15](database-security.md#15-security-testing).
+SQL-level tests T1–T23 are listed in [database-security.md §15](database-security.md#15-security-testing).
 Tests run against a real PostgreSQL instance with the real roles, not against a superuser
 connection and not against mocks, because superusers bypass RLS and would make every test pass.
 
@@ -260,6 +298,10 @@ Additional RBAC-specific questions:
 
 - What are the real job functions that map to roles?
 - Does access to a contract include its chat history from other users? Proposed: no.
+
+Confirmed in P-04 (F-08): `contract:read_all` widens `SELECT` policies only; new contracts are
+created in the uploader's department; `contract:change_department` is a permission code (holders
+**[OPEN-15]**); moves only via `authz.move_contract`.
 
 Answered by ADR-0002: the uploader's department owns an uploaded contract; no time-limited grants
 are needed.

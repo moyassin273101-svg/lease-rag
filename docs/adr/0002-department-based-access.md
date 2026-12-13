@@ -73,3 +73,12 @@ access granularity was unknown (OPEN-2). The project lead has now decided:
 - Updated documents: `docs/security/database-security.md` §3, §4, §5, §6, §9, §10, §15–§17;
   `docs/security/rbac-authorization.md`; the rbac-authorization, idor-prevention,
   database-security, and db-indexing skills; `CLAUDE.md` rules 1–3.
+
+## Addendum
+
+- 2026-12-13 (P-04, finding F-08): a contract moves between departments **only** through
+  `authz.move_contract(contract_id, target_department_id)` (`SECURITY DEFINER`, `NOLOGIN` owner,
+  pinned `search_path`, `EXECUTE` only to `lease_app_rw`), which checks `contract:change_department`
+  for the actor, rejects inactive actors and unknown departments, and audits in the same
+  transaction; `lease_app` cannot `UPDATE contracts.department_id` — see
+  [database-security.md §4](../security/database-security.md#4-database-roles-and-privileges).
