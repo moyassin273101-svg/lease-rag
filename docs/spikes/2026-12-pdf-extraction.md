@@ -6,7 +6,7 @@
 | Question | ARCH-1 in [architecture §9](../architecture/architecture-and-build-plan.md#9-architecture-decisions-open): A0 and A1 PDF libraries, per-page OCR rules, local or hosted OCR |
 | Status | Evidence available. **Recommendation: Proposed — for Architect decision** |
 | Follow-up | **P-07b** (same date): number fidelity, OCR accuracy for two models, city signal, OCR-every-page cost — [section 14](#14-p-07b-follow-up-repair-the-text-layer-or-ocr-every-page) |
-| Follow-up | **P-07c** (same date): label-anchored property-city extraction — [section 15](#15-p-07c-label-anchored-property-city-extraction) |
+| Follow-up | **P-07c** (same date): label-anchored property-city extraction; city-assignment rule **decided** (15.6) — [section 15](#15-p-07c-label-anchored-property-city-extraction) |
 | Code | `spikes/pdf_extraction/` (spike, not production) |
 | Data handling | Aggregate numbers only. No contract text, file names, or document hashes appear here ([ADR-0005](../adr/0005-public-repository.md), CLAUDE.md rule 15). The sample was read locally in a container with no network; nothing was sent to a hosted service ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), OPEN-7) |
 
@@ -535,8 +535,8 @@ only as a fallback. Not "OCR every page".**
 
 ## 15. P-07c: label-anchored property-city extraction
 
-**Status: evidence for the pending decision on a contract's city. The rule in 15.6 is Proposed —
-for Architect decision.**
+**Status: decided on 2026-12-13 by the project lead and the Architect — see 15.6. The numbers in
+15.2 to 15.5 are the evidence for that decision.**
 
 Question: how often can the *property* city be extracted without ambiguity when contracts come in
 mixed layouts?
@@ -623,9 +623,25 @@ by a person.
 Of the 7 automatic results under M5, 1 rests on OCR text only (unverified source). Coverage says
 nothing about correctness: there are no labels, and 15.4 gives a reason to doubt it.
 
-### 15.6 Proposed rule for automatic city assignment
+### 15.6 Decision (2026-12-13)
 
-**Proposed — for Architect decision.**
+**Decided by the project lead and the Architect on 2026-12-13.** The formal record (an ADR and
+the related open-decision entry) will follow in a later prompt; until then this section and
+HANDOFF are the record.
+
+- **Version 1 assigns a city by suggestion plus admin confirmation.** Every new contract starts
+  unassigned. The system shows the M5 suggestion, if there is one; an admin confirms or corrects
+  it. A bulk-confirmation screen is planned for the initial import.
+- **Automatic assignment is built but disabled by default.** It may be enabled only after
+  measured precision of at least 99 % on at least 100 contracts whose true property city is known
+  (a labelled set kept outside the repository), and then only under the three-signal rule of
+  item 3 below: a single label-anchored city, the same single city from an independent signal,
+  and text-layer source.
+- **Current state: disabled.** The project lead cannot provide labels for the current sample, so
+  automatic assignment stays disabled until a labelled set exists or LLM-based field extraction
+  is approved (OPEN-7).
+
+The proposal from P-07c that led to this decision, unchanged:
 
 1. **No automatic assignment on this evidence.** The only method with useful coverage (M5, 64 %)
    disagrees with the property-section signal in 2 of the 4 contracts where the two can be

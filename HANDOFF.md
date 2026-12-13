@@ -37,11 +37,11 @@ Rules for editing this file:
 | Phase | **1 — Decisions and data reality check** (documentation and spikes; no schema, migrations, or application code) |
 | Branch | `chore/spike-city-extraction` → PR opened by P-07c (not merged by Claude Code). PR #3 (`chore/spike-pdf-extraction`, P-07 + P-07b) **merged** as `e5a8164`; PR #1 **merged** as `cd1059e`; PR #2 **merged** as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
-| Commits | `main` = `e5a8164` (PR #3 merge). P-07c commits on `chore/spike-city-extraction`: spike code + tests, report section 15, HANDOFF. Earlier history: see the log entries |
+| Commits | `main` = `e5a8164` (PR #3 merge). P-07c commits on `chore/spike-city-extraction`: spike code + tests, report section 15, HANDOFF; then the P-07d documentation commit. Earlier history: see the log entries |
 | CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). Results for the P-07c PR: see the PR checks |
 | Code / DB / schema | No application code, database, or schema. Spike code only: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-07c** — spike: label-anchored property-city extraction, aggregate results (2026-12-13) |
-| Next prompt | P-08 — ADR for the ARCH-1 decision (hybrid: repaired text layer primary, OCR fallback), per the Architect; the city-assignment rule waits on the P-07c review |
+| Last prompt executed | **P-07d** — recorded the city-assignment decision on PR #4, documentation only (2026-12-13) |
+| Next prompt | P-08 — ADRs for the ARCH-1 decision (hybrid: repaired text layer primary, OCR fallback) and for the city-assignment decision, per the Architect |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15 (block Phase 3); OPEN-16 (blocks go-live) |
 
 ## 4. Decisions
@@ -74,6 +74,24 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-07d — City-assignment decision recorded on PR #4 — 2026-12-13
+- Branch: `chore/spike-city-extraction`, same PR #4. Documentation only. Not merged.
+- Changed: report section 15 (status line and 15.6, now "Decision (2026-12-13)"; measured numbers
+  and limitations unchanged); `HANDOFF.md`.
+- Decision (project lead + Architect, 2026-12-13): version 1 assigns a city by suggestion plus
+  admin confirmation — every new contract starts unassigned, the system shows the M5 suggestion
+  if any, an admin confirms or corrects it; a bulk-confirmation screen is planned for the initial
+  import. Automatic assignment is built but disabled by default; it may be enabled only after
+  measured precision of at least 99 % on at least 100 contracts with a known property city
+  (labelled set outside the repository), and only under the three-signal rule (single
+  label-anchored city, matching independent signal, text-layer source). No labels exist for the
+  current sample, so it stays disabled until a labelled set or approved LLM-based field
+  extraction (OPEN-7) exists.
+- Verification run: `check_docs.py` OK; CI: see the PR checks.
+- Not done / deferred: the ADR and the open-decision entry for this decision do not exist yet and
+  are described in words only (P-08).
+- Findings: F-27 mitigated by decision; F-24 superseded (§6).
 
 ### P-07c — Spike: label-anchored property-city extraction — 2026-12-13
 - Context given by the prompt: PR #3 merged (`main` = `e5a8164`); the Architect decided the open
@@ -300,10 +318,10 @@ Newest first. One entry per executed prompt.
 | F-21 | Info | Only Debian's `tessdata_fast` Arabic model (4.1.0) was measured; `tessdata_best`, image preprocessing, and other OCR engines were not approved for this spike. Persian letter and digit code points occur in 8 of 10 text-layer contracts and are missing from the normalization list in architecture §4 step 6. Image coverage did not identify scanned pages (at most 3.5 % on pages that need OCR) | Partly addressed (P-07b): the `tessdata_best` Arabic model was measured — no gain on degraded pages, worse on dates and amounts, twice the time; Persian mapping is in the spike with tests. Still open: preprocessing and other engines not tried; architecture §4 step 6 list not yet extended |
 | F-22 | High | P-07b: local Tesseract does not reproduce the numbers of the text layer. On 88 text-layer pages rendered at 300 dpi, text layer and OCR give the same set of numeric tokens on 0 pages; OCR (fast model) misses about 30 % of amount-like and 10 % of date-like tokens, and half of the 1- and 2-digit numbers; the best model is worse. Consequences: "OCR every page" would damage numbers on pages that have a good text layer; and for scanned pages, where OCR is the only source, rent amounts, dates, and ID numbers read by OCR cannot be trusted without a separate control. Measured against a proxy reference (F-17) | Open — input to ARCH-1 and to field extraction |
 | F-23 | Medium | P-07b: the part order of hyphen-joined numbers (N-M against M-N) differs between repair v2 and repair v1 / pypdfium2 for 155 tokens on 10 pages; OCR settles only a few of them, in both directions. All other number classes agree in the three text-layer readings. Needs a bidirectional-text implementation with a permissive license (to be approved by name) or a person comparing a few pages locally | Open |
-| F-24 | Medium | P-07b: every sample contract names at least one city from a 65-city list, but only 3 to 5 of 11 name exactly one, with or without a window near property cue words. City mentions alone cannot give the property's city. The P-07b prompt refers to an ADR (number 0008) and an open decision (number 21) for this; neither exists in the repository yet, so the report does not link them | Open. P-07c: label-anchored extraction removes the ambiguity in form (7 of 11 contracts with exactly one city, 0 with two) but not in substance — see F-27 |
+| F-24 | Medium | P-07b: every sample contract names at least one city from a 65-city list, but only 3 to 5 of 11 name exactly one, with or without a window near property cue words. City mentions alone cannot give the property's city. The P-07b prompt refers to an ADR (number 0008) and an open decision (number 21) for this; neither exists in the repository yet, so the report does not link them | Superseded by the decision: suggestion + admin confirmation (P-07d, report 15.6) |
 | F-25 | Low | The `tessdata_best` model is downloaded from GitHub when the spike image is built. Upstream publishes no checksum, so the SHA-256 pinned in the Dockerfile records the first download (trust on first use; same bytes at tag 4.1.0 and on the default branch). The "best" runs pair it with Debian's fast English model. Acceptable for a spike; a production image needs a vetted model source | Open |
 | F-26 | Info | P-07b timing was taken with 12 parallel workers on a laptop and is about twice the per-page time of the P-07 run; the 17 / 35 CPU-hour projection for 1,000 contracts is an order of magnitude. The city list leaves out names that are also common words, so city counts are a lower bound | Open — information |
-| F-27 | High | P-07c: the city found by label-anchored extraction is not shown to be the property's city. No label hit lies inside a detected property section; every hit sits under another section's heading; and in 2 of the 4 contracts where it can be compared with the only city named inside the property sections, the two cities differ. Automatic assignment from this signal could attach a contract to the wrong city. High if the city drives who may see a contract; no extracted city was checked by a person | Open — input to the city decision; proposed: suggestion in the admin queue, no automatic assignment |
+| F-27 | High | P-07c: the city found by label-anchored extraction is not shown to be the property's city. No label hit lies inside a detected property section; every hit sits under another section's heading; and in 2 of the 4 contracts where it can be compared with the only city named inside the property sections, the two cities differ. Automatic assignment from this signal could attach a contract to the wrong city. High if the city drives who may see a contract; no extracted city was checked by a person | Mitigated by decision (P-07d): no automatic assignment in v1 |
 | F-28 | Medium | P-07c: finding the property section by heading words does not work on the sample. The heading phrases occur 146 times in 11 contracts (60 with a stricter rule), median section 15 lines, so they are clause wording, not form headings. The vocabulary was written without reading the contracts (data rules). A structural anchor has to be designed with the project lead looking at real layouts locally | Open |
 | F-29 | Medium | P-07c: the sample does not contain mixed layouts. By known headings and labels the 11 contracts form one family (6 identical-signature groups of 4, 2, 2, 1, 1, 1 that all merge at 75 % similarity). The project lead's "mixed formats" cannot be measured until contracts in other formats are added to the sample (extends F-18) | Open — project lead |
 | F-30 | Low | P-07c: 4 of 11 contracts have no recognized city label followed by a listed city, and 1 of the 7 single-city results rests on OCR text only. With the lower-bound city list, a property outside the list yields "no city" or only another party's city | Open |
