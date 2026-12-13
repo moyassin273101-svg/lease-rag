@@ -28,7 +28,8 @@ Everything derived from a contract carries the classification of the contract.
 | Embeddings | Confidential | **Not anonymous.** Text can be partially reconstructed from embeddings, and similarity queries leak content |
 | Processing / extraction metadata | Internal | May contain file names and error text quoting the contract |
 | Chat sessions and query history | Confidential | Questions and answers quote contract content |
-| Users, departments, department membership, roles, permissions | Restricted | Controls who sees what |
+| Users, cities, city grants, roles, permissions | Restricted | Controls who sees what |
+| Source provenance (source item id, path, last-modified time and by) | Internal | From the sync source ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)); paths and names may reveal parties |
 | Audit log | Restricted | Tamper-resistance required |
 
 The contracts are Saudi lease contracts, so the Personal Data Protection Law (PDPL) probably applies.
@@ -50,31 +51,51 @@ That must be confirmed with legal **[OPEN-7]**.
 ## 3. Authorization and isolation model
 
 Decided 2026-12-13 by the project lead: **single organization**
-([ADR-0001](../adr/0001-single-organization.md)) and **department-based access**
-([ADR-0002](../adr/0002-department-based-access.md)). Schema details are final only in Phase 3.
+([ADR-0001](../adr/0001-single-organization.md)) and **city-based access**
+([ADR-0008](../adr/0008-city-based-access.md), which supersedes the department scope of
+[ADR-0002](../adr/0002-department-based-access.md)). Schema details are final only in Phase 3.
 
 - The system uses permission-based RBAC (see [rbac-authorization.md](rbac-authorization.md)).
   RBAC decides *what operation* a user may perform.
-- Department membership decides *which contracts* the operation may touch. A contract belongs to
-  exactly one department (`contracts.department_id NOT NULL`). A user belongs to at most one
-  department (`users.department_id`, nullable).
-- A user may read a contract only if they are **active** and either belong to the contract's
-  department or hold the permission `contract:read_all`. A user with no department sees no
+- City grants decide *which contracts* the operation may touch. A contract has at most one city,
+  the **property** city (`contracts.city_id`, `NULL` while unassigned). A user may hold many
+  cities (`user_cities`, many-to-many).
+- A user may read a contract only if they are **active** and either the contract's city is one of
+  their cities or they hold the permission `contract:read_all`. A user with no city sees no
   contracts unless they hold `contract:read_all`. An inactive user sees nothing.
 - `contract:read_all` is read-only: it widens `SELECT` policies only. Write policies use the
-  department branch alone (§5.4).
+  city branch alone (§5.4).
 - There is no tenant model and no `organization_id` (ADR-0001).
-- Knowing a contract ID, contract number, or department ID grants nothing.
+- Knowing a contract ID, contract number, or city ID grants nothing. A city is never taken from a
+  file path or from a client-supplied value.
+
+**Unassigned contracts.** A contract created by the folder sync
+([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) starts with `city_id` `NULL`. It is
+visible only to holders of `contract:read_all`, to admins holding `contract:assign_city`, and to
+the service principal's ingestion branch (§5.4). The system stores a city **suggestion** (method,
+text-layer or OCR source, confidence); it is applied only when an admin confirms or corrects it
+through `authz.assign_contract_city` (§4). Automatic assignment exists as a capability and is
+disabled by configuration; the conditions for enabling it are in ADR-0008 (**[OPEN-21]**).
 
 **Derived data follows the contract.** Every contract-derived child table carries `contract_id`
-**and** `department_id`, with a composite foreign key `(contract_id, department_id)` →
-`contracts (id, department_id)` `ON UPDATE CASCADE`, and `contracts` has `UNIQUE (id, department_id)`.
-Moving a contract to another department moves all its derived rows in the same transaction; the
-change takes effect on the next query. Moves and department-membership changes go only through the
+**and** `city_id`, with a composite foreign key `(contract_id, city_id)` →
+`contracts (id, city_id)` `ON UPDATE CASCADE`, and `contracts` has `UNIQUE (id, city_id)`.
+Moving a contract to another city moves all its derived rows in the same transaction; the
+change takes effect on the next query. Assignments, moves, and city grants go only through the
 `authz` functions ([rbac-authorization.md §6](rbac-authorization.md#6-who-can-change-authorization-data)).
+A composite foreign key does not cascade from `NULL`, so how derived rows follow the **first**
+assignment (`NULL` → city) is an open design point (architecture ARCH-11); whatever is chosen,
+contract and derived rows change in one transaction.
+
+**Renewals** ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)). A renewal is a new contract
+row linked to its predecessor (`renews_contract_id`). Each contract in a chain is authorized on
+its own: a user may see only part of a chain.
 
 > Superseded by ADR-0002: the per-contract grant table `contract_access` (earlier baseline) is
 > removed from the v1 design. Per-contract and temporary grants are deferred; adding them needs a new ADR.
+>
+> Superseded by ADR-0008: `departments`, `users.department_id`, and `contracts.department_id`
+> (ADR-0002) are replaced by `cities`, `user_cities`, and `contracts.city_id`.
 
 ## 4. Database roles and privileges
 
@@ -84,12 +105,12 @@ Privileges are held by `NOLOGIN` group roles. Login roles are members and hold n
 |---|---|---|---|
 | `lease_db_owner` | Group, `NOLOGIN` | Owns the database, schemas, and all objects | `NOSUPERUSER NOCREATEROLE NOBYPASSRLS`. Cannot connect. Never in any application config |
 | `lease_migrator` | `LOGIN` | Runs reviewed migrations | `NOINHERIT` member of `lease_db_owner`; migrations run `SET ROLE lease_db_owner` so objects are owned by the owner role. Credentials exist only in the migration pipeline |
-| `lease_app_rw` | Group, `NOLOGIN` | Runtime privilege set | `SELECT/INSERT/UPDATE/DELETE` on specific tables only. Column-level `SELECT` on the access-lookup columns (rules below), no write on them. On the ingestion job table: `INSERT` only, with `WITH CHECK (submitted_by = current user AND the contract is in the user's department)`, no `UPDATE` of status/progress columns (specified, not granted until Phase 3; architecture ARCH-9). No DDL |
+| `lease_app_rw` | Group, `NOLOGIN` | Runtime privilege set | `SELECT/INSERT/UPDATE/DELETE` on specific tables only. Column-level `SELECT` on the access-lookup columns (rules below), no write on them. No `INSERT` on `contracts` or on the ingestion job table in v1: contracts and jobs are created by the folder sync ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md); architecture ARCH-9). No DDL |
 | `lease_app` | `LOGIN` | FastAPI runtime | Member of `lease_app_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing |
 | `lease_ro` | Group, `NOLOGIN` | Reporting privilege set | `SELECT` on approved tables/views only |
 | `lease_readonly` | `LOGIN` | Approved reporting | Member of `lease_ro`. `NOBYPASSRLS`. `default_transaction_read_only = on`. Created only if a reporting need is confirmed **[OPEN-9]** |
-| `lease_ingest_rw` | Group, `NOLOGIN` | **Proposed.** Ingestion privilege set | `SELECT` on `contracts` and `contract_documents`; `SELECT/INSERT/UPDATE/DELETE` only on `contract_pages`, `contract_fields`, `contract_chunks`, `chunk_embeddings`, and `extraction_runs`; on the ingestion job table (not named yet, architecture ARCH-9) `SELECT` plus column-level `UPDATE` on status/progress columns only, never `submitted_by`; column-level `SELECT` on the access-lookup columns (rules below); `INSERT` on the audit table. No DDL, no access to chat tables, no write on RBAC tables, `departments`, or the access-lookup columns. Gets its own policies per command, only for the commands granted here, with the same predicate text as `lease_app_rw` for that command (§5.2) |
-| `lease_ingest` | `LOGIN` | **Proposed.** Ingestion worker, Stage B ("load") only, outside the API process | Member of `lease_ingest_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Runs Stage B only; Stage A (steps A0 validate, A1 parse/render, A2 OCR) runs in separate sandboxes and holds **no** database credentials ([ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md), architecture §4). Stage B fails a job with status `integrity_mismatch` and loads nothing if the A0 page count differs from the pages produced by A1/A2. Each job sets `app.user_id` (transaction-local) only from the job row's `submitted_by`, which the API writes from the session and this role cannot change. Credentials exist only in the Stage B worker. Bulk re-processing without a requesting user is unresolved (architecture ARCH-8; `contract:read_all` is read-only and does not cover it) |
+| `lease_ingest_rw` | Group, `NOLOGIN` | **Proposed.** Ingestion privilege set | `SELECT` and `INSERT` on `contracts`, `contract_documents`, and the ingestion job table (the folder sync creates them, ADR-0007); `SELECT/INSERT/UPDATE/DELETE` only on `contract_pages`, `contract_fields`, `contract_chunks`, `chunk_embeddings`, and `extraction_runs`; on the ingestion job table (not named yet, architecture ARCH-9) `SELECT` plus column-level `UPDATE` on status/progress columns only, never `submitted_by`; column-level `SELECT` on the access-lookup columns (rules below); `INSERT` on the audit table. No DDL, no access to chat tables, no write on RBAC tables, `cities`, `user_cities`, `contracts.city_id`, or the access-lookup columns. Gets its own policies per command, only for the commands granted here; its predicate is the ingestion branch of §5.4 (unassigned rows, actor holds `contract:ingest`), never the `contract:read_all` branch |
+| `lease_ingest` | `LOGIN` | **Proposed.** Folder sync and ingestion Stage B ("load"), outside the API process | Member of `lease_ingest_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Runs Stage B only; Stage A (steps A0 validate, A1 parse/render, A2 OCR) runs in separate sandboxes and holds **no** database credentials ([ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md), architecture §4). Stage B fails a job with status `integrity_mismatch` and loads nothing if the A0 page count differs from the pages produced by A1/A2. Each job sets `app.user_id` (transaction-local) only from the job row's `submitted_by`, which for sync jobs is the service principal (below) and which this role cannot change afterwards. Credentials exist only in the sync and Stage B workers. Re-processing contracts that already have a city is unresolved (architecture ARCH-8; `contract:read_all` is read-only and does not cover it) |
 
 Rules:
 
@@ -103,14 +124,21 @@ Rules:
   an explicit line in a reviewed migration.
 - `lease_app` has no `CREATE` on any schema, no `TRUNCATE`, no `REFERENCES`, no `TRIGGER`.
 - `lease_app` has no write privilege on `roles`, `permissions`, `role_permissions`, `user_roles`,
-  `departments`, `users.department_id`, `users.is_active`, or `contracts.department_id` (a contract
-  gets its department on insert, checked by `WITH CHECK`; moves go through the `authz` functions).
+  `cities`, `user_cities`, `users.is_active`, `contracts.city_id`, or
+  `contracts.renews_contract_id` (a contract starts unassigned; assignment, moves, and renewal
+  links go through the `authz` functions).
   See [rbac-authorization.md §6](rbac-authorization.md#6-who-can-change-authorization-data).
 - **Access-lookup columns.** `lease_app_rw` and `lease_ingest_rw` get column-level `SELECT` on
-  exactly the columns the department predicate reads (§5.4): `users (id, department_id, is_active)`,
-  `user_roles (user_id, role_id)`, `role_permissions (role_id, permission_id)`,
-  `permissions (id, code)`. RLS on `users` and `user_roles` limits these roles to the current
-  user's own rows. Writes go only through the `authz` functions.
+  exactly the columns the city predicate reads (§5.4): `users (id, is_active)`,
+  `user_cities (user_id, city_id)`, `user_roles (user_id, role_id)`,
+  `role_permissions (role_id, permission_id)`, `permissions (id, code)`. RLS on `users`,
+  `user_cities`, and `user_roles` limits these roles to the current user's own rows. Writes go
+  only through the `authz` functions.
+- **Service principal** ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)). Sync and
+  ingestion jobs act as a non-person user (for example `svc_sync`) that holds only ingestion
+  permissions (for example `contract:ingest`) — never `contract:read_all`, no city grants, no
+  interactive login. It reaches only unassigned rows through the ingestion branch of §5.4. It is a
+  row in `users`, not a database role; the database login is `lease_ingest`.
 - **`authz` functions** (decided P-04). Every one is `SECURITY DEFINER`, owned by a `NOLOGIN` role,
   has a pinned `search_path`, and has `EXECUTE` revoked from `PUBLIC` and granted only to
   `lease_app_rw`. It reads the actor from the transaction context and writes its audit row in the
@@ -119,14 +147,27 @@ Rules:
     otherwise `NULL`, with no distinction between an unknown and an inactive subject. Every call is
     audited without the subject value in plain text (§5.3). First-login user creation is a separate
     `authz` function whose rules stay under **[OPEN-14]**.
-  - `authz.move_contract(contract_id, target_department_id)`: the **only** way to move a contract.
-    Checks `contract:change_department` for the actor, rejects inactive actors and unknown
-    departments, performs the move (derived rows follow via the composite FK cascade, §3).
-    `lease_app` has no `UPDATE` privilege on `contracts.department_id`, and the `UPDATE` policy's
-    `WITH CHECK` blocks writing a row into another department.
-  - `authz.grant_role`, `authz.set_user_department` and the other management functions
+  - `authz.move_contract(contract_id, target_city_id)`: the **only** way to move a contract from
+    one city to another. Checks `contract:change_city` for the actor, rejects inactive actors and
+    unknown cities, performs the move (derived rows follow via the composite FK cascade, §3).
+    `lease_app` has no `UPDATE` privilege on `contracts.city_id`, and the `UPDATE` policy's
+    `WITH CHECK` blocks writing a row into another city.
+  - `authz.assign_contract_city(contract_id, city_id)`: the **only** way to give an unassigned
+    contract its city (`NULL` → city). Checks `contract:assign_city`, rejects inactive actors and
+    unknown cities, records whether the admin confirmed or corrected the suggestion. Bulk
+    confirmation calls it per contract. It never changes an existing city. Automatic assignment,
+    when enabled under the ADR-0008 conditions, uses the same path and the same restriction.
+  - `authz.grant_city(user_id, city_id)` / `authz.revoke_city(user_id, city_id)`: the **only**
+    writers of `user_cities`. Check a permission (for example `user:manage_cities`), reject
+    self-grants and inactive actors.
+  - `authz.link_renewal(contract_id, predecessor_contract_id)`: the **only** writer of
+    `contracts.renews_contract_id` ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)).
+    Checks a permission (for example `contract:link_renewal`) and that the actor may access both
+    contracts.
+  - `authz.grant_role` and the other management functions
     ([rbac-authorization.md §6](rbac-authorization.md#6-who-can-change-authorization-data)).
 - Superseded by ADR-0002: column-level `SELECT` on `contract_access` (P-02 decision D-3).
+- Superseded by ADR-0008: `authz.set_user_department` and `contract:change_department`.
 - `lease_app` may `INSERT` into the audit table but not `UPDATE` or `DELETE` it.
 - Per-role settings: `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
   and a fixed `search_path`, applied with `ALTER ROLE … SET`.
@@ -143,8 +184,9 @@ its own connection path is a second door to the data, so it is deferred until ne
 RLS applies to every table that holds contract content or anything derived from it. Proposed set
 (names not final): `contracts`, `contract_documents`, `contract_pages`, `contract_fields`,
 `contract_chunks`, `chunk_embeddings`, `extraction_runs`, `chat_sessions`, `chat_messages`, and
-the ingestion job table (architecture ARCH-9). `users` and `user_roles` are also RLS-protected
-(own rows only for the group roles), because the access predicate reads them.
+the ingestion job table (architecture ARCH-9). `users`, `user_cities`, and `user_roles` are also
+RLS-protected (own rows only for the group roles), because the access predicate reads them. City
+suggestions and source provenance live in protected tables as well (names in Phase 3).
 `contract_access` was removed (superseded by ADR-0002).
 
 Each one gets:
@@ -162,7 +204,8 @@ RLS regardless, which is why neither attribute is given to any role in section 4
 With RLS enabled and no matching policy, PostgreSQL returns no rows. Policies are written
 `PERMISSIVE`, per command (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) and per group role. A role gets
 a policy only for the commands it is granted on that table (`lease_app_rw`, and `lease_ingest_rw`
-if adopted). For a given command, the predicate text is identical across roles. There is no catch-all policy:
+if adopted). `lease_app_rw` policies use the city predicate; `lease_ingest_rw` policies use the
+ingestion branch (§5.4). There is no catch-all policy:
 no `USING (true)` and no `WITH CHECK (true)` anywhere.
 
 ### 5.3 User context
@@ -194,16 +237,17 @@ COMMIT;                                       -- context is discarded here
 ### 5.4 Policy shape
 
 ```sql
--- Illustrative (ADR-0002). Final form in Phase 3.
--- One policy per command and per group role; lease_ingest_rw gets its own with the same predicate.
+-- Illustrative (ADR-0008). Final form in Phase 3.
+-- One policy per command and per group role.
 CREATE POLICY contract_chunks_select ON app.contract_chunks
   FOR SELECT TO lease_app_rw
   USING (
-    -- branch 1: the current active user's department
-    department_id = (SELECT u.department_id
-                     FROM app.users u
-                     WHERE u.id = current_setting('app.user_id', true)::uuid
-                       AND u.is_active)
+    -- branch 1: one of the current active user's cities
+    city_id IN (SELECT uc.city_id
+                FROM app.user_cities uc
+                JOIN app.users u ON u.id = uc.user_id
+                WHERE uc.user_id = current_setting('app.user_id', true)::uuid
+                  AND u.is_active)
     -- branch 2: the current active user holds contract:read_all (SELECT policies only)
     OR EXISTS (SELECT 1
                FROM app.users u
@@ -213,20 +257,30 @@ CREATE POLICY contract_chunks_select ON app.contract_chunks
                WHERE u.id = current_setting('app.user_id', true)::uuid
                  AND u.is_active
                  AND p.code = 'contract:read_all')
+    -- branch 3: unassigned rows, for an active user holding contract:assign_city (SELECT only)
+    OR (city_id IS NULL AND <the current active user holds contract:assign_city>)
   );
 ```
 
-- Both subqueries are **uncorrelated** (they do not reference the protected row), so they are
+- The subqueries are **uncorrelated** (they do not reference the protected row), so they are
   expected to run once per statement. Confirm with `EXPLAIN (ANALYZE, BUFFERS)` as `lease_app` in Phase 3.
-- A `NULL` department (user without a department) never equals a contract's department, so branch 1
-  returns nothing for that user. An unset `app.user_id` makes both branches false.
-- `INSERT`, `UPDATE`, and `DELETE` policies use **branch 1 only**: `contract:read_all` never allows
-  writes. `INSERT` and `UPDATE` policies use `WITH CHECK` so a row cannot be written into, or moved
-  into, a department the user does not belong to. A contract changes department only through
-  `authz.move_contract` (§4; decided P-04).
+- A `NULL` `city_id` (unassigned contract) is never `IN` a user's cities, so branch 1 hides
+  unassigned rows from every normal user. A user with no city gets an empty set. An unset
+  `app.user_id` makes every branch false.
+- `INSERT`, `UPDATE`, and `DELETE` policies for `lease_app_rw` use **branch 1 only**:
+  `contract:read_all` and `contract:assign_city` never allow writes. `UPDATE` policies use
+  `WITH CHECK` so a row cannot be moved into a city the user does not hold. A contract gets or
+  changes its city only through `authz.assign_contract_city` and `authz.move_contract` (§4).
+- **Ingestion branch** ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)). Policies for
+  `lease_ingest_rw` use one predicate: `city_id IS NULL AND <the current active user holds
+  contract:ingest>`, with the same text in `WITH CHECK`. The service principal can therefore
+  create and complete in-flight, unassigned rows and cannot read or write any contract that has a
+  city. What happens to a job still running when its contract is assigned, how sync events reach a
+  contract that already has a city (new version, rename, `source_missing`), and how
+  re-processing of assigned contracts runs, is open (architecture ARCH-8).
 - **Reading the lookup tables.** The subqueries run with the querying role's rights and are subject
-  to RLS. `users` and `user_roles` have RLS `ENABLE` + `FORCE` with a `SELECT` policy per group role
-  limited to the current user's own rows, for example
+  to RLS. `users`, `user_cities`, and `user_roles` have RLS `ENABLE` + `FORCE` with a `SELECT`
+  policy per group role limited to the current user's own rows, for example
   `USING (id = current_setting('app.user_id', true)::uuid)` on `users`. The group roles hold only
   the column-level `SELECT` from section 4.
 - If Phase 3 measurements show the subqueries are too slow, the fallback (carried over from P-02)
@@ -234,8 +288,12 @@ CREATE POLICY contract_chunks_select ON app.contract_chunks
   user parameter), owned by a `NOLOGIN` role with a pinned `search_path`. Measure first; it is not
   adopted now.
 - Superseded by ADR-0002: the `contract_access` predicate and its own-rows `SELECT` policy (P-02 D-3).
-- Every child table carries `contract_id` and `department_id` directly, so its policy compares one
+- Superseded by ADR-0008: the single-department equality predicate of ADR-0002.
+- Every child table carries `contract_id` and `city_id` directly, so its policy compares one
   indexed column and does not join through other RLS-protected tables.
+- **Renewal chains** ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)). Following
+  `renews_contract_id` is an ordinary query under the same policy: a predecessor or successor the
+  user may not see is simply absent.
 - Soft-deleted contracts (if soft delete is chosen, **[OPEN-5]**) are excluded inside the policy,
   not in application `WHERE` clauses.
 - `chat_sessions` / `chat_messages` are restricted to their owning user.
@@ -260,18 +318,24 @@ not against a fully compromised runtime. The controls in section 8 exist to keep
 
 ## 6. Contract data protection
 
-- **Lineage.** Every page, field, chunk, and embedding row has `NOT NULL` `contract_id` and
-  `department_id` (composite foreign key to its contract, §3), plus page number(s) and character
-  offsets, so each answer can be traced to its source.
+- **Lineage.** Every page, field, chunk, and embedding row has `NOT NULL` `contract_id`, and
+  `city_id` equal to its contract's (composite foreign key, §3; `NULL` only while the contract is
+  unassigned), plus page number(s) and character offsets, so each answer can be traced to its
+  source. Each page also stores its text source (`text_layer_repaired` or `ocr`) and, for OCR
+  pages, the OCR confidence; fields extracted from OCR pages carry an **unverified** flag
+  ([ADR-0009](../adr/0009-text-extraction-and-ocr-pipeline.md)).
+- **Source provenance.** Each document stores the source item id, eTag, path, last-modified time
+  and last-modified-by reported by the sync source, and the content SHA-256
+  ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)).
 - **Same policy for derived data.** Text, chunks, embeddings, fields, and metadata use the same
-  department predicate as the contract row (§5.4).
+  city predicate as the contract row (§5.4).
 - **Original PDFs.** Storage location is undecided **[OPEN-8]**. If files live outside PostgreSQL,
   the object store needs the same authorization boundary, and the database stores only a reference
   and a content hash.
 - **Logging.** Application and database logs never contain contract text, chunk text, extracted
   fields, or user questions. Logs carry IDs, counts, durations, and outcome codes.
 - **Chat history.** Messages store references to the chunks used, not copies of chunk text, so a
-  contract that was deleted, or moved out of the user's department, is not readable through old citations. Generated answers still
+  contract that was deleted, or moved to a city the user does not hold, is not readable through old citations. Generated answers still
   contain contract content, so chat tables are confidential and retention-bound **[OPEN-4]**.
 - **Failed extraction.** Failures are recorded in `extraction_runs` with status and error class.
   They are never dropped silently. Error text is sanitized so it does not carry contract content.
@@ -280,7 +344,11 @@ not against a fully compromised runtime. The controls in section 8 exist to keep
 
 - Deleting a contract removes its documents, pages, fields, chunks, and embeddings in the same
   transaction (`ON DELETE CASCADE` on child foreign keys, or an explicit ordered delete).
-- A deleted contract, a contract moved to another department, or a user moved or deactivated stops
+- **The folder sync never deletes.** A file deleted in the source flags the contract
+  `source_missing` and notifies an admin; a changed file adds a document version and keeps the old
+  one (ADR-0006, ADR-0007). Hard deletion is a separate audited operation **[OPEN-5]**.
+- A deleted contract, a contract moved to another city, or a user whose city grant was revoked or
+  who was deactivated stops
   appearing in (or seeing) retrieval on the next query, because RLS evaluates current rows on every
   query. No separate vector store exists that could go stale.
 - If soft delete is used, RLS hides the rows at once and a scheduled purge hard-deletes them after
@@ -335,20 +403,21 @@ not against a fully compromised runtime. The controls in section 8 exist to keep
 
 - Embeddings live in PostgreSQL next to the chunks, so they fall under the same RLS policies. There
   is no separate vector store with its own access model.
-- Every embedding row has `chunk_id`, `contract_id`, and `department_id` (`NOT NULL`, foreign keys;
-  composite foreign key to the contract, §3). The chunk/contract pair is constrained to match the
+- Every embedding row has `chunk_id`, `contract_id` (`NOT NULL`, foreign keys), and `city_id`
+  (composite foreign key to the contract, §3). The chunk/contract pair is constrained to match the
   parent chunk, so an embedding cannot point at a chunk of another contract.
-- Vector search runs under the department predicate (§5.4): it never returns chunks of another
-  department unless the user holds `contract:read_all`.
+- Vector search runs under the city predicate (§5.4): it never returns chunks of a city the user
+  does not hold, and never chunks of an unassigned contract, unless the user holds
+  `contract:read_all`.
 - Authorization is a SQL predicate applied by the database. Similarity is ranking only and is never
   an access decision.
 - The retrieval service also checks the result set against the user's access before building the
   prompt. Two layers, tested separately.
 - **Filtered approximate search.** HNSW and IVFFlat apply filters after the index scan. With RLS, a
-  user whose department has few contracts may get fewer than `k` results or none. This is a recall
+  user whose cities hold few contracts may get fewer than `k` results or none. This is a recall
   issue, not a leak. Options to evaluate at implementation: iterative index scans (pgvector 0.8+, to
   be verified against the installed version), exact search for small authorized sets (1,000
-  contracts makes this realistic), or partitioning by `department_id`. The answer must never be
+  contracts makes this realistic), or partitioning by `city_id`. The answer must never be
   "relax the filter".
 - Similarity scores are not returned for rows the user cannot see, and counts of hidden matches are
   not disclosed.
@@ -363,13 +432,16 @@ nobody is tempted to bypass it.
 |---|---|---|
 | Primary keys | `uuid` PK (B-tree, automatic) | Non-sequential IDs. This is not an access control, see IDOR rules |
 | Every foreign key column | B-tree | PostgreSQL does **not** index FK columns automatically. Needed for joins and cascade deletes |
-| `department_id` on `contracts` and on every contract-derived child table | B-tree on `(department_id)` | Column of the RLS predicate on every protected row access. Together with the lookups below, the most important indexes in the system |
-| Composite FK `(contract_id, department_id)` on every child table | B-tree on `(contract_id, department_id)` (an existing index leading with `contract_id` may serve; confirm with `EXPLAIN`) | Foreign key; `ON UPDATE CASCADE` when a contract moves; cascade deletes |
-| `contracts` | `UNIQUE (id, department_id)` | Target of the composite foreign keys |
-| `users` | B-tree on `(department_id)`; PK on `id` serves the predicate lookup | Department membership; moving users |
+| `city_id` on `contracts` and on every contract-derived child table | B-tree on `(city_id)` | Column of the RLS predicate on every protected row access. Together with the lookups below, the most important indexes in the system |
+| Composite FK `(contract_id, city_id)` on every child table | B-tree on `(contract_id, city_id)` (an existing index leading with `contract_id` may serve; confirm with `EXPLAIN`) | Foreign key; `ON UPDATE CASCADE` when a contract moves; cascade deletes |
+| `contracts` | `UNIQUE (id, city_id)` | Target of the composite foreign keys |
+| `contracts.renews_contract_id` | B-tree (partial, `WHERE renews_contract_id IS NOT NULL`, to confirm) | Self-reference foreign key; following a renewal chain ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)) |
+| Unassigned contracts | Partial index `WHERE city_id IS NULL` (to confirm with a real plan) | The admin assignment queue and the ingestion branch |
+| Documents | `UNIQUE` on the source item id; B-tree on the content SHA-256 | Sync lookups and duplicate detection ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) |
+| `user_cities` | `PRIMARY KEY (user_id, city_id)` + B-tree on `(city_id)` | The city branch of the RLS predicate on every request; listing a city's users. `users` PK on `id` serves the active-user lookup |
 | `user_roles` | `UNIQUE (user_id, role_id)` + B-tree on `(role_id)` | Permission resolution per request and the `contract:read_all` branch |
 | `role_permissions` | `UNIQUE (role_id, permission_id)` + B-tree on `(permission_id)` | Same |
-| `permissions.code`, `roles.name`, `departments.name`, `users` login identifier | `UNIQUE` | Integrity and lookup |
+| `permissions.code`, `roles.name`, `cities.name`, `users` login identifier | `UNIQUE` | Integrity and lookup |
 | `contracts.contract_number` | `UNIQUE` across the database (single organization, ADR-0001) | Lookup by business key |
 | `contract_chunks` | B-tree on `(contract_id, page_number)` | Fetching context around a hit; cascade delete |
 | `chunk_embeddings.embedding` | HNSW, operator class matching the model's metric (usually `vector_cosine_ops`) | Approximate nearest neighbour |
@@ -397,7 +469,10 @@ Rules:
 - No password, connection string, or key in source code, migrations, Docker files, or documentation.
 - `.env` is git-ignored. `.env.example` contains placeholders only.
 - Separate credentials for `lease_migrator`, `lease_app`, `lease_ingest` (if adopted), and `lease_readonly`, and separate sets
-  per environment. Development credentials are never reused in production.
+  per environment.
+- The Microsoft Graph application credential ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md))
+  is a certificate held in the secrets manager, available only to the sync process, with read
+  access to the one configured site or library (**[OPEN-12]**, **[OPEN-18]**). Development credentials are never reused in production.
 - Production secrets come from a secrets manager; the product is not chosen yet **[OPEN-12]**.
 - API keys for hosted model providers ([ADR-0003](../adr/0003-hosted-models-with-conditions.md))
   come only from the environment or the secrets manager, and are never logged.
@@ -445,8 +520,9 @@ layer or the hosting platform, and must be confirmed per environment before rele
 |---|---|
 | Authentication failures | PostgreSQL log (`log_connections`, failed auth lines) and application auth log |
 | Role, privilege, and schema changes | `log_statement = 'ddl'`; `pgaudit` to be evaluated when infrastructure is set up |
-| Role / permission changes, department membership changes, contract moves between departments | Application audit table: actor, target, action, before/after IDs, time |
+| Role / permission changes, city grants and revocations, city assignment (confirmed or corrected suggestion; automatic if ever enabled), contract moves between cities, renewal links | Application audit table: actor, target, action, before/after IDs, time |
 | `contract:read_all` assignment and removal | Application audit table, always; holder count reportable (ADR-0002) |
+| Sync events: added, duplicate ignored, new version, moved or renamed, `source_missing` | Application audit table: source item id, document ID, event, time — no path text beyond what provenance already stores |
 | Denied authorization attempts | Application audit table, with reason code |
 | Sensitive document access | Application audit table: user, contract ID, operation. Level of detail **[OPEN-13]** |
 | Administrative operations | PostgreSQL log + audit table |
@@ -468,28 +544,39 @@ Required automated tests, run against a real PostgreSQL instance once one exists
 | T2 | `lease_app`, `lease_readonly`, and `lease_ingest` (if adopted) are not superuser, not `BYPASSRLS`, own no tables | SQL |
 | T3 | Every table in the application schema has RLS enabled **and** forced, and at least one policy. Every policy on a protected table contains the approved access predicate for that table, and no policy has `USING (true)` or `WITH CHECK (true)` | SQL (catalog) |
 | T4 | Query with no user context returns zero rows on every protected table | SQL |
-| T5 | A user in department A cannot select, update, or delete department B's contracts, documents, pages, fields, chunks, embeddings, or extraction runs; no user can read another user's chats | SQL + API |
-| T6 | Vector search never returns another department's chunks (unless the user holds `contract:read_all`) | SQL + retrieval service |
+| T5 | A user holding only city A cannot select, update, or delete city B's contracts, documents, pages, fields, chunks, embeddings, or extraction runs; no user can read another user's chats | SQL + API |
+| T6 | Vector search never returns chunks of a city the user does not hold, or of an unassigned contract (unless the user holds `contract:read_all`) | SQL + retrieval service |
 | T7 | Deleting a contract removes it and all derived rows from retrieval in the next query | SQL + API |
 | T8 | Requesting an unauthorized contract by ID or contract number returns the same response as a non-existent one | API |
 | T9 | Client-supplied user ID, role, or permission in body, query, or header is ignored | API |
 | T10 | SQL injection payloads in every string parameter are treated as data | API |
 | T11 | Forced database errors produce no SQL, schema names, or secrets in the response | API |
 | T12 | Sequential requests from different users on one pooled connection do not share context | Integration |
-| T13 | `lease_app` and `lease_ingest` (if adopted) cannot write to RBAC tables, `departments`, `users.department_id`, `users.is_active`, or `contracts.department_id` (except a contract's department on insert, by `WITH CHECK`), or `UPDATE`/`DELETE` audit rows; `lease_ingest` has no access to chat tables | SQL |
+| T13 | `lease_app` and `lease_ingest` (if adopted) cannot write to RBAC tables, `cities`, `user_cities`, `users.is_active`, `contracts.city_id` (the ingestion role inserts contracts only with `city_id` `NULL`, by `WITH CHECK`), or `contracts.renews_contract_id`, or `UPDATE`/`DELETE` audit rows; `lease_ingest` has no access to chat tables | SQL |
 | T14 | After all migrations, the grants, policies, and role attributes match an approved snapshot | CI |
 | T15 | LLM tool arguments cannot change the acting user or widen scope | Retrieval service |
 | T16 | Ingestion Stage A steps A0, A1, and A2 have no DB credentials in their environment; A0 and A1 have no network access; A2 has none with local OCR, and egress only to the approved endpoint with hosted OCR | Integration |
-| T17 | The ingestion role cannot change a job's `submitted_by`; a job runs only as its `submitted_by` user; `lease_app` cannot insert a job for another user or for a contract outside the user's department | SQL + integration |
-| T18 | A user with no department sees no contracts or derived rows (unless they hold `contract:read_all`) | SQL + API |
-| T19 | A user holding `contract:read_all` can read every contract and derived row, but cannot write outside their own department | SQL + API |
+| T17 | The ingestion role cannot change a job's `submitted_by`; a job runs only as its `submitted_by` user (the service principal for sync jobs); `lease_app` cannot insert a contract or an ingestion job | SQL + integration |
+| T18 | A user with no city sees no contracts or derived rows (unless they hold `contract:read_all`) | SQL + API |
+| T19 | A user holding `contract:read_all` can read every contract and derived row, including unassigned ones, but cannot write outside their own cities | SQL + API |
 | T20 | An inactive user sees nothing, including when they hold `contract:read_all` | SQL + API |
-| T21 | Moving a contract with `authz.move_contract` moves all derived rows (cascade verified under `FORCE` RLS) and changes who sees it on the next query; the function rejects an actor without `contract:change_department`, an inactive actor, and an unknown target department, and writes one audit row; a direct `UPDATE` of `contracts.department_id` as `lease_app` fails; moving a user to another department changes what they see on the next query | SQL + API |
+| T21 | Moving a contract with `authz.move_contract` moves all derived rows (cascade verified under `FORCE` RLS) and changes who sees it on the next query; the function rejects an actor without `contract:change_city`, an inactive actor, and an unknown target city, and writes one audit row; a direct `UPDATE` of `contracts.city_id` as `lease_app` fails; granting or revoking a user's city changes what they see on the next query | SQL + API |
 | T22 | A page-count mismatch between ingestion steps A0 and A1 fails the job with status `integrity_mismatch` and loads nothing | Integration |
 | T23 | `authz.resolve_login` returns `NULL` for unknown and inactive subjects and does not reveal which (same result, no distinguishing error or audit detail returned to the caller); `PUBLIC` cannot execute it | SQL |
+| T24 | A user holding cities A and B sees the contracts of both and of no other city (multi-city union); revoking one city removes its contracts on the next query | SQL + API |
+| T25 | An unassigned contract (`city_id` `NULL`) and its derived rows are invisible to a normal user, whatever cities they hold; visible to a holder of `contract:read_all` and to a holder of `contract:assign_city` | SQL + API |
+| T26 | A stored city suggestion never changes `contracts.city_id`; only `authz.assign_contract_city` does, it rejects an actor without `contract:assign_city`, an inactive actor, an unknown city, and a contract that already has a city, moves the derived rows in the same transaction, and writes one audit row | SQL + API |
+| T27 | Automatic city assignment is disabled by default; when enabled in a test configuration it assigns only under the three-signal rule, only `NULL` → city, and never changes an existing city; a re-extraction that finds a different city only flags the contract | Integration |
+| T28 | A renewal chain respects per-contract RLS: a user sees only the contracts of the chain in their cities, with no count or hint of the rest; `renews_contract_id` changes only through `authz.link_renewal`, which rejects an actor without the permission or without access to both contracts; a suggested link is never applied by itself | SQL + API |
+| T29 | A file deleted in the sync source deletes no row: the contract is flagged `source_missing` and stays readable to authorized users; the sync has no code path and no privilege to delete contract data | SQL + integration |
+| T30 | A file whose content hash is already known creates no contract, no document, and no job; the event is logged | Integration |
+| T31 | The service principal (ingestion branch) cannot read or write a contract that has a city, or any derived row of one, and cannot read chat tables; it does not hold `contract:read_all` | SQL |
+| T32 | Every field extracted from an OCR page carries the unverified flag, each page row records its text source, and Family B tools return the flag | SQL + retrieval service |
+| T33 | Changed content for a known source item creates a new document version under the same contract, keeps the old version, and flags the contract | Integration |
+| T34 | `user_cities` changes only through `authz.grant_city` / `authz.revoke_city`: an actor without the permission, an inactive actor, and a self-grant are rejected; each change writes one audit row; a direct write as `lease_app` fails | SQL |
 
 No cross-organization tests: single organization ([ADR-0001](../adr/0001-single-organization.md)).
-Cross-department isolation is covered by T5, T6, and T18–T21.
+Cross-city isolation is covered by T5, T6, T18–T21, and T24–T27.
 
 **Finding severity**
 
@@ -506,10 +593,10 @@ Cross-department isolation is covered by T5, T6, and T18–T21.
 | ID | Question | Blocks | Status |
 |---|---|---|---|
 | OPEN-1 | One organization, or several? Any legal-entity separation between contract sets? | Table design, RLS policies | **Decided 2026-12-13:** single organization — [ADR-0001](../adr/0001-single-organization.md) |
-| OPEN-2 | Is access granted per user, per department, per portfolio/property, or a mix? | Access model, indexes | **Decided 2026-12-13:** per department; a contract in exactly one, a user in at most one; no per-contract or temporary grants — [ADR-0002](../adr/0002-department-based-access.md) |
-| OPEN-3 | May any role read all contracts? Who approves that assignment? | RLS policy, RBAC | **Decided 2026-12-13:** yes, via `contract:read_all` — [ADR-0002](../adr/0002-department-based-access.md). Approval stays OPEN-15; holders OPEN-16 |
+| OPEN-2 | Is access granted per user, per department, per portfolio/property, or a mix? | Access model, indexes | **Decided 2026-12-13, revised the same day:** per **city** (the property city); a user may hold many cities; no per-contract or temporary grants — [ADR-0008](../adr/0008-city-based-access.md), which supersedes the department scope of [ADR-0002](../adr/0002-department-based-access.md) |
+| OPEN-3 | May any role read all contracts? Who approves that assignment? | RLS policy, RBAC | **Decided 2026-12-13:** yes, via `contract:read_all` — [ADR-0002](../adr/0002-department-based-access.md), kept by [ADR-0008](../adr/0008-city-based-access.md). Approval stays OPEN-15; holders OPEN-16 |
 | OPEN-4 | Are chat sessions and queries retained? For how long? Can users delete them? | Chat tables, retention jobs | Open |
-| OPEN-5 | Hard delete or soft delete of contracts? Retention period? Legal hold? | Deletion design | Open |
+| OPEN-5 | Hard delete or soft delete of contracts? Retention period? Legal hold? | Deletion design | Open. Decided so far: deletion is a separate audited operation, never triggered by the folder sync or by a renewal ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md), [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) |
 | OPEN-6 | Which personal fields must be extracted and stored? Can any be dropped or masked? | Extraction schema, column encryption, masking before hosted calls (ADR-0003) | Open |
 | OPEN-7 | Does PDPL (or another regulation) apply? Is there a data residency requirement? | Hosting, retention, logging; **sending any real contract to a hosted service** (ADR-0003) | Open |
 | OPEN-8 | Where are original PDFs stored — PostgreSQL, file system, object storage? | Storage authorization | Open |
@@ -519,14 +606,19 @@ Cross-department isolation is covered by T5, T6, and T18–T21.
 | OPEN-12 | Hosting: on-premises, private cloud, or managed PostgreSQL? Which secrets manager? | Encryption, network, secrets | Open |
 | OPEN-13 | Must every contract read be audited, or only denials and admin actions? Log retention period? | Audit volume and design | Open |
 | OPEN-14 | How do users authenticate (corporate SSO / local accounts)? | `users` table, identity mapping | Open |
-| OPEN-15 | Who are the administrators, and is a second approver required for granting access? | Separation of duties | Open |
+| OPEN-15 | Who are the administrators, and is a second approver required for granting access? Includes the holders of `contract:assign_city`, `contract:change_city`, `user:manage_cities`, and `contract:link_renewal` | Separation of duties | Open |
 | OPEN-16 | Who holds `contract:read_all`, and how is the holder list reviewed? (Linked to OPEN-15) | Role design, go-live | Open |
+| OPEN-17 | Where is the synced contract folder? (A SharePoint document library is recommended; a personal OneDrive is discouraged) | Folder sync configuration ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) | Open |
+| OPEN-18 | IT approval for the Microsoft Graph application: `Sites.Selected` with read on the one site or library, admin consent, certificate credential | Folder sync; Phase 4 | Open — project lead reports approval is obtainable |
+| OPEN-19 | Who may write to the source folder? (Anyone who can write there can insert a document into the system) | Poisoning risk R19 | Open |
+| OPEN-20 | Who owns the canonical city list (adding a city, spelling variants)? | `cities` table, city suggestions | Open |
+| OPEN-21 | Labelled set for enabling automatic city assignment: who builds it, from which contracts, at least 100 with a known property city, kept outside the repository | Automatic city assignment stays disabled ([ADR-0008](../adr/0008-city-based-access.md)) | Open — not needed for v1 |
 
 ## 17. Risks identified
 
 | # | Risk | Severity | Mitigation / state |
 |---|---|---|---|
-| R1 | Authorization scope undefined; tables designed too early would need a risky retrofit | High | Scope decided (ADR-0001, ADR-0002); tables still wait for Phase 3 of the build plan |
+| R1 | Authorization scope undefined; tables designed too early would need a risky retrofit | High | Scope decided (ADR-0001, ADR-0008); tables still wait for Phase 3 of the build plan |
 | R2 | RLS relies on `app.user_id` set by the runtime; SQL injection as `lease_app` defeats it | High | Parameterized queries only, no LLM SQL, tests T9–T11 (§5.6) |
 | R3 | Embeddings treated as non-sensitive and exported or logged | High | Classified confidential, same RLS and backup rules |
 | R4 | Contract text sent to an external LLM, embedding, or OCR API | High | Accepted in principle by the project lead (ADR-0003); blocked until written legal confirmation (OPEN-7). No real contract is sent before that. Conditions in ADR-0003 |
@@ -537,10 +629,14 @@ Cross-department isolation is covered by T5, T6, and T18–T21.
 | R9 | A new table shipped without RLS | Medium | Rule in §12, catalog test T3 |
 | R10 | Encryption at rest assumed but never verified | Medium | §13 states unverified; verification is a release gate |
 | R11 | Logs capture bind parameters containing contract text | Medium | Logging settings in §14 |
-| R12 | Administrator grants themselves access to everything (for example `contract:read_all`) | Medium | Self-assignment rejected; assignment only through `authz` functions, always audited; OPEN-15, OPEN-16 |
+| R12 | Administrator grants themselves access to everything (for example `contract:read_all`, or every city) | Medium | Self-assignment rejected; assignment only through `authz` functions, always audited; OPEN-15, OPEN-16 |
 | R13 | Chat history exposes content of contracts the user later lost access to | Low | Store chunk references; answers remain, retention per OPEN-4 |
-| R14 | Malicious PDF exploits a parser or OCR library during ingestion to reach credentials or act as another user | Medium | Two-stage ingestion (architecture §4, ADR-0004): Stage A steps A0/A1/A2 sandboxed with no DB credentials and network only as specified; A0 and A1 use different PDF libraries and Stage B cross-checks the page count; Stage B validates output against a strict schema and acts only as the job's `submitted_by`. Tests T16, T17, T22. Not yet implemented |
-| R15 | Wrong or stale department assignment (user or contract) exposes a department's contracts to the wrong people | Medium | Changes only through `authz` functions, audited; take effect on the next query (T21) |
-| R16 | `contract:read_all` held by too many users or kept after a job change | Medium | Assignment only through `authz` functions, always audited, holder count reportable (ADR-0002); holder review OPEN-16 |
+| R14 | Malicious PDF exploits a parser or OCR library during ingestion to reach credentials or act as another user | Medium | Two-stage ingestion (architecture §4, ADR-0004): Stage A steps A0/A1/A2 sandboxed with no DB credentials and network only as specified; A0 and A1 use different PDF libraries and Stage B cross-checks the page count; Stage B validates output against a strict schema and acts only as the job's `submitted_by` (the service principal for sync jobs, limited to unassigned rows). Tests T16, T17, T22. Not yet implemented |
+| R15 | Wrong or stale city (a contract's city, or a user's city grants) exposes a city's contracts to the wrong people | **High** | No automatic assignment in v1: the extracted city is a suggestion that an admin confirms (ADR-0008; spike finding F-27). Assignment, moves, grants only through `authz` functions, audited; take effect on the next query (T21, T24–T27, T34). Owner of the city list: OPEN-20 |
+| R16 | `contract:read_all` held by too many users or kept after a job change; the same for city grants | Medium | Assignment only through `authz` functions, always audited, holder count reportable (ADR-0002); holder review OPEN-16 |
 | R17 | Stage A scratch output (contract text) left on disk, readable by other jobs, or included in backups | Medium | Scratch rules in ADR-0004: per-job `0700` directory on local disk, only own job mounted, deleted after commit or within 24 h of failure, excluded from backups, never logged; disk encryption to verify (rule 14). Not yet implemented |
 | R18 | Contract data (real contracts, extracted text, personal data) committed to the public repository; exposure is permanent through forks and caches and cannot be undone by deletion | High | [ADR-0005](../adr/0005-public-repository.md): CLAUDE.md rule 15; `.gitignore` PDF/notebook rules; pre-commit block hook; Gitleaks in CI (detects secrets, not Arabic contract text); synthetic-only test data; GitHub secret scanning + push protection, private vulnerability reporting, fork-PR workflow approval, and branch protection (applied on GitHub 2026-12-13 and verified read-only, ADR-0005 addendum). Human review of every PR remains the control for contract text |
+| R19 | A person with write access to the synced source folder inserts a crafted or false document (poisoning), or replaces a contract's content | High | [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md): read-only Graph access for the system; restrict who may write to the folder (OPEN-19); provenance (source path, last-modified time and by) stored and shown with citations; changed content creates a new version and a flag, never a silent replacement; Stage A sandbox; retrieved text treated as untrusted; every new contract waits for admin city confirmation before normal users see it. Not yet implemented |
+| R20 | A wrong renewal link attaches one lease's history to another | Medium | [ADR-0006](../adr/0006-contract-lifecycle-renewals.md): links are suggested, applied only through `authz.link_renewal` by an authorized user, audited; per-contract RLS still applies inside a chain (T28) |
+| R21 | A number read by OCR is wrong and is presented as fact (rent, date, ID) | High | [ADR-0009](../adr/0009-text-extraction-and-ocr-pipeline.md): text layer first, OCR only as fallback; fields from OCR pages flagged unverified and answers say so (T32). Field-level OCR accuracy is unmeasured (spike findings F-17, F-22) — open until a human-transcribed set or hosted OCR after OPEN-7 |
+| R22 | The Graph application credential leaks or is granted more than one library | Medium | `Sites.Selected` with read on one site or library; certificate in the secrets manager (OPEN-12); no write or delete permission on the source; IT approval OPEN-18. Not yet implemented |
