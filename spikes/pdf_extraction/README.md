@@ -1,4 +1,4 @@
-# Spike: Arabic PDF extraction and OCR measurement (P-07)
+# Spike: Arabic PDF extraction and OCR measurement (P-07, P-07b)
 
 **Spike, not production. Delete or replace in Phase 4.** Nothing here is imported by the
 application, and none of it is a design decision. It exists to put numbers behind ARCH-1
@@ -36,6 +36,12 @@ Real contracts must not reach any hosted service before OPEN-7 is approved (ADR-
 | `metrics.py` | CER, WER, order-independent word recall, percentiles |
 | `guard.py` | Output guard for the summary and the run log |
 | `tests/test_spike.py` | Unit tests, synthetic strings only |
+| `run_followup.py` | P-07b: number fidelity, OCR accuracy for two models, city signal, OCR-every-page timing |
+| `order.py` | P-07b: reading-order repair v2 (keeps numbers, dates, Latin runs) and the reading-order gate |
+| `fidelity.py` | P-07b: numeric-token comparison between two readings of a page (counts only) |
+| `cities.py` | P-07b: Saudi city list (escaped code points) and per-contract city counts |
+| `diagnose_numbers.py` | P-07b: counts by token shape that explain the number-fidelity result |
+| `tests/test_followup.py` | Unit tests for the P-07b modules, synthetic strings only |
 
 ## Build
 
@@ -90,6 +96,21 @@ Outputs in the work folder: `summary.json` (aggregates, guarded), `run.log` (gua
   read by Tesseract (`ara`, `ara+eng`; psm 4 and 6), compared with the text layer after the same
   search normalization. Repeated with seeded synthetic degradation (mild, medium, strong).
 - **Scanned pages:** Tesseract word confidence, Arabic-letter ratio, lexicon hit-rate.
+
+## P-07b follow-up
+
+Build as `lease-spike:p07b`. The image adds the Arabic model from `tessdata_best` (tag 4.1.0),
+downloaded at build time and checked against a pinned SHA-256; the "best" runs use that model
+with Debian's `eng` model. Run with the same hardened flags as above, replacing the last line:
+
+```sh
+  --entrypoint python lease-spike:p07b /app/run_followup.py --workers 12
+  --entrypoint python lease-spike:p07b /app/diagnose_numbers.py   # after run_followup.py
+```
+
+Outputs in the work folder: `summary_b.json`, `summary_b_numbers.json`, `run_b.log` (aggregates,
+guarded); `b/text/`, `b/img/` (confidential). `python-bidi` is not used (LGPL v3); `order.py` is
+an in-house approximation, not a bidirectional-text implementation.
 
 ## Known limits
 
