@@ -33,8 +33,7 @@ The following safeguards apply:
 3. **On GitHub, configured by the project lead:** secret scanning with push protection, private
    vulnerability reporting, approval required for workflows from fork pull requests, and branch
    protection on `main` (required check `ci-summary`). These are repository settings outside this
-   repository's files; their verified state is tracked in `HANDOFF.md` §6 (finding F-12) until all
-   four are in place.
+   repository's files; they were applied on 2026-12-13 (see the addendum).
 
 ## Consequences
 
@@ -52,3 +51,27 @@ The following safeguards apply:
 - Risk R18 is added to [database-security.md §17](../security/database-security.md#17-risks-identified).
 - The architecture Phase 1 spike reads real sample PDFs only from a folder outside the repository;
   its report in the repository holds aggregate numbers only.
+
+## Addendum — GitHub settings applied (2026-12-13)
+
+Applied by the Architect on 2026-12-13. Each item marked "verified" was read back the same day
+with read-only GitHub API calls (`gh api`) by Claude Code.
+
+| Area | Setting | State |
+|---|---|---|
+| Reporting | Private vulnerability reporting | Enabled (verified) |
+| Supply chain | Dependency graph; Dependabot alerts; Dependabot security updates | Enabled (verified) |
+| Supply chain | Malware alerts | Enabled (no read API; not independently verified) |
+| Secrets | Secret scanning; push protection | Enabled (verified) |
+| Code scanning | CodeQL default setup | Configured (verified); no supported language detected yet, so it analyzes nothing until code exists |
+| Actions | Allowed actions: owner + GitHub-created only; full-SHA pinning required | Enabled (verified) |
+| Actions | Approval required for workflows from **all external contributors** | Enabled (verified) |
+| Actions | Default workflow token read-only; Actions cannot create or approve pull requests | Enabled (verified) |
+| `main` | PR required (0 approvals — single maintainer); required check `ci-summary` (source: GitHub Actions); branch up to date; conversation resolution; no bypass for administrators; no force-push; no deletion | Enabled (verified) |
+| Releases | Release immutability | Enabled (verified) |
+
+Deliberately **not** enabled: AI scanning / agentic autofix (paid credits), required approvals
+(single maintainer — an author cannot approve their own PR), signed commits.
+
+With 0 required approvals, the human review that ADR-0005 relies on for contract text is the
+project lead's own review of each PR before merging; no second person is required by GitHub.
