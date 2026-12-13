@@ -19,7 +19,7 @@ Role names, permission codes, and table shapes below are proposals. They are not
 
 Both must pass. A permission without a city grant (or `contract:read_all`) gives access
 to nothing. A city grant without the permission does not allow the operation. A contract that has
-no city yet (unassigned) is outside every user's cities.
+no confirmed city yet sits in the reserved `UNASSIGNED` city, which no user can be granted.
 
 Five concerns are kept in separate modules, so that none of them can quietly do another's job:
 
@@ -37,14 +37,14 @@ Illustrative. Column lists show the security-relevant fields only.
 
 | Table | Key columns | Constraints | Indexes |
 |---|---|---|---|
-| `cities` | `id uuid PK`, `name`, normalized Arabic spelling variants | `UNIQUE (name)` | PK, unique |
+| `cities` | `id uuid PK`, `code`, `name`, normalized Arabic spelling variants, `is_system` (true only for the reserved `UNASSIGNED` row) | `UNIQUE (code)`, `UNIQUE (name)`, exactly one system row | PK, unique |
 | `users` | `id uuid PK`, `external_subject`, `email`, `is_active`, `created_at` (the service principal of [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md) is a non-person row here) | `UNIQUE (external_subject)`, `UNIQUE (lower(email))` | PK, unique indexes |
 | `user_cities` | `user_id FK`, `city_id FK`, `granted_by FK users`, `granted_at` | `PK (user_id, city_id)`, FKs `ON DELETE CASCADE` from user | PK, `(city_id)` |
 | `roles` | `id uuid PK`, `name`, `description`, `is_system` | `UNIQUE (name)` | PK, unique |
 | `permissions` | `id uuid PK`, `code`, `description` | `UNIQUE (code)`, `CHECK` on code format (`resource:action`) | PK, unique |
 | `user_roles` | `user_id FK`, `role_id FK`, `granted_by FK users`, `granted_at` | `PK (user_id, role_id)`, FKs `ON DELETE CASCADE` from user and role | PK, `(role_id)` |
 | `role_permissions` | `role_id FK`, `permission_id FK` | `PK (role_id, permission_id)` | PK, `(permission_id)` |
-| `contracts` | `id uuid PK`, `contract_number`, `city_id FK cities NULL` (`NULL` = unassigned), `status` (`active`, `expired`, `renewed`, `archived`), `renews_contract_id FK contracts NULL`, `created_by FK users`, `created_at`, `deleted_at?` | `UNIQUE (contract_number)` (whole database, [ADR-0001](../adr/0001-single-organization.md)), `UNIQUE (id, city_id)`, `CHECK` on status | PK, unique, `(city_id)`, `(renews_contract_id)`, partial on live rows and on unassigned rows |
+| `contracts` | `id uuid PK`, `contract_number`, `city_id FK cities NOT NULL` (the reserved `UNASSIGNED` city until an admin confirms the property city), `status` (`active`, `expired`, `renewed`, `archived`), `renews_contract_id FK contracts NULL`, `created_by FK users`, `created_at`, `deleted_at?` | `UNIQUE (contract_number)` (whole database, [ADR-0001](../adr/0001-single-organization.md)), `UNIQUE (id, city_id)`, `CHECK` on status | PK, unique, `(city_id)`, `(renews_contract_id)`, partial on live rows and on unassigned rows |
 
 Every contract-derived child table (documents, pages, fields, chunks, embeddings, extraction runs)
 carries `contract_id` **and** `city_id` with a composite foreign key
@@ -65,7 +65,8 @@ Notes:
 ### Example permission codes (not final)
 
 `contract:read`, `contract:delete`, `contract:read_all`, `contract:assign_city`,
-`contract:change_city`, `contract:link_renewal`, `contract:ingest` (service principal only),
+`contract:change_city`, `contract:link_renewal`, `contract:reprocess`, `contract:ingest`
+(service principal only),
 `chat:query`, `user:manage`, `user:manage_cities`, `role:manage`, `audit:read`.
 
 (`contract:grant_access` was removed with per-contract grants — superseded by ADR-0002.
@@ -109,8 +110,10 @@ Decided in [ADR-0008](../adr/0008-city-based-access.md).
    hold `contract:read_all`.
 2. **Contracts.** A contract has at most one city: the **property** city. A new contract arrives
    through the folder sync ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) with no city
-   (**unassigned**). It is visible only to holders of `contract:read_all`, to admins holding
-   `contract:assign_city`, and to the service principal's ingestion branch.
+   (**unassigned**: it references the reserved `UNASSIGNED` system city; `city_id` is never
+   `NULL`). It is visible only to holders of `contract:read_all`, to admins holding
+   `contract:assign_city` (read only), and to the service principal while an open ingestion job
+   exists for it.
 3. **Assigning the city.** The system stores a suggestion (method, text-layer or OCR source,
    confidence). An admin holding `contract:assign_city` confirms or corrects it through
    `authz.assign_contract_city`, with an audit row; a bulk-confirmation screen calls the same
@@ -118,7 +121,8 @@ Decided in [ADR-0008](../adr/0008-city-based-access.md).
    a city's users only after this step.
 4. **Automatic assignment** exists as a capability and is disabled by configuration. Enabling it
    needs measured precision of at least 99 % on at least 100 contracts with a known property city
-   (**[OPEN-21]**) and the three-signal rule of ADR-0008. It may only move `NULL` → city.
+   (**[OPEN-21]**) and the three-signal rule of ADR-0008. It may only move `UNASSIGNED` → city,
+   never city → city.
 5. **Moving a contract.** Only through `authz.move_contract(contract_id, target_city_id)`
    (section 6), which checks `contract:change_city` for the actor and writes the audit row.
    `ON UPDATE CASCADE` moves all derived rows in the same transaction. The move takes effect on the
@@ -153,13 +157,19 @@ pinned `search_path` and `EXECUTE` granted only to `lease_app_rw`. Each function
 | Function | Only way to… | Permission (example) | Rejects |
 |---|---|---|---|
 | `authz.grant_role` and related | change roles and permissions | `user:manage`, `role:manage` | section 3 guards |
-| `authz.grant_city` / `authz.revoke_city` | write `user_cities` | `user:manage_cities` | self-grant, inactive actor, unknown city |
-| `authz.assign_contract_city(contract_id, city_id)` | give an unassigned contract its city (`NULL` → city) | `contract:assign_city` | inactive actor, unknown city, a contract that already has a city |
-| `authz.move_contract(contract_id, target_city_id)` (decided P-04, F-08; city scope per ADR-0008) | move a contract between cities | `contract:change_city` | inactive actor, unknown target city |
+| `authz.grant_city` / `authz.revoke_city` | write `user_cities` | `user:manage_cities` | self-grant, inactive actor, unknown city, **system city** (the reserved `UNASSIGNED` city can never be granted) |
+| `authz.assign_contract_city(contract_id, city_id)` | give an unassigned contract its city (`UNASSIGNED` → city) | `contract:assign_city` | inactive actor, unknown city, system city as target, a contract that is not in the reserved city |
+| `authz.move_contract(contract_id, target_city_id)` (decided P-04, F-08; city scope per ADR-0008) | move a contract between cities | `contract:change_city` | inactive actor, unknown target city, system city as source or target |
 | `authz.link_renewal(contract_id, predecessor_contract_id)` | write `contracts.renews_contract_id` | `contract:link_renewal` | inactive actor, an actor without access to both contracts |
+| `authz.request_reprocess(contract_id, reason)` (decided P-09) | open an ingestion job by a person; a bulk re-run is a batch of these | `contract:reprocess` | inactive actor, an actor without access to the contract |
 
-For moves and assignments, derived rows change in the same transaction (composite foreign key
-`ON UPDATE CASCADE` for moves; the first assignment from `NULL` is architecture ARCH-11).
+For moves and assignments, derived rows change in the same transaction through the composite
+foreign key `ON UPDATE CASCADE`; the first assignment is an ordinary move from the reserved city
+(architecture ARCH-11, decided).
+
+The folder-sync fetcher has its own entry point outside this set: `ingest.enqueue_document(...)`,
+the only thing its database role may execute
+([database-security.md §4](database-security.md#4-database-roles-and-privileges)).
 `lease_app` has no `UPDATE` privilege on `contracts.city_id`, and the `UPDATE` policy's
 `WITH CHECK` blocks writing a row into another city as well. Who holds these permissions is
 **[OPEN-15]**.
@@ -220,10 +230,11 @@ Mechanics are specified in [database-security.md §5](database-security.md#5-row
 
 - RLS is enabled and forced on contracts and every derived table.
 - `SELECT` policies allow a row when the row's `city_id` is one of the current active user's
-  cities, or the current active user holds `contract:read_all`; unassigned rows are also visible
-  to an active holder of `contract:assign_city`. Write policies use the city branch only.
-- The ingestion role's policies use only the ingestion branch: unassigned rows, actor holds
-  `contract:ingest` (ADR-0007).
+  cities, or the current active user holds `contract:read_all`; rows in the reserved `UNASSIGNED` city are
+  also visible to an active holder of `contract:assign_city`. Write policies use the city branch only.
+- The loader's policies use only the **job-scoped** branch: the actor holds `contract:ingest` and
+  an open, claimed job exists for the contract (ADR-0007). No job, no access.
+- The fetcher has no table privilege at all.
 - The runtime role has no `BYPASSRLS` and owns no tables.
 - Context is transaction-local, so pooled connections do not carry it between requests.
 - No context means no rows.
@@ -264,7 +275,7 @@ Details: [database-security.md §9](database-security.md#9-vector-retrieval-secu
 | Bulk operations check every item | One unauthorized ID fails or is silently excluded, consistently |
 | File downloads use the same check | No direct or guessable storage URLs. Signed URLs, if used, are short-lived and issued after the check |
 | Write paths check the target too | Moving a contract to another city, or linking a renewal to its predecessor, requires the matching permission and access to both |
-| Exports and background jobs carry the requesting user | A job never runs with broader access than the user who started it. Sync and ingestion jobs run as the service principal, which reaches only unassigned rows (ADR-0007) |
+| Exports and background jobs carry the requesting user | A job never runs with broader access than the user who started it. Ingestion jobs run as the service principal, which reaches a contract only while an open job exists for it (ADR-0007) |
 | Renewal chains are checked per contract | History mode returns only the contracts of a chain that the user may see, with no count or hint of the others (ADR-0006) |
 
 ## 11. Preventing privilege escalation
@@ -306,14 +317,16 @@ Not logged: contract text, chunk text, extracted fields, question text, tokens, 
 | City assignment | A suggestion never changes a contract's city; only `authz.assign_contract_city` does; automatic assignment is disabled by default and, when enabled in a test, never overwrites an existing city |
 | Moves and grants | Contract moved (only via `authz.move_contract`) or a user's city granted or revoked → the next request reflects it, including retrieval and cached permissions; a move without `contract:change_city`, by an inactive actor, or to an unknown city is rejected |
 | Renewals | A chain shows only the contracts the user may see; a link is written only via `authz.link_renewal` |
-| Service principal | Cannot read or write a contract that has a city; holds no `contract:read_all` |
+| Service principal | No open job → no rows of that contract, whatever its city; a job survives assignment or a move; holds no `contract:read_all`; no chat tables |
+| Reserved city | `UNASSIGNED` cannot be granted to any user or used as a move target |
+| Fetcher | Can execute `ingest.enqueue_document` only; no direct table access |
 | Login | `authz.resolve_login` returns `NULL` for unknown and inactive subjects and does not reveal which |
 | Escalation | Self-role-assignment, self-granting a city, self-assigning `contract:read_all`, granting a higher role than held, mass-assignment payloads, removing the last administrator |
 | Client-supplied identity | Forged `user_id`, role, permission, or `city_id` in body, query, and headers is ignored |
 | Pool isolation | Alternating users on a single pooled connection never see each other's rows |
 | Audit | Each denial and each authorization change produces exactly one audit row with no contract content |
 
-SQL-level tests T1–T34 are listed in [database-security.md §15](database-security.md#15-security-testing).
+SQL-level tests T1–T39 are listed in [database-security.md §15](database-security.md#15-security-testing).
 Tests run against a real PostgreSQL instance with the real roles, not against a superuser
 connection and not against mocks, because superusers bypass RLS and would make every test pass.
 
