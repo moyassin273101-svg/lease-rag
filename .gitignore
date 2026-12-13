@@ -1,0 +1,46 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Contract data — never commit real contracts or anything extracted from them
+data/
+contracts/
+# Case-insensitive: *.pdf alone misses .PDF on case-sensitive clones (Linux CI)
+*.[pP][dD][fF]
+*.dump
+*.pgdump
+*.sql.gz
+*.backup
+*.bak
+backups/
+dumps/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.tox/
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+# Notebooks can store contract text in cell outputs. Un-ignore only with a pre-commit
+# output-stripping hook in place (architecture §8, Phase 2).
+*.ipynb
+
+# Local Claude settings
+.claude/settings.local.json
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
