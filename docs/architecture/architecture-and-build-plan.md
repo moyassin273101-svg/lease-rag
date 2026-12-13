@@ -315,3 +315,21 @@ A phase starts only when its entry condition holds.
 | ARCH-11 | How derived rows follow a contract's **first** city assignment, given that a composite foreign key with `ON UPDATE CASCADE` does not cascade from `NULL` | **Decided 2026-12-13 (P-09)** — [ADR-0008](../adr/0008-city-based-access.md) addendum: `contracts.city_id` is `NOT NULL`; unassigned contracts reference a reserved system city (`UNASSIGNED`), so the composite foreign key is always enforced and the first assignment is an ordinary move through the cascade. The reserved city can never be granted |
 
 Decisions, once made, are recorded as ADRs in `docs/adr/` and reflected in HANDOFF.md.
+
+## 10. Scalability (ADR-0010)
+
+Decided in [ADR-0010](../adr/0010-right-sized-scalability.md): the system is sized for about 20
+users and about 1,000 contracts, and each scalability component has a v1 decision, a measurable
+trigger for revisiting it, and a security constraint.
+
+| Topic | Version 1 |
+|---|---|
+| Load balancing | Stateless API, server-side sessions in PostgreSQL, 2 instances behind an internal reverse proxy; no sticky sessions |
+| Caching | No shared cache of contract content, retrieval results, citations, or answers; `Cache-Control: no-store` on contract data; no Redis |
+| CDN | None; the API never passes through a CDN |
+| Sharding | Not used; partitioning would be the next step if ever needed |
+| Replication | For durability only (point-in-time recovery, standby per OPEN-10); authorization-relevant reads go to the primary |
+| Message queue | The PostgreSQL job table (§4), with leases, retries with backoff, a dead-letter status, idempotency by content hash, and concurrency caps |
+| Rate limiting | Required in v1: per-user chat limits, daily token budget, login limits, OCR concurrency cap; `429` with `Retry-After`; state in PostgreSQL |
+
+The Phase 7 load test (§8) measures against the triggers in ADR-0010.
