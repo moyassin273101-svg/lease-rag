@@ -1,0 +1,162 @@
+# Lease-RAG — CI pipeline and CD design
+
+| | |
+|---|---|
+| Status | CI: **implemented** in `.github/workflows/ci.yml` (P-04). CD: **design only**, no deploy workflow; blocked on hosting **[OPEN-12]** |
+| Related | [architecture §8 build plan](../architecture/architecture-and-build-plan.md#8-build-plan), [database-security.md §4, §11, §12](../security/database-security.md#12-migrations-and-integrity) |
+
+**[OPEN-n]** references point to [database-security.md §16](../security/database-security.md#16-open-business-decisions).
+
+---
+
+## 1. CI principles
+
+- Triggers: `pull_request` (any branch), `push` to `main`, `workflow_dispatch`. Never
+  `pull_request_target`, so code from a pull request never runs with a write token or secrets.
+- The workflow token is read-only (`permissions: contents: read`); no job widens it.
+- Every third-party action is pinned to a full commit SHA, with the release tag in a comment.
+- Downloaded CLI binaries are pinned by version and checked twice before they run: against the
+  release's official checksum file and against a SHA-256 value pinned in the workflow. No `curl | sh`.
+- `actions/checkout` runs with `persist-credentials: false`. No repository or organization secrets
+  are used. No job reads or downloads contract data; the repository holds none (`.gitignore`, the
+  pre-commit block hook, and Gitleaks enforce that).
+- One check to require in branch protection: **`ci-summary`**.
+
+## 2. CI jobs
+
+| Job | Protects against | Tool (version) | License | Active from |
+|---|---|---|---|---|
+| `secrets-scan` | Credentials, keys, or tokens committed anywhere in the git history | Gitleaks CLI 8.30.1 (binary, not the Gitleaks Action) | MIT | Now |
+| `docs-check` | Broken links and anchors, undefined or duplicated OPEN-/ARCH-/ADR references, T-number gaps or duplicates, CLAUDE.md growing past 120 lines | `scripts/ci/check_docs.py` (stdlib, Python 3.12) + unit tests | Project code | Now |
+| `workflow-security` | Workflow mistakes and CI supply-chain risks: unpinned actions, template injection, excessive permissions, credential persistence, dangerous triggers | actionlint 1.7.12; zizmor 1.33.1 | MIT; MIT | Now |
+| `sast` | Insecure code patterns in Python, hard-coded secrets, unsafe GitHub Actions patterns | Semgrep Community Edition 1.189.0 (container image pinned by digest); rulesets `p/python`, `p/secrets`, `p/github-actions` | Engine: LGPL-2.1. Registry rules: Semgrep Rules License v1.0 (see note) | Now (passes with no Python yet) |
+| `vuln-scan` | Known-vulnerable dependencies, IaC misconfiguration, secrets in files; fails on HIGH and CRITICAL, unfixed included | Trivy 0.77.0 (`trivy fs`) | Apache-2.0 | Now (finds nothing to scan for vuln/misconfig until dependencies or a Dockerfile exist) |
+| `python-quality` | Lint and format drift, type errors, failing tests | Ruff, mypy (strict for `src/`), pytest | MIT; MIT; MIT | **Phase 2** — skips with "skipped: no pyproject.toml (Phase 2)" until `pyproject.toml` exists |
+| `ci-summary` | A required job failing, being cancelled, or skipped while the PR still shows green | `jq` over `needs` | — | Now |
+
+GitHub Actions used: `actions/checkout` v7.0.1 (`3d3c42e5aac5ba805825da76410c181273ba90b1`) and
+`actions/setup-python` v7.1.0 (`6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`), both MIT.
+
+Notes:
+
+- **Semgrep rules license.** The Semgrep CE engine is LGPL-2.1, but the registry rulesets fetched
+  at run time (`p/...`) are under the *Semgrep Rules License v1.0*
+  (https://semgrep.dev/legal/rules-license), which is not an OSI open-source license and carries
+  use restrictions. The project lead should confirm it is acceptable for internal CI use. Rulesets are pinned by name only: their content changes when
+  Semgrep updates the registry. Semgrep runs with `--metrics=off` and no login or token.
+- **Trivy** runs with `--disable-telemetry` (Trivy otherwise sends anonymous usage data) and
+  downloads its vulnerability database from the official mirror at run time. Results stay in the
+  job log; nothing is uploaded.
+- **zizmor** publishes no checksum file with its GitHub releases. CI installs the PyPI wheel
+  (no dependencies) with `pip --require-hashes` against the pinned SHA-256, and runs `--offline`
+  (no token).
+- **actionlint** also runs ShellCheck on `run:` blocks, using the copy preinstalled on the runner.
+- **Python dependencies (Phase 2).** `python-quality` installs from a hash-pinned
+  `requirements-dev.txt` (`--require-hashes`) until Phase 2 decides the lock format.
+
+### Planned additions by phase
+
+| Addition | Tool | Turned on when |
+|---|---|---|
+| Python lint, types, tests | `python-quality` job (Ruff, mypy, pytest) | Phase 2: `pyproject.toml` and lock file exist |
+| Dependabot for `pip` | `.github/dependabot.yml` (commented block) | Phase 2 |
+| SBOM + SBOM vulnerability scan | Syft + Grype | The first dependencies or Dockerfile appear |
+| Container image scan | Trivy `image` | The first Dockerfile appears |
+| DAST | OWASP ZAP, Schemathesis | Phase 7 (hardening) |
+
+Each new tool needs approval by name in a prompt (CLAUDE.md) and its license recorded here.
+
+## 3. Running the checks locally
+
+| Check | Command |
+|---|---|
+| Docs check + its tests | `python -m unittest discover -s tests/ci -v` then `python scripts/ci/check_docs.py` |
+| Gitleaks (history) | `docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.1 git --config .gitleaks.toml --redact .` |
+| Trivy | `docker run --rm -v "$PWD:/repo" -w /repo aquasec/trivy:0.77.0 fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --disable-telemetry .` |
+| Semgrep | `docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.189.0 semgrep scan --config p/python --config p/secrets --config p/github-actions --metrics=off --error .` |
+| actionlint | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` |
+| zizmor | `docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1 --offline .github/` |
+
+On Git Bash for Windows, prefix with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)` instead of `$PWD`.
+No tool is installed globally.
+
+### Pre-commit hooks
+
+`.pre-commit-config.yaml` runs Gitleaks on staged changes, the docs check, end-of-file and
+trailing-whitespace fixers, `check-yaml`, `check-added-large-files` (500 KB), and a hook that
+blocks `*.pdf`, `*.ipynb`, and `.env*` files (except `.env.example`) even when added with `git add -f`.
+Hook revisions are pinned to commit SHAs. Each developer enables them once per clone:
+
+```sh
+pre-commit install
+```
+
+Hooks are a fast first line; CI is the authority.
+
+### Updating pinned versions
+
+Dependabot proposes updates for the GitHub Actions only (weekly, grouped, 7-day cooldown, no
+auto-merge). Updated **by hand**, in a `chore/` branch, re-verifying from the official release:
+the CLI versions and SHA-256 values in `ci.yml` (Gitleaks, Trivy, actionlint, zizmor), the
+Semgrep image digest, and the pre-commit hook revisions.
+
+## 4. CD design (not implemented)
+
+No deploy workflow exists. CD is blocked on hosting and the secrets manager **[OPEN-12]**, and on
+the data-protection answers that gate any real contract leaving the network **[OPEN-7]**.
+
+### Stages
+
+```
+build ──▶ scan ──▶ staging ──▶ manual approval ──▶ production
+```
+
+1. **Build** — one container image per commit on `main`, built in CI from the reviewed source.
+2. **Scan** — Trivy image scan, Syft SBOM, Grype on the SBOM. HIGH/CRITICAL block the release.
+3. **Staging** — deploy the exact image by digest; run smoke tests and the security test suite
+   (database-security.md §15) against staging with synthetic data.
+4. **Manual approval** — a named approver releases to production (GitHub environment protection
+   or the hosting platform's equivalent).
+5. **Production** — deploy the same digest that passed staging.
+
+### Rules
+
+- **Immutable images.** Deploy by digest (`image@sha256:…`), never by a mutable tag. A tag may be
+  added for people, but the deploy references the digest.
+- **SBOM per release.** The SBOM is attached to each release and kept with it.
+- **Migrations are a separate job**, run before the application rollout, with the migrator
+  credentials only ([database-security.md §4](../security/database-security.md#4-database-roles-and-privileges),
+  [§12](../security/database-security.md#12-migrations-and-integrity)). The API job never receives
+  migrator credentials. Destructive migrations (drop, truncate, type narrowing) need a recorded
+  human approval in the PR and a second approval at deploy time.
+- **Secrets.** Production secrets come from the secrets manager **[OPEN-12]** at deploy or run
+  time, never from GitHub repository secrets. If any CI secret is ever needed (for example a
+  registry push token), it lives in a protected GitHub *environment* limited to `main`, not in
+  repository secrets, and is never exposed to `pull_request` runs.
+- **Credentials for the deploy itself** use short-lived OIDC federation to the hosting platform
+  where supported, not long-lived keys.
+- **No production data in CI** or staging. Tests use synthetic contracts only.
+- **Rollback.** Redeploy the previous known-good digest. Migrations are written expand-then-contract
+  so the previous application version still runs on the new schema; a destructive migration is
+  only applied after the release that stops using the old structure is stable. Database restore
+  follows the backup procedure ([database-security.md §13](../security/database-security.md#13-encryption-backups-and-recovery)),
+  which must be tested before go-live.
+
+## 5. Branch protection (to be applied on GitHub by the project lead)
+
+For `main`:
+
+- Require a pull request before merging (at least one approval).
+- Require status check **`ci-summary`** to pass, and branches to be up to date before merging.
+- Block force pushes and branch deletion.
+- Do not allow bypassing the above (including administrators), except for a documented emergency.
+
+Branch protection rules (or rulesets) on **private** repositories depend on the GitHub plan; on
+some plans they are not enforced for private repositories. Check the account's plan before relying
+on them. Until protection is enforced, the rule "merge to `main` only by reviewed PR" is procedural.
+
+## 6. Cost
+
+GitHub Actions minutes on private repositories count against the account's monthly quota. Jobs
+run in parallel on `ubuntu-24.04`, each with a `timeout-minutes` limit, and superseded PR runs are
+cancelled. Keep new jobs fast; prefer path filters or conditional steps over always-on heavy scans.
