@@ -65,3 +65,26 @@ ingestion job acts as that user.
   service principal cannot read assigned contracts), T33 (changed content creates a new version).
 - Updated documents: `docs/security/database-security.md` §4, §5, §11, §15–§17; architecture §3,
   §4, §5, §9.
+
+## Addendum
+
+- 2026-12-13 (P-09, decisions on findings F-32, F-33, F-34):
+  - **No per-user upload in version 1** — confirmed. Contracts enter only through the folder sync.
+  - **The service principal's RLS branch is job-scoped, not city-scoped.** This replaces the words
+    "limited to the in-flight, unassigned rows it creates" in decision 5. The service principal may
+    read and write a contract's rows only while an open ingestion job, claimed by the worker,
+    exists for that contract; no job, no access. Jobs are opened by sync events (new file, new
+    content version, rename, `source_missing`) or by an admin through
+    `authz.request_reprocess(contract_id, reason)` (a permission such as `contract:reprocess`;
+    audited). Bulk re-processing after a model change is an admin-requested batch of jobs. A job
+    keeps running if its contract is assigned or moved meanwhile; derived rows follow through the
+    composite foreign key cascade. The service principal never holds `contract:read_all`, never
+    reads chat tables, and never reads a contract without an open job. ARCH-8 is decided.
+  - **The sync is split into two processes.** This replaces the last sentence of decision 7.
+    The **fetcher** holds the Graph certificate, has egress only to Microsoft Graph endpoints, and
+    has no table access: its database role may only `EXECUTE` `ingest.enqueue_document(...)`
+    (`SECURITY DEFINER`, `NOLOGIN` owner, pinned `search_path`), which records the document
+    reference and provenance and opens a job. The **loader** (Stage B) holds the `lease_ingest`
+    database credentials, no Graph credential, and has no internet egress. Stage A is unchanged.
+  - New tests T36–T39; T17 and T31 reworded; risks R23, R24.
+    See [database-security.md §4, §5.4](../security/database-security.md#4-database-roles-and-privileges).

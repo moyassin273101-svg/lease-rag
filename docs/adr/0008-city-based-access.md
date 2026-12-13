@@ -85,3 +85,19 @@ assignment would expose it to the wrong people.
 - Updated documents: `docs/security/database-security.md` §3–§6, §9, §10, §14–§17;
   `docs/security/rbac-authorization.md`; architecture §1, §3, §4, §7–§9; the rbac-authorization,
   idor-prevention, database-security, and db-indexing skills; `CLAUDE.md` rules 1–2.
+
+## Addendum
+
+- 2026-12-13 (P-09, decision on finding F-31, ARCH-11): **reserved `UNASSIGNED` city.** This
+  replaces "`contracts.city_id` starts `NULL`" in decision 5, "`NULL` → city" in decision 7, and
+  the consequence about a nullable `city_id`. `contracts.city_id` is `NOT NULL`. An unassigned
+  contract references a reserved system city row (for example `cities.is_system = true`, code
+  `UNASSIGNED`), so the composite foreign key `(contract_id, city_id)` is always enforced and the
+  first assignment is an ordinary move `UNASSIGNED` → city through the same `ON UPDATE CASCADE`
+  path. The reserved city can never be granted: `authz.grant_city` rejects system cities (test
+  T35). Under RLS it is visible only to holders of `contract:read_all`, to holders of
+  `contract:assign_city` (`SELECT` only), and to the service principal's job-scoped branch
+  ([ADR-0007](0007-folder-sync-microsoft-graph.md) addendum). Automatic assignment, if ever
+  enabled, may only move `UNASSIGNED` → city, never city → city.
+- 2026-12-13 (P-09, finding F-35): the choices listed under F-35 are confirmed as written; where
+  fetched files are stored remains OPEN-8.
