@@ -22,23 +22,25 @@ LOGINS: Final = {
     "maint": ("lease_maint", "LEASE_DB_MAINT_PASSWORD"),
     "migrator": ("lease_migrator", "LEASE_DB_MIGRATOR_PASSWORD"),
 }
-# Tables the owner helper may open. Names are constants of this file, never input.
-_TABLES: Final = frozenset(
-    {
-        "app.users",
-        "app.user_roles",
-        "app.user_cities",
-        "app.cities",
-        "app.city_variants",
-        "app.contracts",
-        "app.contract_pages",
-        "app.city_suggestions",
-        "app.audit_log",
-        "app.sessions",
-        "app.auth_failures",
-        "app.rate_limit_state",
-    }
-)
+# Tables the owner helper may open, with the statement that lifts FORCE on each. The statements
+# are constants of this file: nothing here is built from input.
+_LIFT_FORCE: Final = {
+    "app.users": "ALTER TABLE app.users NO FORCE ROW LEVEL SECURITY",
+    "app.user_roles": "ALTER TABLE app.user_roles NO FORCE ROW LEVEL SECURITY",
+    "app.user_cities": "ALTER TABLE app.user_cities NO FORCE ROW LEVEL SECURITY",
+    "app.cities": "ALTER TABLE app.cities NO FORCE ROW LEVEL SECURITY",
+    "app.city_variants": "ALTER TABLE app.city_variants NO FORCE ROW LEVEL SECURITY",
+    "app.contracts": "ALTER TABLE app.contracts NO FORCE ROW LEVEL SECURITY",
+    "app.contract_pages": "ALTER TABLE app.contract_pages NO FORCE ROW LEVEL SECURITY",
+    "app.city_suggestions": "ALTER TABLE app.city_suggestions NO FORCE ROW LEVEL SECURITY",
+    "app.audit_log": "ALTER TABLE app.audit_log NO FORCE ROW LEVEL SECURITY",
+    "app.sessions": "ALTER TABLE app.sessions NO FORCE ROW LEVEL SECURITY",
+    "app.auth_failures": "ALTER TABLE app.auth_failures NO FORCE ROW LEVEL SECURITY",
+    "app.rate_limit_state": "ALTER TABLE app.rate_limit_state NO FORCE ROW LEVEL SECURITY",
+}
+_SET_FORCE: Final = {
+    table: statement.replace(" NO FORCE ", " FORCE ") for table, statement in _LIFT_FORCE.items()
+}
 
 
 def user_id(username: str) -> UUID:
@@ -129,16 +131,16 @@ class Owner:
         self._sql = sql
 
     def run(self, tables: tuple[str, ...], statement: str, *arguments: object) -> list[Any]:
-        unknown = set(tables) - _TABLES
+        unknown = set(tables) - set(_LIFT_FORCE)
         if unknown:
             raise AssertionError(unknown)
         with self._sql.transaction(commit=True):
             self._sql.execute("SET LOCAL ROLE lease_db_owner")
             for table in tables:
-                self._sql.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+                self._sql.execute(_LIFT_FORCE[table])
             rows = self._sql.fetch(statement, *arguments)
             for table in tables:
-                self._sql.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+                self._sql.execute(_SET_FORCE[table])
         return rows
 
     def audit_marker(self) -> int:
@@ -168,8 +170,8 @@ class Owner:
         ]
         with self._sql.transaction(commit=True):
             self._sql.execute("SET LOCAL ROLE lease_db_owner")
-            for table in sorted(_TABLES):
-                self._sql.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+            for lift in _LIFT_FORCE.values():
+                self._sql.execute(lift)
             for statement in (
                 "DELETE FROM app.sessions WHERE true",
                 "DELETE FROM app.auth_failures WHERE true",
@@ -195,8 +197,8 @@ class Owner:
                 "DELETE FROM app.cities WHERE NOT is_system AND id <> ALL($1::uuid[])",
                 [city_id(city.code) for city in CITIES],
             )
-            for table in sorted(_TABLES):
-                self._sql.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+            for force in _SET_FORCE.values():
+                self._sql.execute(force)
         self._sql._run(seed(self._sql._connection))
 
 

@@ -113,14 +113,14 @@ def test_the_seed_can_be_repeated(job_environment: pytest.MonkeyPatch, owner: Ow
 
     def counts() -> list[int]:
         return [
-            owner.run((table,), f"SELECT count(*) AS n FROM {table}")[0]["n"]  # noqa: S608 - constants
-            for table in (
-                "app.users",
-                "app.user_roles",
-                "app.user_cities",
-                "app.cities",
-                "app.contracts",
-                "app.contract_pages",
+            owner.run((table,), statement)[0]["n"]
+            for table, statement in (
+                ("app.users", "SELECT count(*) AS n FROM app.users"),
+                ("app.user_roles", "SELECT count(*) AS n FROM app.user_roles"),
+                ("app.user_cities", "SELECT count(*) AS n FROM app.user_cities"),
+                ("app.cities", "SELECT count(*) AS n FROM app.cities"),
+                ("app.contracts", "SELECT count(*) AS n FROM app.contracts"),
+                ("app.contract_pages", "SELECT count(*) AS n FROM app.contract_pages"),
             )
         ]
 
