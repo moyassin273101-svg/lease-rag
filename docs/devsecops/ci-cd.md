@@ -30,7 +30,8 @@
 | `docs-check` | Broken links and anchors, undefined or duplicated OPEN-/ARCH-/ADR references, T-number gaps or duplicates, CLAUDE.md growing past 120 lines | `scripts/ci/check_docs.py` (stdlib, Python 3.12) + unit tests | Project code | Now |
 | `workflow-security` | Workflow mistakes and CI supply-chain risks: unpinned actions, template injection, excessive permissions, credential persistence, dangerous triggers | actionlint 1.7.12; zizmor 1.33.1 | MIT; MIT | Now |
 | `sast` | Insecure code patterns in Python, hard-coded secrets, unsafe GitHub Actions patterns; violations of CLAUDE.md rules (project rules, below) | Semgrep Community Edition 1.189.0 (container image pinned by digest); project rules `.semgrep/lease-rag.yml` with their tests; rulesets `p/python`, `p/secrets`, `p/github-actions` | Engine: LGPL-2.1. Registry rules: Semgrep Rules License v1.0 (see note). Project rules: project code | Now |
-| `vuln-scan` | Known-vulnerable dependencies, IaC misconfiguration, secrets in files; fails on HIGH and CRITICAL, unfixed included | Trivy 0.77.0 (`trivy fs`) | Apache-2.0 | Now (finds nothing to scan for vuln/misconfig until dependencies or a Dockerfile exist) |
+| `vuln-scan` | Known-vulnerable dependencies, IaC misconfiguration, secrets in files; fails on HIGH and CRITICAL, unfixed included | Trivy 0.77.0 (`trivy fs`, with `--file-patterns 'pip:requirements/.*\.txt$'` so the pip-tools lock files are scanned) | Apache-2.0 | Now. Scans `requirements/runtime.txt`, `requirements/dev.txt`, `frontend/package-lock.json`, and the Dockerfiles |
+| `image-scan` | Vulnerable operating-system or Python packages in the API image; an image that runs as root | `docker build` (no push, no registry login, no secrets) + Trivy 0.77.0 (`trivy image`) | Apache-2.0 | Now (P-11b). Fails on HIGH and CRITICAL **that have a fix**; findings without a fix are printed by a second, non-failing step (decision below) |
 | `python-quality` | Lint and format drift, type errors, failing tests, coverage below 85 % for `src/` | Ruff, mypy (strict for `src/`), pytest with pytest-cov; installed from `requirements/dev.txt` with `--require-hashes --only-binary=:all:` | MIT; MIT; MIT | Now (P-11) |
 | `frontend-quality` | Lint and type errors, failing tests, a broken build, known-vulnerable npm packages (high and critical) | ESLint (typescript-eslint, react-hooks), `tsc --noEmit`, Vitest, `vite build`, `npm audit --audit-level=high`; Node.js 24; installed with `npm ci --ignore-scripts` | MIT; Apache-2.0 (TypeScript) | Now (P-11) |
 | `ci-summary` | A required job failing, being cancelled, or skipped while the PR still shows green | `jq` over `needs` | — | Now |
@@ -78,9 +79,16 @@ Notes:
   `.semgrep/tests/lease-rag.py` holds, for every rule, examples that must be reported and
   examples that must not; the `sast` job runs them before the scan. `.semgrepignore` keeps that
   file out of the normal scan. These rules match patterns in one file; they do not replace review.
-- **Known gap (finding F-40).** Trivy recognizes Python lock files only when they are named
-  `requirements.txt`. The files under `requirements/` are therefore not in the `vuln-scan` job
-  yet; the npm lock file is. Dependabot alerts on GitHub are the control until the job is changed.
+- **Python lock files in Trivy (finding F-40, fixed in P-11b).** Trivy recognizes Python lock
+  files only under the name `requirements.txt`; the `--file-patterns` option adds the files under
+  `requirements/`. The job log lists every scanned target.
+- **Image scan gate (decision of the project lead, P-11b).** The API image is built on
+  `python:3.12-slim` (Debian). On 2026-12-14 the Debian base carried HIGH findings in
+  operating-system packages for which Debian had published no fix. A gate on every HIGH would fail
+  on every run without anything we could change, so the gate is: **HIGH or CRITICAL with a fix
+  available fails the job**. The image installs the available operating-system updates when it is
+  built, and the findings without a fix stay visible in the job log. Python packages in the image
+  are covered by the same scan.
 
 ### Planned additions by phase
 
@@ -88,9 +96,9 @@ Notes:
 |---|---|---|
 | Python lint, types, tests | `python-quality` job (Ruff, mypy, pytest) | Done (P-11) |
 | Dependabot for `pip` and `npm` | `.github/dependabot.yml` | Done (P-11) |
-| Python lock files in the vulnerability scan | Trivy file pattern for `requirements/*.txt` | Next CI change (finding F-40) |
+| Python lock files in the vulnerability scan | Trivy file pattern for `requirements/*.txt` | Done (P-11b) |
 | SBOM + SBOM vulnerability scan | Syft + Grype | The first dependencies or Dockerfile appear |
-| Container image build and scan | `docker build` + Trivy `image` | A Dockerfile exists since P-11; needs approval in a prompt |
+| Container image build and scan | `image-scan` job: `docker build` + Trivy `image` | Done (P-11b) |
 | DAST | OWASP ZAP, Schemathesis | Phase 7 (hardening) |
 
 Each new tool needs approval by name in a prompt (CLAUDE.md) and its license recorded here.
@@ -128,8 +136,8 @@ Hooks are a fast first line; CI is the authority.
 
 ### Updating pinned versions
 
-Dependabot proposes updates for the GitHub Actions, the Python lock files (`/requirements`), and
-the frontend packages (`/frontend`): weekly, grouped, 7-day cooldown, no auto-merge. Everything
+Dependabot proposes updates for the GitHub Actions, the Python lock files (`/requirements`), the
+frontend packages (`/frontend`), and the base image digest in the root `Dockerfile`: weekly, grouped, 7-day cooldown, no auto-merge. Everything
 else is updated **by hand** — see [§8 Maintenance](#8-maintenance).
 
 ## 4. CD design (not implemented)
@@ -237,8 +245,8 @@ Monthly checklist (one `chore/` branch and one PR per update):
 7. Review and merge Dependabot's grouped PRs (GitHub Actions, Python, frontend) like any other PR
    (no auto-merge). A new package that appears in a lock file is a new dependency: check its
    license before merging.
-8. Dockerfile: update the base image digest (`docker buildx imagetools inspect python:3.12-slim`),
-   in both stages. Ruff pre-commit hook: keep its revision in step with the Ruff version in
+8. Dockerfile: Dependabot proposes base image digest updates; check that both stages carry the
+   same digest (`docker buildx imagetools inspect python:3.12-slim`). Ruff pre-commit hook: keep its revision in step with the Ruff version in
    `requirements/dev.txt`.
 
 ## 9. GitHub repository settings (applied 2026-12-13)

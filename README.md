@@ -71,6 +71,10 @@ Backend (Linux, Python 3.12, inside the virtual environment):
 ruff check . && ruff format --check . && mypy && pytest
 ```
 
+On **Windows**, always use the container form below: the lock files are compiled for Linux and
+Python 3.12, so `pip install --require-hashes` on Windows is not supported. In Git Bash, prefix the
+command with `MSYS_NO_PATHCONV=1` and write `"$(pwd -W)"` instead of `"$PWD"`.
+
 The same, in a container, from any platform:
 
 ```sh
@@ -84,6 +88,11 @@ Frontend:
 cd frontend
 npm run lint && npx tsc --noEmit && npx vitest run && npx vite build && npm audit --audit-level=high
 ```
+
+On **Windows**, Vitest fails with "failed to find the current suite" when the terminal's working
+directory is spelled with a lower-case drive letter (`c:\...`). Start it from a path with an
+upper-case drive letter, for example in PowerShell: `Set-Location C:\path\to\lease-rag\frontend`.
+CI (Linux) is not affected.
 
 Security scanners, the documentation check, and the project Semgrep rules: see
 [docs/devsecops/ci-cd.md](docs/devsecops/ci-cd.md#3-running-the-checks-locally). Continuous

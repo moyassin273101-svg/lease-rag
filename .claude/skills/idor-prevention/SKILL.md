@@ -29,6 +29,15 @@ contract's city only from an admin-confirmed assignment.
 - [ ] The response contains no fields from objects the user cannot access (including in nested
       or related data).
 
+## What may appear in a URL
+
+- Paths and query strings carry **opaque identifiers only** (UUIDs, page numbers, paging cursors).
+  They are logged, so they must mean nothing by themselves — and an ID is never proof of access.
+- **User-supplied text never goes in a URL** (decided P-11b): chat questions, search terms, tenant
+  or building names, contract numbers typed by a user. It travels only in the request body
+  (`POST`). The access log records the path; a question in a query string would put contract
+  content and personal data into logs, browser history, and proxy logs.
+
 ## Places IDOR hides
 
 | Place | What to check |

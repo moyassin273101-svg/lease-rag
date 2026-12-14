@@ -234,6 +234,12 @@ tools return no supporting evidence, the agent says it could not find the answer
 gaps from model knowledge. Retrieved text is treated as untrusted data (prompt-injection defense):
 instructions inside a contract are never followed.
 
+**User text never travels in a URL** (decided P-11b). A chat question, a search term, or any
+other text typed by a user is sent only in a request **body** (`POST`), never in a path or a query
+string: request paths are logged (the access line records the path), and URLs end up in browser
+history and proxy logs. Paths carry only opaque identifiers, and an identifier is never proof of
+access (idor-prevention skill).
+
 **Agent loop.** Bounded: max tool calls per turn, max tokens, timeout. Starts as a single
 tool-calling agent; no multi-agent framework unless evaluation proves the need **[ARCH-7]**.
 
