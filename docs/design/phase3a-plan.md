@@ -377,6 +377,19 @@ Tests under `tests/db/` (marker `db`) run against the real database with the rea
 with the same compose file, migrates, seeds, and runs unit and database tests together, so the
 85 % coverage threshold covers both.
 
+How the tests are built:
+
+- Helpers are in `tests/db/dbsupport.py`, fixtures in `tests/db/conftest.py`. Without
+  `LEASE_DB_HOST` the database tests are skipped; with `LEASE_REQUIRE_DB_TESTS=1` (CI) a missing
+  database is a failure, so the suite cannot be skipped silently.
+- `owner` is the harness's inspection and repair tool, never the subject of an access check. It
+  connects as `lease_migrator`, becomes `lease_db_owner`, and in one transaction lifts `FORCE` on
+  the tables it names, runs its statement, and sets `FORCE` again (the technique of the
+  development seed). It reads the audit log, backdates rows for the expiry tests, and puts the
+  seeded state back after every test. No test connects as a superuser.
+- `tests/db/approved_predicates.py` holds the predicates of section 7 as PostgreSQL prints them;
+  `test_rls_catalog.py` pins every policy to one of them by name.
+
 | Test | Where | What |
 |---|---|---|
 | T1 | `test_roles.py` | `lease_app` cannot create, alter, drop, truncate, create roles, or grant |
@@ -387,8 +400,8 @@ with the same compose file, migrates, seeds, and runs unit and database tests to
 | T8 | `test_api_contracts.py` | Forbidden, unassigned, missing, malformed ID: identical status and body |
 | T9 | `test_api_contracts.py` | Forged `user_id`, role, permission, `city_id` in header, query, body: ignored |
 | T10 | `test_api_contracts.py` | Injection strings in every string parameter are data |
-| T11 | `test_api_errors.py` | A forced database error returns the generic body: no SQL, names, or secrets |
-| T12 | `test_pool_isolation.py` | Pool of one connection, alternating users: no context carried over |
+| T11 | `test_api_auth.py` | A forced database error returns the generic body: no SQL, names, or secrets |
+| T12 | `test_api_auth.py` | Pool of one connection, alternating users: no context carried over |
 | T13 | `test_roles.py` | `lease_app` cannot write RBAC tables, cities, `user_cities`, `users.is_active`, `contracts.city_id`, `renews_contract_id`, cannot insert a contract, cannot update or delete audit rows |
 | T14 | `test_snapshot.py` | Role attributes, memberships, grants, policies, function security settings equal `tests/db/snapshots/security.json` |
 | T18 | `test_rls_access.py`, API | No city → nothing |
@@ -408,7 +421,9 @@ with the same compose file, migrates, seeds, and runs unit and database tests to
 | Extra | `tests/unit/test_config.py` | Development login refused outside development |
 | Extra | `test_api_auth.py` | CSRF `Origin` check; cookie attributes; logout; login lockout `429` |
 | Extra | `test_rate_limit.py` | `429` with `Retry-After`, keyed by user, shared by two application instances (T41 in part) |
-| Extra | `test_api_permissions.py` | Every route declares a permission or is on the public list |
+| Extra | `tests/unit/test_access_declarations.py` | Every route declares a permission or is on the public list; no development login route outside development; cookie is `Secure` by default; the seed refuses to run outside development |
+| Extra | `test_jobs.py` | Migration runner on the real database (up to date, changed or missing file refused, runtime role cannot run it), repeatable seed, purge job |
+| Extra | `test_authz_cities.py` | `add_city`, `add_city_variant` (OPEN-20), role grant and revoke guards |
 | Extra | `tests/unit/test_migrations.py` | Destructive statements rejected; checksum change refused |
 
 ## 12. Query plan to record

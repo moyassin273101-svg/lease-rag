@@ -1,0 +1,111 @@
+"""Every route declares its access rule, or is on the short public list.
+
+Needs no database: the application is built with database settings but never started.
+"""
+
+from collections.abc import Sequence
+
+from fastapi import FastAPI, Response
+from fastapi.routing import APIRoute
+
+from lease_rag.api.auth import _clear_session_cookie, _set_session_cookie
+from lease_rag.api.deps import Requirement
+from lease_rag.config import Settings
+from lease_rag.dev import seed
+from lease_rag.domain.permissions import Permission
+from lease_rag.main import create_app
+
+DATABASE = {
+    "db_host": "db.internal.example",
+    "db_app_password": "synthetic-not-a-real-password",
+    "auth_hmac_key": "k" * 32,
+}
+# No session: liveness, readiness, and the development login itself.
+PUBLIC = {"/health/live", "/health/ready"}
+DEV_PUBLIC = {"/auth/dev-users", "/auth/dev-login"}
+# A valid session, no particular permission.
+SESSION_ONLY = {"/me", "/auth/logout"}
+EXPECTED = {
+    "/contracts": Permission.CONTRACT_READ,
+    "/contracts/{contract_id}": Permission.CONTRACT_READ,
+}
+
+
+def api_routes(routes: Sequence[object]) -> list[APIRoute]:
+    """Every endpoint, also when the framework keeps an included router as one entry."""
+    found: list[APIRoute] = []
+    for route in routes:
+        if isinstance(route, APIRoute):
+            found.append(route)
+        else:
+            inner = getattr(route, "original_router", None)
+            assert inner is not None, f"a route of an unknown kind: {route!r}"
+            found.extend(api_routes(inner.routes))
+    return found
+
+
+def paths(app: FastAPI) -> set[str]:
+    return {route.path for route in api_routes(app.routes)}
+
+
+def declared(app: FastAPI) -> dict[str, list[Permission | None]]:
+    rules: dict[str, list[Permission | None]] = {}
+    for route in api_routes(app.routes):
+        pending, found = [route.dependant], []
+        while pending:
+            dependant = pending.pop()
+            if isinstance(dependant.call, Requirement):
+                found.append(dependant.call.permission)
+            pending.extend(dependant.dependencies)
+        rules[route.path] = found
+    return rules
+
+
+def test_every_route_declares_a_permission_or_is_on_the_public_list() -> None:
+    app = create_app(
+        Settings(environment="development", dev_auth=True, db_sslmode="disable", **DATABASE)
+    )
+    rules = declared(app)
+    # The schema is a second, independent list of what the application serves.
+    assert sorted(app.openapi()["paths"]) == sorted(rules)
+    assert set(rules) == PUBLIC | DEV_PUBLIC | SESSION_ONLY | set(EXPECTED)
+    for path, found in rules.items():
+        if path in PUBLIC | DEV_PUBLIC:
+            assert found == [], path
+        elif path in SESSION_ONLY:
+            assert found == [None], path
+        else:
+            assert found == [EXPECTED[path]], path
+
+
+def test_production_has_no_development_login_route() -> None:
+    app = create_app(Settings(**DATABASE))
+    assert paths(app) == PUBLIC | SESSION_ONLY | set(EXPECTED)
+    assert sorted(app.openapi()["paths"]) == sorted(PUBLIC | SESSION_ONLY | set(EXPECTED))
+    assert not hasattr(app.state, "authenticator")
+
+
+def test_without_a_database_only_health_exists() -> None:
+    app = create_app(Settings())
+    assert paths(app) == PUBLIC
+
+
+def test_session_cookie_is_secure_http_only_and_strict_by_default() -> None:
+    response = Response()
+    _set_session_cookie(response, Settings(**DATABASE), "synthetic-session-value")
+    attributes = {part.strip() for part in response.headers["set-cookie"].split(";")[1:]}
+    assert attributes == {"HttpOnly", "Max-Age=28800", "Path=/api", "SameSite=strict", "Secure"}
+    cleared = Response()
+    _clear_session_cookie(cleared, Settings(**DATABASE))
+    assert "Max-Age=0" in cleared.headers["set-cookie"]
+    assert "Secure" in cleared.headers["set-cookie"]
+
+
+def test_the_development_seed_refuses_to_run_outside_development(monkeypatch) -> None:
+    for environment in (None, "production", "test"):
+        if environment is None:
+            monkeypatch.delenv("LEASE_ENVIRONMENT", raising=False)
+        else:
+            monkeypatch.setenv("LEASE_ENVIRONMENT", environment)
+        # No database setting is present: reaching the database would raise, not return 1.
+        assert seed.main() == 1

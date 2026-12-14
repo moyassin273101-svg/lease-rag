@@ -1,0 +1,142 @@
+"""The migration runner's rules that need no database: file names, order, destructive content,
+and the history check."""
+
+from pathlib import Path
+
+import pytest
+
+from lease_rag.infrastructure.migrate import (
+    Migration,
+    MigrationError,
+    check_history,
+    find_destructive_statements,
+    load_migrations,
+)
+
+REPOSITORY_MIGRATIONS = Path(__file__).parents[2] / "migrations"
+
+
+def write(directory: Path, name: str, sql: str = "CREATE TABLE app.t (id integer);") -> None:
+    (directory / name).write_text(sql, encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize(
+    ("sql", "found"),
+    [
+        ("DROP TABLE app.contracts;", ["DROP"]),
+        ("drop   policy p ON app.contracts;", ["DROP"]),
+        ("ALTER TABLE app.contracts DROP COLUMN status;", ["DROP"]),
+        ("TRUNCATE app.audit_log;", ["TRUNCATE"]),
+        ("DELETE FROM app.contracts;", ["DELETE without WHERE"]),
+        ("DELETE FROM app.a WHERE id = 1; DELETE FROM app.b;", ["DELETE without WHERE"]),
+        ("DROP TABLE a; TRUNCATE b; DELETE FROM c;", ["DROP", "TRUNCATE", "DELETE without WHERE"]),
+        # inside a function body it counts as well
+        (
+            "CREATE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM app.t; END $$;",
+            ["DELETE without WHERE"],
+        ),
+        ("DELETE FROM app.sessions s WHERE s.idle_expires_at <= now();", []),
+        ("-- DROP TABLE app.contracts\nCREATE TABLE app.t (id integer);", []),
+        ("/* TRUNCATE app.t */ CREATE TABLE app.t (id integer);", []),
+        ("INSERT INTO app.permissions (description) VALUES ('may DROP TABLE and TRUNCATE');", []),
+        ("CREATE TABLE app.dropbox (truncated boolean);", []),
+    ],
+)
+def test_destructive_statements_are_found(sql: str, found: list[str]) -> None:
+    assert find_destructive_statements(sql) == found
+
+
+def test_destructive_migration_is_refused_unless_named_destructive(tmp_path: Path) -> None:
+    write(tmp_path, "0001_first.sql")
+    write(tmp_path, "0002_cleanup.sql", "DROP TABLE app.t;")
+    with pytest.raises(MigrationError, match=r"0002_cleanup\.sql contains DROP"):
+        load_migrations(tmp_path)
+    (tmp_path / "0002_cleanup.sql").rename(tmp_path / "0002_cleanup.destructive.sql")
+    migrations = load_migrations(tmp_path)
+    assert [migration.destructive_allowed for migration in migrations] == [False, True]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["0001_first.sql", "0003_third.sql"],  # gap
+        ["0002_second.sql"],  # does not start at 1
+        ["0001_first.sql", "0001_again.sql"],  # duplicate
+        ["0001_first.sql", "second.sql"],
+        ["0001_First.sql"],
+        ["1_first.sql"],
+    ],
+)
+def test_file_names_and_numbering_are_strict(tmp_path: Path, names: list[str]) -> None:
+    for name in names:
+        write(tmp_path, name)
+    with pytest.raises(MigrationError):
+        load_migrations(tmp_path)
+
+
+def test_checksum_ignores_line_endings_only(tmp_path: Path) -> None:
+    (tmp_path / "unix").mkdir()
+    (tmp_path / "windows").mkdir()
+    (tmp_path / "unix" / "0001_first.sql").write_bytes(b"CREATE TABLE app.t (\n  id integer\n);\n")
+    (tmp_path / "windows" / "0001_first.sql").write_bytes(
+        b"CREATE TABLE app.t (\r\n  id integer\r\n);\r\n"
+    )
+    unix = load_migrations(tmp_path / "unix")[0]
+    windows = load_migrations(tmp_path / "windows")[0]
+    assert unix.checksum == windows.checksum
+    (tmp_path / "unix" / "0001_first.sql").write_bytes(b"CREATE TABLE app.t (\n  id bigint\n);\n")
+    assert load_migrations(tmp_path / "unix")[0].checksum != unix.checksum
+
+
+def _migration(version: int, checksum: str = "same") -> Migration:
+    return Migration(
+        version, f"{version:04d}_x.sql", "SELECT 1;", checksum, destructive_allowed=False
+    )
+
+
+def test_history_returns_what_is_pending() -> None:
+    migrations = [_migration(1), _migration(2), _migration(3)]
+    assert check_history(migrations, {}) == migrations
+    assert check_history(migrations, {1: "same"}) == migrations[1:]
+    assert check_history(migrations, {1: "same", 2: "same", 3: "same"}) == []
+
+
+def test_a_changed_applied_migration_is_refused() -> None:
+    with pytest.raises(MigrationError, match="changed after it was applied"):
+        check_history([_migration(1, "edited"), _migration(2)], {1: "original"})
+
+
+def test_a_missing_applied_migration_is_refused() -> None:
+    with pytest.raises(MigrationError, match="missing from the folder"):
+        check_history([_migration(1)], {1: "same", 2: "same"})
+
+
+def test_a_migration_older_than_an_applied_one_is_refused() -> None:
+    with pytest.raises(MigrationError, match="older than an applied migration"):
+        check_history([_migration(1), _migration(2), _migration(3)], {1: "same", 3: "same"})
+
+
+def test_the_repository_migrations_load_and_none_is_destructive() -> None:
+    migrations = load_migrations(REPOSITORY_MIGRATIONS)
+    assert [migration.version for migration in migrations] == list(range(1, len(migrations) + 1))
+    assert len(migrations) >= 8
+    assert not any(migration.destructive_allowed for migration in migrations)
+
+
+def test_the_repository_migrations_never_weaken_rls() -> None:
+    """Rules of the prompt, checked on the text: no USING (true), no session-level SET of the
+    context, no BYPASSRLS, no NO FORCE, no DISABLE."""
+    for migration in load_migrations(REPOSITORY_MIGRATIONS):
+        statements = "\n".join(line.split("--")[0] for line in migration.sql.splitlines())
+        text = " ".join(statements.lower().split())
+        for forbidden in (
+            "using (true)",
+            "with check (true)",
+            "bypassrls",
+            "no force row level security",
+            "disable row level security",
+            "set app.user_id",
+            "set session",
+            "to public",
+        ):
+            assert forbidden not in text, (migration.name, forbidden)

@@ -1,0 +1,137 @@
+"""The command-line jobs on the real database: migrations, development seed, purge."""
+
+import asyncio
+import shutil
+from pathlib import Path
+
+import pytest
+from dbsupport import ENV, Owner, Sql
+from pydantic import SecretStr
+
+from lease_rag.dev import seed
+from lease_rag.infrastructure import migrate, purge
+from lease_rag.infrastructure.pg import MigratorSettings
+
+MIGRATIONS = Path(__file__).parents[2] / "migrations"
+JOB_VARIABLES = (
+    "LEASE_DB_HOST",
+    "LEASE_DB_PORT",
+    "LEASE_DB_NAME",
+    "LEASE_DB_MIGRATOR_PASSWORD",
+    "LEASE_DB_MAINT_PASSWORD",
+)
+
+
+def migrator_settings() -> MigratorSettings:
+    return MigratorSettings(
+        db_host=ENV["LEASE_DB_HOST"],
+        db_port=int(ENV.get("LEASE_DB_PORT", "5432")),
+        db_name=ENV.get("LEASE_DB_NAME", "lease_rag"),
+        db_sslmode="disable",
+        db_migrator_password=SecretStr(ENV["LEASE_DB_MIGRATOR_PASSWORD"]),
+    )
+
+
+@pytest.fixture
+def job_environment(monkeypatch: pytest.MonkeyPatch, owner: Owner) -> pytest.MonkeyPatch:
+    for name in JOB_VARIABLES:
+        if name in ENV:
+            monkeypatch.setenv(name, ENV[name])
+    monkeypatch.setenv("LEASE_DB_SSLMODE", "disable")
+    return monkeypatch
+
+
+def test_migrations_are_up_to_date_and_a_second_run_applies_nothing(owner: Owner) -> None:
+    assert asyncio.run(migrate.run(migrator_settings(), MIGRATIONS)) == []
+
+
+def test_the_bookkeeping_matches_the_folder(owner: Owner) -> None:
+    files = migrate.load_migrations(MIGRATIONS)
+
+    async def applied() -> dict[int, str]:
+        connection = await migrate.connect(
+            migrator_settings(),
+            user="lease_migrator",
+            password=migrator_settings().db_migrator_password,
+            application_name="lease-tests",
+        )
+        try:
+            async with connection.transaction():
+                return await migrate._applied(connection)
+        finally:
+            await connection.close()
+
+    assert asyncio.run(applied()) == {migration.version: migration.checksum for migration in files}
+
+
+def test_a_changed_applied_migration_stops_the_runner(
+    tmp_path: Path, job_environment: pytest.MonkeyPatch, app_sql: Sql
+) -> None:
+    folder = tmp_path / "migrations"
+    shutil.copytree(MIGRATIONS, folder)
+    target = folder / "0003_cities.sql"
+    target.write_text(
+        target.read_text(encoding="utf-8") + "\n-- edited after it was applied\n", encoding="utf-8"
+    )
+    job_environment.setenv("LEASE_MIGRATIONS_DIR", str(folder))
+    assert migrate.main() == 1
+    # ... and with a file gone
+    shutil.rmtree(folder)
+    shutil.copytree(MIGRATIONS, folder)
+    last = sorted(folder.glob("*.sql"))[-1]
+    last.unlink()
+    assert migrate.main() == 1
+    # Nothing was applied or changed.
+    job_environment.setenv("LEASE_MIGRATIONS_DIR", str(MIGRATIONS))
+    assert migrate.main() == 0
+    with app_sql.transaction():
+        assert app_sql.fetchval("SELECT count(*) FROM pg_catalog.pg_policies") == 46
+
+
+def test_the_runtime_role_cannot_run_migrations(owner: Owner) -> None:
+    """The runner becomes the owner with SET ROLE; the runtime login is not allowed to."""
+
+    async def attempt() -> None:
+        settings = migrator_settings()
+        connection = await migrate.connect(
+            settings,
+            user="lease_app",
+            password=SecretStr(ENV["LEASE_DB_APP_PASSWORD"]),
+            application_name="lease-tests",
+        )
+        try:
+            await migrate.apply_migrations(connection, migrate.load_migrations(MIGRATIONS))
+        finally:
+            await connection.close()
+
+    with pytest.raises(Exception, match="permission denied to set role"):
+        asyncio.run(attempt())
+
+
+def test_the_seed_can_be_repeated(job_environment: pytest.MonkeyPatch, owner: Owner) -> None:
+    job_environment.setenv("LEASE_ENVIRONMENT", "development")
+
+    def counts() -> list[int]:
+        return [
+            owner.run((table,), f"SELECT count(*) AS n FROM {table}")[0]["n"]  # noqa: S608 - constants
+            for table in (
+                "app.users",
+                "app.user_roles",
+                "app.user_cities",
+                "app.cities",
+                "app.contracts",
+                "app.contract_pages",
+            )
+        ]
+
+    before = counts()
+    assert before == [6, 6, 4, 11, 9, 21]
+    assert seed.main() == 0
+    assert seed.main() == 0
+    assert counts() == before
+
+
+def test_the_purge_job(job_environment: pytest.MonkeyPatch, owner: Owner) -> None:
+    marker = owner.audit_marker()
+    assert purge.main() == 0
+    assert [row["action"] for row in owner.audit_since(marker)] == ["maint.purge"]
