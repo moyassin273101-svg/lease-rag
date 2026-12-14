@@ -6,6 +6,7 @@ import sys
 
 import pytest
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
@@ -122,6 +123,10 @@ def _app_with_test_routes() -> FastAPI:
     async def create_item(item: Item) -> Item:
         return item
 
+    async def cacheable() -> JSONResponse:
+        return JSONResponse({"ok": True}, headers={"Cache-Control": "public, max-age=600"})
+
+    app.add_api_route("/cacheable", cacheable, methods=["GET"])
     app.add_api_route("/boom", boom, methods=["GET"])
     app.add_api_route("/forbidden", forbidden, methods=["GET"])
     app.add_api_route("/items", create_item, methods=["POST"])
@@ -153,6 +158,13 @@ def test_unhandled_exception_gives_generic_body(caplog: pytest.LogCaptureFixture
     error_line = next(json.loads(line) for line in formatted if '"unhandled exception"' in line)
     assert error_line["error_type"] == "RuntimeError"
     assert any(location.endswith(":boom") for location in error_line["stack"])
+
+
+def test_no_store_overrides_a_handler_value() -> None:
+    with TestClient(_app_with_test_routes()) as client:
+        response = client.get("/cacheable")
+    assert response.status_code == 200
+    assert response.headers.get_list("Cache-Control") == ["no-store"]
 
 
 def test_http_exception_detail_is_not_sent() -> None:

@@ -57,9 +57,10 @@ class SecurityHeadersMiddleware:
                 headers["Permissions-Policy"] = PERMISSIONS_POLICY
                 if self._hsts is not None:
                     headers["Strict-Transport-Security"] = self._hsts
-                # Default for every API response (ADR-0010). A handler may set a stricter value.
-                if "Cache-Control" not in headers:
-                    headers["Cache-Control"] = "no-store"
+                # Always, for every response of this application (ADR-0010): a value set by a
+                # handler is overwritten. The application serves no static files; if it ever
+                # does, they are excluded here explicitly by path prefix.
+                headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self._app(scope, receive, send_with_headers)
