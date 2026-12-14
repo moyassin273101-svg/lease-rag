@@ -26,6 +26,8 @@ $lines = @(
     "LEASE_DB_MIGRATOR_PASSWORD=$(New-RandomHex)"
     "LEASE_DB_APP_PASSWORD=$(New-RandomHex)"
     "LEASE_DB_MAINT_PASSWORD=$(New-RandomHex)"
+    "LEASE_DB_INGEST_PASSWORD=$(New-RandomHex)"
+    "LEASE_DB_BOOTSTRAP_PASSWORD=$(New-RandomHex)"
     "LEASE_AUTH_HMAC_KEY=$(New-RandomHex)"
 )
 # UTF-8 without a byte-order mark and with LF endings, so Docker Compose and sh read it the same.

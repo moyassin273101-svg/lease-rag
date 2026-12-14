@@ -25,6 +25,8 @@ umask 077
   echo "LEASE_DB_MIGRATOR_PASSWORD=$(random_hex)"
   echo "LEASE_DB_APP_PASSWORD=$(random_hex)"
   echo "LEASE_DB_MAINT_PASSWORD=$(random_hex)"
+  echo "LEASE_DB_INGEST_PASSWORD=$(random_hex)"
+  echo "LEASE_DB_BOOTSTRAP_PASSWORD=$(random_hex)"
   echo "LEASE_AUTH_HMAC_KEY=$(random_hex)"
 } > "$target"
 echo "Wrote $target"
