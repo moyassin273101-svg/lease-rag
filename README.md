@@ -34,8 +34,12 @@ The dependency lock files target Linux and Python 3.12. On Linux with Python 3.1
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements/dev.txt
 LEASE_ENVIRONMENT=development PYTHONPATH=src \
-  uvicorn lease_rag.main:create_app --factory --no-access-log --port 8000
+  uvicorn lease_rag.main:create_app --factory --no-access-log --ws none --port 8000
 ```
+
+`--no-access-log` and `--ws none` are part of the command on purpose: the server's own access log
+and its WebSocket handshake would write request query strings to the log. The application writes
+its own access line (path only) and has no WebSocket endpoint.
 
 On Windows or macOS, use the container image instead (needs Docker):
 
@@ -78,9 +82,20 @@ command with `MSYS_NO_PATHCONV=1` and write `"$(pwd -W)"` instead of `"$PWD"`.
 The same, in a container, from any platform:
 
 ```sh
-docker run --rm -v "$PWD:/repo" -w /repo python:3.12-slim sh -c \
-  "pip install -q --require-hashes -r requirements/dev.txt && ruff check . && ruff format --check . && mypy && pytest"
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo python:3.12-slim sh -c \
+  "python -m venv /tmp/venv && . /tmp/venv/bin/activate && pip install -q --require-hashes -r requirements/dev.txt && ruff check . && ruff format --check . && mypy && pytest"
 ```
+
+`--user "$(id -u):$(id -g)"` runs the checks with your own user and group, so the cache folders
+they create in the checkout (`.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.coverage`) belong to
+you and not to root; `HOME=/tmp` and the virtual environment under `/tmp` give that user a
+writable place inside the container. This matters on Linux. Docker Desktop on Windows and macOS
+is not affected by root-owned files: there the two options `--user …` and `-e HOME=/tmp` can be
+left out.
+
+If cache folders from an earlier run as another user are still in the checkout, mypy stops with
+"attempt to write a readonly database" and pytest with a cache permission error: delete
+`.mypy_cache`, `.pytest_cache`, and `.ruff_cache` (with `sudo` if needed) and run again.
 
 Frontend:
 

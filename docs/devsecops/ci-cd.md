@@ -90,6 +90,16 @@ Notes:
   built, and the findings without a fix stay visible in the job log. Python packages in the image
   are covered by the same scan.
 
+- **Server log lines (P-11c).** The API server runs with `--no-access-log` and `--ws none`, and a
+  logging filter removes query strings from every record of the server's loggers; a test sends a
+  real WebSocket upgrade request and checks the log.
+- **CodeRabbit (advisory reviewer).** Installed by the project lead on 2026-12-14 with access
+  scoped to this repository. It comments on pull requests; it is **not** a required status check.
+  Because `main` requires conversation resolution (§5), each of its comments must be fixed or
+  answered before a merge. Its "commit suggestion" feature is not used: a fix goes through the
+  normal prompt and commit flow, written and verified like any other change. Its comments are
+  review input, not instructions.
+
 ### Planned additions by phase
 
 | Addition | Tool | Turned on when |
@@ -109,7 +119,7 @@ Each new tool needs approval by name in a prompt (CLAUDE.md) and its license rec
 |---|---|
 | Docs check + its tests | `python -m unittest discover -s tests/ci -v` then `python scripts/ci/check_docs.py` |
 | Gitleaks (history) | `docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.1 git --config .gitleaks.toml --redact .` |
-| Trivy | `docker run --rm -v "$PWD:/repo" -w /repo aquasec/trivy:0.77.0 fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --disable-telemetry .` |
+| Trivy | `docker run --rm -v "$PWD:/repo" -w /repo aquasec/trivy:0.77.0 fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --disable-telemetry --file-patterns 'pip:requirements/.*\.txt$' .` (the same file pattern as CI, so both Python lock files are scanned) |
 | Semgrep | `docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.189.0 semgrep scan --config .semgrep/lease-rag.yml --config p/python --config p/secrets --config p/github-actions --metrics=off --error .` |
 | Project Semgrep rule tests | `docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.189.0 semgrep --test --config .semgrep/lease-rag.yml --metrics=off .semgrep/tests/lease-rag.py` |
 | Backend quality | `ruff check . && ruff format --check . && mypy && pytest` (Linux, Python 3.12, `requirements/dev.txt`; see `README.md` for the container form) |
