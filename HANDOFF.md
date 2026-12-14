@@ -28,6 +28,8 @@ Rules for editing this file:
 | `docs/security/database-security.md` | DB security architecture, OPEN-n business decisions, risks |
 | `docs/security/rbac-authorization.md` | RBAC + city-based access design |
 | `docs/adr/` | Accepted decisions (ADRs) and the ADR template |
+| `docs/devsecops/ci-cd.md` | CI jobs, project Semgrep rules, local commands, maintenance |
+| `README.md` | What the project is; how to run the backend, the frontend, and the checks |
 | `docs/spikes/2026-12-pdf-extraction.md` | Phase 1 spike report: extraction, OCR, number fidelity, city extraction (aggregate numbers only) |
 | `.claude/skills/*/SKILL.md` | Task-specific rules (read the relevant one before working) |
 
@@ -35,14 +37,14 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **1 — Decisions and data reality check** (documentation and spikes; no schema, migrations, or application code). Phase 1 exit still needs ARCH-2 and the open decisions listed under "Blocking decisions" |
-| Branch | `docs/post-merge-0010` → PR opened by P-10 (not merged by Claude Code). Merged: PR #6 (`docs/adr-0010-scalability`) as `baf19c6`; PR #5 (`docs/adr-0006-0009`) as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
+| Phase | **2 — Repository skeleton** (Phase 1 business decisions pending in parallel). Until Phase 3: no PostgreSQL server, database infrastructure, or authorization code |
+| Branch | `feat/phase2-skeleton` → PR opened by P-11 (not merged by Claude Code). Merged: PR #7 (`docs/post-merge-0010`); PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
-| Commits | `main` = `baf19c6` (PR #6 merge; PR #5 merged before it as `436e2c4`). P-10 commits on `docs/post-merge-0010`: security documents, ADR-0010 addendum and index, architecture, HANDOFF. Earlier history: see the log entries |
-| CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). Results for the P-10 PR: see the PR checks |
-| Code / DB / schema | No application code, database, or schema. Spike code only: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-10** — post-merge follow-up for ADR-0010: tests T40–T45, ADR index row, OPEN-22 row order, session and rate-limit state tables, F-36 confirmations (2026-12-14) |
-| Next prompt | P-11 — to be defined by the Architect |
+| Commits | `main` includes the PR #7 merge (P-10). P-11 commits on `feat/phase2-skeleton`: backend skeleton, backend tests, frontend, Dockerfile, Semgrep rules, CI + Dependabot + pre-commit, docs, HANDOFF; plus one merge of `main` into the branch (PR #7 was merged while P-11 was running) |
+| CI | `.github/workflows/ci.yml`: `python-quality` active, `frontend-quality` new, project Semgrep rules in `sast` (P-11). `main` protected: PR + `ci-summary` required. Results for the P-11 PR: see the PR checks |
+| Code / DB / schema | Skeleton only: FastAPI app factory with `/health/live` and `/health/ready`, React shell with a health indicator, API Dockerfile. No database, schema, authentication or authorization code, language-model call, or ingestion. Spike code: `spikes/pdf_extraction/` (throwaway) |
+| Last prompt executed | **P-11** — Phase 2 skeleton: backend, frontend, quality gates, project Semgrep rules, ADR-0011 (2026-12-14) |
+| Next prompt | P-12 — to be defined by the Architect |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15, OPEN-20 (block Phase 3); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live). OPEN-21 does not block v1 (automatic city assignment stays disabled). ARCH-8 and ARCH-11 are decided; OPEN-22 is decided (about 20 users, ADR-0010) |
 
 ## 4. Decisions
@@ -66,6 +68,7 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-13 | City-based access: users hold many cities; a contract's city is the property city; new contracts unassigned; city suggested by the system, confirmed by an admin; automatic assignment built but disabled | Accepted | [ADR-0008](docs/adr/0008-city-based-access.md) |
 | 2026-12-13 | ARCH-1 decided: pypdf (A0), pypdfium2 (A1), repaired pdfminer.six text layer first, local Tesseract only as fallback; OCR numbers unverified | Accepted | [ADR-0009](docs/adr/0009-text-extraction-and-ocr-pipeline.md) |
 | 2026-12-13 | Right-sized scalability for v1: stateless API ×2, sessions and rate-limit state in PostgreSQL, no shared cache, no Redis, no CDN, no sharding, replication for durability only, job table as the queue, rate limiting required; about 20 users (OPEN-22) | Accepted | [ADR-0010](docs/adr/0010-right-sized-scalability.md) |
+| 2026-12-14 | v1 stack and layout: Python 3.12, FastAPI, Pydantic v2, pip-tools with hashed lock files, Ruff, mypy, pytest; React, TypeScript, Vite, npm; RTL with system fonts; stdlib JSON logging. ARCH-6 decided: internal web UI, API same-origin. Database driver, migrations, ORM: Phase 3 | Accepted | [ADR-0011](docs/adr/0011-v1-technology-stack-and-repository-layout.md) |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -80,6 +83,35 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-11 — Phase 2 skeleton: backend, frontend, quality gates, project Semgrep rules — 2026-12-14
+- Precondition: P-10 (PR #7) was still open when the prompt arrived. The branch
+  `feat/phase2-skeleton` was created from `main` at `baf19c6`; the project lead merged PR #7
+  during the session and `main` was merged into the branch (ordinary merge, no force-push).
+- Backend: `pyproject.toml`; `requirements/` (pip-tools, hashed, compiled on Linux / Python 3.12);
+  `src/lease_rag/` with `create_app()`, typed settings (`LEASE_` prefix), JSON logging, request-ID
+  and security-header middleware, generic error bodies, `Cache-Control: no-store`, CORS off by
+  default, OpenAPI off by default, `/health/live` and `/health/ready`; the other packages are
+  empty with a docstring. Tests in `tests/unit/` (37 tests, coverage 96 %, threshold 85 %).
+- Frontend: `frontend/` (React, TypeScript, Vite): `lang="ar" dir="rtl"`, system fonts, header,
+  chat placeholder, health indicator calling `/api/health/live` through the dev proxy; 5 tests.
+- `Dockerfile` (multi-stage, base pinned by digest, non-root user 10001, healthcheck). No compose
+  file, no database.
+- `.semgrep/lease-rag.yml`: 7 project rules with tests; wired into the `sast` job.
+- CI: `python-quality` active; new `frontend-quality`; `ci-summary` needs both. Dependabot for pip
+  (`/requirements`) and npm (`/frontend`). Ruff pre-commit hook.
+- Docs: ADR-0011 (ARCH-6 decided); architecture §6, §8, §9; `docs/devsecops/ci-cd.md`;
+  `README.md`; `CLAUDE.md` phase line (authorized; 89 lines); `HANDOFF.md`.
+- Dependencies: only those approved by name in P-11, plus `@types/react`, `@types/react-dom`, and
+  `@testing-library/dom`, approved by the project lead during the session. Licenses in ADR-0011.
+- Verification run (local): Ruff lint and format, mypy, pytest in a Python 3.12 container; ESLint,
+  `tsc`, Vitest, `vite build`, `npm audit` (0 vulnerabilities); Semgrep rule tests 7/7 and a full
+  scan with project and registry rules, 0 findings; Trivy and Gitleaks clean; actionlint and zizmor
+  clean; the image was built and run: headers and `no-store` present, user `10001`, healthcheck
+  `healthy`; the dev proxy returned the API's answer. CI: see the PR checks.
+- Not done / deferred: the health indicator was not looked at in a real browser (browser tool not
+  connected; covered by the unit tests and the proxy call); findings F-40 to F-45.
+- Questions for the Architect: F-40 to F-45 (§6).
 
 ### P-10 — Post-merge follow-up for ADR-0010; F-36 confirmations — 2026-12-14
 - Precondition: PR #5 merged as `436e2c4`, PR #6 as `baf19c6` (`main` = `baf19c6`). Branch
@@ -416,3 +448,9 @@ Newest first. One entry per executed prompt.
 | F-37 | Low | P-09 Part B left a follow-up for after the merge of PR #5: T-numbers for the three ADR-0010 tests, the ADR index row, the Phase 7 row, HANDOFF, and the position of the OPEN-22 row | Closed (P-10) |
 | F-38 | Info | ADR-0010 puts sessions and rate-limiter state in PostgreSQL; the security documents did not list these tables, their grants, or their retention | Resolved in design (P-10): database-security §4, §5.1, §6, §10; tests T43–T45; verify in Phase 3 |
 | F-39 | Info | P-10 points written while specifying the two new tables, to confirm or decide: (1) the function name `authz.resolve_session` is an example; the runtime role has no direct `SELECT` on the session table, so creating a session at login and ending it at logout also need `authz` functions, which are not named yet. (2) The absolute and idle expiry values are left to configuration; no numbers were chosen (related to OPEN-14). (3) "Purged automatically" does not yet say which process runs the purge and under which role; with own-rows RLS on the rate-limit table a purge across users needs its own narrowly scoped function. (4) Failed-login counting happens before the user ID is known, so it cannot use the own-rows policy of the rate-limit table as written; it probably belongs inside the `authz` login path, keyed without storing the subject in plain text. (5) T40–T45 are not yet named in any phase exit row of architecture §8 (the prompt changed only the Phase 7 content cell). (6) The test range in the database-security skill and in rbac-authorization.md was updated to T1–T45, outside the files the prompt listed | Open — confirm |
+| F-40 | Medium | P-11: Trivy recognizes Python lock files only under the name `requirements.txt`, so `requirements/runtime.txt` and `requirements/dev.txt` are **not** in the `vuln-scan` job (the npm lock file and both Dockerfiles are). Tested fix, not applied because P-11 authorized no change to that job: add `--file-patterns "pip:requirements/.*\.txt$"` to the Trivy command (local run: both files scanned, 0 HIGH or CRITICAL). Until then GitHub's Dependabot alerts are the only automatic control for Python packages | Open |
+| F-41 | Low | P-11: `scripts/ci/` and `tests/ci/` do not pass the new Ruff checks (line length, format, `print`), and P-11 did not allow changing them. They are excluded in `pyproject.toml` with a comment; their own unit tests still run in `docs-check` | Open |
+| F-42 | Low | P-11: `starlette.testclient` warns that using it with httpx is deprecated and names another client library, which is not approved. The warning is filtered in `pyproject.toml`; a later Starlette release may remove httpx support, which would need an approved replacement | Open |
+| F-43 | Low | P-11: the API image is not built or scanned in CI, and the base image digest in the `Dockerfile` is updated by hand (Dependabot's Docker ecosystem is not enabled). Both were outside the authorized CI changes | Open |
+| F-44 | Info | P-11: the Python lock files target Linux and Python 3.12; on Windows the backend checks run in a container (README). Vitest fails to start when the working directory is spelled with a lower-case drive letter on Windows; it runs normally otherwise and in CI. Development-only transitive packages under MPL-2.0 (`certifi`, `pathspec`, `lightningcss`) and CC-BY-4.0 (`caniuse-lite`) are listed in ADR-0011; none is in the runtime image or the built bundle | Open — information |
+| F-45 | Info | P-11 choices beyond the prompt, to confirm: (1) only `/openapi.json` can be enabled, in development; Swagger UI and ReDoc are not offered (they load scripts from a CDN). (2) Unhandled exceptions are turned into the generic 500 body by the request middleware, so that response also carries the request ID and the security headers; logs record the exception class and code locations, never the exception message. (3) An incoming `X-Request-ID` is kept only if it matches 8 to 64 letters, digits, dot, underscore, or hyphen; otherwise a new one is generated. (4) The application reads environment variables only, not a `.env` file. (5) `pyproject.toml` declares no dependencies and no build backend; the image runs the package from `src/`. (6) `npm ci --ignore-scripts` and no dependency cache in CI. (7) Dependabot's pip directory is `/requirements`, not the root. (8) Semgrep's test discovery skips rule files in a folder whose name starts with a dot, so CI names the rule file and the test file explicitly instead of `semgrep --test .semgrep/`; a `.semgrepignore` file keeps the bad examples out of the scan and replaces Semgrep's default ignore list. (9) The dev proxy target defaults to the local API and can be changed with `LEASE_DEV_API_TARGET`. (10) The health indicator checks once when the page loads | Open — confirm |
