@@ -1,7 +1,7 @@
 # Dependabot version updates. No auto-merge: every update is a normal PR that must pass ci-summary
 # and be reviewed. Not covered here (update by hand, see docs/devsecops/ci-cd.md): the pinned
-# CLI versions/SHA-256 values in .github/workflows/ci.yml, the Semgrep image digest, and the
-# pre-commit hook revisions.
+# CLI versions/SHA-256 values in .github/workflows/ci.yml, the Semgrep image digest, the
+# pre-commit hook revisions, and the base image digest in the Dockerfile.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -19,16 +19,31 @@ updates:
     commit-message:
       prefix: "chore(ci)"
 
-  # Enable in Phase 2, when pyproject.toml and the lock file exist.
-  # - package-ecosystem: pip
-  #   directory: /
-  #   schedule:
-  #     interval: weekly
-  #   cooldown:
-  #     default-days: 7
-  #   groups:
-  #     python:
-  #       patterns: ["*"]
-  #   open-pull-requests-limit: 5
-  #   commit-message:
-  #     prefix: "chore(deps)"
+  # Python: pip-tools lock files (requirements/*.in -> hashed *.txt). Dependabot recompiles the
+  # .txt files with hashes.
+  - package-ecosystem: pip
+    directory: /requirements
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  # Frontend: package.json + package-lock.json.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      frontend:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
