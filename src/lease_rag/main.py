@@ -1,21 +1,43 @@
 """Application factory.
 
-Run with: ``uvicorn lease_rag.main:create_app --factory --no-access-log``
+Run with: ``uvicorn lease_rag.main:create_app --factory --no-access-log --ws none``
 """
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from lease_rag import __version__
-from lease_rag.api import health
+from lease_rag.api import auth, contracts, health, me
 from lease_rag.api.errors import register_exception_handlers
 from lease_rag.api.middleware import (
     REQUEST_ID_HEADER,
+    OriginCheckMiddleware,
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
 from lease_rag.config import Settings
+from lease_rag.infrastructure.db import Database
 from lease_rag.log import configure_logging
+from lease_rag.services.auth import DevAuthenticator, SessionService
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Open the ``lease_app`` pool for the life of the process, when a database is configured."""
+    settings: Settings = app.state.settings
+    if not settings.database_configured:
+        yield
+        return
+    database = await Database.connect(settings)
+    app.state.database = database
+    app.state.sessions = SessionService(database.auth, settings)
+    try:
+        yield
+    finally:
+        await database.close()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -31,7 +53,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url="/openapi.json" if settings.enable_openapi else None,
+        lifespan=_lifespan,
     )
+    app.state.settings = settings
 
     # Middleware added last runs first (outermost).
     if settings.cors_allowed_origins:
@@ -42,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["Content-Type", REQUEST_ID_HEADER],
             allow_credentials=False,
         )
+    app.add_middleware(OriginCheckMiddleware, trusted_origins=settings.trusted_origins)
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
         SecurityHeadersMiddleware,
@@ -50,4 +75,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(health.router)
+    if settings.database_configured:
+        # Every route below declares its access rule (api/deps.py); a test checks that.
+        app.include_router(auth.router)
+        app.include_router(me.router)
+        app.include_router(contracts.router)
+        if settings.dev_auth:
+            # Development login (ADR-0012). The settings accept dev_auth only when the
+            # environment is "development"; anywhere else the process does not start.
+            app.state.authenticator = DevAuthenticator()
+            app.include_router(auth.dev_router)
     return app
