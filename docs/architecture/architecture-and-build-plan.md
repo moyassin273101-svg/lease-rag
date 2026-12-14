@@ -247,23 +247,34 @@ hosted service before written legal confirmation under OPEN-7**. When used:
 - API keys come only from the environment or the secrets manager;
 - masking of national IDs, IBANs, and phone numbers is evaluated with OPEN-6.
 
-## 6. Proposed repository layout (created in Phase 2, not before)
+## 6. Repository layout
+
+Created in Phase 2 (P-11); stack and tooling per
+[ADR-0011](../adr/0011-v1-technology-stack-and-repository-layout.md).
 
 ```
 lease-rag/
-├─ CLAUDE.md · HANDOFF.md · README.md
-├─ docs/ (architecture/, security/, adr/)
+├─ CLAUDE.md · HANDOFF.md · README.md · SECURITY.md
+├─ pyproject.toml     # project metadata; Ruff, mypy, pytest, coverage configuration
+├─ requirements/      # runtime.in, dev.in -> runtime.txt, dev.txt (pip-tools, hashed)
+├─ Dockerfile         # API image (multi-stage, non-root). No compose file yet
+├─ docs/ (architecture/, security/, adr/, devsecops/, spikes/)
 ├─ src/lease_rag/
-│  ├─ api/            # FastAPI routers, schemas, dependencies (auth, permissions)
-│  ├─ domain/         # entities, value objects, pure business rules
-│  ├─ services/       # chat/agent, retrieval, contracts, admin — use cases
-│  ├─ tools/          # LLM tool definitions + argument validation
-│  ├─ ingestion/      # extract, ocr, normalize, fields, chunk, embed, quality
-│  ├─ infrastructure/ # db (pool, transaction+context), repositories, llm & embedding clients
-│  └─ config.py       # typed settings from environment
-├─ migrations/        # created in Phase 3, not before
-├─ tests/ (unit/, integration/, security/, evaluation/)
-└─ tooling: pyproject.toml, pre-commit config, Dockerfile, compose (local only)
+│  ├─ main.py         # create_app(): the application factory
+│  ├─ config.py       # typed settings from LEASE_* environment variables
+│  ├─ log.py          # JSON logging, request ID context
+│  ├─ api/            # FastAPI routers, schemas, middleware, error mapping; later: auth dependencies
+│  ├─ domain/         # entities, value objects, pure business rules          (empty until Phase 3)
+│  ├─ services/       # chat/agent, retrieval, contracts, admin — use cases   (empty until Phase 3)
+│  ├─ tools/          # LLM tool definitions + argument validation            (empty until Phase 6)
+│  ├─ ingestion/      # extract, ocr, normalize, fields, chunk, embed, quality (empty until Phase 4)
+│  └─ infrastructure/ # db (pool, transaction+context), repositories, llm & embedding clients
+├─ frontend/          # React + TypeScript + Vite; RTL, system fonts; calls the API under /api
+├─ tests/ (unit/ now; integration/, security/, evaluation/ later; ci/ = tests of the docs checker)
+├─ .semgrep/          # project Semgrep rules enforcing CLAUDE.md, and their tests
+├─ scripts/ci/        # docs consistency check
+├─ spikes/            # Phase 1 measurement code (throwaway)
+└─ migrations/        # created in Phase 3, not before
 ```
 
 Dependency direction: `api → services → domain`; `services → infrastructure` through interfaces.
@@ -291,8 +302,8 @@ A phase starts only when its entry condition holds.
 | Phase | Content | Entry condition | Exit criteria |
 |---|---|---|---|
 | **0. Initialization** *(done, P-01–P-03)* | Security docs, skills, architecture, handoff | — | Docs reviewed, committed on a docs branch |
-| **1. Decisions + data reality check** *(current)* | OPEN-1, 2, 3, 11 answered (ADR-0001–0003). Answer OPEN-5, 6, 7, 8, 14, 15; local spike on 10–20 approved sample PDFs: mixed text/scanned pages, extraction/OCR quality, Arabic normalization issues, A0/A1 library pair (ADR-0004). Real sample PDFs are read only from a folder **outside** the repository; the spike report in the repository contains only aggregate numbers, never contract text ([ADR-0005](../adr/0005-public-repository.md)) | Project lead approves sample + confirms data may be processed locally (hosted processing of real contracts waits for OPEN-7) | Spike report with measured numbers (done: [spike report](../spikes/2026-12-pdf-extraction.md)); ARCH-1 decided (done: [ADR-0009](../adr/0009-text-extraction-and-ocr-pipeline.md)) and ARCH-2 decided (not yet); CLAUDE.md phase updated |
-| **2. Repository skeleton + DevSecOps** | `pyproject`, layout §6, typed config, health endpoint, pre-commit, Gitleaks, Semgrep, Ruff, mypy, pytest, Trivy, CI. Notebooks stay git-ignored; if they are ever needed, output stripping is enforced by a pre-commit hook before they may be un-ignored. CI per [docs/devsecops/ci-cd.md](../devsecops/ci-cd.md) (PR #2); enable python-quality; add project-specific Semgrep rules enforcing CLAUDE.md rules (parameterized SQL only, no role-name checks, no session-level SET, no LLM-built SQL) | Phase 1 done; dependency list approved | CI green; scanners run locally and in CI; no secrets |
+| **1. Decisions + data reality check** *(business decisions pending, in parallel with Phase 2)* | OPEN-1, 2, 3, 11 answered (ADR-0001–0003). Answer OPEN-5, 6, 7, 8, 14, 15; local spike on 10–20 approved sample PDFs: mixed text/scanned pages, extraction/OCR quality, Arabic normalization issues, A0/A1 library pair (ADR-0004). Real sample PDFs are read only from a folder **outside** the repository; the spike report in the repository contains only aggregate numbers, never contract text ([ADR-0005](../adr/0005-public-repository.md)) | Project lead approves sample + confirms data may be processed locally (hosted processing of real contracts waits for OPEN-7) | Spike report with measured numbers (done: [spike report](../spikes/2026-12-pdf-extraction.md)); ARCH-1 decided (done: [ADR-0009](../adr/0009-text-extraction-and-ocr-pipeline.md)) and ARCH-2 decided (not yet); CLAUDE.md phase updated |
+| **2. Repository skeleton + DevSecOps** *(current; skeleton delivered by P-11)* | `pyproject`, layout §6, typed config, health endpoint, pre-commit, Gitleaks, Semgrep, Ruff, mypy, pytest, Trivy, CI. Notebooks stay git-ignored; if they are ever needed, output stripping is enforced by a pre-commit hook before they may be un-ignored. CI per [docs/devsecops/ci-cd.md](../devsecops/ci-cd.md) (PR #2); enable python-quality; add project-specific Semgrep rules enforcing CLAUDE.md rules (parameterized SQL only, no role-name checks, no session-level SET, no LLM-built SQL) | Dependency list approved by name (done, [ADR-0011](../adr/0011-v1-technology-stack-and-repository-layout.md)). Started before Phase 1 is complete: the open business decisions do not affect the skeleton | CI green; scanners run locally and in CI; no secrets. Done by P-11: backend and frontend skeleton, `python-quality` and `frontend-quality` jobs, project Semgrep rules (`.semgrep/lease-rag.yml`) |
 | **3. Database + authorization** | Roles, schema (cities, city grants, renewal link, provenance, city suggestion), RLS, `authz` functions, migrations, auth integration | OPEN-5, OPEN-14, OPEN-15 answered (OPEN-1, 2, 3 decided; ARCH-11 decided); OPEN-20 answered | RLS + IDOR + escalation tests pass, including cross-city T5, T6, T18–T21, T24–T26, T28, T34, T35, and T23 (`authz.resolve_login`); security review signed |
 | **4. Ingestion** | Folder sync (ADR-0007), pipeline §4 end-to-end on sample, quality gate, job table, city and renewal suggestions, admin confirmation queue with bulk confirmation | Phase 3 done; OPEN-17, OPEN-18, OPEN-19 answered (ARCH-8 decided) | Sample ingested with lineage and provenance; failures visible; extraction metrics recorded; tests T16, T17, T22, T27, T29–T33, T36–T39 pass |
 | **5. Retrieval + evaluation harness** | Hybrid search, golden set, metrics, model comparison | Golden set v1 exists | Recall@k target agreed and met |
@@ -308,7 +319,7 @@ A phase starts only when its entry condition holds.
 | ARCH-3 | Structured field list and validation rules for Family B questions | Phase 1, with the rent department (depends on OPEN-6) |
 | ARCH-4 | LLM for answering and its hosting; hosted options allowed alongside local ones ([ADR-0003](../adr/0003-hosted-models-with-conditions.md), conditional on OPEN-7; provider and region recorded in an ADR) | Phase 1 |
 | ARCH-5 | Who builds and owns the golden question set | Phase 1 |
-| ARCH-6 | Frontend: internal web UI, existing portal integration, or API only | Before Phase 6 |
+| ARCH-6 | Frontend: internal web UI, existing portal integration, or API only | **Decided 2026-12-14** — [ADR-0011](../adr/0011-v1-technology-stack-and-repository-layout.md): internal web UI, a React single-page application served by the reverse proxy; the API is same-origin under `/api` |
 | ARCH-7 | Agent topology: stay with one bounded tool-calling agent, or add more agents / a framework (default: one agent) | Phase 5–6, only on evaluation evidence |
 | ARCH-8 | How ingestion and bulk re-processing (re-OCR, re-chunk, re-embed after a model change) run under RLS when no single requesting user exists | **Decided 2026-12-13** — [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md) and its addendum (P-09): the loader acts as a service principal whose RLS branch is **job-scoped** — access to a contract only while an open, claimed job exists for it. Jobs are opened by sync events or by an admin through the audited `authz.request_reprocess`; bulk re-processing is a batch of such jobs; a job survives assignment or a move of its contract. Details: [database-security.md §5.4](../security/database-security.md#54-policy-shape) |
 | ARCH-9 | Ingestion job table: name, columns, and its place in the protected-table set of [database-security.md §5.1](../security/database-security.md#51-protected-tables) (it references contracts and file names, so the security docs' RLS rule applies). In v1 job rows are created only by `ingest.enqueue_document` and `authz.request_reprocess` (ADR-0007 and its addendum); no group role gets `INSERT` on it, and the loader gets column-level `UPDATE` on claim/status/progress columns only. Open detail, to decide in Phase 3 (confirmed P-10): the set of open statuses and whether the job-scoped branch names the specific worker. The partial index on open jobs by `contract_id` is confirmed ([database-security.md §10](../security/database-security.md#10-indexing)). The earlier rule (the API inserts the job for a contract in the user's department) is superseded by ADR-0007 and ADR-0008 | Phase 3, with the schema |

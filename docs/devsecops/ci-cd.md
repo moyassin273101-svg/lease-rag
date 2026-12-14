@@ -29,13 +29,16 @@
 | `secrets-scan` | Credentials, keys, or tokens committed anywhere in the git history | Gitleaks CLI 8.30.1 (binary, not the Gitleaks Action) | MIT | Now |
 | `docs-check` | Broken links and anchors, undefined or duplicated OPEN-/ARCH-/ADR references, T-number gaps or duplicates, CLAUDE.md growing past 120 lines | `scripts/ci/check_docs.py` (stdlib, Python 3.12) + unit tests | Project code | Now |
 | `workflow-security` | Workflow mistakes and CI supply-chain risks: unpinned actions, template injection, excessive permissions, credential persistence, dangerous triggers | actionlint 1.7.12; zizmor 1.33.1 | MIT; MIT | Now |
-| `sast` | Insecure code patterns in Python, hard-coded secrets, unsafe GitHub Actions patterns | Semgrep Community Edition 1.189.0 (container image pinned by digest); rulesets `p/python`, `p/secrets`, `p/github-actions` | Engine: LGPL-2.1. Registry rules: Semgrep Rules License v1.0 (see note) | Now (passes with no Python yet) |
+| `sast` | Insecure code patterns in Python, hard-coded secrets, unsafe GitHub Actions patterns; violations of CLAUDE.md rules (project rules, below) | Semgrep Community Edition 1.189.0 (container image pinned by digest); project rules `.semgrep/lease-rag.yml` with their tests; rulesets `p/python`, `p/secrets`, `p/github-actions` | Engine: LGPL-2.1. Registry rules: Semgrep Rules License v1.0 (see note). Project rules: project code | Now |
 | `vuln-scan` | Known-vulnerable dependencies, IaC misconfiguration, secrets in files; fails on HIGH and CRITICAL, unfixed included | Trivy 0.77.0 (`trivy fs`) | Apache-2.0 | Now (finds nothing to scan for vuln/misconfig until dependencies or a Dockerfile exist) |
-| `python-quality` | Lint and format drift, type errors, failing tests | Ruff, mypy (strict for `src/`), pytest | MIT; MIT; MIT | **Phase 2** — skips with "skipped: no pyproject.toml (Phase 2)" until `pyproject.toml` exists |
+| `python-quality` | Lint and format drift, type errors, failing tests, coverage below 85 % for `src/` | Ruff, mypy (strict for `src/`), pytest with pytest-cov; installed from `requirements/dev.txt` with `--require-hashes --only-binary=:all:` | MIT; MIT; MIT | Now (P-11) |
+| `frontend-quality` | Lint and type errors, failing tests, a broken build, known-vulnerable npm packages (high and critical) | ESLint (typescript-eslint, react-hooks), `tsc --noEmit`, Vitest, `vite build`, `npm audit --audit-level=high`; Node.js 24; installed with `npm ci --ignore-scripts` | MIT; Apache-2.0 (TypeScript) | Now (P-11) |
 | `ci-summary` | A required job failing, being cancelled, or skipped while the PR still shows green | `jq` over `needs` | — | Now |
 
-GitHub Actions used: `actions/checkout` v7.0.1 (`3d3c42e5aac5ba805825da76410c181273ba90b1`) and
-`actions/setup-python` v7.1.0 (`6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`), both MIT.
+GitHub Actions used: `actions/checkout` v7.0.1 (`3d3c42e5aac5ba805825da76410c181273ba90b1`),
+`actions/setup-python` v7.1.0 (`6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`), and
+`actions/setup-node` v7.2.0 (`8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`, added by P-11), all MIT
+and GitHub-owned.
 
 Notes:
 
@@ -54,17 +57,40 @@ Notes:
   (no dependencies) with `pip --require-hashes` against the pinned SHA-256, and runs `--offline`
   (no token).
 - **actionlint** also runs ShellCheck on `run:` blocks, using the copy preinstalled on the runner.
-- **Python dependencies (Phase 2).** `python-quality` installs from a hash-pinned
-  `requirements-dev.txt` (`--require-hashes`) until Phase 2 decides the lock format.
+- **Python dependencies.** Locked with pip-tools into `requirements/runtime.txt` and
+  `requirements/dev.txt`, a hash for every package
+  ([ADR-0011](../adr/0011-v1-technology-stack-and-repository-layout.md)). `python-quality`
+  installs with `--require-hashes --only-binary=:all:`: nothing outside the lock file, and no
+  source build.
+- **Frontend dependencies.** `npm ci` installs exactly `frontend/package-lock.json` (integrity
+  hashes) and fails if it does not match `package.json`. `--ignore-scripts` keeps dependency
+  install scripts from running. No dependency cache is used in CI.
+- **Project Semgrep rules** (`.semgrep/lease-rag.yml`, P-11) enforce CLAUDE.md in Python code:
+
+  | Rule | CLAUDE.md rule |
+  |---|---|
+  | `lease-rag-sql-built-from-strings` — SQL built with an f-string, `%`, `.format()`, or `+` and passed to `execute`, `executemany`, `text`, and similar calls | 9 |
+  | `lease-rag-role-name-check` — a decision on a role name or an admin flag (`role == "…"`, `is_admin`, `has_role(…)`) | 6 |
+  | `lease-rag-session-level-set` — `SET …`, `SET SESSION`, or `set_config(…, false)`; only `set_config(…, true)` is accepted | 7 |
+  | `lease-rag-sensitive-data-in-logs` — request or response bodies, headers, cookies, query parameters, or names such as password, token, secret passed to a log call | 11 |
+  | `lease-rag-no-eval-exec`, `lease-rag-no-shell-true`, `lease-rag-no-tls-verify-false` | general hardening (10) |
+
+  `.semgrep/tests/lease-rag.py` holds, for every rule, examples that must be reported and
+  examples that must not; the `sast` job runs them before the scan. `.semgrepignore` keeps that
+  file out of the normal scan. These rules match patterns in one file; they do not replace review.
+- **Known gap (finding F-40).** Trivy recognizes Python lock files only when they are named
+  `requirements.txt`. The files under `requirements/` are therefore not in the `vuln-scan` job
+  yet; the npm lock file is. Dependabot alerts on GitHub are the control until the job is changed.
 
 ### Planned additions by phase
 
 | Addition | Tool | Turned on when |
 |---|---|---|
-| Python lint, types, tests | `python-quality` job (Ruff, mypy, pytest) | Phase 2: `pyproject.toml` and lock file exist |
-| Dependabot for `pip` | `.github/dependabot.yml` (commented block) | Phase 2 |
+| Python lint, types, tests | `python-quality` job (Ruff, mypy, pytest) | Done (P-11) |
+| Dependabot for `pip` and `npm` | `.github/dependabot.yml` | Done (P-11) |
+| Python lock files in the vulnerability scan | Trivy file pattern for `requirements/*.txt` | Next CI change (finding F-40) |
 | SBOM + SBOM vulnerability scan | Syft + Grype | The first dependencies or Dockerfile appear |
-| Container image scan | Trivy `image` | The first Dockerfile appears |
+| Container image build and scan | `docker build` + Trivy `image` | A Dockerfile exists since P-11; needs approval in a prompt |
 | DAST | OWASP ZAP, Schemathesis | Phase 7 (hardening) |
 
 Each new tool needs approval by name in a prompt (CLAUDE.md) and its license recorded here.
@@ -76,7 +102,10 @@ Each new tool needs approval by name in a prompt (CLAUDE.md) and its license rec
 | Docs check + its tests | `python -m unittest discover -s tests/ci -v` then `python scripts/ci/check_docs.py` |
 | Gitleaks (history) | `docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.1 git --config .gitleaks.toml --redact .` |
 | Trivy | `docker run --rm -v "$PWD:/repo" -w /repo aquasec/trivy:0.77.0 fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --disable-telemetry .` |
-| Semgrep | `docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.189.0 semgrep scan --config p/python --config p/secrets --config p/github-actions --metrics=off --error .` |
+| Semgrep | `docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.189.0 semgrep scan --config .semgrep/lease-rag.yml --config p/python --config p/secrets --config p/github-actions --metrics=off --error .` |
+| Project Semgrep rule tests | `docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.189.0 semgrep --test --config .semgrep/lease-rag.yml --metrics=off .semgrep/tests/lease-rag.py` |
+| Backend quality | `ruff check . && ruff format --check . && mypy && pytest` (Linux, Python 3.12, `requirements/dev.txt`; see `README.md` for the container form) |
+| Frontend quality | in `frontend/`: `npm ci && npm run lint && npx tsc --noEmit && npx vitest run && npx vite build && npm audit --audit-level=high` |
 | actionlint | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` |
 | zizmor | `docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1 --offline .github/` |
 
@@ -85,7 +114,8 @@ No tool is installed globally.
 
 ### Pre-commit hooks
 
-`.pre-commit-config.yaml` runs Gitleaks on staged changes, the docs check, end-of-file and
+`.pre-commit-config.yaml` runs Gitleaks on staged changes, Ruff (lint and format check) on staged
+Python files, the docs check, end-of-file and
 trailing-whitespace fixers, `check-yaml`, `check-added-large-files` (500 KB), and a hook that
 blocks `*.pdf`, `*.ipynb`, and `.env*` files (except `.env.example`) even when added with `git add -f`.
 Hook revisions are pinned to commit SHAs. Each developer enables them once per clone:
@@ -98,8 +128,9 @@ Hooks are a fast first line; CI is the authority.
 
 ### Updating pinned versions
 
-Dependabot proposes updates for the GitHub Actions only (weekly, grouped, 7-day cooldown, no
-auto-merge). Everything else is updated **by hand** — see [§8 Maintenance](#8-maintenance).
+Dependabot proposes updates for the GitHub Actions, the Python lock files (`/requirements`), and
+the frontend packages (`/frontend`): weekly, grouped, 7-day cooldown, no auto-merge. Everything
+else is updated **by hand** — see [§8 Maintenance](#8-maintenance).
 
 ## 4. CD design (not implemented)
 
@@ -203,7 +234,12 @@ Monthly checklist (one `chore/` branch and one PR per update):
    the tag resolves to that commit in the official repository.
 6. **Never update a pin without verifying it.** Record the version, hash, and how it was verified
    in the PR description. Read the release notes for security advisories and breaking changes.
-7. Review and merge Dependabot's grouped GitHub Actions PR like any other PR (no auto-merge).
+7. Review and merge Dependabot's grouped PRs (GitHub Actions, Python, frontend) like any other PR
+   (no auto-merge). A new package that appears in a lock file is a new dependency: check its
+   license before merging.
+8. Dockerfile: update the base image digest (`docker buildx imagetools inspect python:3.12-slim`),
+   in both stages. Ruff pre-commit hook: keep its revision in step with the Ruff version in
+   `requirements/dev.txt`.
 
 ## 9. GitHub repository settings (applied 2026-12-13)
 

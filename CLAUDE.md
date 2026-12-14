@@ -5,8 +5,8 @@ The contracts are confidential legal documents and may contain personal data.
 
 **Read `HANDOFF.md` first in every session** — current state, last prompt, open findings.
 
-**Current phase: Phase 1 — decisions and data reality check.** Documentation and spike planning;
-no schema, migrations, or application code yet.
+**Current phase: Phase 2 — repository skeleton (Phase 1 business decisions pending in parallel).**
+Until Phase 3: no PostgreSQL server, database infrastructure, or authorization code.
 
 ## Rules for this file
 
