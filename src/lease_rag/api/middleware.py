@@ -12,9 +12,10 @@ import uuid
 from typing import Final
 
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from lease_rag.api.errors import internal_error_response
+from lease_rag.api.errors import error_body, internal_error_response
 from lease_rag.log import request_id_var
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,31 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self._app(scope, receive, send_with_headers)
+
+
+class OriginCheckMiddleware:
+    """CSRF defence: a state-changing request must come from a trusted origin.
+
+    Browsers send ``Origin`` with every cross-site request that can change state and with
+    same-origin ``POST``. A request with an unsafe method is accepted only when its ``Origin``
+    header is one of the configured origins; a missing header is refused too. The session
+    cookie is ``SameSite=Strict`` as well; this check does not depend on that.
+    """
+
+    _UNSAFE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+    def __init__(self, app: ASGIApp, *, trusted_origins: tuple[str, ...]) -> None:
+        self._app = app
+        self._trusted = frozenset(trusted_origins)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] in self._UNSAFE_METHODS:
+            origin = Headers(scope=scope).get("origin")
+            if origin is None or origin not in self._trusted:
+                response = JSONResponse(error_body("forbidden", "Forbidden"), status_code=403)
+                await response(scope, receive, send)
+                return
+        await self._app(scope, receive, send)
 
 
 def _stack_locations(exc: BaseException) -> list[str]:
