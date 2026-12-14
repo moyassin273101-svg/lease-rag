@@ -43,8 +43,8 @@ Rules for editing this file:
 | Commits | `main` includes the PR #7 merge (P-10). P-11 commits on `feat/phase2-skeleton`: backend skeleton, backend tests, frontend, Dockerfile, Semgrep rules, CI + Dependabot + pre-commit, docs, HANDOFF; plus one merge of `main` into the branch (PR #7 was merged while P-11 was running) |
 | CI | `.github/workflows/ci.yml`: `python-quality`, `frontend-quality`, project Semgrep rules in `sast` (P-11); Trivy scans the Python lock files, and `image-scan` builds and scans the API image (P-11b). `main` protected: PR + `ci-summary` required. Results for the P-11 PR: see the PR checks |
 | Code / DB / schema | Skeleton only: FastAPI app factory with `/health/live` and `/health/ready`, React shell with a health indicator, API Dockerfile. No database, schema, authentication or authorization code, language-model call, or ingestion. Spike code: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-11b** — decisions on F-40, F-41, F-43, F-45 applied to the P-11 PR (2026-12-14) |
-| Next prompt | P-12 — to be defined by the Architect |
+| Last prompt executed | **P-11c** — four CodeRabbit review comments on the P-11 PR fixed and answered (2026-12-14) |
+| Next prompt | P-12 (Phase 3a) — received; waits for the P-11 PR to be merged by the project lead |
 | Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15, OPEN-20 (block Phase 3); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live). OPEN-21 does not block v1 (automatic city assignment stays disabled). ARCH-8 and ARCH-11 are decided; OPEN-22 is decided (about 20 users, ADR-0010) |
 
 ## 4. Decisions
@@ -83,6 +83,25 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-11c — CodeRabbit review comments on the P-11 PR — 2026-12-14
+- Branch `feat/phase2-skeleton`, same PR as P-11. Not merged. No new dependency. CodeRabbit's
+  suggested commits were not applied; the fixes were written and tested here.
+- Server log (F-47): the API server starts with `--ws none` (Dockerfile, README), so a WebSocket
+  upgrade request is handled as plain HTTP by the application; `QueryStringFilter` on the
+  server's loggers removes query strings from their records as a second layer.
+- `image-scan`: the non-root check compares only the user part of the image's user, rejects an
+  empty value, `root`, and `0` with any group, and tests itself on each run.
+- `docs/devsecops/ci-cd.md`: the local Trivy command uses the same file pattern as CI; CodeRabbit
+  recorded as an advisory reviewer (not a required check; "commit suggestion" not used).
+- `README.md`: the container check command runs with the caller's user and group on Linux.
+- Verification run (local): Ruff, mypy, pytest (45 tests, coverage 96 %) as root and as user
+  1000; a real server test sends a WebSocket upgrade request with a marker in the query string,
+  with WebSocket support off (answer 200, marker absent) and on (server writes its rejection
+  line, marker absent); the built image answered the same request as plain HTTP and logged the
+  path only; the shell self-test of the non-root check; `check_docs.py`, actionlint, zizmor.
+  CI: see the PR checks.
+- Questions for the Architect: none.
 
 ### P-11b — Decisions on F-40, F-41, F-43, F-45 applied to the P-11 PR — 2026-12-14
 - Branch `feat/phase2-skeleton`, same PR as P-11. Not merged. No new dependency.
@@ -477,3 +496,4 @@ Newest first. One entry per executed prompt.
 | F-44 | Info | P-11: the Python lock files target Linux and Python 3.12; on Windows the backend checks run in a container (README). Vitest fails to start when the working directory is spelled with a lower-case drive letter on Windows; it runs normally otherwise and in CI. Development-only transitive packages under MPL-2.0 (`certifi`, `pathspec`, `lightningcss`) and CC-BY-4.0 (`caniuse-lite`) are listed in ADR-0011; none is in the runtime image or the built bundle | Documented in README (P-11b) |
 | F-45 | Info | P-11 choices beyond the prompt, to confirm: (1) only `/openapi.json` can be enabled, in development; Swagger UI and ReDoc are not offered (they load scripts from a CDN). (2) Unhandled exceptions are turned into the generic 500 body by the request middleware, so that response also carries the request ID and the security headers; logs record the exception class and code locations, never the exception message. (3) An incoming `X-Request-ID` is kept only if it matches 8 to 64 letters, digits, dot, underscore, or hyphen; otherwise a new one is generated. (4) The application reads environment variables only, not a `.env` file. (5) `pyproject.toml` declares no dependencies and no build backend; the image runs the package from `src/`. (6) `npm ci --ignore-scripts` and no dependency cache in CI. (7) Dependabot's pip directory is `/requirements`, not the root. (8) Semgrep's test discovery skips rule files in a folder whose name starts with a dot, so CI names the rule file and the test file explicitly instead of `semgrep --test .semgrep/`; a `.semgrepignore` file keeps the bad examples out of the scan and replaces Semgrep's default ignore list. (9) The dev proxy target defaults to the local API and can be changed with `LEASE_DEV_API_TARGET`. (10) The health indicator checks once when the page loads | Confirmed (P-11b). Item 2 changed as decided: `Cache-Control` is always `no-store`, a handler value is overwritten (test added). New rule recorded: user text never in URLs |
 | F-46 | Medium | P-11b: the API image's Debian base (`python:3.12-slim`, Debian 13) carried 56 HIGH findings in operating-system packages on 2026-12-14 (no CRITICAL; Python packages clean). 9 had a fix and are cleared by installing updates at build time; 47 have no fix from Debian (for example in `util-linux`, `ncurses`, `systemd` libraries, `sqlite3`, `perl-base`). By decision of the project lead the `image-scan` gate fails only on findings with a fix; the others are printed in the job log. Not assessed: whether any of the 47 is reachable in the API process. A local test showed that an Alpine base builds from the same lock file and scans with 0 HIGH; switching would change the C library for every later native dependency and needs its own decision. Installing updates at build time also means two builds of the same commit can differ | Open — accepted for now by the project lead; base image choice to revisit before release |
+| F-47 | Medium | P-11c (reported by CodeRabbit on the P-11 PR, CWE-532): with WebSocket support at the server's default, an unauthenticated WebSocket upgrade request to any path was rejected by the server itself, which logged the request target **with its query string** through `uvicorn.error`; `--no-access-log` does not cover that line, so the rule "no query string in logs" could be bypassed | Resolved (P-11c): the server runs with `--ws none`; `QueryStringFilter` on the server's loggers; evidence: `tests/unit/test_server_logging.py` (real server, marker never in the log, in both modes) and the same request against the built image |
