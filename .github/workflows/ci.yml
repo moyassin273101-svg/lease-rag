@@ -169,15 +169,76 @@ jobs:
       - name: Trivy filesystem scan
         # HIGH and CRITICAL fail the job. Unfixed vulnerabilities are reported too (no --ignore-unfixed).
         # Results go to the job log only; telemetry is disabled.
+        # --file-patterns: Trivy knows Python lock files only by the name requirements.txt; this
+        # adds the pip-tools lock files under requirements/ (finding F-40). The report summary
+        # lists every scanned target, including the clean ones.
         run: >-
           trivy fs
           --scanners vuln,misconfig,secret
           --severity HIGH,CRITICAL
           --exit-code 1
+          --file-patterns 'pip:requirements/.*\.txt$'
           --disable-telemetry
           --skip-version-check
           --no-progress
           .
+
+  image-scan:
+    name: image-scan (build the API image, Trivy image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          asset="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$asset" "$base/$asset"
+          curl -fsSL --proto '=https' --tlsv1.2 -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep -E "  ${asset}\$" checksums.txt | sha256sum -c -
+          echo "${TRIVY_SHA256}  ${asset}" | sha256sum -c -
+          tar -xzf "$asset" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the API image
+        # Local build only: nothing is pushed, no registry login, no secrets, no build arguments.
+        run: docker build --pull --tag lease-rag-api:ci .
+      - name: Image runs as a non-root user
+        run: |
+          set -euo pipefail
+          user="$(docker image inspect --format '{{.Config.User}}' lease-rag-api:ci)"
+          echo "image user: ${user}"
+          case "${user}" in
+            ""|root|0|0:*) echo "::error::the image must not run as root"; exit 1 ;;
+          esac
+      - name: Trivy image scan (HIGH and CRITICAL with a fix fail)
+        # Decision of the project lead (P-11b): the gate is "a fix exists". The Debian base
+        # carries HIGH findings for which Debian has published no fix; they cannot be removed
+        # by us and are listed by the next step instead of blocking every build.
+        run: >-
+          trivy image
+          --scanners vuln,secret
+          --severity HIGH,CRITICAL
+          --ignore-unfixed
+          --exit-code 1
+          --disable-telemetry
+          --skip-version-check
+          --no-progress
+          lease-rag-api:ci
+      - name: Trivy image report (HIGH and CRITICAL without a fix, not failing)
+        if: always()
+        run: >-
+          trivy image
+          --scanners vuln
+          --severity HIGH,CRITICAL
+          --exit-code 0
+          --disable-telemetry
+          --skip-version-check
+          --no-progress
+          lease-rag-api:ci
 
   python-quality:
     name: python-quality (Ruff, mypy, pytest)
@@ -244,7 +305,7 @@ jobs:
     # The single check to require in branch protection.
     name: ci-summary
     if: always()
-    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, python-quality, frontend-quality]
+    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, image-scan, python-quality, frontend-quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

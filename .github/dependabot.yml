@@ -1,7 +1,7 @@
 # Dependabot version updates. No auto-merge: every update is a normal PR that must pass ci-summary
 # and be reviewed. Not covered here (update by hand, see docs/devsecops/ci-cd.md): the pinned
-# CLI versions/SHA-256 values in .github/workflows/ci.yml, the Semgrep image digest, the
-# pre-commit hook revisions, and the base image digest in the Dockerfile.
+# CLI versions/SHA-256 values in .github/workflows/ci.yml, the Semgrep image digest, and the
+# pre-commit hook revisions.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,6 +18,17 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(ci)"
+
+  # Base image of the API (Dockerfile at the root): digest updates arrive as pull requests.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(docker)"
 
   # Python: pip-tools lock files (requirements/*.in -> hashed *.txt). Dependabot recompiles the
   # .txt files with hashes.
