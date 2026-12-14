@@ -1,17 +1,34 @@
 """Typed application settings.
 
 Values come from environment variables with the ``LEASE_`` prefix only; no ``.env`` file is read by
-the application. No setting holds a secret yet; when one is added it must not have a default.
+the application. Secrets (the ``lease_app`` password, the HMAC key) have no default and are held
+as ``SecretStr``, so they do not appear in ``repr`` output or logs. This class has no field for
+the owner, migrator, maintenance, or superuser credentials: the API process never has them.
 """
 
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+SslMode = Literal["disable", "require", "verify-full"]
+
+
+def _is_plain_origin(origin: str) -> bool:
+    parts = urlsplit(origin)
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and "*" not in origin
+        and parts.username is None
+        and parts.password is None
+        and parts.path == ""
+        and parts.query == ""
+        and parts.fragment == ""
+    )
 
 
 class Settings(BaseSettings):
@@ -33,23 +50,51 @@ class Settings(BaseSettings):
     hsts_enabled: bool = False
     hsts_max_age_seconds: int = Field(default=31_536_000, ge=0, le=63_072_000)
 
-    @field_validator("cors_allowed_origins")
+    # --- Database (runtime role lease_app only). Unset host: the API runs without a database
+    # and serves the health endpoints only.
+    db_host: str | None = None
+    db_port: int = Field(default=5432, ge=1, le=65535)
+    db_name: str = "lease_rag"
+    db_app_user: str = "lease_app"
+    db_app_password: SecretStr | None = None
+    db_sslmode: SslMode = "verify-full"
+    db_pool_min_size: int = Field(default=1, ge=0, le=50)
+    db_pool_max_size: int = Field(default=10, ge=1, le=50)
+
+    # --- Authentication and sessions (ADR-0010, ADR-0012)
+    # Development login: choose a seeded user, no password. Development environment only.
+    dev_auth: bool = False
+    # Server-side key for HMAC of login subjects in the failed-login counter.
+    auth_hmac_key: SecretStr | None = None
+    session_absolute_seconds: int = Field(default=8 * 3600, ge=60, le=86400)
+    session_idle_seconds: int = Field(default=30 * 60, ge=60, le=86400)
+    # The session cookie is "Secure" unless a development environment turns it off (no TLS on
+    # a developer machine).
+    session_cookie_secure: bool = True
+    # The browser path under which the reverse proxy forwards to the API (ADR-0011).
+    session_cookie_path: str = Field(default="/api", pattern=r"^/[A-Za-z0-9/_-]*$")
+    # Origins from which a state-changing request is accepted (CSRF check). Empty: none.
+    trusted_origins: tuple[str, ...] = ()
+
+    # --- Rate limits (ADR-0010). Values are settings, reviewed after the first month of use.
+    login_max_failures: int = Field(default=5, ge=1, le=100)
+    login_failure_window_seconds: int = Field(default=15 * 60, ge=60, le=86400)
+    rate_limit_api_per_minute: int = Field(default=120, ge=1, le=10_000)
+
+    # Automatic city assignment (ADR-0008) is disabled. The capability is not built yet, so the
+    # only accepted value is False.
+    auto_city_assignment: bool = False
+
+    @property
+    def database_configured(self) -> bool:
+        return self.db_host is not None
+
+    @field_validator("cors_allowed_origins", "trusted_origins")
     @classmethod
     def _check_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
         for origin in origins:
-            parts = urlsplit(origin)
-            is_plain_origin = (
-                parts.scheme in ("http", "https")
-                and bool(parts.hostname)
-                and "*" not in origin
-                and parts.username is None
-                and parts.password is None
-                and parts.path == ""
-                and parts.query == ""
-                and parts.fragment == ""
-            )
-            if not is_plain_origin:
-                msg = "a CORS origin must look like https://host[:port], without path or wildcard"
+            if not _is_plain_origin(origin):
+                msg = "an origin must look like https://host[:port], without path or wildcard"
                 raise ValueError(msg)
         return origins
 
@@ -59,8 +104,38 @@ class Settings(BaseSettings):
             msg = "enable_openapi is allowed only when environment is 'development'"
             raise ValueError(msg)
         if self.environment == "production" and any(
-            not origin.startswith("https://") for origin in self.cors_allowed_origins
+            not origin.startswith("https://")
+            for origin in (*self.cors_allowed_origins, *self.trusted_origins)
         ):
-            msg = "CORS origins must use https in production"
+            msg = "origins must use https in production"
             raise ValueError(msg)
+        # The development login must be impossible anywhere else: the process does not start.
+        if self.dev_auth and self.environment != "development":
+            msg = "dev_auth is allowed only when environment is 'development'"
+            raise ValueError(msg)
+        if self.dev_auth and not self.database_configured:
+            msg = "dev_auth needs a configured database"
+            raise ValueError(msg)
+        if not self.session_cookie_secure and self.environment != "development":
+            msg = "session_cookie_secure can be turned off only in development"
+            raise ValueError(msg)
+        if self.session_idle_seconds > self.session_absolute_seconds:
+            msg = "session_idle_seconds must not exceed session_absolute_seconds"
+            raise ValueError(msg)
+        if self.auto_city_assignment:
+            msg = "auto_city_assignment is not available (ADR-0008); it must stay false"
+            raise ValueError(msg)
+        if self.database_configured:
+            if self.db_app_password is None:
+                msg = "db_app_password is required when db_host is set"
+                raise ValueError(msg)
+            if self.auth_hmac_key is None or len(self.auth_hmac_key.get_secret_value()) < 32:
+                msg = "auth_hmac_key (at least 32 characters) is required when db_host is set"
+                raise ValueError(msg)
+            if self.db_sslmode != "verify-full" and self.environment == "production":
+                msg = "db_sslmode must be verify-full in production"
+                raise ValueError(msg)
+            if self.db_pool_min_size > self.db_pool_max_size:
+                msg = "db_pool_min_size must not exceed db_pool_max_size"
+                raise ValueError(msg)
         return self
