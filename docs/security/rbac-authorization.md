@@ -165,7 +165,8 @@ pinned `search_path` and `EXECUTE` granted only to `lease_app_rw`. Each function
 
 For moves and assignments, derived rows change in the same transaction through the composite
 foreign key `ON UPDATE CASCADE`; the first assignment is an ordinary move from the reserved city
-(architecture ARCH-11, decided).
+(architecture ARCH-11, decided). No function returns a contract to the reserved city: a wrong
+assignment is corrected with `authz.move_contract` to the right city (confirmed P-10).
 
 The folder-sync fetcher has its own entry point outside this set: `ingest.enqueue_document(...)`,
 the only thing its database role may execute
@@ -326,7 +327,7 @@ Not logged: contract text, chunk text, extracted fields, question text, tokens, 
 | Pool isolation | Alternating users on a single pooled connection never see each other's rows |
 | Audit | Each denial and each authorization change produces exactly one audit row with no contract content |
 
-SQL-level tests T1–T39 are listed in [database-security.md §15](database-security.md#15-security-testing).
+SQL-level tests T1–T45 are listed in [database-security.md §15](database-security.md#15-security-testing).
 Tests run against a real PostgreSQL instance with the real roles, not against a superuser
 connection and not against mocks, because superusers bypass RLS and would make every test pass.
 
