@@ -5,7 +5,7 @@ They return no version, host, or configuration detail.
 
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/health", tags=["health"])
@@ -24,9 +24,13 @@ async def live() -> HealthStatus:
 
 
 @router.get("/ready")
-async def ready() -> HealthStatus:
+async def ready(request: Request) -> HealthStatus:
     """Report that the process can serve requests.
 
-    No dependency is checked yet; the database check is added in Phase 3.
+    When a database is configured, a connection must answer; otherwise ``503`` with the
+    generic error body (no detail about the failure).
     """
+    database = getattr(request.app.state, "database", None)
+    if database is not None and not await database.is_ready():
+        raise HTTPException(503)
     return HealthStatus()

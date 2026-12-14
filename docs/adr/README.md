@@ -33,6 +33,7 @@ table, and record it in `HANDOFF.md` §4.
 | [0009](0009-text-extraction-and-ocr-pipeline.md) | Text extraction and OCR pipeline | Accepted | ARCH-1 |
 | [0010](0010-right-sized-scalability.md) | Right-sized scalability for v1 | Accepted | OPEN-22, ARCH-9 |
 | [0011](0011-v1-technology-stack-and-repository-layout.md) | v1 technology stack and repository layout | Accepted | ARCH-6 |
+| [0012](0012-authentication.md) | Authentication: generic OpenID Connect, pre-provisioned users only, Entra ID required for real contracts | Accepted | OPEN-14 |
 
 ## Template
 

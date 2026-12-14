@@ -5,3 +5,5 @@ fastapi
 uvicorn[standard]
 pydantic
 pydantic-settings
+# Database driver (approved by name in P-12; Apache-2.0).
+asyncpg

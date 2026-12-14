@@ -32,7 +32,7 @@
 | `sast` | Insecure code patterns in Python, hard-coded secrets, unsafe GitHub Actions patterns; violations of CLAUDE.md rules (project rules, below) | Semgrep Community Edition 1.189.0 (container image pinned by digest); project rules `.semgrep/lease-rag.yml` with their tests; rulesets `p/python`, `p/secrets`, `p/github-actions` | Engine: LGPL-2.1. Registry rules: Semgrep Rules License v1.0 (see note). Project rules: project code | Now |
 | `vuln-scan` | Known-vulnerable dependencies, IaC misconfiguration, secrets in files; fails on HIGH and CRITICAL, unfixed included | Trivy 0.77.0 (`trivy fs`, with `--file-patterns 'pip:requirements/.*\.txt$'` so the pip-tools lock files are scanned) | Apache-2.0 | Now. Scans `requirements/runtime.txt`, `requirements/dev.txt`, `frontend/package-lock.json`, and the Dockerfiles |
 | `image-scan` | Vulnerable operating-system or Python packages in the API image; an image that runs as root | `docker build` (no push, no registry login, no secrets) + Trivy 0.77.0 (`trivy image`) | Apache-2.0 | Now (P-11b). Fails on HIGH and CRITICAL **that have a fix**; findings without a fix are printed by a second, non-failing step (decision below) |
-| `python-quality` | Lint and format drift, type errors, failing tests, coverage below 85 % for `src/` | Ruff, mypy (strict for `src/`), pytest with pytest-cov; installed from `requirements/dev.txt` with `--require-hashes --only-binary=:all:` | MIT; MIT; MIT | Now (P-11) |
+| `python-quality` | Lint and format drift, type errors, failing tests, coverage below 85 % for `src/`; **since P-12:** a database whose roles, grants, RLS policies, or `authz` functions differ from the reviewed ones (database tests run as the runtime role `lease_app`), a `pg_hba.conf` that accepts anything but `scram-sha-256`, migrations that do not apply from zero or are not repeatable, a credential in the PostgreSQL log | Ruff, mypy (strict for `src/`), pytest with pytest-cov; installed from `requirements/dev.txt` with `--require-hashes --only-binary=:all:`. PostgreSQL 17 + pgvector from the image pinned by digest in `compose.yaml`, started with `docker compose`; credentials generated on the runner by `scripts/dev/init-env.sh` (no repository secret); `LEASE_REQUIRE_DB_TESTS=1` makes a missing database a failure | MIT; MIT; MIT; PostgreSQL License (image) | Now (P-11; database steps P-12) |
 | `frontend-quality` | Lint and type errors, failing tests, a broken build, known-vulnerable npm packages (high and critical) | ESLint (typescript-eslint, react-hooks), `tsc --noEmit`, Vitest, `vite build`, `npm audit --audit-level=high`; Node.js 24; installed with `npm ci --ignore-scripts` | MIT; Apache-2.0 (TypeScript) | Now (P-11) |
 | `ci-summary` | A required job failing, being cancelled, or skipped while the PR still shows green | `jq` over `needs` | — | Now |
 
@@ -73,6 +73,7 @@ Notes:
   | `lease-rag-sql-built-from-strings` — SQL built with an f-string, `%`, `.format()`, or `+` and passed to `execute`, `executemany`, `text`, and similar calls | 9 |
   | `lease-rag-role-name-check` — a decision on a role name or an admin flag (`role == "…"`, `is_admin`, `has_role(…)`) | 6 |
   | `lease-rag-session-level-set` — `SET …`, `SET SESSION`, or `set_config(…, false)`; only `set_config(…, true)` is accepted | 7 |
+  | `lease-rag-db-access-outside-data-layer` — opening a connection or pool, taking a connection from the pool, or setting `app.user_id` anywhere but in `infrastructure/db.py` and `infrastructure/pg.py` (tests excepted) | 7, 12 |
   | `lease-rag-sensitive-data-in-logs` — request or response bodies, headers, cookies, query parameters, or names such as password, token, secret passed to a log call | 11 |
   | `lease-rag-no-eval-exec`, `lease-rag-no-shell-true`, `lease-rag-no-tls-verify-false` | general hardening (10) |
 
@@ -110,6 +111,8 @@ Notes:
 | Addition | Tool | Turned on when |
 |---|---|---|
 | Python lint, types, tests | `python-quality` job (Ruff, mypy, pytest) | Done (P-11) |
+| Database tests on a real PostgreSQL (roles, RLS, `authz` functions, API) | Steps in `python-quality`: compose database, migrate, seed, `pytest` with `tests/db/` | Done (P-12) |
+| Semgrep rule: database access only through the data layer | `lease-rag-db-access-outside-data-layer` in `.semgrep/lease-rag.yml` | Done (P-12) |
 | Dependabot for `pip` and `npm` | `.github/dependabot.yml` | Done (P-11) |
 | Python lock files in the vulnerability scan | Trivy file pattern for `requirements/*.txt` | Done (P-11b) |
 | SBOM + SBOM vulnerability scan | Syft + Grype | The first dependencies or Dockerfile appear |

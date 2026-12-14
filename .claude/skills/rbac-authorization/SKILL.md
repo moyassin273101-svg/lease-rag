@@ -92,7 +92,12 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
 
 ## Undecided — do not decide in code
 
-Authentication method and first-login user creation (OPEN-14), administrators, second approver,
-and holders of the city and renewal permissions (OPEN-15), who holds `contract:read_all` (OPEN-16),
-owner of the city list (OPEN-20), the labelled set for automatic city assignment (OPEN-21).
+Who holds `contract:read_all` and how holders are reviewed (OPEN-16), the labelled set for
+automatic city assignment (OPEN-21).
+
+Decided, do not reopen in code: authentication is OIDC behind the `Authenticator` interface, users
+are provisioned beforehand and never created at first login (OPEN-14, ADR-0012); the rent
+department manager is the administrator, no second approver, guards stay (OPEN-15); the
+administrator maintains the city list through `authz.add_city` / `authz.add_city_variant`
+(OPEN-20); contracts are not deleted, erroneous documents are archived (OPEN-5).
 See `docs/security/database-security.md` §16.

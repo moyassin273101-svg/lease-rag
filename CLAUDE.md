@@ -5,8 +5,8 @@ The contracts are confidential legal documents and may contain personal data.
 
 **Read `HANDOFF.md` first in every session** — current state, last prompt, open findings.
 
-**Current phase: Phase 2 — repository skeleton (Phase 1 business decisions pending in parallel).**
-Until Phase 3: no PostgreSQL server, database infrastructure, or authorization code.
+**Current phase: Phase 3a — database and authorization, local development only (P-12).**
+Plan and what exists: `docs/design/phase3a-plan.md`. Real contracts stay out until OPEN-7.
 
 ## Rules for this file
 
@@ -30,6 +30,7 @@ Until Phase 3: no PostgreSQL server, database infrastructure, or authorization c
 - `docs/architecture/architecture-and-build-plan.md` — components, ingestion, retrieval, build phases, ARCH-n decisions
 - `docs/security/database-security.md` — database security architecture, open decisions, risks
 - `docs/security/rbac-authorization.md` — RBAC model, entities, API enforcement, tests
+- `docs/design/phase3a-plan.md` — what Phase 3a built: roles, tables, policies, functions, tests
 
 ## Git workflow (always)
 
@@ -74,9 +75,9 @@ Until Phase 3: no PostgreSQL server, database infrastructure, or authorization c
 
 ## Before starting database or infrastructure work
 
-Check the current phase at the top of this file. Until Phase 3: do not start a PostgreSQL server,
-install database infrastructure, or write authorization code. Add a dependency only when the
-current prompt approves it by name.
+Check the current phase at the top of this file. The only database is the local development
+container (`compose.yaml`, synthetic data). Build what the current prompt asks for and no further
+phase. Add a dependency only when the current prompt approves it by name.
 
 ## Security findings
 

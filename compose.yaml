@@ -1,0 +1,113 @@
+# Lease-RAG local development. Not a production deployment.
+#
+#   scripts/dev/init-env.sh (or .ps1)                       # once: writes .env.dev (git-ignored)
+#   docker compose --env-file .env.dev up -d --wait db
+#   docker compose --env-file .env.dev run --rm migrate
+#   docker compose --env-file .env.dev run --rm seed
+#   docker compose --env-file .env.dev --profile api up -d --build api
+#
+# Every credential comes from .env.dev. Each service receives only the variables listed for it:
+# the API gets the lease_app password and nothing of the superuser, owner, or migrator.
+name: lease-rag
+
+x-tool: &tool
+  build: .
+  profiles: ["tools"]
+  depends_on:
+    db:
+      condition: service_healthy
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    # PostgreSQL 17 with pgvector, pinned by digest (docs/design/phase3a-plan.md section 2).
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    command:
+      - postgres
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_connections=on
+      - -c
+      - log_statement=ddl
+      # Bind parameters never reach the server log (database-security.md section 14).
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    environment:
+      POSTGRES_PASSWORD: ${LEASE_DB_SUPERUSER_PASSWORD:?run scripts/dev/init-env first}
+      # SCRAM for network and for local connections: pg_hba.conf gets no "trust" line.
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_MIGRATOR_PASSWORD: ${LEASE_DB_MIGRATOR_PASSWORD:?}
+      LEASE_DB_APP_PASSWORD: ${LEASE_DB_APP_PASSWORD:?}
+      LEASE_DB_MAINT_PASSWORD: ${LEASE_DB_MAINT_PASSWORD:?}
+    ports:
+      # Loopback only. Never "5432:5432".
+      - "127.0.0.1:${LEASE_DB_PORT:-5432}:5432"
+    volumes:
+      - lease-rag-pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP on purpose: during the one-time bootstrap the server listens on its socket only.
+      test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --dbname \"$$LEASE_DB_NAME\" --username lease_app --quiet"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  migrate:
+    <<: *tool
+    command: ["python", "-m", "lease_rag.infrastructure.migrate"]
+    environment:
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_MIGRATOR_PASSWORD: ${LEASE_DB_MIGRATOR_PASSWORD:?}
+
+  seed:
+    <<: *tool
+    command: ["python", "-m", "lease_rag.dev.seed"]
+    environment:
+      LEASE_ENVIRONMENT: development
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_MIGRATOR_PASSWORD: ${LEASE_DB_MIGRATOR_PASSWORD:?}
+
+  purge:
+    <<: *tool
+    command: ["python", "-m", "lease_rag.infrastructure.purge"]
+    environment:
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_MAINT_PASSWORD: ${LEASE_DB_MAINT_PASSWORD:?}
+
+  api:
+    build: .
+    profiles: ["api"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      LEASE_ENVIRONMENT: development
+      LEASE_DEV_AUTH: "true"
+      LEASE_SESSION_COOKIE_SECURE: "false"
+      LEASE_TRUSTED_ORIGINS: '["http://127.0.0.1:5173","http://localhost:5173"]'
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_APP_PASSWORD: ${LEASE_DB_APP_PASSWORD:?}
+      LEASE_AUTH_HMAC_KEY: ${LEASE_AUTH_HMAC_KEY:?}
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  lease-rag-pgdata:

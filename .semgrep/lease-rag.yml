@@ -132,6 +132,52 @@ rules:
           metavariable: $SQL
           regex: (?is)(^\s*SET\s+(?!LOCAL\b|TRANSACTION\b)\w|.*\bSET\s+SESSION\b|.*\bset_config\s*\([^)]*,\s*false\s*\))
 
+  # ---------------------------------------------------------------- CLAUDE.md rules 7 and 12
+  - id: lease-rag-db-access-outside-data-layer
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Database access outside the data layer. Application code reaches PostgreSQL only through
+      `Database.user_transaction(user_id)` (which sets the transaction-local user context first)
+      or `Database.auth` (the pre-login `authz` functions). Opening a connection or a pool,
+      taking a connection from the pool, or setting `app.user_id` anywhere else can run a query
+      without a user context or with the wrong one (CLAUDE.md rules 7 and 12). The only modules
+      that may do this are `infrastructure/db.py` (the API pool) and `infrastructure/pg.py`
+      (the connect helper of the command-line jobs).
+    metadata:
+      claude_md_rule: 7
+      cwe: "CWE-284"
+    paths:
+      exclude:
+        - /src/lease_rag/infrastructure/db.py
+        - /src/lease_rag/infrastructure/pg.py
+        # Tests connect on purpose: they check the roles themselves.
+        - /tests/
+    pattern-either:
+      - pattern: asyncpg.connect(...)
+      - pattern: asyncpg.create_pool(...)
+      - pattern: asyncpg.Pool(...)
+      - pattern: $X._pool
+      - patterns:
+          - pattern: $POOL.acquire(...)
+          - metavariable-regex:
+              metavariable: $POOL
+              regex: (?i).*pool$
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.$EXEC("$SQL", ...)
+              - patterns:
+                  - pattern-inside: |
+                      $Q = "$SQL"
+                      ...
+                  - pattern: $DB.$EXEC($Q, ...)
+          - metavariable-regex:
+              metavariable: $EXEC
+              regex: ^(execute|executemany|fetch|fetchrow|fetchval)$
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: (?is).*\bset_config\s*\(\s*'app\.user_id'
+
   # ---------------------------------------------------------------- CLAUDE.md rule 11
   - id: lease-rag-sensitive-data-in-logs
     languages: [python]

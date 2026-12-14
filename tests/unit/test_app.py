@@ -15,6 +15,7 @@ from lease_rag.config import Settings
 from lease_rag.log import JsonFormatter, configure_logging, request_id_var
 from lease_rag.main import create_app
 
+TRUSTED_ORIGIN = "https://ui.example"
 INTERNAL_DETAIL = "SELECT * FROM app.contracts -- internal detail 4711"
 
 
@@ -112,7 +113,7 @@ def test_unsafe_incoming_request_id_is_replaced(client: TestClient, bad: str) ->
 
 def _app_with_test_routes() -> FastAPI:
     """Routes that exist only in this test module, never in the application."""
-    app = create_app(Settings(environment="test"))
+    app = create_app(Settings(environment="test", trusted_origins=(TRUSTED_ORIGIN,)))
 
     async def boom() -> None:
         raise RuntimeError(INTERNAL_DETAIL)
@@ -178,9 +179,10 @@ def test_http_exception_detail_is_not_sent() -> None:
     assert INTERNAL_DETAIL not in response.text
 
 
-def test_not_found_and_method_not_allowed_share_the_shape(client: TestClient) -> None:
-    not_found = client.get("/no-such-path")
-    not_allowed = client.post("/health/live")
+def test_not_found_and_method_not_allowed_share_the_shape() -> None:
+    with TestClient(_app_with_test_routes()) as client:
+        not_found = client.get("/no-such-path")
+        not_allowed = client.post("/health/live", headers={"Origin": TRUSTED_ORIGIN})
     assert not_found.status_code == 404
     assert not_allowed.status_code == 405
     assert not_allowed.headers["Allow"] == "GET"
@@ -191,9 +193,33 @@ def test_not_found_and_method_not_allowed_share_the_shape(client: TestClient) ->
         assert error["request_id"] == response.headers["X-Request-ID"]
 
 
+@pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"Origin": "https://evil.example"}, {"Origin": "null"}, {"Referer": TRUSTED_ORIGIN + "/"}],
+)
+def test_unsafe_method_without_a_trusted_origin_is_refused(
+    method: str, headers: dict[str, str]
+) -> None:
+    """CSRF: refused before routing, whatever the path, with the generic body."""
+    with TestClient(_app_with_test_routes()) as client:
+        response = client.request(method, "/items", json={"count": 1}, headers=headers)
+    assert response.status_code == 403
+    error = response.json()["error"]
+    assert (error["code"], error["message"]) == ("forbidden", "Forbidden")
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_no_origin_is_trusted_by_default(client: TestClient) -> None:
+    response = client.post("/health/live", headers={"Origin": "http://testserver"})
+    assert response.status_code == 403
+
+
 def test_validation_error_does_not_echo_input() -> None:
     with TestClient(_app_with_test_routes()) as client:
-        response = client.post("/items", json={"count": "sensitive-value-999"})
+        response = client.post(
+            "/items", json={"count": "sensitive-value-999"}, headers={"Origin": TRUSTED_ORIGIN}
+        )
     assert response.status_code == 422
     error = response.json()["error"]
     assert error["code"] == "validation_error"

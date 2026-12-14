@@ -2,18 +2,57 @@
 
 | | |
 |---|---|
-| Status | **Proposed** — design only. Nothing in this document has been implemented. |
-| Phase | Phase 1 — decisions and data reality check |
+| Status | **Partly implemented (Phase 3a, P-12)** for a local development database with synthetic data: roles, core schema, RLS, `authz` functions — see [Implementation status](#implementation-status-phase-3a). Everything else is design. No production environment exists |
+| Phase | Phase 3a — database and authorization (local development only) |
 | Scope | PostgreSQL + pgvector data layer for ~1,000 Arabic lease contracts |
 | Companion | [rbac-authorization.md](rbac-authorization.md) — RBAC model, entities, API enforcement |
 | Guidance used | OWASP ASVS (V4 Access Control, V5 Validation, V7 Logging, V8 Data Protection), OWASP Database Security Cheat Sheet, PostgreSQL security documentation, CIS PostgreSQL Benchmark (where applicable) |
 
-SQL in this document is **illustrative**. It shows intent and is not a migration. No database, role,
-table, or extension has been created.
+SQL in this document is **illustrative**. It shows intent and is not a migration. The real
+statements are the files in `migrations/`; where they differ from an example here, the migration
+and [the Phase 3a plan](../design/phase3a-plan.md) are right.
 
 Items marked **[OPEN-n]** depend on a business decision listed in [section 16](#16-open-business-decisions).
 
 ---
+
+## Implementation status (Phase 3a)
+
+Built by P-12 for a **local development database** (Docker, synthetic data). Details, tables,
+policies, and the test map are in [docs/design/phase3a-plan.md](../design/phase3a-plan.md).
+
+**What exists**
+
+- PostgreSQL 17 with pgvector from a pinned image; `scram-sha-256` only; the port bound to
+  `127.0.0.1`.
+- The roles of section 4, plus two `NOLOGIN` roles that own the `SECURITY DEFINER` functions
+  (below). `lease_ingest` and `lease_fetch` exist as placeholders: no password, no privilege.
+- Tables: `users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `cities`,
+  `city_variants`, `user_cities`, `contracts`, `contract_pages`, `city_suggestions`, `audit_log`,
+  `sessions`, `auth_failures`, `rate_limit_state`, and `migrate.schema_migrations`. Every one has
+  RLS enabled **and** forced.
+- The `authz` functions for login, sessions, roles, city grants, a contract's city, and the city
+  list; `maint.purge_expired`.
+- A migration runner (plain SQL files, checksums, destructive statements refused by default).
+
+**Not built yet** (so nothing here is claimed for them): documents, fields, chunks, embeddings and
+their indexes; ingestion and its roles' privileges; renewal links; archiving; chat tables; TLS;
+backups; encryption at rest; any production or staging environment. Per rule 14 of `CLAUDE.md`,
+the only controls verified are those the tests check in the local container and in CI.
+
+**Where the implementation refined this document**
+
+| Topic | This document said | Implemented |
+|---|---|---|
+| Owner of the `SECURITY DEFINER` functions | "a `NOLOGIN` role" | Two roles: `lease_authz_definer` owns `authz.*`, `lease_maint_definer` owns `maint.*`. Neither is the table owner, so a function has exactly the table privileges granted to its role |
+| RLS and the definer roles | Not addressed | Because of `FORCE` and no `BYPASSRLS` anywhere, the definer roles need policies of their own. Their predicate is `pg_has_role(session_user, 'lease_app_rw', 'MEMBER')` (for `maint`: `lease_maint_x`, plus the expiry condition): the row is reachable only inside a function that was called by a member of the runtime group. No policy is `USING (true)`. **To confirm by the Architect** |
+| Table owner | Owns everything | Owns everything and has **no policy** (except on its own bookkeeping table), so under `FORCE` even the owner reads and writes no application row. The development seed lifts `FORCE` and sets it again inside one transaction. How the **first production administrator** is created is not designed yet |
+| User context (§5.3) | `current_setting('app.user_id', true)::uuid` | `NULLIF(current_setting('app.user_id', true), '')::uuid`: on a pooled connection the setting is an empty string, not `NULL`, after a transaction that had set it |
+| A contract without a city | `city_id` nullable was one option | A reserved system city with a fixed ID; `city_id` is `NOT NULL`. `CHECK` constraints keep that city out of `user_cities`, `city_variants`, and suggestions |
+| Results of `authz` functions | Not addressed | A result code (`ok`, `denied:…`, `rejected:…`) instead of an exception, so the audit row of a refusal commits with the caller's transaction |
+| Sessions | Server-side | `sessions` holds the SHA-256 of the cookie value; `lease_app` has no privilege on the table and reaches it only through `authz` functions |
+| Rate limits (ADR-0010) | Table in PostgreSQL | Failed logins: 5 in 15 minutes per subject (HMAC), in `auth_failures`. API requests per user: fixed one-minute window in `rate_limit_state`; the default of 120 per minute is a development assumption, **not** an ADR-0010 value |
+| Grants and policies | In the migration that creates the table | All in one migration (`0006`), after the tables: one place to review. Tables are created with RLS enabled and forced, so no table is ever open in between |
 
 ## 1. Data classification
 
@@ -165,8 +204,9 @@ Rules:
   same transaction. Named so far:
   - `authz.resolve_login(external_subject text) RETURNS uuid`: the user ID for an **active** user,
     otherwise `NULL`, with no distinction between an unknown and an inactive subject. Every call is
-    audited without the subject value in plain text (§5.3). First-login user creation is a separate
-    `authz` function whose rules stay under **[OPEN-14]**.
+    audited without the subject value in plain text (§5.3). There is **no** first-login user
+    creation: users are provisioned beforehand by the administrator
+    ([ADR-0012](../adr/0012-authentication.md)).
   - `authz.move_contract(contract_id, target_city_id)`: the **only** way to move a contract from
     one city to another. Checks `contract:change_city` for the actor, rejects inactive actors and
     unknown cities, and system cities as source or target, performs the move (derived rows follow
@@ -363,8 +403,10 @@ CREATE POLICY contract_chunks_select ON app.contract_chunks
 - **Renewal chains** ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)). Following
   `renews_contract_id` is an ordinary query under the same policy: a predecessor or successor the
   user may not see is simply absent.
-- Soft-deleted contracts (if soft delete is chosen, **[OPEN-5]**) are excluded inside the policy,
-  not in application `WHERE` clauses.
+- Contracts are not deleted (OPEN-5, decided). An **archived** contract (an erroneous document)
+  must be excluded inside the policy, not in application `WHERE` clauses. Archiving is not built
+  yet: the `archived` status exists in the schema, nothing sets it, and the policy does not hide
+  it.
 - `chat_sessions` / `chat_messages` are restricted to their owning user.
 - Views are created `WITH (security_invoker = true)` so they do not run with the owner's rights.
 - Any `SECURITY DEFINER` function has a pinned `search_path`, is owned by a `NOLOGIN` role, and has
@@ -428,7 +470,11 @@ not against a fully compromised runtime. The controls in section 8 exist to keep
   the retention period.
 - Deleted data persists in backups and WAL until those expire. Backup retention therefore sets the
   real upper bound on deletion **[OPEN-4]**, **[OPEN-10]**.
-- Hard delete vs. soft delete, retention periods, and legal hold are business decisions **[OPEN-5]**.
+- **Decided (OPEN-5, P-12):** contracts are kept indefinitely and there is no deletion feature in
+  v1; a document that was added by mistake is **archived**, not deleted. The bullets above
+  describe what a deletion would have to do if one is ever required (for example by a legal
+  request); nothing of it is built. Condition: legal must confirm that keeping the personal data
+  in the contracts indefinitely is permitted (asked together with OPEN-7; risk R25).
 
 ## 7. Network security
 
@@ -540,6 +586,16 @@ Rules:
   [ADR-0003](../adr/0003-hosted-models-with-conditions.md)).
 - Vector indexes contain data derived from contract text and are covered by the same storage and
   backup protections as the tables.
+
+### Measured plan (Phase 3a)
+
+The contracts list query was run with `EXPLAIN (ANALYZE, BUFFERS)` as `lease_app` in the context
+of a user holding two cities, on the seeded development data. Full output and reading:
+[phase3a-plan.md §12](../design/phase3a-plan.md#12-query-plan). In short: ordering and paging use
+the unique index on `contract_number`; the RLS policy is a filter whose sub-selects (the user's
+cities, the two permission checks) run once per query, not per row; the join to `cities` is by
+primary key. Nine rows prove the shape, not the speed: the plan is measured again on the loaded
+database before any index decision.
 
 ## 11. Secrets management
 
@@ -686,7 +742,7 @@ ADR-0010 are covered by T40–T45.
 | OPEN-2 | Is access granted per user, per department, per portfolio/property, or a mix? | Access model, indexes | **Decided 2026-12-13, revised the same day:** per **city** (the property city); a user may hold many cities; no per-contract or temporary grants — [ADR-0008](../adr/0008-city-based-access.md), which supersedes the department scope of [ADR-0002](../adr/0002-department-based-access.md) |
 | OPEN-3 | May any role read all contracts? Who approves that assignment? | RLS policy, RBAC | **Decided 2026-12-13:** yes, via `contract:read_all` — [ADR-0002](../adr/0002-department-based-access.md), kept by [ADR-0008](../adr/0008-city-based-access.md). Approval stays OPEN-15; holders OPEN-16 |
 | OPEN-4 | Are chat sessions and queries retained? For how long? Can users delete them? | Chat tables, retention jobs | Open |
-| OPEN-5 | Hard delete or soft delete of contracts? Retention period? Legal hold? | Deletion design | Open. Decided so far: deletion is a separate audited operation, never triggered by the folder sync or by a renewal ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md), [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) |
+| OPEN-5 | Hard delete or soft delete of contracts? Retention period? Legal hold? | Deletion design | **Decided 2026-12-14 (P-12):** contracts are kept indefinitely; no deletion feature in v1; an erroneous document is archived, never deleted; the folder sync and renewals never delete ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md), [ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)). **Condition:** legal confirms that indefinite retention of the personal data is permitted — asked with OPEN-7, risk R25. Archiving itself is not built yet |
 | OPEN-6 | Which personal fields must be extracted and stored? Can any be dropped or masked? | Extraction schema, column encryption, masking before hosted calls (ADR-0003) | Open |
 | OPEN-7 | Does PDPL (or another regulation) apply? Is there a data residency requirement? | Hosting, retention, logging; **sending any real contract to a hosted service** (ADR-0003) | Open |
 | OPEN-8 | Where are original PDFs stored — PostgreSQL, file system, object storage? | Storage authorization | Open |
@@ -695,13 +751,13 @@ ADR-0010 are covered by T40–T45.
 | OPEN-11 | Which embedding model and dimension? Is contract text allowed to leave the network for embedding or generation? | Vector column, index, data flow | **Decided 2026-12-13:** allowed, conditional on OPEN-7 — [ADR-0003](../adr/0003-hosted-models-with-conditions.md). Model and dimension: architecture ARCH-2 |
 | OPEN-12 | Hosting: on-premises, private cloud, or managed PostgreSQL? Which secrets manager? | Encryption, network, secrets | Open |
 | OPEN-13 | Must every contract read be audited, or only denials and admin actions? Log retention period? | Audit volume and design | Open |
-| OPEN-14 | How do users authenticate (corporate SSO / local accounts)? | `users` table, identity mapping | Open |
-| OPEN-15 | Who are the administrators, and is a second approver required for granting access? Includes the holders of `contract:assign_city`, `contract:change_city`, `user:manage_cities`, and `contract:link_renewal` | Separation of duties | Open |
+| OPEN-14 | How do users authenticate (corporate SSO / local accounts)? | `users` table, identity mapping | **Decided (interim + target), see [ADR-0012](../adr/0012-authentication.md):** generic OIDC behind the `Authenticator` interface; users are provisioned beforehand, never created at first login. External personal accounts only while the data is synthetic; real contracts require Microsoft Entra ID (blocking, with OPEN-7). Phase 3a has the development login only |
+| OPEN-15 | Who are the administrators, and is a second approver required for granting access? Includes the holders of `contract:assign_city`, `contract:change_city`, `user:manage_cities`, and `contract:link_renewal` | Separation of duties | **Decided 2026-12-14 (P-12):** the rent department manager is the administrator and holds these permissions. No second approver; the guards stay (no self-assignment, no grant beyond the actor's own permissions, every change audited). The technical bootstrap role is separate from the business administrator |
 | OPEN-16 | Who holds `contract:read_all`, and how is the holder list reviewed? (Linked to OPEN-15) | Role design, go-live | Open |
 | OPEN-17 | Where is the synced contract folder? (A SharePoint document library is recommended; a personal OneDrive is discouraged) | Folder sync configuration ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) | Open |
 | OPEN-18 | IT approval for the Microsoft Graph application: `Sites.Selected` with read on the one site or library, admin consent, certificate credential | Folder sync; Phase 4 | Open — project lead reports approval is obtainable |
 | OPEN-19 | Who may write to the source folder? (Anyone who can write there can insert a document into the system) | Poisoning risk R19 | Open |
-| OPEN-20 | Who owns the canonical city list (adding a city, spelling variants)? | `cities` table, city suggestions | Open |
+| OPEN-20 | Who owns the canonical city list (adding a city, spelling variants)? | `cities` table, city suggestions | **Decided 2026-12-14 (P-12):** the administrator, through `authz.add_city` and `authz.add_city_variant` (permission `city:manage`, audited; the system city cannot be changed). The screen for it comes later |
 | OPEN-21 | Labelled set for enabling automatic city assignment: who builds it, from which contracts, at least 100 with a known property city, kept outside the repository | Automatic city assignment stays disabled ([ADR-0008](../adr/0008-city-based-access.md)) | Open — not needed for v1 |
 | OPEN-22 | Number of users, peak concurrent users, expected questions per user per day, and growth projection (sizes limits, instances, LLM budget) | Rate limits, API instances, language-model budget | **Decided 2026-12-13:** about 20 users, treated as the worst case for concurrent users; initial limits in [ADR-0010](../adr/0010-right-sized-scalability.md), set by configuration and reviewed after the first month of real use |
 
@@ -733,3 +789,4 @@ ADR-0010 are covered by T40–T45.
 | R22 | The Graph application credential leaks or is granted more than one library | Medium | `Sites.Selected` with read on one site or library; certificate in the secrets manager (OPEN-12), available only to the fetcher; no write or delete permission on the source; IT approval OPEN-18. Not yet implemented |
 | R23 | The fetcher, the only component with internet egress and a database login, is compromised | Medium | Decided P-09 (D-26): its database role can only `EXECUTE` `ingest.enqueue_document` — no table access, so no stored contract can be read or changed; the function validates its arguments, cannot set a city or authorization data, and returns no contract data. What remains is inserting false documents, which is the poisoning case R19 (new contracts stay `UNASSIGNED` until an admin confirms). Tests T38, T39. Not yet implemented |
 | R24 | The service principal reaches more than the job in hand (for example every unassigned or every assigned contract) | Medium | Decided P-09 (D-24): job-scoped RLS branch — access only while an open, claimed job exists for the contract; jobs opened only by `ingest.enqueue_document` and the audited `authz.request_reprocess`; no `contract:read_all`, no chat tables. Tests T17, T31, T36, T37. Not yet implemented |
+| R25 | Contracts, and the personal data in them, are kept indefinitely (OPEN-5) without confirmation that this is lawful; a later duty to erase finds no deletion feature | Medium | No real contract enters the system before OPEN-7 is answered, and the retention question is asked with it. Until then the data is synthetic. If erasure is required, it is built as a separate audited operation (§6), including backups and WAL expiry (OPEN-4, OPEN-10) |

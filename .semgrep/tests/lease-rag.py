@@ -91,12 +91,13 @@ def context_examples(cur, conn, text, user_id):
     cur.execute("SET SESSION app.user_id = 'x'")
     # ruleid: lease-rag-session-level-set
     cur.execute("set search_path to app")
-    # ruleid: lease-rag-session-level-set
+    # ruleid: lease-rag-session-level-set, lease-rag-db-access-outside-data-layer
     cur.execute("SELECT set_config('app.user_id', %s, false)", (user_id,))
     # ruleid: lease-rag-session-level-set
     conn.execute(text("SELECT set_config('app.user_id', :uid, FALSE)"), {"uid": user_id})
 
     # ok: lease-rag-session-level-set
+    # ruleid: lease-rag-db-access-outside-data-layer
     cur.execute("SELECT set_config('app.user_id', %s, true)", (user_id,))
     # ok: lease-rag-session-level-set
     conn.execute(text("SELECT set_config('app.user_id', :uid, true)"), {"uid": user_id})
@@ -105,6 +106,38 @@ def context_examples(cur, conn, text, user_id):
     # ok: lease-rag-session-level-set
     note = "Set the value to something"
     return note
+
+
+# ------------------------------------------------------------ lease-rag-db-access-outside-data-layer
+async def data_layer_examples(asyncpg, database, app, connection, lock, user_id, settings):
+    # ruleid: lease-rag-db-access-outside-data-layer
+    direct = await asyncpg.connect(host=settings.db_host)
+    # ruleid: lease-rag-db-access-outside-data-layer
+    pool = await asyncpg.create_pool(host=settings.db_host)
+    # ruleid: lease-rag-db-access-outside-data-layer
+    async with pool.acquire() as raw:
+        await raw.fetch("SELECT id FROM app.contracts")
+    # ruleid: lease-rag-db-access-outside-data-layer
+    async with app.state.database._pool.acquire() as raw:
+        await raw.fetch("SELECT id FROM app.contracts")
+    # ruleid: lease-rag-db-access-outside-data-layer
+    hidden = database._pool
+    # ruleid: lease-rag-db-access-outside-data-layer
+    await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
+    statement = "SELECT set_config('app.user_id', $1, true)"
+    # ruleid: lease-rag-db-access-outside-data-layer
+    await connection.fetchval(statement, str(user_id))
+
+    # ok: lease-rag-db-access-outside-data-layer
+    async with database.user_transaction(user_id) as tx:
+        await tx.fetch("SELECT id FROM app.contracts")
+    # ok: lease-rag-db-access-outside-data-layer
+    await database.auth.resolve_session(b"hash")
+    # ok: lease-rag-db-access-outside-data-layer
+    await lock.acquire()
+    # ok: lease-rag-db-access-outside-data-layer
+    note = "the context is set with set_config('app.user_id', $1, true) in db.py"
+    return direct, hidden, note
 
 
 # ------------------------------------------------------------ lease-rag-sensitive-data-in-logs

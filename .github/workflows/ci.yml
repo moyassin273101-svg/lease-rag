@@ -256,9 +256,9 @@ jobs:
           lease-rag-api:ci
 
   python-quality:
-    name: python-quality (Ruff, mypy, pytest)
+    name: python-quality (Ruff, mypy, pytest with PostgreSQL)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -282,8 +282,66 @@ jobs:
         run: ruff format --check .
       - name: mypy (strict for src/)
         run: mypy
-      - name: pytest (coverage threshold in pyproject.toml)
-        run: pytest
+      - name: Start PostgreSQL (the image pinned in compose.yaml, generated credentials)
+        # The same steps as on a developer machine (README): random development credentials
+        # are generated into .env.dev on the runner; no repository secret is used and nothing
+        # is published. The port is bound to 127.0.0.1 of the runner only.
+        run: |
+          set -euo pipefail
+          sh scripts/dev/init-env.sh
+          docker compose --env-file .env.dev up --detach --wait db
+      - name: PostgreSQL accepts no "trust" authentication and has pgvector
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016  # $PGDATA is expanded by the shell inside the container
+          rules="$(docker compose --env-file .env.dev exec -T db \
+            sh -c 'grep -Ev "^[[:space:]]*(#|$)" "$PGDATA/pg_hba.conf"')"
+          echo "${rules}"
+          if echo "${rules}" | grep -Eqw 'trust|password|md5|peer|ident'; then
+            echo "::error::pg_hba.conf allows a method other than scram-sha-256"
+            exit 1
+          fi
+          echo "${rules}" | grep -q 'scram-sha-256'
+          # shellcheck disable=SC2016  # expanded by the shell inside the container
+          docker compose --env-file .env.dev exec -T db sh -c \
+            'PGPASSWORD="$POSTGRES_PASSWORD" psql -U postgres -d "$LEASE_DB_NAME" -At -v ON_ERROR_STOP=1 -c "SELECT extname, extversion FROM pg_extension WHERE extname = \$\$vector\$\$"' \
+            | grep -q '^vector|'
+      - name: Migrate and seed (compose tools, as lease_migrator)
+        # Builds the API image and runs the two jobs exactly as the README does. The second
+        # migration run must find nothing to apply.
+        run: |
+          set -euo pipefail
+          docker compose --env-file .env.dev run --rm migrate
+          docker compose --env-file .env.dev run --rm seed
+          docker compose --env-file .env.dev run --rm migrate 2>&1 | tee "$RUNNER_TEMP/migrate-again.log"
+          grep -q 'applied now: 0' "$RUNNER_TEMP/migrate-again.log"
+      - name: pytest, unit and database tests (coverage threshold in pyproject.toml)
+        # Database tests connect as lease_app (the runtime role). LEASE_REQUIRE_DB_TESTS=1
+        # turns a missing database into a failure, so they cannot be skipped silently.
+        run: |
+          set -euo pipefail
+          set -a
+          # shellcheck disable=SC1091  # generated two steps above
+          . ./.env.dev
+          set +a
+          export LEASE_DB_HOST=127.0.0.1 LEASE_REQUIRE_DB_TESTS=1
+          pytest -rs
+      - name: PostgreSQL log holds no credential
+        if: always()
+        run: |
+          set -euo pipefail
+          [ -f .env.dev ] || exit 0
+          docker compose --env-file .env.dev logs --no-color db > "$RUNNER_TEMP/db.log" 2>&1 || true
+          while IFS='=' read -r name value; do
+            case "${name}" in
+              LEASE_DB_*_PASSWORD|LEASE_AUTH_HMAC_KEY)
+                if grep -qF -- "${value}" "$RUNNER_TEMP/db.log"; then
+                  echo "::error::the value of ${name} appears in the PostgreSQL log"
+                  exit 1
+                fi ;;
+            esac
+          done < .env.dev
+          echo "no credential in $(wc -l < "$RUNNER_TEMP/db.log") log lines"
 
   frontend-quality:
     name: frontend-quality (ESLint, tsc, Vitest, build, npm audit)

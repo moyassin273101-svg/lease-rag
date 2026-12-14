@@ -1,0 +1,94 @@
+"""The one place where a request becomes an authenticated, authorized database transaction.
+
+Every route except the public ones declares ``require_permission(...)`` or ``require_session()``
+(a test fails otherwise). The order is the one of rbac-authorization.md section 7:
+
+1. authenticate: the session cookie is looked up server-side; the user ID comes from nowhere else;
+2. open one transaction and set the user context;
+3. load the user's active status and permissions inside it;
+4. count the request against the user's rate limit;
+5. check the declared permission — before the handler runs any resource query;
+6. hand the transaction to the handler.
+
+A denial or a limit hit is written to the audit log and committed; then the request is refused.
+Nothing sent by the client (IDs, roles, permissions, cities) is read here.
+"""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import Final
+
+from fastapi import HTTPException, Request
+
+from lease_rag.config import Settings
+from lease_rag.domain.permissions import Permission
+from lease_rag.infrastructure.db import Database, UserTransaction
+from lease_rag.infrastructure.repositories import Principal, audit, hit_rate_limit, load_principal
+from lease_rag.services.auth import SessionService
+
+SESSION_COOKIE: Final = "lease_session"
+_API_LIMIT: Final = "api"
+_API_WINDOW_SECONDS: Final = 60
+
+
+@dataclass(frozen=True)
+class RequestContext:
+    """What a handler gets: who is asking, and their transaction."""
+
+    principal: Principal
+    tx: UserTransaction
+
+
+class Requirement:
+    """A route's declared access rule, used as a FastAPI dependency.
+
+    ``permission`` is the permission code the caller must hold; ``None`` means "a valid session
+    is enough" and is allowed only on the routes listed in the permission-declaration test.
+    """
+
+    def __init__(self, permission: Permission | None) -> None:
+        self.permission = permission
+
+    async def __call__(self, request: Request) -> AsyncIterator[RequestContext]:
+        database: Database = request.app.state.database
+        sessions: SessionService = request.app.state.sessions
+        settings: Settings = request.app.state.settings
+
+        user_id = await sessions.user_for(request.cookies.get(SESSION_COOKIE))
+        if user_id is None:
+            raise HTTPException(HTTPStatus.UNAUTHORIZED)
+
+        refusal: HTTPException
+        async with database.user_transaction(user_id) as tx:
+            principal = await load_principal(tx)
+            if principal is None:
+                # Deactivated between the session lookup and now.
+                refusal = HTTPException(HTTPStatus.UNAUTHORIZED)
+            else:
+                wait = await hit_rate_limit(
+                    tx, _API_LIMIT, settings.rate_limit_api_per_minute, _API_WINDOW_SECONDS
+                )
+                if wait > 0:
+                    await audit(tx, "request.rate_limited", "denied", "rate_limit")
+                    refusal = HTTPException(
+                        HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": str(wait)}
+                    )
+                elif self.permission is not None and self.permission not in principal.permissions:
+                    await audit(tx, "request.denied", "denied", "permission")
+                    refusal = HTTPException(HTTPStatus.FORBIDDEN)
+                else:
+                    yield RequestContext(principal, tx)
+                    return
+        # The transaction above is committed here, so the audit row and the counter persist.
+        raise refusal
+
+
+def require_permission(permission: Permission) -> Requirement:
+    """Declare the permission a route needs."""
+    return Requirement(permission)
+
+
+def require_session() -> Requirement:
+    """Declare that a route needs a valid session and no particular permission."""
+    return Requirement(None)

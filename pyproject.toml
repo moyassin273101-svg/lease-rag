@@ -39,8 +39,13 @@ mypy_path = "src"
 plugins = ["pydantic.mypy"]
 warn_unreachable = true
 
+[[tool.mypy.overrides]]
+# asyncpg ships no type information; its objects are typed as Any at the boundary (db.py, pg.py).
+module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
-testpaths = ["tests/unit"]
+testpaths = ["tests/unit", "tests/db"]
 pythonpath = ["src"]
 addopts = "--strict-markers --strict-config --cov=lease_rag --cov-report=term-missing"
 filterwarnings = [
