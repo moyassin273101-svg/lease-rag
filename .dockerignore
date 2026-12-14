@@ -2,5 +2,6 @@
 *
 !requirements/runtime.txt
 !src/lease_rag/**
+!migrations/*.sql
 **/__pycache__
 **/*.pyc

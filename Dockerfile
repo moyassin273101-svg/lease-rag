@@ -28,6 +28,9 @@ RUN groupadd --system --gid 10001 lease \
 
 COPY --from=build /opt/venv /opt/venv
 COPY src/lease_rag /app/src/lease_rag
+# The SQL migrations travel with the image; only the migration job, with its own credentials,
+# runs them: python -m lease_rag.infrastructure.migrate
+COPY migrations /app/migrations
 
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONPATH=/app/src \
