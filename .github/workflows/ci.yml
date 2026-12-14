@@ -209,11 +209,26 @@ jobs:
       - name: Image runs as a non-root user
         run: |
           set -euo pipefail
+          # Only the user part decides: "root:root", "root:10001", and "0:10001" are root too.
+          is_root() {
+            case "${1%%:*}" in
+              ""|root|0) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          # Self-test of the check, so a mistake in it fails the job instead of passing silently.
+          for rejected in "" root 0 0:0 root:root root:10001 0:10001 :10001; do
+            is_root "${rejected}" || { echo "::error::self-test: '${rejected}' was accepted"; exit 1; }
+          done
+          for accepted in 10001:10001 10001 app app:app; do
+            ! is_root "${accepted}" || { echo "::error::self-test: '${accepted}' was rejected"; exit 1; }
+          done
           user="$(docker image inspect --format '{{.Config.User}}' lease-rag-api:ci)"
           echo "image user: ${user}"
-          case "${user}" in
-            ""|root|0|0:*) echo "::error::the image must not run as root"; exit 1 ;;
-          esac
+          if is_root "${user}"; then
+            echo "::error::the image must not run as root"
+            exit 1
+          fi
       - name: Trivy image scan (HIGH and CRITICAL with a fix fail)
         # Decision of the project lead (P-11b): the gate is "a fix exists". The Debian base
         # carries HIGH findings for which Debian has published no fix; they cannot be removed
