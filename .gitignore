@@ -36,6 +36,12 @@ htmlcov/
 # output-stripping hook in place (architecture §8, Phase 2).
 *.ipynb
 
+# Frontend
+node_modules/
+frontend/dist/
+frontend/coverage/
+*.tsbuildinfo
+
 # Local Claude settings
 .claude/settings.local.json
 
