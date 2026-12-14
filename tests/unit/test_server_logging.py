@@ -4,8 +4,10 @@ These tests start a real uvicorn server on a loopback socket, because the log li
 written by the server itself, before the application is called.
 """
 
+import base64
 import json
 import logging
+import secrets
 import socket
 import threading
 import time
@@ -22,13 +24,16 @@ from lease_rag.log import JsonFormatter, QueryStringFilter, configure_logging
 from lease_rag.main import create_app
 
 MARKER = "synthetic-marker"
+# The handshake nonce is random bytes, generated per run: it is not a credential, and a literal
+# here would look like one to the secret scanner.
+HANDSHAKE_NONCE = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
 UPGRADE_REQUEST = (
     f"GET /health/live?token={MARKER} HTTP/1.1\r\n"
     "Host: 127.0.0.1\r\n"
     "Connection: Upgrade\r\n"
     "Upgrade: websocket\r\n"
     "Sec-WebSocket-Version: 13\r\n"
-    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+    f"Sec-WebSocket-Key: {HANDSHAKE_NONCE}\r\n"
     "\r\n"
 ).encode("ascii")
 

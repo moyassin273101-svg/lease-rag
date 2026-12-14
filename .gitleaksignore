@@ -1,0 +1,8 @@
+# Findings that were reviewed and are not secrets. One fingerprint per line, each with a reason.
+# A fingerprint names one commit, one file, one rule, and one line: nothing else is ignored.
+# Adding a line needs the project lead's approval (docs/devsecops/ci-cd.md).
+
+# 2026-12-14 (P-11c, approved by the project lead): the public sample value of the
+# Sec-WebSocket-Key header from RFC 6455, used in a test request. The test now generates the
+# value at run time; this entry covers the one commit in history that held the literal.
+ff07747ad3c5ec8758451600191f242f1ab19e9f:tests/unit/test_server_logging.py:generic-api-key:31

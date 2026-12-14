@@ -93,6 +93,11 @@ Notes:
 - **Server log lines (P-11c).** The API server runs with `--no-access-log` and `--ws none`, and a
   logging filter removes query strings from every record of the server's loggers; a test sends a
   real WebSocket upgrade request and checks the log.
+- **Gitleaks ignore list (P-11c).** `.gitleaksignore` lists findings that were reviewed and are
+  not secrets, by fingerprint (one commit, file, rule, and line each), with the reason. It exists
+  because Gitleaks scans the whole history and history is never rewritten. A new line needs the
+  project lead's approval. It holds one entry: a public sample header value from the WebSocket
+  standard that a test contained in one commit.
 - **CodeRabbit (advisory reviewer).** Installed by the project lead on 2026-12-14 with access
   scoped to this repository. It comments on pull requests; it is **not** a required status check.
   Because `main` requires conversation resolution (§5), each of its comments must be fixed or
