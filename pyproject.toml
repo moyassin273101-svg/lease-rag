@@ -13,10 +13,7 @@ target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
 # spikes/ is throwaway measurement code (Phase 1). .semgrep/tests/ holds deliberately bad examples.
-# scripts/ci and tests/ci predate Ruff and were out of scope for the prompt that added it (P-11);
-# they are checked by their own unit tests in the docs-check job. Remove these two entries once
-# they are brought in line.
-extend-exclude = ["spikes", ".semgrep/tests", "frontend", "scripts/ci", "tests/ci"]
+extend-exclude = ["spikes", ".semgrep/tests", "frontend"]
 
 [tool.ruff.lint]
 select = [
@@ -37,7 +34,7 @@ select = [
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src"]
+files = ["src", "scripts/ci", "tests/ci"]
 mypy_path = "src"
 plugins = ["pydantic.mypy"]
 warn_unreachable = true

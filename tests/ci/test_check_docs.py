@@ -74,11 +74,13 @@ class CheckDocsTest(unittest.TestCase):
         path.write_text(textwrap.dedent(content), encoding="utf-8")
 
     def errors(self) -> list[str]:
-        return check_docs.run(self.root)
+        found: list[str] = check_docs.run(self.root)
+        return found
 
     def exit_code(self) -> int:
         with contextlib.redirect_stdout(io.StringIO()):
-            return check_docs.main(["check_docs.py", str(self.root)])
+            code: int = check_docs.main(["check_docs.py", str(self.root)])
+            return code
 
     def test_valid_tree_passes(self) -> None:
         self.assertEqual(self.errors(), [])
@@ -99,7 +101,10 @@ class CheckDocsTest(unittest.TestCase):
         self.assertIn("broken anchor", errors[0])
 
     def test_anchor_in_same_file_and_unicode_heading(self) -> None:
-        self.write("docs/notes.md", "# Notes — عقود\n\n## Two `code` words\n\n[a](#two-code-words) [b](#notes--عقود)\n")
+        self.write(
+            "docs/notes.md",
+            "# Notes — عقود\n\n## Two `code` words\n\n[a](#two-code-words) [b](#notes--عقود)\n",
+        )
         self.assertEqual(self.errors(), [])
 
     def test_links_in_code_are_ignored(self) -> None:
