@@ -19,16 +19,42 @@ updates:
     commit-message:
       prefix: "chore(ci)"
 
-  # Enable in Phase 2, when pyproject.toml and the lock file exist.
-  # - package-ecosystem: pip
-  #   directory: /
-  #   schedule:
-  #     interval: weekly
-  #   cooldown:
-  #     default-days: 7
-  #   groups:
-  #     python:
-  #       patterns: ["*"]
-  #   open-pull-requests-limit: 5
-  #   commit-message:
-  #     prefix: "chore(deps)"
+  # Base image of the API (Dockerfile at the root): digest updates arrive as pull requests.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(docker)"
+
+  # Python: pip-tools lock files (requirements/*.in -> hashed *.txt). Dependabot recompiles the
+  # .txt files with hashes.
+  - package-ecosystem: pip
+    directory: /requirements
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  # Frontend: package.json + package-lock.json.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      frontend:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"

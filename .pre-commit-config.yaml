@@ -18,6 +18,14 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=500]
 
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # Keep in step with the ruff version in requirements/dev.txt (CI runs that one).
+    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4 # frozen: v0.17.7
+    hooks:
+      - id: ruff-check # lint staged Python files; configuration in pyproject.toml
+      - id: ruff-format
+        args: [--check]
+
   - repo: local
     hooks:
       - id: block-sensitive-files

@@ -32,6 +32,7 @@ table, and record it in `HANDOFF.md` §4.
 | [0008](0008-city-based-access.md) | City-based access | Accepted | OPEN-2, OPEN-20, OPEN-21, ARCH-11 |
 | [0009](0009-text-extraction-and-ocr-pipeline.md) | Text extraction and OCR pipeline | Accepted | ARCH-1 |
 | [0010](0010-right-sized-scalability.md) | Right-sized scalability for v1 | Accepted | OPEN-22, ARCH-9 |
+| [0011](0011-v1-technology-stack-and-repository-layout.md) | v1 technology stack and repository layout | Accepted | ARCH-6 |
 
 ## Template
 

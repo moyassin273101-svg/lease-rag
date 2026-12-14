@@ -121,11 +121,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Project rule tests
+        # Each project rule must fire on its bad examples and stay silent on its good ones.
+        # (The rule file and the test file are named explicitly: Semgrep's test discovery skips
+        # rule files whose folder name starts with a dot.)
+        run: >-
+          semgrep --test
+          --config .semgrep/lease-rag.yml
+          --metrics=off
+          --disable-version-check
+          .semgrep/tests/lease-rag.py
       - name: Semgrep scan
+        # Project rules (.semgrep/lease-rag.yml, enforcing CLAUDE.md) plus registry rulesets.
         # Rulesets are pinned by name (registry content is versioned by Semgrep, not by us).
         # --metrics=off: no usage data is sent. No Semgrep token or app login is used.
         run: >-
           semgrep scan
+          --config .semgrep/lease-rag.yml
           --config p/python
           --config p/secrets
           --config p/github-actions
@@ -157,66 +169,158 @@ jobs:
       - name: Trivy filesystem scan
         # HIGH and CRITICAL fail the job. Unfixed vulnerabilities are reported too (no --ignore-unfixed).
         # Results go to the job log only; telemetry is disabled.
+        # --file-patterns: Trivy knows Python lock files only by the name requirements.txt; this
+        # adds the pip-tools lock files under requirements/ (finding F-40). The report summary
+        # lists every scanned target, including the clean ones.
         run: >-
           trivy fs
           --scanners vuln,misconfig,secret
           --severity HIGH,CRITICAL
           --exit-code 1
+          --file-patterns 'pip:requirements/.*\.txt$'
           --disable-telemetry
           --skip-version-check
           --no-progress
           .
 
+  image-scan:
+    name: image-scan (build the API image, Trivy image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          asset="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$asset" "$base/$asset"
+          curl -fsSL --proto '=https' --tlsv1.2 -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep -E "  ${asset}\$" checksums.txt | sha256sum -c -
+          echo "${TRIVY_SHA256}  ${asset}" | sha256sum -c -
+          tar -xzf "$asset" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the API image
+        # Local build only: nothing is pushed, no registry login, no secrets, no build arguments.
+        run: docker build --pull --tag lease-rag-api:ci .
+      - name: Image runs as a non-root user
+        run: |
+          set -euo pipefail
+          # Only the user part decides: "root:root", "root:10001", and "0:10001" are root too.
+          is_root() {
+            case "${1%%:*}" in
+              ""|root|0) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          # Self-test of the check, so a mistake in it fails the job instead of passing silently.
+          for rejected in "" root 0 0:0 root:root root:10001 0:10001 :10001; do
+            is_root "${rejected}" || { echo "::error::self-test: '${rejected}' was accepted"; exit 1; }
+          done
+          for accepted in 10001:10001 10001 app app:app; do
+            ! is_root "${accepted}" || { echo "::error::self-test: '${accepted}' was rejected"; exit 1; }
+          done
+          user="$(docker image inspect --format '{{.Config.User}}' lease-rag-api:ci)"
+          echo "image user: ${user}"
+          if is_root "${user}"; then
+            echo "::error::the image must not run as root"
+            exit 1
+          fi
+      - name: Trivy image scan (HIGH and CRITICAL with a fix fail)
+        # Decision of the project lead (P-11b): the gate is "a fix exists". The Debian base
+        # carries HIGH findings for which Debian has published no fix; they cannot be removed
+        # by us and are listed by the next step instead of blocking every build.
+        run: >-
+          trivy image
+          --scanners vuln,secret
+          --severity HIGH,CRITICAL
+          --ignore-unfixed
+          --exit-code 1
+          --disable-telemetry
+          --skip-version-check
+          --no-progress
+          lease-rag-api:ci
+      - name: Trivy image report (HIGH and CRITICAL without a fix, not failing)
+        if: always()
+        run: >-
+          trivy image
+          --scanners vuln
+          --severity HIGH,CRITICAL
+          --exit-code 0
+          --disable-telemetry
+          --skip-version-check
+          --no-progress
+          lease-rag-api:ci
+
   python-quality:
-    name: python-quality (Ruff, mypy, pytest — Phase 2+)
+    name: python-quality (Ruff, mypy, pytest)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Detect Python project
-        id: detect
-        run: |
-          if [ -f pyproject.toml ]; then
-            echo "active=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "active=false" >> "$GITHUB_OUTPUT"
-            echo "skipped: no pyproject.toml (Phase 2)"
-            echo "python-quality skipped: no pyproject.toml (Phase 2)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - if: steps.detect.outputs.active == 'true'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        if: steps.detect.outputs.active == 'true'
-        # Phase 2 decides the lock format; until then a hash-pinned requirements-dev.txt is required.
-        run: |
-          set -euo pipefail
-          if [ ! -f requirements-dev.txt ]; then
-            echo "::error::pyproject.toml exists but no hash-pinned requirements-dev.txt was found"
-            exit 1
-          fi
-          python -m pip install --disable-pip-version-check --require-hashes -r requirements-dev.txt
+        # requirements/dev.txt is compiled by pip-tools with a hash for every package (ADR-0011).
+        # --require-hashes refuses anything that is not in the lock file; --only-binary refuses
+        # source builds (no setup scripts run).
+        run: >-
+          python -m pip install
+          --disable-pip-version-check
+          --require-hashes
+          --only-binary=:all:
+          -r requirements/dev.txt
       - name: Ruff lint
-        if: steps.detect.outputs.active == 'true'
         run: ruff check .
       - name: Ruff format
-        if: steps.detect.outputs.active == 'true'
         run: ruff format --check .
       - name: mypy (strict for src/)
-        if: steps.detect.outputs.active == 'true'
-        run: mypy --strict src/
-      - name: pytest
-        if: steps.detect.outputs.active == 'true'
+        run: mypy
+      - name: pytest (coverage threshold in pyproject.toml)
         run: pytest
+
+  frontend-quality:
+    name: frontend-quality (ESLint, tsc, Vitest, build, npm audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          # No dependency cache: a shared cache is a way for one run to influence another.
+          package-manager-cache: false
+      - name: Install locked dependencies
+        # npm ci installs exactly package-lock.json (with integrity hashes) and fails if it does
+        # not match package.json. --ignore-scripts: no dependency install script runs.
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript
+        run: npx tsc --noEmit
+      - name: Vitest
+        run: npx vitest run
+      - name: Build
+        run: npx vite build
+      - name: npm audit (high and critical fail)
+        run: npm audit --audit-level=high
 
   ci-summary:
     # The single check to require in branch protection.
     name: ci-summary
     if: always()
-    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, python-quality]
+    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, image-scan, python-quality, frontend-quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -1,0 +1,226 @@
+# Project rules for Lease-RAG. They enforce CLAUDE.md "Non-negotiable security rules" in code.
+# Tests: .semgrep/tests/lease-rag.py. Run:
+#   semgrep --test --config .semgrep/lease-rag.yml .semgrep/tests/lease-rag.py
+# A finding is fixed in the code. A rule is not silenced with `nosemgrep` without a written reason
+# in the pull request.
+rules:
+  # ---------------------------------------------------------------- CLAUDE.md rule 9
+  - id: lease-rag-sql-built-from-strings
+    languages: [python]
+    severity: ERROR
+    message: >-
+      SQL is built with an f-string, `%`, `.format()`, or `+`. Use a constant statement with bind
+      parameters; never build SQL from request data or model output (CLAUDE.md rule 9).
+    metadata:
+      claude_md_rule: 9
+      cwe: "CWE-89"
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: $DB.$EXEC($QUERY, ...)
+              - metavariable-regex:
+                  metavariable: $EXEC
+                  regex: ^(execute|executemany|executescript|exec_driver_sql|fetch|fetchrow|fetchval|text|SQL)$
+          - patterns:
+              - pattern: $TEXT($QUERY, ...)
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: ^(text|SQL)$
+          - patterns:
+              - pattern-inside: |
+                  $Q = $QUERY
+                  ...
+              - pattern: $DB.$EXEC($Q, ...)
+              - metavariable-regex:
+                  metavariable: $EXEC
+                  regex: ^(execute|executemany|executescript|exec_driver_sql|fetch|fetchrow|fetchval|text|SQL)$
+      - metavariable-pattern:
+          metavariable: $QUERY
+          pattern-either:
+            - pattern: f"..."
+            - pattern: $A % $B
+            - pattern: $A.format(...)
+            - pattern: $A + $B
+
+  # ---------------------------------------------------------------- CLAUDE.md rule 6
+  - id: lease-rag-role-name-check
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Authorization decided by a role name or an admin flag. Check a permission instead
+      (CLAUDE.md rule 6: permission checks, not role-name checks).
+    metadata:
+      claude_md_rule: 6
+      cwe: "CWE-863"
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $X.$ATTR == "..."
+              - pattern: $X.$ATTR != "..."
+              - pattern: '"..." == $X.$ATTR'
+              - pattern: $X.$ATTR in (...)
+              - pattern: $X.$ATTR in [...]
+              - pattern: $X.$ATTR in {...}
+              - pattern: '"..." in $X.$ATTR'
+              - pattern: '"..." not in $X.$ATTR'
+              - pattern: $X.$ATTR.name == "..."
+          - metavariable-regex:
+              metavariable: $ATTR
+              regex: ^(role|roles|role_name|role_names|user_role|user_roles)$
+      - patterns:
+          - pattern-either:
+              - pattern: $VAR == "..."
+              - pattern: $VAR != "..."
+              - pattern: $VAR in (...)
+              - pattern: $VAR in [...]
+              - pattern: $VAR in {...}
+              - pattern: '"..." in $VAR'
+              - pattern: '"..." not in $VAR'
+          - metavariable-regex:
+              metavariable: $VAR
+              regex: ^(role|roles|role_name|role_names|user_role|user_roles)$
+      - patterns:
+          - pattern-either:
+              - pattern: $X["$KEY"] == "..."
+              - pattern: $X.get("$KEY") == "..."
+              - pattern: '"..." in $X["$KEY"]'
+              - pattern: '"..." in $X.get("$KEY", ...)'
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: ^(role|roles|role_name|role_names)$
+      - patterns:
+          - pattern: $X.$FLAG
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^(is_admin|is_superuser|is_super_admin|is_staff|is_root|is_manager)$
+      - pattern: $X.has_role(...)
+      - pattern: has_role(...)
+
+  # ---------------------------------------------------------------- CLAUDE.md rule 7
+  - id: lease-rag-session-level-set
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Session-level database setting. The user context is set only with
+      `SELECT set_config('app.user_id', $1, true)` inside the transaction; never `SET`,
+      `SET SESSION`, or `set_config(..., false)` (CLAUDE.md rule 7). On a pooled connection a
+      session-level value leaks to the next request.
+    metadata:
+      claude_md_rule: 7
+      cwe: "CWE-668"
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: $DB.$EXEC("$SQL", ...)
+              - metavariable-regex:
+                  metavariable: $EXEC
+                  regex: ^(execute|executemany|executescript|exec_driver_sql|fetch|fetchrow|fetchval|text|SQL)$
+          - patterns:
+              - pattern: $TEXT("$SQL", ...)
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: ^(text|SQL)$
+          - patterns:
+              - pattern-inside: |
+                  $Q = "$SQL"
+                  ...
+              - pattern: $DB.$EXEC($Q, ...)
+              - metavariable-regex:
+                  metavariable: $EXEC
+                  regex: ^(execute|executemany|executescript|exec_driver_sql|fetch|fetchrow|fetchval|text|SQL)$
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: (?is)(^\s*SET\s+(?!LOCAL\b|TRANSACTION\b)\w|.*\bSET\s+SESSION\b|.*\bset_config\s*\([^)]*,\s*false\s*\))
+
+  # ---------------------------------------------------------------- CLAUDE.md rule 11
+  - id: lease-rag-sensitive-data-in-logs
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A request body, headers, cookies, query parameters, or a value with a sensitive name
+      (password, token, secret, ...) is passed to a log call. Logs carry IDs, counts, durations,
+      and outcome codes only (CLAUDE.md rule 11).
+    metadata:
+      claude_md_rule: 11
+      cwe: "CWE-532"
+    patterns:
+      - pattern-either:
+          - pattern-inside: $LOG.$LEVEL(...)
+          - pattern-inside: $OBJ.$LOG.$LEVEL(...)
+      - metavariable-regex:
+          metavariable: $LOG
+          regex: (?i)^_{0,2}(log|logger|logging|audit_log|access_log)$
+      - metavariable-regex:
+          metavariable: $LEVEL
+          regex: ^(debug|info|warning|warn|error|exception|critical|fatal|log)$
+      - pattern-either:
+          # parts of a request or response
+          - patterns:
+              - pattern-either:
+                  - pattern: $R.$PART
+                  - pattern: $R.$PART(...)
+              - metavariable-regex:
+                  metavariable: $PART
+                  regex: ^(body|headers|cookies|query_params|query_string|form|json|text|content|stream)$
+              - metavariable-regex:
+                  metavariable: $R
+                  regex: (?i)^(request|req|response|resp|res|scope|websocket)$
+          # sensitive names: a variable or an attribute
+          - patterns:
+              - pattern-either:
+                  - pattern: $NAME
+                  - pattern: $ANY.$NAME
+              - metavariable-regex:
+                  metavariable: $NAME
+                  regex: (?i)^\w*(password|passwd|pwd|secret|token|authorization|cookie|api[_-]?key|credential|private[_-]?key|session[_-]?id|connection_string|dsn)\w*$
+          # sensitive names: a dictionary key, read or written
+          - patterns:
+              - pattern-either:
+                  - pattern: $D["$SKEY"]
+                  - pattern: '{..., "$SKEY": $V, ...}'
+              - metavariable-regex:
+                  metavariable: $SKEY
+                  regex: (?i)^[\w-]*(password|passwd|pwd|secret|token|authorization|cookie|api[_-]?key|credential|private[_-]?key|session[_-]?id|connection_string|dsn)[\w-]*$
+
+  # ---------------------------------------------------------------- general hardening
+  - id: lease-rag-no-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `eval` / `exec` runs text as code. Nothing in this system needs it; model output and file
+      content are data (CLAUDE.md rule 10).
+    metadata:
+      cwe: "CWE-95"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: builtins.eval(...)
+      - pattern: builtins.exec(...)
+
+  - id: lease-rag-no-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A subprocess is started through a shell. Pass an argument list and leave `shell` unset.
+    metadata:
+      cwe: "CWE-78"
+    pattern-either:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern: $F(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+
+  - id: lease-rag-no-tls-verify-false
+    languages: [python]
+    severity: ERROR
+    message: >-
+      TLS certificate verification is switched off. Every outgoing connection verifies the
+      server certificate.
+    metadata:
+      cwe: "CWE-295"
+    pattern-either:
+      - pattern: $F(..., verify=False, ...)
+      - pattern: $X.$F(..., verify=False, ...)
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $CTX.check_hostname = False
+      - pattern: $CTX.verify_mode = ssl.CERT_NONE

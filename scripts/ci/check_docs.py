@@ -5,7 +5,8 @@ Checks:
   1. Every relative Markdown link and #anchor in docs/, CLAUDE.md, HANDOFF.md, .claude/skills/,
      and README.md (if present) resolves.
   2. Every OPEN-n / ARCH-n reference is defined exactly once (a table row starting "| OPEN-n |" in
-     docs/security/database-security.md, "| ARCH-n |" in docs/architecture/architecture-and-build-plan.md),
+     docs/security/database-security.md, "| ARCH-n |" in
+     docs/architecture/architecture-and-build-plan.md),
      and every ADR-nnnn reference matches exactly one file docs/adr/nnnn-*.md.
   3. The T-numbers in database-security.md section 15 are unique and gapless from T1.
   4. CLAUDE.md has fewer than 120 lines.
@@ -108,9 +109,12 @@ def check_links(root: Path, files: list[Path]) -> list[str]:
                 if not target_path.exists():
                     errors.append(f"{rel}:{number}: broken link '{link}' (file not found)")
                     continue
-                if fragment and target_path.suffix.lower() == ".md":
-                    if fragment.lower() not in anchors_of(target_path, cache):
-                        errors.append(f"{rel}:{number}: broken anchor '{link}' (no such heading)")
+                if (
+                    fragment
+                    and target_path.suffix.lower() == ".md"
+                    and fragment.lower() not in anchors_of(target_path, cache)
+                ):
+                    errors.append(f"{rel}:{number}: broken anchor '{link}' (no such heading)")
     return errors
 
 
@@ -139,9 +143,11 @@ def check_ids(root: Path, files: list[Path]) -> list[str]:
     if (root / ADR_DIR).is_dir():
         for adr in (root / ADR_DIR).glob("[0-9][0-9][0-9][0-9]-*.md"):
             adr_files.setdefault(adr.name[:4], []).append(adr.name)
-    for number, names in sorted(adr_files.items()):
+    for adr_number, names in sorted(adr_files.items()):
         if len(names) > 1:
-            errors.append(f"{ADR_DIR.as_posix()}: ADR-{number} has {len(names)} files {sorted(names)}")
+            errors.append(
+                f"{ADR_DIR.as_posix()}: ADR-{adr_number} has {len(names)} files {sorted(names)}"
+            )
     for file in files:
         rel = file.relative_to(root).as_posix()
         for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), start=1):
@@ -154,7 +160,9 @@ def check_ids(root: Path, files: list[Path]) -> list[str]:
                 if match.group(1) == "0000":
                     continue  # template placeholder
                 if match.group(1) not in adr_files:
-                    errors.append(f"{rel}:{number}: ADR-{match.group(1)} has no file in {ADR_DIR.as_posix()}/")
+                    errors.append(
+                        f"{rel}:{number}: ADR-{match.group(1)} has no file in {ADR_DIR.as_posix()}/"
+                    )
     return errors
 
 
@@ -210,11 +218,11 @@ def main(argv: list[str]) -> int:
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     errors = run(root)
     if errors:
-        print(f"check_docs: {len(errors)} problem(s) found:")
+        sys.stdout.write(f"check_docs: {len(errors)} problem(s) found:\n")
         for error in errors:
-            print(f"  - {error}")
+            sys.stdout.write(f"  - {error}\n")
         return 1
-    print(f"check_docs: OK ({len(markdown_files(root))} Markdown files checked)")
+    sys.stdout.write(f"check_docs: OK ({len(markdown_files(root))} Markdown files checked)\n")
     return 0
 
 

@@ -1,0 +1,6 @@
+# Allow-list: only what the image build needs is sent to the Docker daemon.
+*
+!requirements/runtime.txt
+!src/lease_rag/**
+**/__pycache__
+**/*.pyc

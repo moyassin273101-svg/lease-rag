@@ -1,0 +1,11 @@
+# Paths Semgrep does not scan. (A .semgrepignore file replaces Semgrep's built-in default list.)
+
+# Deliberately bad examples used to test the project rules; they are run with `semgrep --test`.
+.semgrep/tests/
+
+# Dependencies and build output (never committed).
+node_modules/
+frontend/dist/
+.venv/
+venv/
+*.min.js

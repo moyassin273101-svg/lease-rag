@@ -1,0 +1,7 @@
+# Runtime dependencies of the API (approved by name in P-11; see docs/adr/0011).
+# Compile on Linux with Python 3.12 (see README.md):
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/runtime.txt requirements/runtime.in
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
