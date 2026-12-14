@@ -42,5 +42,7 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2).status == 200 else 1)"]
 
 # --no-access-log: the server's access log would write query strings; the application writes its
-# own access line without them. Configuration comes from LEASE_* environment variables only.
-CMD ["uvicorn", "lease_rag.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+# own access line without them. --ws none: the API has no WebSocket endpoint; with it off, an
+# upgrade request is handled as plain HTTP by the application instead of being rejected and
+# logged, query string included, by the server. Configuration comes from LEASE_* variables only.
+CMD ["uvicorn", "lease_rag.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--ws", "none"]
