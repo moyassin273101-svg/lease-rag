@@ -147,3 +147,30 @@ free numbers once it is merged.
 - Follow-up once the open documentation pull request is merged: add the three tests above to §15
   with T-numbers, add this ADR to the index in `docs/adr/README.md` and to `HANDOFF.md`, and add
   the load-test wording to the Phase 7 row of the build plan.
+
+## Addendum
+
+- 2026-12-14 (P-10, after the pull requests for ADR-0006 to ADR-0009 and for this ADR were
+  merged). The body above is unchanged; these lines complete it.
+  - **Tests.** The three tests under "Tests to add" are now numbered in
+    [database-security.md §15](../security/database-security.md#15-security-testing): **T40** (no
+    shared-cache path returns another user's contract data), **T41** (per-user rate limit, `429`
+    with `Retry-After`, consistent across two instances), **T42** (authorization-relevant reads
+    never use a replica).
+  - **References.** Where the body speaks in words of the folder sync, Microsoft Graph, the
+    fetcher and loader, or the ingestion job table, the decision is
+    [ADR-0007](0007-folder-sync-microsoft-graph.md). Where it speaks of cities, city-based access,
+    or partitioning by city, the decision is [ADR-0008](0008-city-based-access.md).
+  - **New tables.** The two "small, write-heavy tables" named under Consequences are specified in
+    [database-security.md §4](../security/database-security.md#4-database-roles-and-privileges),
+    §5.1, §6, and §10:
+    - *Sessions:* only a hash of the session token is stored; short absolute and idle expiry;
+      expired rows are purged automatically; lookup only through an `authz` function by token
+      hash, with no direct read by the runtime role; RLS and grants under the existing rules;
+      never logged.
+    - *Rate-limit state:* `user_id` plus counters and timestamps, no request content; kept for
+      24 hours; privileges for `lease_app_rw` only; RLS limited to the user's own rows.
+    - Tests **T43** (token stored hashed only), **T44** (expired sessions rejected and purged),
+      **T45** (rate-limit rows contain no request content).
+  - **Follow-up closed.** The index row in `docs/adr/README.md`, the Phase 7 row of the build
+    plan, and `HANDOFF.md` now name this ADR.
