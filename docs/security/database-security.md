@@ -147,7 +147,8 @@ Rules:
   to chat tables. Its access is **job-scoped** (decided P-09, D-24): it may read and write a
   contract's rows only while an open ingestion job that the worker has claimed exists for that
   contract. No open job, no access (§5.4). It is a row in `users`, not a database role; the
-  database login is `lease_ingest`.
+  database login is `lease_ingest`. A job's `submitted_by` records the requester only; the loader
+  always acts as the service principal (confirmed P-10).
 - **`ingest.enqueue_document(...)`** (decided P-09, D-26). The **only** way a synced document
   enters the database, and the only thing the fetcher can do there. `SECURITY DEFINER`, owned by a
   `NOLOGIN` role, pinned `search_path`, `EXECUTE` revoked from `PUBLIC` and granted only to
@@ -171,7 +172,9 @@ Rules:
     unknown cities, and system cities as source or target, performs the move (derived rows follow
     via the composite FK cascade, §3).
     `lease_app` has no `UPDATE` privilege on `contracts.city_id`, and the `UPDATE` policy's
-    `WITH CHECK` blocks writing a row into another city.
+    `WITH CHECK` blocks writing a row into another city. **No path returns a contract to the
+    reserved `UNASSIGNED` city** (confirmed P-10): a wrong assignment is corrected by moving the
+    contract to the right city with this function.
   - `authz.assign_contract_city(contract_id, city_id)`: the **only** way to give an unassigned
     contract its city (`UNASSIGNED` → city, an ordinary move through the cascade). Checks
     `contract:assign_city`, rejects inactive actors, unknown cities, system cities as the target,
@@ -192,6 +195,22 @@ Rules:
     contracts.
   - `authz.grant_role` and the other management functions
     ([rbac-authorization.md §6](rbac-authorization.md#6-who-can-change-authorization-data)).
+  - `authz.resolve_session(token_hash) RETURNS uuid` (P-10; example name): the user ID for a
+    session that exists, has passed neither its absolute nor its idle expiry, and belongs to an
+    **active** user; otherwise `NULL`, with no distinction between the cases. It is the only way
+    the runtime reads the session table.
+- **System tables for sessions and rate limiting** ([ADR-0010](../adr/0010-right-sized-scalability.md);
+  P-10). Names and columns are fixed in Phase 3. Neither table holds contract data.
+  - **Session table.** Stores only a **hash** of the session token, never the token; the user ID;
+    creation, last-use, and expiry times. Short absolute expiry and short idle expiry, both set by
+    configuration. `lease_app_rw` has **no** direct `SELECT` on it: a session is looked up only
+    through `authz.resolve_session` by token hash, so the runtime cannot scan or list sessions.
+    Expired rows are rejected by the lookup and purged automatically. No other role has any
+    privilege on it.
+  - **Rate-limit state table.** `user_id` plus counters and timestamps per limit — no request
+    content, no question text, no contract or chunk IDs. Rows older than 24 hours are purged
+    automatically. Privileges are granted to `lease_app_rw` only (no reporting, ingestion, or
+    fetcher role).
 - Superseded by ADR-0002: column-level `SELECT` on `contract_access` (P-02 decision D-3).
 - Superseded by ADR-0008: `authz.set_user_department` and `contract:change_department`.
 - `lease_app` may `INSERT` into the audit table but not `UPDATE` or `DELETE` it.
@@ -213,6 +232,11 @@ RLS applies to every table that holds contract content or anything derived from 
 the ingestion job table (architecture ARCH-9). `users`, `user_cities`, and `user_roles` are also
 RLS-protected (own rows only for the group roles), because the access predicate reads them. City
 suggestions and source provenance live in protected tables as well (names in Phase 3).
+The **session table** and the **rate-limit state table** (§4, ADR-0010) hold no contract data but
+are system tables under the same rule: RLS `ENABLE` and `FORCE`, no catch-all policy. The session
+table has **no policy for any group role** (it is reached only through `authz.resolve_session`);
+the rate-limit state table has per-command policies for `lease_app_rw` limited to the current
+user's own rows (`user_id` = `app.user_id`).
 `contract_access` was removed (superseded by ADR-0002).
 
 Each one gets:
@@ -321,7 +345,8 @@ CREATE POLICY contract_chunks_select ON app.contract_chunks
   `authz.request_reprocess` (§4); the loader cannot create a job or change a job's `contract_id`.
   This subquery **is** correlated; the job table needs an index on `(contract_id)` restricted to
   open statuses (§10), confirmed with `EXPLAIN` in Phase 3. Whether "claimed by a worker" must
-  name the specific worker is a Phase 3 detail (architecture ARCH-9).
+  name the specific worker, and the set of open statuses, are decided in Phase 3 under
+  architecture ARCH-9 (confirmed P-10).
 - **Reading the lookup tables.** The subqueries run with the querying role's rights and are subject
   to RLS. `users`, `user_cities`, and `user_roles` have RLS `ENABLE` + `FORCE` with a `SELECT`
   policy per group role limited to the current user's own rows, for example
@@ -381,6 +406,10 @@ not against a fully compromised runtime. The controls in section 8 exist to keep
 - **Chat history.** Messages store references to the chunks used, not copies of chunk text, so a
   contract that was deleted, or moved to a city the user does not hold, is not readable through old citations. Generated answers still
   contain contract content, so chat tables are confidential and retention-bound **[OPEN-4]**.
+- **Sessions and rate-limit state** (ADR-0010; P-10). The session table stores a hash of the
+  session token only; a database dump or a log line therefore never yields a usable session. The
+  rate-limit state table stores `user_id`, counters, and timestamps only, never request content,
+  and is kept for 24 hours. Session tokens and their hashes are never logged.
 - **Failed extraction.** Failures are recorded in `extraction_runs` with status and error class.
   They are never dropped silently. Error text is sanitized so it does not carry contract content.
 
@@ -481,7 +510,9 @@ nobody is tempted to bypass it.
 | `contracts` | `UNIQUE (id, city_id)` | Target of the composite foreign keys |
 | `contracts.renews_contract_id` | B-tree (partial, `WHERE renews_contract_id IS NOT NULL`, to confirm) | Self-reference foreign key; following a renewal chain ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)) |
 | Unassigned contracts | Partial index on `contracts` for the reserved system city (to confirm with a real plan) | The admin assignment queue |
-| Ingestion job table | B-tree on `(contract_id)` restricted to open statuses (partial index); B-tree for the queue order | The job-scoped RLS branch (§5.4) runs this lookup for every row the loader touches; claiming jobs with `FOR UPDATE SKIP LOCKED` |
+| Ingestion job table | B-tree on `(contract_id)` restricted to open statuses (partial index; confirmed P-10, verified with `EXPLAIN` as `lease_ingest` in Phase 3); B-tree for the queue order | The job-scoped RLS branch (§5.4) is correlated with the protected row and runs this lookup for every row the loader touches; claiming jobs with `FOR UPDATE SKIP LOCKED` |
+| Session table | `UNIQUE` on the token hash; B-tree on the expiry time | Lookup by hash in `authz.resolve_session` on every request; the purge of expired rows |
+| Rate-limit state table | Primary key leading with `user_id` (user, limit); B-tree on the timestamp used by the purge | The own-rows RLS predicate and the per-request counter update; the 24-hour purge |
 | `cities` | `UNIQUE (code)`; exactly one row with `is_system = true` for `UNASSIGNED` (partial unique index) | The reserved city; RLS branch 3 |
 | Documents | `UNIQUE` on the source item id; B-tree on the content SHA-256 | Sync lookups and duplicate detection ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) |
 | `user_cities` | `PRIMARY KEY (user_id, city_id)` + B-tree on `(city_id)` | The city branch of the RLS predicate on every request; listing a city's users. `users` PK on `id` serves the active-user lookup |
@@ -574,7 +605,7 @@ layer or the hosting platform, and must be confirmed per environment before rele
 | Sensitive document access | Application audit table: user, contract ID, operation. Level of detail **[OPEN-13]** |
 | Administrative operations | PostgreSQL log + audit table |
 
-Never logged: passwords, tokens, connection strings, contract text, chunk text, extracted personal
+Never logged: passwords, tokens, session tokens and their hashes, connection strings, contract text, chunk text, extracted personal
 fields, user question text. `log_min_duration_statement` and similar settings must be configured so
 bind parameters are not written to logs (`log_parameter_max_length = 0`).
 
@@ -626,9 +657,16 @@ Required automated tests, run against a real PostgreSQL instance once one exists
 | T37 | `authz.request_reprocess` opens a job only for an actor holding `contract:reprocess` who may access the contract, rejects an inactive actor, and writes one audit row; a batch request opens one job per contract | SQL + API |
 | T38 | The fetcher role can `EXECUTE` `ingest.enqueue_document` and nothing else: every direct `SELECT`, `INSERT`, `UPDATE`, or `DELETE` on any table fails; the function cannot set a city or authorization data and returns no contract data; `PUBLIC`, `lease_app`, and `lease_ingest` cannot execute it | SQL |
 | T39 | Process separation: the fetcher's environment holds no `lease_ingest` credential and reaches only Microsoft Graph and the database; the loader's environment holds no Graph credential and has no internet egress | Integration |
+| T40 | No shared-cache path returns another user's contract data: the same request sent by two users with different cities never yields one user's contract content, citations, or answer to the other; responses that carry contract data have `Cache-Control: no-store` ([ADR-0010](../adr/0010-right-sized-scalability.md)) | API |
+| T41 | The per-user rate limit returns `429` with `Retry-After`, is keyed by the authenticated user (a client-supplied value changes nothing), and is consistent across two API instances: requests spread over both instances hit the same limit | API + integration |
+| T42 | Authorization-relevant reads never use a replica: with a replica configured in a test environment, the session lookup, the permission and city lookups, and every RLS-protected query run on the primary, and a revocation takes effect on the next query | Integration |
+| T43 | The session table stores only a hash of the session token: no column holds the token, the raw token appears in no table and no log, `lease_app` cannot `SELECT` the table directly, and `authz.resolve_session` returns a user only for the matching hash; `PUBLIC` cannot execute it | SQL + API |
+| T44 | An expired session is rejected: past its absolute expiry or its idle expiry `authz.resolve_session` returns `NULL` (same result as an unknown hash and as an inactive user), and the automatic purge removes expired rows | SQL + integration |
+| T45 | Rate-limit state rows contain `user_id`, counters, and timestamps only — no request content, question text, or contract identifiers; rows older than 24 hours are purged; only `lease_app_rw` holds privileges on the table, and a user's context reaches only that user's rows | SQL |
 
 No cross-organization tests: single organization ([ADR-0001](../adr/0001-single-organization.md)).
-Cross-city isolation is covered by T5, T6, T18–T21, T24–T27, and T35.
+Cross-city isolation is covered by T5, T6, T18–T21, T24–T27, and T35. The scalability decisions of
+ADR-0010 are covered by T40–T45.
 
 **Finding severity**
 
@@ -656,7 +694,6 @@ Cross-city isolation is covered by T5, T6, T18–T21, T24–T27, and T35.
 | OPEN-10 | Backup retention, RPO, and RTO targets? | Backup design | Open |
 | OPEN-11 | Which embedding model and dimension? Is contract text allowed to leave the network for embedding or generation? | Vector column, index, data flow | **Decided 2026-12-13:** allowed, conditional on OPEN-7 — [ADR-0003](../adr/0003-hosted-models-with-conditions.md). Model and dimension: architecture ARCH-2 |
 | OPEN-12 | Hosting: on-premises, private cloud, or managed PostgreSQL? Which secrets manager? | Encryption, network, secrets | Open |
-| OPEN-22 | Number of users, peak concurrent users, expected questions per user per day, and growth projection (sizes limits, instances, LLM budget) | Rate limits, API instances, language-model budget | **Decided 2026-12-13:** about 20 users, treated as the worst case for concurrent users; initial limits in [ADR-0010](../adr/0010-right-sized-scalability.md), set by configuration and reviewed after the first month of real use |
 | OPEN-13 | Must every contract read be audited, or only denials and admin actions? Log retention period? | Audit volume and design | Open |
 | OPEN-14 | How do users authenticate (corporate SSO / local accounts)? | `users` table, identity mapping | Open |
 | OPEN-15 | Who are the administrators, and is a second approver required for granting access? Includes the holders of `contract:assign_city`, `contract:change_city`, `user:manage_cities`, and `contract:link_renewal` | Separation of duties | Open |
@@ -666,6 +703,7 @@ Cross-city isolation is covered by T5, T6, T18–T21, T24–T27, and T35.
 | OPEN-19 | Who may write to the source folder? (Anyone who can write there can insert a document into the system) | Poisoning risk R19 | Open |
 | OPEN-20 | Who owns the canonical city list (adding a city, spelling variants)? | `cities` table, city suggestions | Open |
 | OPEN-21 | Labelled set for enabling automatic city assignment: who builds it, from which contracts, at least 100 with a known property city, kept outside the repository | Automatic city assignment stays disabled ([ADR-0008](../adr/0008-city-based-access.md)) | Open — not needed for v1 |
+| OPEN-22 | Number of users, peak concurrent users, expected questions per user per day, and growth projection (sizes limits, instances, LLM budget) | Rate limits, API instances, language-model budget | **Decided 2026-12-13:** about 20 users, treated as the worst case for concurrent users; initial limits in [ADR-0010](../adr/0010-right-sized-scalability.md), set by configuration and reviewed after the first month of real use |
 
 ## 17. Risks identified
 

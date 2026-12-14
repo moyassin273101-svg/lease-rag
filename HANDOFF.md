@@ -35,15 +35,15 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **1 — Decisions and data reality check** (documentation and spikes; no schema, migrations, or application code) |
-| Branch | `docs/adr-0006-0009` → PR opened by P-08 (not merged by Claude Code). Merged: PR #4 (`chore/spike-city-extraction`) as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
+| Phase | **1 — Decisions and data reality check** (documentation and spikes; no schema, migrations, or application code). Phase 1 exit still needs ARCH-2 and the open decisions listed under "Blocking decisions" |
+| Branch | `docs/post-merge-0010` → PR opened by P-10 (not merged by Claude Code). Merged: PR #6 (`docs/adr-0010-scalability`) as `baf19c6`; PR #5 (`docs/adr-0006-0009`) as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
-| Commits | `main` = `f6c1e05` (PR #4 merge). P-08 commits on `docs/adr-0006-0009`: ADRs 0006–0009, security documents, architecture, skills + CLAUDE.md, HANDOFF; then the P-09 Part A commits (decisions on F-31 to F-35). Earlier history: see the log entries |
-| CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). Results for the P-08 PR: see the PR checks |
+| Commits | `main` = `baf19c6` (PR #6 merge; PR #5 merged before it as `436e2c4`). P-10 commits on `docs/post-merge-0010`: security documents, ADR-0010 addendum and index, architecture, HANDOFF. Earlier history: see the log entries |
+| CI | `.github/workflows/ci.yml` on `main`; `main` protected: PR + `ci-summary` required (ADR-0005 addendum). Results for the P-10 PR: see the PR checks |
 | Code / DB / schema | No application code, database, or schema. Spike code only: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-09** — Part A: decisions on F-31 to F-35 applied on the P-08 PR (reserved `UNASSIGNED` city, job-scoped service principal, fetcher / loader split). Part B: the scalability ADR on its own branch `docs/adr-0010-scalability` and PR, not reflected in this file until merged (2026-12-13) |
-| Next prompt | P-10 — to be defined by the Architect after the P-08/P-09 PRs are reviewed and merged |
-| Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15, OPEN-20 (block Phase 3); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live). OPEN-21 does not block v1 (automatic city assignment stays disabled). ARCH-8 and ARCH-11 are decided |
+| Last prompt executed | **P-10** — post-merge follow-up for ADR-0010: tests T40–T45, ADR index row, OPEN-22 row order, session and rate-limit state tables, F-36 confirmations (2026-12-14) |
+| Next prompt | P-11 — to be defined by the Architect |
+| Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15, OPEN-20 (block Phase 3); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live). OPEN-21 does not block v1 (automatic city assignment stays disabled). ARCH-8 and ARCH-11 are decided; OPEN-22 is decided (about 20 users, ADR-0010) |
 
 ## 4. Decisions
 
@@ -65,6 +65,7 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-13 | Ingestion source: folder sync through Microsoft Graph, read-only on one library; service principal with ingestion permissions only; provenance stored and shown | Accepted | [ADR-0007](docs/adr/0007-folder-sync-microsoft-graph.md) |
 | 2026-12-13 | City-based access: users hold many cities; a contract's city is the property city; new contracts unassigned; city suggested by the system, confirmed by an admin; automatic assignment built but disabled | Accepted | [ADR-0008](docs/adr/0008-city-based-access.md) |
 | 2026-12-13 | ARCH-1 decided: pypdf (A0), pypdfium2 (A1), repaired pdfminer.six text layer first, local Tesseract only as fallback; OCR numbers unverified | Accepted | [ADR-0009](docs/adr/0009-text-extraction-and-ocr-pipeline.md) |
+| 2026-12-13 | Right-sized scalability for v1: stateless API ×2, sessions and rate-limit state in PostgreSQL, no shared cache, no Redis, no CDN, no sharding, replication for durability only, job table as the queue, rate limiting required; about 20 users (OPEN-22) | Accepted | [ADR-0010](docs/adr/0010-right-sized-scalability.md) |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -79,6 +80,37 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-10 — Post-merge follow-up for ADR-0010; F-36 confirmations — 2026-12-14
+- Precondition: PR #5 merged as `436e2c4`, PR #6 as `baf19c6` (`main` = `baf19c6`). Branch
+  `docs/post-merge-0010` from `main` → new PR (not merged). Documentation only.
+- Changed: `docs/security/database-security.md` — §4 (`authz.resolve_session`; session table and
+  rate-limit state table; F-36 confirmations), §5.1, §5.4, §6, §10 (job-table partial index
+  confirmed; indexes for the two new tables), §14, §15 (T40–T42 from ADR-0010, T43–T45 for the new
+  tables; now T1–T45), §16 (OPEN-22 row moved into numeric order);
+  `docs/adr/0010-right-sized-scalability.md` (addendum; body unchanged); `docs/adr/README.md`
+  (ADR-0010 row; rows 0006–0009 were present); architecture §4, §8 (Phase 7 row), §9 (ARCH-9);
+  `docs/security/rbac-authorization.md` §6 and the test range; the database-security skill (test
+  range only); `HANDOFF.md` §3–§6.
+- New tables in the design: sessions (token hash only, short absolute and idle expiry, automatic
+  purge, lookup only through `authz.resolve_session`, no direct read by the runtime role) and
+  rate-limit state (`user_id`, counters, timestamps; 24-hour retention; `lease_app_rw` only;
+  own-rows RLS).
+- F-36 confirmed by the Architect (all points); the Part B follow-up is closed (F-37, F-38).
+- Verification run: `check_docs.py` OK (23 files); T1–T45 unique and gapless; CI: see the PR checks.
+- Not done / deferred: no schema or code. Phase exit rows in architecture §8 do not yet name
+  T40–T45 (F-39).
+- Questions for the Architect: F-39 (§6).
+
+### P-09 Part B — ADR-0010 right-sized scalability; OPEN-22 decided — 2026-12-13
+- Branch `docs/adr-0010-scalability` from `main` → PR #6, merged by the project lead as `baf19c6`.
+  Documentation only.
+- New file: `docs/adr/0010-right-sized-scalability.md`. Changed: `database-security.md` §16
+  (OPEN-22 decided: about 20 users, worst case for concurrent users); architecture §10 (new).
+- Deferred at the time, to avoid conflicts with PR #5, and closed by P-10: T-numbers for the three
+  ADR-0010 tests, the ADR index row, the Phase 7 row, this file.
+- Verification run: `check_docs.py` OK; trial merge with the PR #5 branch without conflicts; CI on
+  PR #6: all checks passed.
 
 ### P-09 Part A — Decisions on F-31 to F-35 applied to the P-08 PR — 2026-12-13
 - Branch `docs/adr-0006-0009`, same PR as P-08. Documentation only. Not merged.
@@ -380,4 +412,7 @@ Newest first. One entry per executed prompt.
 | F-33 | Low | P-08 interpretation to confirm: with folder sync as the v1 source, per-user upload through the API is treated as not part of v1. `contract:upload` was removed from the example permissions; `lease_app_rw` gets no `INSERT` on `contracts` or the job table; `lease_ingest_rw` gets it instead; ARCH-9 was reworded. If manual upload is wanted in v1, these lines change | Confirmed (P-09): no per-user upload in v1 — ADR-0007 addendum |
 | F-34 | Low | P-08: in ADR-0007 the sync process holds both the Graph credential (network egress to Microsoft) and the ingestion database credential. Splitting it into a fetcher without database access and a loader without network would match the Stage A / Stage B separation; not decided | Resolved in design (P-09): fetcher / loader split, `ingest.enqueue_document` — ADR-0007 addendum; risk R23; tests T38, T39 |
 | F-35 | Info | P-08 choices made while applying the decisions, to confirm: unassigned contracts are visible to `contract:assign_city` holders through a `SELECT`-only RLS branch; the fetched file is kept in the system's own store (OPEN-8) because the source may delete it; pdfminer.six joins A1 as a third PDF library; permission and function names (`contract:assign_city`, `contract:change_city`, `user:manage_cities`, `contract:link_renewal`, `contract:ingest`, `authz.assign_contract_city`, `authz.grant_city`, `authz.revoke_city`, `authz.link_renewal`) are examples; a `get_contract_history` tool and an `include_history` argument were added to the tool table; risk R15 was raised from Medium to High; Phase 3 and Phase 4 entry conditions now list OPEN-20, ARCH-11 and OPEN-17 to OPEN-19, ARCH-8 | Confirmed as written (P-09); file storage location stays OPEN-8 |
-| F-36 | Info | P-09 Part A points written while applying the decisions, to confirm: (1) a job's `submitted_by` now only records who asked (service principal for sync events, the admin for a re-run); the loader always acts as the service principal and its access comes from the job-scoped branch. (2) `authz.move_contract` and `authz.assign_contract_city` reject a system city as target, so there is no path that puts a contract back into `UNASSIGNED`. (3) The job-scoped RLS predicate is correlated with the protected row (unlike the city predicate); it needs a partial index on the job table and an `EXPLAIN` check in Phase 3. (4) Whether "claimed by the worker" must name the specific worker, and the set of open statuses, are left to Phase 3 under ARCH-9. (5) ADR-0007 and ADR-0008 keep their original sentences; the addenda state which ones they replace | Open — confirm |
+| F-36 | Info | P-09 Part A points written while applying the decisions, to confirm: (1) a job's `submitted_by` now only records who asked (service principal for sync events, the admin for a re-run); the loader always acts as the service principal and its access comes from the job-scoped branch. (2) `authz.move_contract` and `authz.assign_contract_city` reject a system city as target, so there is no path that puts a contract back into `UNASSIGNED`. (3) The job-scoped RLS predicate is correlated with the protected row (unlike the city predicate); it needs a partial index on the job table and an `EXPLAIN` check in Phase 3. (4) Whether "claimed by the worker" must name the specific worker, and the set of open statuses, are left to Phase 3 under ARCH-9. (5) ADR-0007 and ADR-0008 keep their original sentences; the addenda state which ones they replace | Confirmed (P-10), all points: (1) `submitted_by` records the requester only; (2) no path back to `UNASSIGNED`, a wrong assignment is corrected with `authz.move_contract`; (3) partial index on open jobs by `contract_id`, verified with `EXPLAIN` in Phase 3 (database-security §10); (4) worker identity and the open-status set decided in Phase 3 under ARCH-9 |
+| F-37 | Low | P-09 Part B left a follow-up for after the merge of PR #5: T-numbers for the three ADR-0010 tests, the ADR index row, the Phase 7 row, HANDOFF, and the position of the OPEN-22 row | Closed (P-10) |
+| F-38 | Info | ADR-0010 puts sessions and rate-limiter state in PostgreSQL; the security documents did not list these tables, their grants, or their retention | Resolved in design (P-10): database-security §4, §5.1, §6, §10; tests T43–T45; verify in Phase 3 |
+| F-39 | Info | P-10 points written while specifying the two new tables, to confirm or decide: (1) the function name `authz.resolve_session` is an example; the runtime role has no direct `SELECT` on the session table, so creating a session at login and ending it at logout also need `authz` functions, which are not named yet. (2) The absolute and idle expiry values are left to configuration; no numbers were chosen (related to OPEN-14). (3) "Purged automatically" does not yet say which process runs the purge and under which role; with own-rows RLS on the rate-limit table a purge across users needs its own narrowly scoped function. (4) Failed-login counting happens before the user ID is known, so it cannot use the own-rows policy of the rate-limit table as written; it probably belongs inside the `authz` login path, keyed without storing the subject in plain text. (5) T40–T45 are not yet named in any phase exit row of architecture §8 (the prompt changed only the Phase 7 content cell). (6) The test range in the database-security skill and in rbac-authorization.md was updated to T1–T45, outside the files the prompt listed | Open — confirm |
