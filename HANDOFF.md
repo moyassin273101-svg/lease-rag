@@ -37,15 +37,15 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **2 — Repository skeleton** (Phase 1 business decisions pending in parallel). Until Phase 3: no PostgreSQL server, database infrastructure, or authorization code |
-| Branch | `feat/phase2-skeleton` → PR opened by P-11 (not merged by Claude Code). Merged: PR #7 (`docs/post-merge-0010`); PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
+| Phase | **3a — Database and authorization, local development only** (P-12). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
+| Branch | `feat/phase3a-db-authz` → PR opened by P-12 (not merged by Claude Code). Merged: PR #8 (`feat/phase2-skeleton`) as `b4752b0`; PR #7 (`docs/post-merge-0010`); PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
-| Commits | `main` includes the PR #7 merge (P-10). P-11 commits on `feat/phase2-skeleton`: backend skeleton, backend tests, frontend, Dockerfile, Semgrep rules, CI + Dependabot + pre-commit, docs, HANDOFF; plus one merge of `main` into the branch (PR #7 was merged while P-11 was running) |
-| CI | `.github/workflows/ci.yml`: `python-quality`, `frontend-quality`, project Semgrep rules in `sast` (P-11); Trivy scans the Python lock files, and `image-scan` builds and scans the API image (P-11b). `main` protected: PR + `ci-summary` required. Results for the P-11 PR: see the PR checks |
-| Code / DB / schema | Skeleton only: FastAPI app factory with `/health/live` and `/health/ready`, React shell with a health indicator, API Dockerfile. No database, schema, authentication or authorization code, language-model call, or ingestion. Spike code: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-11c** — four CodeRabbit review comments on the P-11 PR fixed and answered (2026-12-14) |
-| Next prompt | P-12 (Phase 3a) — received; waits for the P-11 PR to be merged by the project lead |
-| Blocking decisions | OPEN-7 (blocks sending any real contract to a hosted service, ADR-0003); OPEN-5, OPEN-14, OPEN-15, OPEN-20 (block Phase 3); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live). OPEN-21 does not block v1 (automatic city assignment stays disabled). ARCH-8 and ARCH-11 are decided; OPEN-22 is decided (about 20 users, ADR-0010) |
+| Commits | `main` includes the PR #8 merge (P-11, P-11b, P-11c). P-12 commits on `feat/phase3a-db-authz`, in the order of the prompt: plan + ADR-0012; infrastructure; roles and migration runner; schema; grants and RLS; `authz` and `maint` functions; data layer; development data; authentication; endpoints; tests; frontend; Semgrep rule; CI; docs |
+| CI | `.github/workflows/ci.yml`: since P-12 `python-quality` starts PostgreSQL from `compose.yaml`, checks `pg_hba.conf`, migrates, seeds, and runs unit and database tests together (database tests as `lease_app`). `main` protected: PR + `ci-summary` required. Results for the P-12 PR: see the PR checks |
+| Code / DB / schema | Local only: 16 tables with RLS enabled and forced, 46 policies, 24 `authz` / `maint` functions, migration runner, development seed, purge job; API with development login, `/me`, contracts list and detail; React page with login, user, contracts, logout. Details: [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: documents, fields, chunks, embeddings, ingestion, renewal links, archiving, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
+| Last prompt executed | **P-12** — Phase 3a: local PostgreSQL + pgvector, roles, migrations, core schema, RLS, `authz` functions, development-only authentication, first scoped contract endpoints (2026-12-14) |
+| Next prompt | P-13 — to be written by the Architect after the P-12 report (findings F-49 to F-62) |
+| Blocking decisions | OPEN-7 (blocks any real contract in the system and any hosted processing, ADR-0003; now also carries the retention question of OPEN-5 and the move to Microsoft Entra ID, ADR-0012); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live); OPEN-12 (hosting: TLS, secrets, purge schedule, proxy). Decided in P-12: OPEN-5, OPEN-14, OPEN-15, OPEN-20. OPEN-21 does not block v1 |
 
 ## 4. Decisions
 
@@ -69,6 +69,11 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-13 | ARCH-1 decided: pypdf (A0), pypdfium2 (A1), repaired pdfminer.six text layer first, local Tesseract only as fallback; OCR numbers unverified | Accepted | [ADR-0009](docs/adr/0009-text-extraction-and-ocr-pipeline.md) |
 | 2026-12-13 | Right-sized scalability for v1: stateless API ×2, sessions and rate-limit state in PostgreSQL, no shared cache, no Redis, no CDN, no sharding, replication for durability only, job table as the queue, rate limiting required; about 20 users (OPEN-22) | Accepted | [ADR-0010](docs/adr/0010-right-sized-scalability.md) |
 | 2026-12-14 | v1 stack and layout: Python 3.12, FastAPI, Pydantic v2, pip-tools with hashed lock files, Ruff, mypy, pytest; React, TypeScript, Vite, npm; RTL with system fonts; stdlib JSON logging. ARCH-6 decided: internal web UI, API same-origin. Database driver, migrations, ORM: Phase 3 | Accepted | [ADR-0011](docs/adr/0011-v1-technology-stack-and-repository-layout.md) |
+| 2026-12-14 | Authentication (OPEN-14): generic OIDC behind an `Authenticator` interface; users provisioned beforehand, never created at first login; verified e-mail required; one generic failure. External personal accounts only while the data is synthetic; real contracts require Microsoft Entra ID. Phase 3a: development login only | Accepted (interim + target) | [ADR-0012](docs/adr/0012-authentication.md) |
+| 2026-12-14 | Administrator (OPEN-15): the rent department manager; no second approver; guards kept (no self-assignment, no grant beyond the actor's own permissions, audit); the technical bootstrap role is separate. OPEN-16 stays open | Accepted (P-12 addendum) | database-security.md §16, rbac-authorization.md §3 |
+| 2026-12-14 | City list (OPEN-20): maintained by the administrator through `authz.add_city` / `authz.add_city_variant` (permission `city:manage`, audited, system city immutable); screen later | Accepted (P-12 addendum) | database-security.md §16, phase3a-plan.md §8 |
+| 2026-12-14 | Retention (OPEN-5): contracts kept indefinitely, no deletion feature; erroneous documents archived. Condition: legal confirms indefinite retention of personal data (asked with OPEN-7; risk R25) | Accepted with condition (P-12 addendum) | database-security.md §6, §16, §17 |
+| 2026-12-14 | Database driver and migrations: asyncpg; plain SQL migration files with an in-repository runner; no ORM, no Alembic; PostgreSQL 17 + pgvector image pinned by digest | Accepted (P-12) | [ADR-0011](docs/adr/0011-v1-technology-stack-and-repository-layout.md) addendum |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -83,6 +88,42 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-12 — Phase 3a: database, RLS, authz functions, development login, first endpoints — 2026-12-14
+- Branch `feat/phase3a-db-authz` from `main` after the PR #8 merge. PR opened, not merged.
+  Dependencies added: asyncpg, and the `pgvector/pgvector:pg17` image pinned by digest — both
+  approved by name in the prompt. Nothing else.
+- Plan first: `docs/design/phase3a-plan.md` (committed before any code; updated in the commits
+  that changed it). ADR-0012 (authentication) and the P-12 addendum decisions (OPEN-5, 14, 15,
+  20) are recorded in §4 and in the security documents.
+- **Development assumptions (none applies to production):** the database is a local container
+  without TLS (`sslmode=disable`, port on `127.0.0.1` only); credentials are random values
+  generated into the git-ignored `.env.dev`; login is the development login (pick a seeded user,
+  no password), which the settings accept only with `LEASE_ENVIRONMENT=development`; the session
+  cookie is sent without `Secure` in development only; the users, roles, role-to-permission
+  mapping, ten cities, and nine contracts are synthetic seed data, not business decisions; the
+  API limit of 120 requests per minute is a placeholder; the seed writes as the table owner by
+  lifting `FORCE` inside one transaction.
+- Built: `compose.yaml` + bootstrap script (roles, schemas, pgvector); eight migrations; the
+  migration runner; the data layer (`Database.user_transaction`, `Database.auth`); session
+  service with the `Authenticator` interface and `DevAuthenticator`; the `Requirement`
+  dependency (session → transaction with user context → rate limit → permission); Origin check
+  for unsafe methods; `/auth/dev-users`, `/auth/dev-login`, `/auth/logout`, `/me`, `/contracts`,
+  `/contracts/{id}`; readiness checks the database; purge job; frontend login, user, contracts,
+  logout; Semgrep rule `lease-rag-db-access-outside-data-layer`.
+- Verification run (local, Windows host, Linux containers): from an empty volume, `init-env`,
+  `docker compose up`, `migrate`, `seed`, `api`; Ruff, Ruff format, mypy; pytest 418 tests (119
+  unit, 299 on the real database as `lease_app`), coverage 96 %; Vitest 21 tests, ESLint, `tsc`,
+  build, `npm audit`; Semgrep rule tests and full scan; Trivy on a clean export; actionlint,
+  zizmor; `check_docs.py`; Gitleaks on the branch history. Mapping of tests to T-numbers:
+  `docs/design/phase3a-plan.md` §11. CI: see the PR checks.
+- Not done / deferred: T27 only in part (automatic assignment has no code path yet); archiving
+  (OPEN-5) not built; no write path for contracts; no production bootstrap of the first
+  administrator; purge not scheduled (OPEN-12); real authentication (ADR-0012).
+- `CLAUDE.md` was edited without an explicit line in the prompt: the phase line, one pointer to
+  the plan, and the "Before starting database or infrastructure work" paragraph (it forbade
+  what P-12 ordered). The numbered security rules are unchanged (F-58).
+- Questions for the Architect: F-49 to F-62 (§6).
 
 ### P-11c — CodeRabbit review comments on the P-11 PR — 2026-12-14
 - Branch `feat/phase2-skeleton`, same PR as P-11. Not merged. No new dependency. CodeRabbit's
@@ -502,3 +543,17 @@ Newest first. One entry per executed prompt.
 | F-46 | Medium | P-11b: the API image's Debian base (`python:3.12-slim`, Debian 13) carried 56 HIGH findings in operating-system packages on 2026-12-14 (no CRITICAL; Python packages clean). 9 had a fix and are cleared by installing updates at build time; 47 have no fix from Debian (for example in `util-linux`, `ncurses`, `systemd` libraries, `sqlite3`, `perl-base`). By decision of the project lead the `image-scan` gate fails only on findings with a fix; the others are printed in the job log. Not assessed: whether any of the 47 is reachable in the API process. A local test showed that an Alpine base builds from the same lock file and scans with 0 HIGH; switching would change the C library for every later native dependency and needs its own decision. Installing updates at build time also means two builds of the same commit can differ | Open — accepted for now by the project lead; base image choice to revisit before release |
 | F-47 | Medium | P-11c (reported by CodeRabbit on the P-11 PR, CWE-532): with WebSocket support at the server's default, an unauthenticated WebSocket upgrade request to any path was rejected by the server itself, which logged the request target **with its query string** through `uvicorn.error`; `--no-access-log` does not cover that line, so the rule "no query string in logs" could be bypassed | Resolved (P-11c): the server runs with `--ws none`; `QueryStringFilter` on the server's loggers; evidence: `tests/unit/test_server_logging.py` (real server, marker never in the log, in both modes) and the same request against the built image |
 | F-48 | Info | P-11c: `.gitleaksignore` was added with one fingerprint (commit `ff07747`, `tests/unit/test_server_logging.py`, rule `generic-api-key`, line 31): the public RFC 6455 sample handshake value, committed in a test by Claude Code and reported by Gitleaks in CI. History is not rewritten, so the commit stays; the literal was removed in the next commit. Approved by the project lead during the session. Every other finding is still reported | Open — confirm |
+| F-49 | Info | P-12 design to confirm: with `FORCE` on every table and no `BYPASSRLS` role, the two roles that own the `SECURITY DEFINER` functions (`lease_authz_definer`, `lease_maint_definer`) need RLS policies of their own. Their predicate is `pg_has_role(session_user, 'lease_app_rw', 'MEMBER')` (for `maint`: `lease_maint_x`, plus the expiry condition), so the rows are reachable only inside a function called by a member of the runtime group; nobody else can reach them even after `SET ROLE` to the definer role. No policy is `USING (true)`. This is not in database-security.md §5 as originally written | Open — Architect to confirm |
+| F-50 | Medium | P-12: there is no way to create the first production administrator. The table owner has no policy and cannot write under `FORCE`; the development seed lifts `FORCE` inside one transaction, which is acceptable for synthetic data only. Related: `authz.grant_role` refuses a role whose permissions the actor does not hold, so the administrator role as seeded (without `contract:read_all`) can never grant `contract:read_all` to anyone. A reviewed bootstrap procedure (the "technical bootstrap role" of OPEN-15) and the answer to OPEN-16 are needed before any non-development environment | Open |
+| F-51 | Medium | P-12: failed logins are limited per tried subject only (5 in 15 minutes, by design without IP addresses, T45). A caller who varies the user name is never locked and writes one `auth_failures` row and one `audit_log` row per attempt without limit. Needs a limit in front of the API (reverse proxy, OPEN-12) or a global cap on login attempts; ADR-0010 does not say which | Open |
+| F-52 | Low | P-12: the API limit per user is a fixed one-minute window with a default of 120 requests, chosen by Claude Code; ADR-0010 gives no number. The window is fixed, not sliding (up to twice the limit across a window boundary) | Open — Architect to decide the value |
+| F-53 | Low | P-12: archiving (OPEN-5, decided) is not built. `contracts.status` allows `archived`, nothing sets it, and the `SELECT` policy does not hide archived rows. No role of the running system can insert or change a contract at all yet (by design until ingestion) | Open — Phase 4 or a dedicated prompt |
+| F-54 | Low | P-12: `maint.purge_expired` exists and is tested, but nothing schedules it (OPEN-12); until then expired sessions are refused but stay in the table. `audit_log` has no retention or archival rule, and every login attempt, session start and end, denial, and purge adds a row | Open |
+| F-55 | Info | P-12: every authenticated request uses two transactions (session lookup and idle-expiry update through `authz`; then the user transaction) and writes twice (session touch, rate-limit counter). Fine for about 20 users (ADR-0010); to revisit if the write load matters | Open — information |
+| F-56 | Info | P-12: the backend routes have no `/api` prefix; the reverse proxy (in development the Vite server) removes it, per ADR-0011. The session cookie is scoped to `Path=/api`, so a deployment whose proxy does not use that prefix must set `LEASE_SESSION_COOKIE_PATH`; otherwise the browser does not send the cookie | Open — information for OPEN-12 |
+| F-57 | Info | P-12 choices to confirm: (1) an inactive actor is "no actor" for the `authz` functions (`denied:no_actor`), and that audit row has no actor ID; (2) `assign_contract_city` answers an unknown contract and an already assigned one with the same code, `move_contract` an unknown and an unassigned one; (3) the "last administrator" guard is implemented as "an active holder of `user:manage` must remain" and cannot trigger today, because self-revocation is refused first; (4) grants and policies are all in migration `0006` instead of each table's migration; (5) `lease_ingest` and `lease_fetch` exist as roles without password and without any privilege; (6) spelling variants are not seeded | Open — Architect to confirm |
+| F-58 | Info | P-12: `CLAUDE.md` was edited without an explicit authorization in the prompt: the current-phase line, a pointer to the Phase 3a plan, and the paragraph "Before starting database or infrastructure work", which forbade a PostgreSQL server. Rule 3 ("Do not create tables or migrations before Phase 3") was left as written; it no longer restricts anything and could be replaced by a rule about migrations | Open — Architect to confirm or reword |
+| F-59 | Info | P-12 test coverage notes: T27 is covered only as "automatic assignment cannot be switched on and nothing can write a suggestion" (the enabled path does not exist). T8 by contract number is covered in SQL, not at the API (there is no lookup by number). T6, T7, T15–T17, T22, T28–T33, T36–T42 belong to later phases. Database tests repair the seeded state through the table owner (`NO FORCE` / `FORCE` in one transaction), never through a superuser | Open — information |
+| F-60 | Info | P-12: the contracts list cursor is the last contract number, base64-encoded, in the query string. The application logs paths only, but a proxy access log would record it. Contract numbers are identifiers, not contract text; to decide with the proxy configuration (OPEN-12) whether the cursor should be opaque (for example signed or encrypted) | Open |
+| F-61 | Info | P-12: `python-quality` builds the API image to run `migrate` and `seed` through compose (the README path, proven on Linux in CI); `image-scan` builds it again. About one to two minutes of CI time; the jobs could share the image later | Open — information |
+| F-62 | Low | P-12: T14 pins role attributes, memberships, grants, policies, and function settings in `tests/db/snapshots/security.json`. The snapshot is regenerated with `LEASE_UPDATE_SNAPSHOT=1`; a reviewer must read its diff, because a regenerated snapshot makes the test pass by construction. The approved predicates (`tests/db/approved_predicates.py`) are the second, independent pin for policies | Open — review practice |

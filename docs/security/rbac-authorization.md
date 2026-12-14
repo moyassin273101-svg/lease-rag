@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** — design only. No tables, migrations, or authorization code exist. Access model decided in [ADR-0008](../adr/0008-city-based-access.md) (city scope; it supersedes the department scope of [ADR-0002](../adr/0002-department-based-access.md), whose other decisions stand) |
+| Status | **Partly implemented (Phase 3a, P-12)**, local development with synthetic data: the tables, RLS, the `authz` functions for roles, city grants, a contract's city and the city list, sessions, and the permission dependency of the API — see [the Phase 3a plan](../design/phase3a-plan.md). Not built: renewal links, per-field permissions, the management screens. Access model decided in [ADR-0008](../adr/0008-city-based-access.md) (city scope; it supersedes the department scope of [ADR-0002](../adr/0002-department-based-access.md), whose other decisions stand) |
 | Companion | [database-security.md](database-security.md) — roles, RLS mechanics, vector security, indexing |
 
 Role names, permission codes, and table shapes below are proposals. They are not final.
@@ -25,11 +25,11 @@ Five concerns are kept in separate modules, so that none of them can quietly do 
 
 | Concern | Responsibility |
 |---|---|
-| Authentication | Proves who the user is. Produces an internal `user_id`. Method undecided **[OPEN-14]** |
+| Authentication | Proves who the user is. Produces an internal `user_id`. OIDC behind the `Authenticator` interface ([ADR-0012](../adr/0012-authentication.md)); Phase 3a has the development login only |
 | Authorization | Decides allow/deny for an operation on a resource |
 | Role management | Assigning roles to users |
 | Permission management | Defining permissions and attaching them to roles |
-| City management | Granting and revoking cities for users; confirming a contract's city; moving a contract between cities; maintaining the city list (**[OPEN-20]**) |
+| City management | Granting and revoking cities for users; confirming a contract's city; moving a contract between cities; maintaining the city list (`authz.add_city`, `authz.add_city_variant`, permission `city:manage`; OPEN-20 decided) |
 
 ## 2. Proposed entities
 
@@ -78,9 +78,10 @@ reader, auditor. The code must work unchanged if these are renamed or split.
 
 ## 3. How users receive roles
 
-1. A user record is created on first successful authentication or by an administrator, in both
-   cases through an `authz` function (section 7) **[OPEN-14]**.
-   A new user has **no roles and no cities**, so they see nothing.
+1. A user record is created by the administrator **before** the user's first login
+   ([ADR-0012](../adr/0012-authentication.md)); a successful authentication never creates one.
+   A new user has **no roles and no cities**, so they see nothing. (The function that creates a
+   user is not built yet; the development users come from the seed.)
 2. An actor holding `user:manage` assigns a role through the role-management API.
 3. The service verifies the actor's permission, writes `user_roles` with `granted_by` through the
    `authz` functions, and records an audit event.
@@ -88,7 +89,10 @@ reader, auditor. The code must work unchanged if these are renamed or split.
    - A user cannot assign a role to themselves.
    - An actor cannot assign a role carrying permissions the actor does not hold.
    - The last holder of the administrator role cannot be removed.
-   - Whether a second approver is required is open **[OPEN-15]**.
+   - No second approver is required (OPEN-15, decided): the rent department manager is the
+     administrator. The guards above stay.
+   - As built: "the last holder cannot be removed" is checked as "at least one active user must
+     still hold `user:manage`".
 
 ## 4. How roles receive permissions
 
@@ -136,7 +140,7 @@ Decided in [ADR-0008](../adr/0008-city-based-access.md).
 8. **`contract:read_all`** lets an active user read every contract and its derived data, including
    unassigned contracts. It never allows writes. It is high-risk: assigned only through the
    `authz` functions, every assignment and removal audited, holder count reportable. Second
-   approver: **[OPEN-15]**. Holders and their review: **[OPEN-16]**.
+   approver: none (OPEN-15, decided). Holders and their review: **[OPEN-16]**.
 9. **Per-contract and temporary grants** are not part of v1 (superseded by ADR-0002). The earlier
    grant procedure (grant row, `manage` level, expiry) was removed. Adding them needs a new ADR.
 
@@ -172,8 +176,8 @@ The folder-sync fetcher has its own entry point outside this set: `ingest.enqueu
 the only thing its database role may execute
 ([database-security.md §4](database-security.md#4-database-roles-and-privileges)).
 `lease_app` has no `UPDATE` privilege on `contracts.city_id`, and the `UPDATE` policy's
-`WITH CHECK` blocks writing a row into another city as well. Who holds these permissions is
-**[OPEN-15]**.
+`WITH CHECK` blocks writing a row into another city as well. These permissions are held by the
+administrator, the rent department manager (OPEN-15, decided).
 
 `authz.resolve_login` (section 7) belongs to the same set.
 
@@ -214,7 +218,7 @@ row. The mapping from identity-provider subject to user goes through one functio
   unknown subject from an inactive user.
 - Every call is audited, without the subject value in plain text.
 
-First-login user creation also goes through an `authz` function; its rules stay under **[OPEN-14]**.
+There is no first-login user creation: users are provisioned beforehand ([ADR-0012](../adr/0012-authentication.md)).
 
 Rules:
 
@@ -338,10 +342,13 @@ OPEN-2 (per city, [ADR-0008](../adr/0008-city-based-access.md), superseding the 
 scope of [ADR-0002](../adr/0002-department-based-access.md)) and OPEN-3 (`contract:read_all`
 exists, ADR-0002).
 
-Still open (see [database-security.md §16](database-security.md#16-open-business-decisions)):
-OPEN-14 (authentication method), OPEN-15 (administrators, second approver, and holders of the
-city and renewal permissions), OPEN-16 (who holds `contract:read_all` and how holders are
-reviewed), OPEN-20 (owner of the city list), OPEN-21 (labelled set for automatic city assignment).
+Decided since (see [database-security.md §16](database-security.md#16-open-business-decisions)):
+OPEN-14 (authentication, [ADR-0012](../adr/0012-authentication.md)), OPEN-15 (the rent department
+manager is the administrator; no second approver), OPEN-20 (the administrator maintains the city
+list).
+
+Still open: OPEN-16 (who holds `contract:read_all` and how holders are reviewed), OPEN-21
+(labelled set for automatic city assignment).
 
 Additional RBAC-specific questions:
 

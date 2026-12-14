@@ -26,6 +26,14 @@ None of these applies to production.
 | asyncpg | locked in `requirements/runtime.txt` | Apache-2.0 | The only database driver: API, migration runner, seed, purge |
 | `pgvector/pgvector:pg17` pinned by digest `sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061` | PostgreSQL 17.12, pgvector 1.0.0 (Debian 13) | PostgreSQL License (PostgreSQL and pgvector) | Local development database and CI |
 
+Licences were read in the artefacts themselves on 2026-12-14: asyncpg 0.32.0 declares
+`License-Expression: Apache-2.0` in its package metadata; the image carries
+`/usr/share/doc/postgresql-17/copyright` (`License: PostgreSQL`, with the usual small
+`Custom-regex`, `Tcl`, and `Custom-pg_dump` notices of the Debian package) and
+`/usr/share/doc/pgvector/LICENSE` (the PostgreSQL License text). The image also contains the
+Debian 13 base system under its own licences; it is used for development and CI and is not
+redistributed by this project.
+
 No ORM, no SQLAlchemy, no Alembic, no password-hashing library.
 
 ## 3. Local infrastructure
@@ -303,8 +311,15 @@ committed with the caller's transaction. Result codes: `ok`, `denied:no_actor`,
 | `add_city_variant(p_city_id uuid, p_variant text) → text` | `lease_app_rw` | `city:manage` | Unknown or **system** city; empty or duplicate normalized form | `city.add_variant` |
 | `maint.purge_expired() → jsonb` | `lease_maint_x` | — | Deletes expired sessions, `auth_failures` older than 15 minutes, `rate_limit_state` older than 24 hours | `maint.purge` with the three counts |
 
-Internal helpers, executable by nobody but their owner: `authz._actor()`,
-`authz._holds(uuid, text)`, `authz._audit(...)`, `authz.normalize_city_name(text)`.
+Internal helpers, executable by nobody but their owner: `authz._ctx()`, `authz._actor()`,
+`authz._holds(uuid, text)`, `authz._audit(...)`, `authz._authorize(...)` (actor and permission
+check, with the audit row of a denial), `authz._reject(...)` (audit row and result code of a
+refused guard), `authz._check_lockout_arguments(...)`, `authz.normalize_city_name(text)`.
+All of them are `SECURITY DEFINER` with the pinned `search_path` as well, so every function in
+`authz` and `maint` has the same security settings (the snapshot test pins that).
+
+An **inactive** actor is "no actor": `authz._actor()` returns `NULL` and the result is
+`denied:no_actor`, whatever roles the user still holds.
 
 Permission catalogue (codes the code checks, nothing else): `contract:read`,
 `contract:read_all`, `contract:assign_city`, `contract:change_city`, `user:manage`,
@@ -358,6 +373,9 @@ any delete.
 - Development seed — `python -m lease_rag.dev.seed`, refuses unless
   `LEASE_ENVIRONMENT=development`; connects as `lease_migrator`; one transaction with
   `NO FORCE` … `FORCE` on the tables it fills; idempotent (fixed IDs, `ON CONFLICT DO NOTHING`).
+  Spelling variants are **not** seeded: the normalizing function belongs to
+  `lease_authz_definer` and the owner cannot execute it, so variants enter only through
+  `authz.add_city_variant`, as in production.
   Content: ten cities; roles `administrator`, `reader_all`, `city_reader`; users `admin`
   ("Rent manager (dev)"), `reader` (`contract:read_all`), `city_a` (Riyadh and Jeddah),
   `city_b` (Dammam), `nocity`, `inactive` (inactive, holds `reader_all` and Riyadh); synthetic
@@ -426,8 +444,131 @@ How the tests are built:
 | Extra | `test_authz_cities.py` | `add_city`, `add_city_variant` (OPEN-20), role grant and revoke guards |
 | Extra | `tests/unit/test_migrations.py` | Destructive statements rejected; checksum change refused |
 
-## 12. Query plan to record
+## 12. Query plan
 
-`EXPLAIN (ANALYZE, BUFFERS)` of the contracts list query, as `lease_app` with the context of the
-user holding two cities, goes into the P-12 report and into
-[database-security.md §10](../security/database-security.md#10-indexing).
+`EXPLAIN (ANALYZE, BUFFERS, SETTINGS)` of the contracts list query (`_LIST_CONTRACTS` in
+`infrastructure/repositories.py`, first page, `LIMIT 21`), run as `lease_app` with the context of
+the development user who holds two cities, on the seeded data (9 contracts) —
+PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1), local development container, 2026-12-14.
+
+```text
+Limit  (cost=152.18..170.64 rows=21 width=200) (actual time=0.159..0.426 rows=5 loops=1)
+  Buffers: shared hit=33
+  InitPlan 5
+    ->  Nested Loop  (cost=37.44..65.66 rows=1 width=0) (actual time=0.159..0.161 rows=0 loops=1)
+          Buffers: shared hit=7
+          ->  Index Scan using permissions_code_key on permissions p  (cost=32.99..41.01 rows=1 width=16) (actual time=0.159..0.160 rows=0 loops=1)
+                Index Cond: (code = 'contract:read_all'::text)
+                Filter: (ANY (id = (hashed SubPlan 4).col1))
+                Rows Removed by Filter: 1
+                Buffers: shared hit=7
+                SubPlan 4
+                  ->  Seq Scan on role_permissions rp  (cost=4.14..31.14 rows=680 width=16) (actual time=0.080..0.081 rows=1 loops=1)
+                        Filter: (ANY (role_id = (hashed SubPlan 3).col1))
+                        Rows Removed by Filter: 8
+                        Buffers: shared hit=5
+                        SubPlan 3
+                          ->  Seq Scan on user_roles ur_1  (cost=0.00..4.13 rows=1 width=16) (actual time=0.037..0.040 rows=1 loops=1)
+                                Filter: (user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                                Rows Removed by Filter: 5
+                                Buffers: shared hit=4
+          ->  Nested Loop  (cost=4.45..24.65 rows=1 width=16) (never executed)
+                ->  Nested Loop  (cost=0.16..12.32 rows=1 width=16) (never executed)
+                      ->  Index Scan using users_pkey on users u_1  (cost=0.16..8.18 rows=1 width=16) (never executed)
+                            Index Cond: (id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                            Filter: is_active
+                      ->  Seq Scan on user_roles ur_2  (cost=0.00..4.13 rows=1 width=32) (never executed)
+                            Filter: (user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                ->  Index Only Scan using role_permissions_pkey on role_permissions rp_1  (cost=4.29..12.31 rows=1 width=32) (never executed)
+                      Index Cond: ((role_id = ur_2.role_id) AND (permission_id = p.id))
+                      Filter: (ANY (role_id = (hashed SubPlan 2).col1))
+                      Heap Fetches: 0
+                      SubPlan 2
+                        ->  Seq Scan on user_roles ur  (cost=0.00..4.13 rows=1 width=16) (never executed)
+                              Filter: (user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+  InitPlan 9
+    ->  Nested Loop  (cost=37.44..65.66 rows=1 width=0) (actual time=0.081..0.082 rows=0 loops=1)
+          Buffers: shared hit=7
+          ->  Index Scan using permissions_code_key on permissions p_1  (cost=32.99..41.01 rows=1 width=16) (actual time=0.080..0.081 rows=0 loops=1)
+                Index Cond: (code = 'contract:assign_city'::text)
+                Filter: (ANY (id = (hashed SubPlan 8).col1))
+                Rows Removed by Filter: 1
+                Buffers: shared hit=7
+                SubPlan 8
+                  ->  Seq Scan on role_permissions rp_2  (cost=4.14..31.14 rows=680 width=16) (actual time=0.028..0.028 rows=1 loops=1)
+                        Filter: (ANY (role_id = (hashed SubPlan 7).col1))
+                        Rows Removed by Filter: 8
+                        Buffers: shared hit=5
+                        SubPlan 7
+                          ->  Seq Scan on user_roles ur_4  (cost=0.00..4.13 rows=1 width=16) (actual time=0.007..0.010 rows=1 loops=1)
+                                Filter: (user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                                Rows Removed by Filter: 5
+                                Buffers: shared hit=4
+          ->  Nested Loop  (cost=4.45..24.65 rows=1 width=16) (never executed)
+                ->  Nested Loop  (cost=0.16..12.32 rows=1 width=16) (never executed)
+                      ->  Index Scan using users_pkey on users u_2  (cost=0.16..8.18 rows=1 width=16) (never executed)
+                            Index Cond: (id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                            Filter: is_active
+                      ->  Seq Scan on user_roles ur_5  (cost=0.00..4.13 rows=1 width=32) (never executed)
+                            Filter: (user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                ->  Index Only Scan using role_permissions_pkey on role_permissions rp_3  (cost=4.29..12.31 rows=1 width=32) (never executed)
+                      Index Cond: ((role_id = ur_5.role_id) AND (permission_id = p_1.id))
+                      Filter: (ANY (role_id = (hashed SubPlan 6).col1))
+                      Heap Fetches: 0
+                      SubPlan 6
+                        ->  Seq Scan on user_roles ur_3  (cost=0.00..4.13 rows=1 width=16) (never executed)
+                              Filter: (user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+  InitPlan 10
+    ->  Index Scan using users_pkey on users u_3  (cost=0.16..8.18 rows=1 width=0) (actual time=0.015..0.015 rows=1 loops=1)
+          Index Cond: (id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+          Filter: is_active
+          Buffers: shared hit=2
+  ->  Nested Loop  (cost=12.68..184.11 rows=195 width=200) (actual time=0.157..0.419 rows=5 loops=1)
+        Buffers: shared hit=33
+        ->  Index Scan using contracts_contract_number_key on contracts c  (cost=12.53..70.93 rows=390 width=104) (actual time=0.118..0.369 rows=5 loops=1)
+              Filter: ((ANY (city_id = (hashed SubPlan 1).col1)) OR (InitPlan 5).col1 OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (InitPlan 9).col1))
+              Rows Removed by Filter: 4
+              Buffers: shared hit=21
+              SubPlan 1
+                ->  Nested Loop  (cost=0.30..12.37 rows=2 width=16) (actual time=0.069..0.072 rows=2 loops=1)
+                      Buffers: shared hit=4
+                      ->  Index Scan using users_pkey on users u  (cost=0.16..8.18 rows=1 width=16) (actual time=0.022..0.023 rows=1 loops=1)
+                            Index Cond: (id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                            Filter: is_active
+                            Buffers: shared hit=2
+                      ->  Index Only Scan using user_cities_pkey on user_cities uc  (cost=0.14..4.17 rows=2 width=32) (actual time=0.043..0.044 rows=2 loops=1)
+                            Index Cond: (user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)
+                            Heap Fetches: 0
+                            Buffers: shared hit=2
+        ->  Index Scan using cities_pkey on cities ci  (cost=0.15..0.29 rows=1 width=112) (actual time=0.009..0.009 rows=1 loops=5)
+              Index Cond: (id = c.city_id)
+              Filter: (InitPlan 10).col1
+              Buffers: shared hit=12
+Settings: search_path = 'pg_catalog'
+Planning:
+  Buffers: shared hit=575
+Planning Time: 3.898 ms
+Execution Time: 1.245 ms
+```
+
+What it shows:
+
+- **Order and paging** come from `contracts_contract_number_key` (the unique index on
+  `contract_number`): an index scan in key order that stops at the limit. No sort.
+- **The policy is a filter on that scan**, and its sub-selects run **once per query**, not once
+  per row: the user's cities are one hashed sub-plan (`users_pkey`, then an index-only scan of
+  `user_cities_pkey`), and the two permission checks (`contract:read_all`,
+  `contract:assign_city`) are init-plans evaluated once.
+- **The join to `cities`** is by primary key, once per returned row.
+- `contracts_city_id_idx` is not used here, and should not be: with nine rows, and with a query
+  ordered by number, walking the number index and filtering is cheaper. It is kept because it is
+  the foreign-key index (rule 13) and the access path for "contracts of one city".
+- The sequential scans on `user_roles` and `role_permissions` are over 6 and 9 rows. Both tables
+  have the indexes of section 6; the planner will use them when the tables are larger.
+- Planning (3.9 ms, cold catalogue cache) costs more than execution (1.2 ms). Nothing in this
+  plan says anything about 1,000 contracts: the numbers must be measured again on the loaded
+  database before any index is added or removed (db-indexing skill).
+
+The single-contract query uses `contracts_id_city_id_key` for the ID and the same once-per-query
+policy sub-plans; its page count scans `contract_pages` sequentially (21 rows) — to be looked at
+again with real page counts, where `contract_pages_contract_city_idx` is the expected path.

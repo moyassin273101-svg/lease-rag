@@ -105,3 +105,24 @@ Transitive dependencies (installed because the packages above need them):
   must send the frontend's own security headers; the API sets its headers itself.
 - CLAUDE.md names Phase 2 as the current phase. Until Phase 3: no PostgreSQL server, database
   infrastructure, or authorization code.
+
+## Addendum — Phase 3a (P-12, 2026-12-14)
+
+The parts this ADR left to Phase 3 ("database driver, migrations, ORM") are decided as follows.
+Approved by name in P-12; nothing else was added.
+
+| Item | Version | Use | License |
+|---|---|---|---|
+| asyncpg | 0.32.0 (locked with hashes in `requirements/runtime.txt`) | The only database driver: API pool, migration runner, development seed, purge job | Apache-2.0 |
+| `pgvector/pgvector:pg17` (container image, pinned by digest in `compose.yaml`) | PostgreSQL 17.12, pgvector 1.0.0, Debian 13 | Local development database; the same image in CI | PostgreSQL License (PostgreSQL and pgvector); Debian base under its own licenses; not redistributed |
+
+- **No ORM, no SQLAlchemy, no Alembic.** Queries are constant SQL strings with bind parameters;
+  the schema is plain numbered SQL files in `migrations/`, applied by a small runner in the
+  repository (`lease_rag.infrastructure.migrate`: checksums, one transaction per file, destructive
+  statements refused unless the file is named `*.destructive.sql`).
+- **No password-hashing library.** The development login has no passwords; production
+  authentication is OIDC ([ADR-0012](0012-authentication.md)).
+- asyncpg publishes no type information; mypy is told so for that one package
+  (`pyproject.toml`), and the data layer keeps asyncpg objects behind typed functions.
+- The last consequence above is superseded: `CLAUDE.md` names Phase 3a, and a local development
+  database exists ([docs/design/phase3a-plan.md](../design/phase3a-plan.md)).

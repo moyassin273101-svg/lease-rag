@@ -3,8 +3,11 @@
 An internal system for asking questions, in Arabic, about a company's lease contracts and getting
 answers with citations to the contract pages they come from.
 
-**Status: Phase 2 — repository skeleton.** There is a FastAPI application with health endpoints
-and a React shell. There is no database, no login, no language model, and no ingestion yet.
+**Status: Phase 3a — database and authorization.** There is a PostgreSQL database (with
+pgvector) whose row-level security decides which contracts a user sees, a FastAPI application
+with a **development-only** login and the first two contract endpoints, and a React page that
+lists the signed-in user's contracts. The data is synthetic. There is no production login, no
+language model, and no ingestion yet.
 
 **This repository is public and contains no contract data.** Never add real contracts, extracted
 text, names, ID numbers, or any personal data — not in code, tests, fixtures, documents, issues,
@@ -15,8 +18,12 @@ or pull requests. Tests use made-up data only. To report a security problem, see
 
 | Path | Content |
 |---|---|
-| `src/lease_rag/` | Backend (FastAPI). `api/` is the HTTP layer; the other packages are empty until their phase |
-| `tests/unit/` | Backend tests (pytest) |
+| `src/lease_rag/` | Backend (FastAPI). `api/` is the HTTP layer, `services/` authentication, `infrastructure/` database access and the command-line jobs, `dev/` the synthetic development data |
+| `migrations/` | Database schema as numbered SQL files, applied by `python -m lease_rag.infrastructure.migrate` |
+| `compose.yaml`, `docker/postgres/` | Local PostgreSQL 17 with pgvector, and the script that creates its roles |
+| `scripts/dev/` | `init-env` (generates local development credentials) |
+| `tests/unit/` | Backend tests that need no database (pytest) |
+| `tests/db/` | Backend tests on a real PostgreSQL, connected as the runtime role |
 | `frontend/` | Web UI (React, TypeScript, Vite), right-to-left, system fonts |
 | `requirements/` | Python dependencies: `*.in` (what we ask for) and `*.txt` (locked, with hashes) |
 | `.semgrep/` | Project security rules and their tests |
@@ -26,36 +33,44 @@ or pull requests. Tests use made-up data only. To report a security problem, see
 Start with [the architecture and build plan](docs/architecture/architecture-and-build-plan.md) and
 [ADR-0011](docs/adr/0011-v1-technology-stack-and-repository-layout.md) (technology stack).
 
-## Run the backend
+## Run it locally
 
-The dependency lock files target Linux and Python 3.12. On Linux with Python 3.12:
+Needs Docker (Docker Desktop on Windows) and Node.js 24. Everything below is for a developer
+machine: generated throw-away credentials, no TLS, synthetic data, and a login without
+passwords that the application refuses to start with anywhere but in development.
 
-```sh
-python -m venv .venv && . .venv/bin/activate
-pip install --require-hashes -r requirements/dev.txt
-LEASE_ENVIRONMENT=development PYTHONPATH=src \
-  uvicorn lease_rag.main:create_app --factory --no-access-log --ws none --port 8000
-```
-
-`--no-access-log` and `--ws none` are part of the command on purpose: the server's own access log
-and its WebSocket handshake would write request query strings to the log. The application writes
-its own access line (path only) and has no WebSocket endpoint.
-
-On Windows or macOS, use the container image instead (needs Docker):
+**1. Credentials.** Generates `.env.dev` (git-ignored) with random passwords. It never
+overwrites an existing file.
 
 ```sh
-docker build -t lease-rag-api .
-docker run --rm -p 127.0.0.1:8000:8000 -e LEASE_ENVIRONMENT=development lease-rag-api
+sh scripts/dev/init-env.sh          # Linux, macOS, Git Bash
 ```
 
-Check it: `curl -i http://127.0.0.1:8000/health/live`
+```powershell
+.\scripts\dev\init-env.ps1          # Windows PowerShell
+```
 
-Settings are environment variables with the `LEASE_` prefix; `.env.example` lists them. The
-application does not read a `.env` file by itself.
+**2. Database, schema, data, API.** The same commands in every shell:
 
-## Run the frontend
+```sh
+docker compose --env-file .env.dev up -d --wait db
+docker compose --env-file .env.dev run --rm migrate
+docker compose --env-file .env.dev run --rm seed
+docker compose --env-file .env.dev --profile api up -d --build api
+```
 
-Needs Node.js 24.
+- `db` is PostgreSQL 17 with pgvector, reachable on `127.0.0.1:5432` only. On its first start it
+  creates the roles; the passwords of `.env.dev` are stored in the database at that moment.
+- `migrate` applies `migrations/` as `lease_migrator`. Run it again after pulling new migrations.
+- `seed` writes the synthetic users, cities, and contracts. It runs only with
+  `LEASE_ENVIRONMENT=development` and can be repeated.
+- `api` listens on `127.0.0.1:8000` and connects as `lease_app`, the runtime role. It never
+  receives the superuser, owner, or migrator password.
+
+Check it: `curl -i http://127.0.0.1:8000/health/ready` answers `200` when the API reaches the
+database.
+
+**3. The page.**
 
 ```sh
 cd frontend
@@ -63,9 +78,55 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173. The page calls `/api/health/live`; the development server forwards
-`/api` to the backend on port 8000 (change the target with `LEASE_DEV_API_TARGET`). The status
-indicator in the header shows whether the backend answered.
+Open http://127.0.0.1:5173 and pick a user:
+
+| User | Sees |
+|---|---|
+| Rent manager (dev) | Only the contract that has no city yet (the queue to assign) |
+| Read-all reader (dev) | All nine contracts, including the unassigned one |
+| City user A (dev) | Riyadh and Jeddah: five contracts |
+| City user B (dev) | Dammam: two contracts |
+| No-city user (dev) | Nothing |
+| Inactive user (dev) | Cannot sign in |
+
+**Other commands**
+
+```sh
+docker compose --env-file .env.dev run --rm purge       # delete expired sessions and counters
+docker compose --env-file .env.dev --profile api down   # stop; the data stays in the volume
+docker compose --env-file .env.dev --profile api down -v   # stop and delete the database
+```
+
+To start over, delete the volume (`down -v`) **and** `.env.dev`, then begin at step 1: the
+passwords in a new `.env.dev` do not match an old database.
+
+**The API without Docker** (Linux, Python 3.12; the lock files target that platform):
+
+```sh
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r requirements/dev.txt
+set -a && . ./.env.dev && set +a
+LEASE_ENVIRONMENT=development LEASE_DEV_AUTH=true LEASE_SESSION_COOKIE_SECURE=false \
+LEASE_DB_HOST=127.0.0.1 LEASE_DB_SSLMODE=disable \
+LEASE_TRUSTED_ORIGINS='["http://127.0.0.1:5173"]' PYTHONPATH=src \
+  uvicorn lease_rag.main:create_app --factory --no-access-log --ws none --port 8000
+```
+
+`--no-access-log` and `--ws none` are part of the command on purpose: the server's own access log
+and its WebSocket handshake would write request query strings to the log. The application writes
+its own access line (path only) and has no WebSocket endpoint.
+
+Settings are environment variables with the `LEASE_` prefix; `.env.example` lists them. The
+application does not read a `.env` file by itself. Without `LEASE_DB_HOST` the API starts with the
+health endpoints only.
+
+## How the page reaches the API
+
+The page calls the API on its own origin under `/api`. The development server forwards `/api` to
+the backend on port 8000 and removes the prefix (change the target with `LEASE_DEV_API_TARGET`);
+in production the reverse proxy does the same. The session cookie is `HttpOnly`,
+`SameSite=Strict`, and limited to `/api`; a request that changes something is accepted only from
+an origin listed in `LEASE_TRUSTED_ORIGINS`.
 
 ## Run the checks
 
@@ -75,14 +136,27 @@ Backend (Linux, Python 3.12, inside the virtual environment):
 ruff check . && ruff format --check . && mypy && pytest
 ```
 
+`pytest` runs the unit tests and, when it is told where the database is, the database tests
+(`tests/db/`). They need the local database of "Run it locally", migrated and seeded, and connect
+to it as `lease_app`; a helper puts the seeded data back after every test, so do not point them at
+a database you want to keep. Without `LEASE_DB_HOST` they are skipped, and the coverage threshold
+is then not reached.
+
+```sh
+set -a && . ./.env.dev && set +a
+LEASE_DB_HOST=127.0.0.1 pytest
+```
+
 On **Windows**, always use the container form below: the lock files are compiled for Linux and
 Python 3.12, so `pip install --require-hashes` on Windows is not supported. In Git Bash, prefix the
 command with `MSYS_NO_PATHCONV=1` and write `"$(pwd -W)"` instead of `"$PWD"`.
 
-The same, in a container, from any platform:
+The same, in a container, from any platform (`--network` and `--env-file` connect it to the
+local database; the network is named after the checkout folder):
 
 ```sh
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo python:3.12-slim sh -c \
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo \
+  --network lease-rag_default --env-file .env.dev -e LEASE_DB_HOST=db python:3.12-slim sh -c \
   "python -m venv /tmp/venv && . /tmp/venv/bin/activate && pip install -q --require-hashes -r requirements/dev.txt && ruff check . && ruff format --check . && mypy && pytest"
 ```
 
