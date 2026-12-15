@@ -44,19 +44,25 @@ def store(path: Path, store_dir: Path) -> bytes:
     if not target.exists():
         tmp = target.with_name(f".{target.name}.tmp")
         shutil.copyfile(path, tmp)
-        os.replace(tmp, target)
+        tmp.replace(target)
     return digest
 
 
 async def register(settings: FetchSettings, paths: Sequence[Path]) -> list[str]:
-    connection = await connect(settings, user=settings.db_fetch_user,
-                               password=settings.db_fetch_password, application_name="lease-register")
+    connection = await connect(
+        settings,
+        user=settings.db_fetch_user,
+        password=settings.db_fetch_password,
+        application_name="lease-register",
+    )
     results: list[str] = []
     try:
         for path in paths:
             digest = store(path, settings.store_dir)
             async with connection.transaction():
-                results.append(str(await connection.fetchval(_ENQUEUE, *source_values(path, digest))))
+                results.append(
+                    str(await connection.fetchval(_ENQUEUE, *source_values(path, digest)))
+                )
     finally:
         await connection.close()
     return results
@@ -72,7 +78,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     paths = [Path(arg) for arg in args]
     results = asyncio.run(register(FetchSettings(), paths))
-    for path, result in zip(paths, results):
+    for path, result in zip(paths, results, strict=True):
         sys.stdout.write(f"{path.name}: {result}\n")
     return 0 if all(not r.startswith("rejected") for r in results) else 1
 

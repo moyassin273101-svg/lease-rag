@@ -18,6 +18,7 @@ Logs carry job IDs, counts, and result codes only, never contract text.
 """
 
 import asyncio
+import contextlib
 import logging
 import shutil
 import signal
@@ -32,6 +33,7 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
+from lease_rag.infrastructure.pg import IngestSettings, connect
 from lease_rag.ingestion.fields import chunk_document, extract_fields, suggest_city
 from lease_rag.ingestion.stage_a import (
     INPUT_NAME,
@@ -43,7 +45,6 @@ from lease_rag.ingestion.stage_a import (
     read_result,
     write_atomic,
 )
-from lease_rag.infrastructure.pg import IngestSettings, connect
 from lease_rag.log import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -113,8 +114,14 @@ Hook = Callable[[], object]
 
 
 class Loader:
-    def __init__(self, connection: Any, settings: IngestSettings, *, between_polls: Hook | None = None,
-                 sleep: Callable[[float], Awaitable[object]] = asyncio.sleep) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        settings: IngestSettings,
+        *,
+        between_polls: Hook | None = None,
+        sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+    ) -> None:
         self._db = connection
         self._settings = settings
         self._between_polls = between_polls
@@ -145,9 +152,12 @@ class Loader:
             await self._load(job, pages)
             outcome = "succeeded"
         except JobFailure as failure:
-            outcome = await self._in_context(
-                _FAIL, job_id, s.ingest_worker, failure.error_class, failure.retryable
-            ) or "lost"
+            outcome = (
+                await self._in_context(
+                    _FAIL, job_id, s.ingest_worker, failure.error_class, failure.retryable
+                )
+                or "lost"
+            )
             outcome = f"{outcome}:{failure.error_class}"
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
@@ -182,7 +192,9 @@ class Loader:
             if now > deadline:
                 raise JobFailure("stage_a_timeout", retryable=True)
             if now - last_beat > s.ingest_lease_seconds / 3:
-                alive = await self._in_context(_HEARTBEAT, job_id, s.ingest_worker, s.ingest_lease_seconds)
+                alive = await self._in_context(
+                    _HEARTBEAT, job_id, s.ingest_worker, s.ingest_lease_seconds
+                )
                 if not alive:
                     raise JobFailure("lease_lost", retryable=True)
                 last_beat = now
@@ -193,23 +205,32 @@ class Loader:
     ) -> tuple[list[PageText], int]:
         deadline = time.monotonic() + self._settings.ingest_stage_a_timeout_seconds
         a0 = await self._wait(job_dir, job_id, "a0", deadline)
-        assert isinstance(a0, A0Result)
+        if not isinstance(a0, A0Result):
+            raise JobFailure("invalid_stage_a_output", retryable=False)
         if not a0.ok:
-            raise JobFailure(f"a0_{a0.reason or 'failed'}", retryable=a0.reason in ("timeout", "crashed"))
+            raise JobFailure(
+                f"a0_{a0.reason or 'failed'}", retryable=a0.reason in ("timeout", "crashed")
+            )
         if a0.sha256 != expected_sha256:  # the stored file is not the registered content
             raise JobFailure("integrity_mismatch", retryable=False)
         a1 = await self._wait(job_dir, job_id, "a1", deadline)
-        assert isinstance(a1, A1Result)
+        if not isinstance(a1, A1Result):
+            raise JobFailure("invalid_stage_a_output", retryable=False)
         if not a1.ok:
-            raise JobFailure(f"a1_{a1.reason or 'failed'}", retryable=a1.reason in ("timeout", "crashed"))
+            raise JobFailure(
+                f"a1_{a1.reason or 'failed'}", retryable=a1.reason in ("timeout", "crashed")
+            )
         if a1.page_count != a0.page_count:
             raise JobFailure("integrity_mismatch", retryable=False)
         ocr_text: dict[int, tuple[str, float]] = {}
         if any(page.source == "ocr" for page in a1.pages):
             a2 = await self._wait(job_dir, job_id, "a2", deadline)
-            assert isinstance(a2, A2Result)
+            if not isinstance(a2, A2Result):
+                raise JobFailure("invalid_stage_a_output", retryable=False)
             if not a2.ok:
-                raise JobFailure(f"a2_{a2.reason or 'failed'}", retryable=a2.reason in ("timeout", "crashed"))
+                raise JobFailure(
+                    f"a2_{a2.reason or 'failed'}", retryable=a2.reason in ("timeout", "crashed")
+                )
             ocr_text = {page.number: (page.text, page.confidence) for page in a2.pages}
         pages: list[PageText] = []
         for page in a1.pages:
@@ -245,21 +266,55 @@ class Loader:
                 key = (contract["id"], contract["city_id"], contract["archived"])
                 document = job["document_id"]
                 run = await self._db.fetchval(_RUN, *key, job["id"], document)
-                await self._db.executemany(_PAGE, [
-                    (*key, document, page.number, page.source,
-                     None if page.confidence is None else round(page.confidence, 3))
-                    for page in pages
-                ])
+                await self._db.executemany(
+                    _PAGE,
+                    [
+                        (
+                            *key,
+                            document,
+                            page.number,
+                            page.source,
+                            None if page.confidence is None else round(page.confidence, 3),
+                        )
+                        for page in pages
+                    ],
+                )
                 await self._db.execute(_PAGE_COUNT, document, len(pages))
-                await self._db.executemany(_FIELD, [
-                    (*key, document, run, f.name, f.value, f.page, f.char_start, f.char_end,
-                     self._confidence(by_number[f.page]), by_number[f.page].source)
-                    for f in fields
-                ])
-                await self._db.executemany(_CHUNK, [
-                    (*key, document, run, c.index, c.text, c.page_from, c.page_to, c.char_start, c.char_end)
-                    for c in chunks
-                ])
+                await self._db.executemany(
+                    _FIELD,
+                    [
+                        (
+                            *key,
+                            document,
+                            run,
+                            f.name,
+                            f.value,
+                            f.page,
+                            f.char_start,
+                            f.char_end,
+                            self._confidence(by_number[f.page]),
+                            by_number[f.page].source,
+                        )
+                        for f in fields
+                    ],
+                )
+                await self._db.executemany(
+                    _CHUNK,
+                    [
+                        (
+                            *key,
+                            document,
+                            run,
+                            c.index,
+                            c.text,
+                            c.page_from,
+                            c.page_to,
+                            c.char_start,
+                            c.char_end,
+                        )
+                        for c in chunks
+                    ],
+                )
                 if contract["city_id"] == UNASSIGNED_CITY:
                     await self._suggest(key, texts, by_number)
                 await self._db.execute(_RUN_DONE, run)
@@ -275,8 +330,12 @@ class Loader:
     def _confidence(page: PageText) -> float:
         return round(page.confidence if page.confidence is not None else TEXT_FIELD_CONFIDENCE, 3)
 
-    async def _suggest(self, key: tuple[Any, Any, Any], texts: list[tuple[int, str]],
-                       by_number: dict[int, PageText]) -> None:
+    async def _suggest(
+        self,
+        key: tuple[Any, Any, Any],
+        texts: list[tuple[int, str]],
+        by_number: dict[int, PageText],
+    ) -> None:
         names: dict[str, list[str]] = {}
         for row in await self._db.fetch(_CITIES):
             names.setdefault(str(row["id"]), []).append(row["name_ar"])
@@ -291,21 +350,24 @@ class Loader:
 
 
 async def run_forever(settings: IngestSettings, stop: asyncio.Event) -> None:
-    connection = await connect(settings, user=settings.db_ingest_user,
-                               password=settings.db_ingest_password, application_name="lease-loader")
+    connection = await connect(
+        settings,
+        user=settings.db_ingest_user,
+        password=settings.db_ingest_password,
+        application_name="lease-loader",
+    )
     try:
         loader = Loader(connection, settings)
         while not stop.is_set():
             try:
                 outcome = await loader.run_once()
-            except Exception as error:  # keep the loop alive; the job's lease expires and it is retried
+            # Keep the loop alive; the job's lease expires and it is retried.
+            except Exception as error:
                 logger.warning("loader error: %s", type(error).__name__)
                 outcome = None
             if outcome is None:
-                try:
+                with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), timeout=settings.ingest_poll_seconds * 5)
-                except TimeoutError:
-                    pass
     finally:
         await connection.close()
 

@@ -15,6 +15,7 @@ read-only input and writes one result file (``stage_a``); nothing is logged abou
 """
 
 import hashlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,14 +75,21 @@ def run_a0(job_dir: Path) -> A0Result:
         reader = PdfReader(path, strict=False)
         encrypted = reader.is_encrypted
         if encrypted:
-            return A0Result(ok=False, reason="encrypted", sha256=digest, size_bytes=size, encrypted=True)
+            return A0Result(
+                ok=False, reason="encrypted", sha256=digest, size_bytes=size, encrypted=True
+            )
         root = reader.trailer["/Root"]
         javascript = _has_key(root, "/JavaScript") or _has_key(root, "/JS")
         embedded = _has_key(root, "/EmbeddedFiles")
         pages = len(reader.pages)
     except Exception:  # any parser failure: the file is rejected, the reason is a code
         return A0Result(ok=False, reason="unreadable", sha256=digest, size_bytes=size)
-    common = {"sha256": digest, "size_bytes": size, "javascript": javascript, "embedded_files": embedded}
+    common = {
+        "sha256": digest,
+        "size_bytes": size,
+        "javascript": javascript,
+        "embedded_files": embedded,
+    }
     if pages < 1 or pages > MAX_PAGES:
         return A0Result(ok=False, reason="page_limit", **common)
     if javascript:
@@ -144,7 +152,9 @@ def run_a1(job_dir: Path) -> A1Result:
                 if gate(text).status == "fail" or len(text) > MAX_PAGE_TEXT:
                     reason, text = "reading_order_gate", ""
             if text:
-                pages.append(A1Page(number=index + 1, source="text_layer_repaired", text=text, reason=reason))
+                pages.append(
+                    A1Page(number=index + 1, source="text_layer_repaired", text=text, reason=reason)
+                )
                 continue
             image_name = f"page-{index + 1:03d}.png"
             bitmap = document[index].render(scale=RENDER_DPI / 72, grayscale=True)
@@ -172,13 +182,34 @@ def _mean_confidence(tsv: str) -> float:
     return round(sum(values) / len(values) / 100, 3) if values else 0.0
 
 
+def _tesseract() -> str:
+    path = shutil.which("tesseract")
+    if path is None:
+        raise RuntimeError("tesseract is not installed")
+    return path
+
+
 def ocr_image(image: Path) -> tuple[str, float]:
     with tempfile.TemporaryDirectory(dir=image.parent) as work:
         base = Path(work) / "out"
-        subprocess.run(
-            ["tesseract", str(image), str(base), "-l", "ara+eng", "--psm", "4",
-             "--dpi", str(RENDER_DPI), "txt", "tsv"],
-            check=True, capture_output=True, timeout=OCR_TIMEOUT_SECONDS,
+        # A fixed argument list: the resolved tesseract binary and files of this job.
+        subprocess.run(  # noqa: S603
+            [
+                _tesseract(),
+                str(image),
+                str(base),
+                "-l",
+                "ara+eng",
+                "--psm",
+                "4",
+                "--dpi",
+                str(RENDER_DPI),
+                "txt",
+                "tsv",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=OCR_TIMEOUT_SECONDS,
         )
         text = base.with_suffix(".txt").read_text(encoding="utf-8")
         tsv = base.with_suffix(".tsv").read_text(encoding="utf-8")

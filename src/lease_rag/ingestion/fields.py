@@ -9,6 +9,7 @@ No value is trusted: OCR-derived fields are stored unverified (T32), and text-la
 unverified too until a person confirms them.
 """
 
+import itertools
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -79,9 +80,15 @@ _RULES: Final = (
     ("start_date_gregorian", _f("تاريخ بداية") + r"\s*\S*\s*:\s*" + _DATE, "gregorian"),
     ("end_date_gregorian", _f("تاريخ نهاية") + r"\s*\S*\s*:\s*" + _DATE, "gregorian"),
     ("start_date_hijri", _f("الموافق") + r"\s*" + _DATE, "hijri"),
-    ("annual_rent", _f("قيمة الإيجار") + r"[^:\n]{0,20}:\s*(\d{1,3}(?:[,٬]\d{3})+|\d{3,9})", "amount"),
+    (
+        "annual_rent",
+        _f("قيمة الإيجار") + r"[^:\n]{0,20}:\s*(\d{1,3}(?:[,٬]\d{3})+|\d{3,9})",
+        "amount",
+    ),
 )
-_COMPILED: Final = tuple((name, re.compile(pattern, re.MULTILINE), kind) for name, pattern, kind in _RULES)
+_COMPILED: Final = tuple(
+    (name, re.compile(pattern, re.MULTILINE), kind) for name, pattern, kind in _RULES
+)
 
 
 def _date_value(kind: str, year: str, month: str, day: str) -> str | None:
@@ -134,13 +141,17 @@ class CitySuggestion:
     page: int
 
 
-def suggest_city(pages: list[tuple[int, str]], cities: dict[str, list[str]]) -> CitySuggestion | None:
+def suggest_city(
+    pages: list[tuple[int, str]], cities: dict[str, list[str]]
+) -> CitySuggestion | None:
     """The one known city named after the property-location label, else ``None``.
 
     ``cities``: city ID -> Arabic names and spelling variants. The first location label wins; a
     value naming no city or more than one gives no suggestion.
     """
-    folded_names = [(city_id, fold(name).text) for city_id, names in cities.items() for name in names]
+    folded_names = [
+        (city_id, fold(name).text) for city_id, names in cities.items() for name in names
+    ]
     for number, text in pages:
         match = _LOCATION_RE.search(fold(text).text)
         if match is None:
@@ -148,7 +159,11 @@ def suggest_city(pages: list[tuple[int, str]], cities: dict[str, list[str]]) -> 
         value = match.group(1).split(" - ")[0].split(" = ")[0].strip()
         if value.startswith(_CITY_WORD + " "):
             value = value[len(_CITY_WORD) + 1 :]
-        hits = {city_id for city_id, name in folded_names if name and (value == name or value.startswith(name + " "))}
+        hits = {
+            city_id
+            for city_id, name in folded_names
+            if name and (value == name or value.startswith(name + " "))
+        }
         if len(hits) == 1:
             return CitySuggestion(hits.pop(), number)
         return None
@@ -214,9 +229,11 @@ def chunk_document(pages: list[tuple[int, str]]) -> list[Chunk]:
     if not text.strip():
         return []
     folded = fold(text)
-    boundaries = sorted({0, *(folded.origin[m.start()] for m in _HEADING_RE.finditer(folded.text)), len(text)})
+    boundaries = sorted(
+        {0, *(folded.origin[m.start()] for m in _HEADING_RE.finditer(folded.text)), len(text)}
+    )
     chunks: list[Chunk] = []
-    for left, right in zip(boundaries, boundaries[1:]):
+    for left, right in itertools.pairwise(boundaries):
         for start, end in _split_long(left, right, text):
             piece = text[start:end]
             stripped_start = start + (len(piece) - len(piece.lstrip()))

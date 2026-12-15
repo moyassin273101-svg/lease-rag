@@ -38,9 +38,14 @@ from lease_rag.ingestion.normalize import (
 )
 
 _AD = (
-    ARABIC_INDIC_DIGITS[0] + "-" + ARABIC_INDIC_DIGITS[-1] + PERSIAN_DIGITS[0] + "-" + PERSIAN_DIGITS[-1]
+    ARABIC_INDIC_DIGITS[0]
+    + "-"
+    + ARABIC_INDIC_DIGITS[-1]
+    + PERSIAN_DIGITS[0]
+    + "-"
+    + PERSIAN_DIGITS[-1]
 )
-_WESTERN_TOKEN = r"[0-9A-Za-z](?:[0-9A-Za-z.,/:\-_@+#]*[0-9A-Za-z])?%?"
+_WESTERN_TOKEN = r"[0-9A-Za-z](?:[0-9A-Za-z.,/:\-_@+#]*[0-9A-Za-z])?%?"  # noqa: S105 (a regex, not a secret)
 _ARABIC_DIGIT_TOKEN = f"[{_AD}](?:[{_AD}.,/:٫٬]*[{_AD}])?٪?"
 _TOKEN_RE = re.compile(f"{_WESTERN_TOKEN}|{_ARABIC_DIGIT_TOKEN}")
 _LATIN_RE = re.compile("[A-Za-z]")

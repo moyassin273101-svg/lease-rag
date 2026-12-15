@@ -6,7 +6,6 @@ contract is in one place.
 """
 
 import json
-import os
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
@@ -76,7 +75,7 @@ class A2Result(_Strict):
     pages: list[A2Page] = Field(default_factory=list, max_length=MAX_PAGES)
 
 
-RESULT_MODELS: Final = {"a0": A0Result, "a1": A1Result, "a2": A2Result}
+RESULT_MODELS: Final[dict[str, type[BaseModel]]] = {"a0": A0Result, "a1": A1Result, "a2": A2Result}
 
 
 def result_path(job_dir: Path, step: str) -> Path:
@@ -87,7 +86,7 @@ def write_atomic(path: Path, model: BaseModel) -> None:
     """Write to a temporary name, then rename, so a reader never sees half a file."""
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(model.model_dump_json(), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp.replace(path)
 
 
 def read_result(job_dir: Path, step: str) -> BaseModel | None:

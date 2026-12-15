@@ -114,9 +114,11 @@ def _person(rng: random.Random) -> str:
     return f"{rng.choice(w.GIVEN_NAMES)} {rng.choice(w.FAMILY_NAMES)}"
 
 
-def build_contract(rng: random.Random, index: int, previous: "SyntheticContract | None") -> SyntheticContract:
+def build_contract(
+    rng: random.Random, index: int, previous: "SyntheticContract | None"
+) -> SyntheticContract:
     """One contract. With ``previous``, a renewal of it: same parties and city, new term."""
-    cities = [c for c in CITIES]
+    cities = list(CITIES)
     if previous is None:
         city = rng.choice(cities)
         lessor = rng.choice(w.COMPANIES)
@@ -196,7 +198,7 @@ def build_contract(rng: random.Random, index: int, previous: "SyntheticContract 
 
 def build_set(count: int, seed: int) -> list[SyntheticContract]:
     """``count`` contracts; every fourth one renews the one before it (renewal pairs)."""
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 (synthetic data, not security)
     contracts: list[SyntheticContract] = []
     for index in range(1, count + 1):
         previous = contracts[-1] if index % 4 == 0 and contracts else None
@@ -243,14 +245,16 @@ def scanned_pdf(text_pdf: bytes, seed: int) -> bytes:
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 (synthetic noise, not security)
     buffer = io.BytesIO()
     out = canvas.Canvas(buffer, pagesize=(PAGE_WIDTH, PAGE_HEIGHT), invariant=1)
     document = pdfium.PdfDocument(text_pdf)
     try:
         for index in range(len(document)):
             image = document[index].render(scale=SCAN_DPI / 72).to_pil().convert("L")
-            image = image.rotate(rng.uniform(-0.6, 0.6), fillcolor=255, resample=Image.BILINEAR)
+            image = image.rotate(
+                rng.uniform(-0.6, 0.6), fillcolor=255, resample=Image.Resampling.BILINEAR
+            )
             draw = ImageDraw.Draw(image)
             for _ in range(image.width * image.height // 4000):
                 x, y = rng.randrange(image.width), rng.randrange(image.height)

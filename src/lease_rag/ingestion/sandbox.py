@@ -16,8 +16,11 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
+
+from pydantic import BaseModel
 
 from lease_rag.ingestion.stage_a import (
     REQUEST_NAME,
@@ -34,7 +37,7 @@ from lease_rag.log import configure_logging
 logger = logging.getLogger(__name__)
 
 STEP_TIMEOUT_SECONDS: Final = {"a0": 60, "a1": 300, "a2": 1800}
-_FAILED: Final = {
+_FAILED: Final[dict[str, Callable[[str], BaseModel]]] = {
     "a0": lambda reason: A0Result(ok=False, reason=reason),
     "a1": lambda reason: A1Result(ok=False, reason=reason),
     "a2": lambda reason: A2Result(ok=False, reason=reason),
@@ -60,12 +63,16 @@ def ready(job_dir: Path, step: str) -> bool:
 def run_step(job_dir: Path, step: str) -> None:
     """The step in a fresh process; a crash or a timeout becomes a failed result."""
     try:
-        completed = subprocess.run(
+        # The command is fixed: this interpreter, this package, a step name and a directory.
+        completed = subprocess.run(  # noqa: S603
             [sys.executable, "-m", "lease_rag.ingestion.steps", step, str(job_dir)],
             capture_output=True,
             timeout=STEP_TIMEOUT_SECONDS[step],
             check=False,
-            env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": os.environ.get("PYTHONPATH", "")},
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+            },
         )
         reason = None if completed.returncode == 0 else "crashed"
     except subprocess.TimeoutExpired:
