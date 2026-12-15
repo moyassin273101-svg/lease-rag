@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Partly implemented (Phase 3a, P-12)**, local development with synthetic data: the tables, RLS, the `authz` functions for roles, city grants, a contract's city and the city list, sessions, and the permission dependency of the API — see [the Phase 3a plan](../design/phase3a-plan.md). Not built: renewal links, per-field permissions, the management screens. Access model decided in [ADR-0008](../adr/0008-city-based-access.md) (city scope; it supersedes the department scope of [ADR-0002](../adr/0002-department-based-access.md), whose other decisions stand) |
+| Status | **Partly implemented (Phase 3a, P-12; Phase 3b, P-13)**, local development with synthetic data: the tables, RLS, the `authz` functions for roles, city grants, a contract's city and the city list, sessions, and the permission dependency of the API — see [the Phase 3a plan](../design/phase3a-plan.md); archiving, re-processing requests, the job-scoped loader, the first-administrator bootstrap, and the `read_all` read audit — see [the Phase 3b plan](../design/phase3b-plan.md). Not built: renewal links, per-field permissions, the management screens. Access model decided in [ADR-0008](../adr/0008-city-based-access.md) (city scope; it supersedes the department scope of [ADR-0002](../adr/0002-department-based-access.md), whose other decisions stand) |
 | Companion | [database-security.md](database-security.md) — roles, RLS mechanics, vector security, indexing |
 
 Role names, permission codes, and table shapes below are proposals. They are not final.
@@ -140,7 +140,17 @@ Decided in [ADR-0008](../adr/0008-city-based-access.md).
 8. **`contract:read_all`** lets an active user read every contract and its derived data, including
    unassigned contracts. It never allows writes. It is high-risk: assigned only through the
    `authz` functions, every assignment and removal audited, holder count reportable. Second
-   approver: none (OPEN-15, decided). Holders and their review: **[OPEN-16]**.
+   approver: none (OPEN-15, decided). **Holder (OPEN-16, decided 2026-12-14):** only the rent
+   department manager (the administrator), granted **only through the bootstrap path**
+   (`authz.bootstrap_grant_read_all`); `authz.grant_role` / `revoke_role` refuse a role carrying
+   `contract:read_all` or `contract:ingest` (`rejected:reserved_role`), even for an administrator
+   who holds it. Every read allowed **only** by this permission (not by the reader's own cities)
+   writes one audit row: user, contract ID, operation, no content.
+10. **Archived contracts** (P-13). Archiving (`authz.archive_contract`, permission
+   `contract:archive`, reason code) hides a contract and all its derived rows from city users and
+   the assignment queue; holders of `contract:read_all` or `contract:archive` still read them, read
+   only. An archived contract cannot be assigned, moved, or re-processed until unarchived. No
+   contract is deleted.
 9. **Per-contract and temporary grants** are not part of v1 (superseded by ADR-0002). The earlier
    grant procedure (grant row, `manage` level, expiry) was removed. Adding them needs a new ADR.
 
@@ -347,8 +357,10 @@ OPEN-14 (authentication, [ADR-0012](../adr/0012-authentication.md)), OPEN-15 (th
 manager is the administrator; no second approver), OPEN-20 (the administrator maintains the city
 list).
 
-Still open: OPEN-16 (who holds `contract:read_all` and how holders are reviewed), OPEN-21
-(labelled set for automatic city assignment).
+Decided in P-13: OPEN-16 (only the administrator holds `contract:read_all`, through the bootstrap
+path; reads allowed only by it are audited).
+
+Still open: OPEN-21 (labelled set for automatic city assignment).
 
 Additional RBAC-specific questions:
 

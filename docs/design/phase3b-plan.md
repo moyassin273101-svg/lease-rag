@@ -189,7 +189,7 @@ query rule for Phase 4/5.
 | `contract_documents UNIQUE (contract_id, version)` | Latest version of a contract (the detail endpoint's page count) |
 | `contract_pages UNIQUE (document_id, page_number)`, `contract_fields (document_id)`, `contract_chunks (document_id)`, `extraction_runs (document_id)`, `ingestion_jobs (document_id)` | Foreign keys |
 | `contract_fields (extraction_run_id)`, `contract_chunks UNIQUE (extraction_run_id, chunk_index)`, `extraction_runs (job_id)` | Foreign keys |
-| `ingestion_jobs_open_contract_idx (contract_id) WHERE status IN ('queued','running')` | **The job-scoped RLS branch** (correlated, runs per protected row); confirmed with `EXPLAIN` (section 12) |
+| `ingestion_jobs_open_contract_idx (contract_id) WHERE status IN ('queued','running')` | Open jobs per contract (claim, re-process idempotency). The job-scoped RLS branch is **not** correlated: PostgreSQL evaluates it once per statement as a hashed subplan over the open jobs, using any partial index on open jobs (section 12) |
 | `ingestion_jobs_open_sha256_key UNIQUE (content_sha256) WHERE status IN ('queued','running')` | Idempotency |
 | `ingestion_jobs_queue_idx (available_at, created_at) WHERE status = 'queued'` | Claim order with `FOR UPDATE SKIP LOCKED` |
 | `ingestion_jobs_lease_idx (lease_expires_at) WHERE status = 'running'` | Reclaiming a job whose worker died |
@@ -330,6 +330,7 @@ audited, as in 3a §8.
 | `create_session(...)`, `resolve_session(bytea)` | Refuse / ignore service principals |
 | `grant_role`, `revoke_role` | New guard `rejected:reserved_role` for a role carrying `contract:read_all` or `contract:ingest` (checked before `exceeds_actor`), so an administrator who holds `read_all` still cannot grant or revoke it; a service principal target is `rejected:unknown_user` |
 | `grant_city`, `revoke_city` | A service principal target is `rejected:unknown_user` |
+| `assign_contract_city`, `move_contract` | An archived contract is `rejected:archived` (added during implementation: an archived contract is neither assigned nor moved; unarchive first) |
 
 New helper `authz._can_read_contract(actor, contract_id) → boolean`: the `ARCHIVE_AWARE_SELECT`
 rule written for one contract (a definer function bypasses the caller's RLS, so it must check).
@@ -346,7 +347,7 @@ rule written for one contract (a definer function bypasses the caller's RLS, so 
 
 | Function | Rules |
 |---|---|
-| `authz.bootstrap_administrator(email, display_name)` | Serialized by a transaction advisory lock. **Only when no active user holds `user:manage`**; otherwise `rejected:administrator_exists`. Email `^[^@\s]+@[^@\s]+$`, 3–320; name 1–200. An existing non-service user with that address is activated; otherwise a user is created with the provisional subject `email:<lower-case address>` (bound to the identity provider's subject at the first OIDC login, ADR-0012, not built yet). Grants `administrator`. One audit row (`bootstrap.administrator`, no actor, target user) |
+| `authz.bootstrap_administrator(email, display_name)` | Serialized by a transaction advisory lock. **Only when no active user holds `user:manage`**; otherwise `rejected:administrator_exists`. Email `^[^@\s]+@[^@\s]+$`, 3–320; name 1–200. An existing non-service user with that address is activated; otherwise a user is created with the provisional subject `pending:<random UUID>` (no address in the subject column; bound to the identity provider's subject at the first OIDC login, ADR-0012, not built yet). Grants `administrator`. One audit row (`bootstrap.administrator`, no actor, target user) |
 | `authz.bootstrap_grant_read_all(email)` | The target must be an active, non-service user holding `user:manage` (the administrator, OPEN-16), else `not_administrator` / `unknown_user`; already holding `reader_all` → `no_change`; grants `reader_all`; audited |
 | `authz.bootstrap_revoke_read_all(email)` | Removes `reader_all`; `no_change` if absent; audited |
 
@@ -457,10 +458,57 @@ chat exists (Phase 6). Recorded as an addendum in ADR-0010.
 
 ## 12. Query plans
 
-To be recorded after implementation: `EXPLAIN (ANALYZE, BUFFERS)` of (a) a loader `SELECT` on
-`contract_chunks` as `lease_ingest` with the service principal's context and one running job
-(the job-scoped branch and `ingestion_jobs_open_contract_idx`), (b) the contracts list as a city
-user with one archived contract in their city (archived filtering).
+Recorded on the development database (synthetic seed: 10 contracts, one row per derived table
+each; PostgreSQL 17), `EXPLAIN (ANALYZE, BUFFERS)`, with `enable_seqscan` on and off.
+
+(a) Loader `SELECT id, chunk_index FROM app.contract_chunks WHERE contract_id = $1` as
+`lease_ingest`, context = service principal, one running job for that contract:
+
+```text
+Index Scan using contract_chunks_contract_fkey_idx on contract_chunks (actual rows=1 loops=1)
+  Index Cond: (contract_id = '…'::uuid)
+  Filter: ((InitPlan 4).col1 AND (ANY (contract_id = (hashed SubPlan 14).col1)))
+  InitPlan 4            -- HOLDS('contract:ingest'), once per statement
+  SubPlan 14            -- contracts with a running job and a live lease, once per statement
+    ->  Index Scan using ingestion_jobs_open_sha256_key on ingestion_jobs j (actual rows=1 loops=1)
+          Filter: (... AND (status = 'running') AND (lease_expires_at > now()))
+```
+
+The job branch is a **hashed subplan evaluated once per statement**, not a per-row correlated
+lookup: its cost is one scan of the open jobs, whatever the number of protected rows. The planner
+picks one of the two partial indexes on open jobs (`ingestion_jobs_open_sha256_key` here;
+`ingestion_jobs_open_contract_idx` has the same predicate); both hold only queued and running
+jobs. The plan is the same with `enable_seqscan` off. To re-check at Phase 4 volumes.
+
+(b) `GET /contracts` list statement as `lease_app`, context = `city_a` (Riyadh, which holds the
+archived SYN-0010):
+
+```text
+Seq Scan on contracts c (actual rows=5 loops=1)                 -- enable_seqscan on
+  Filter: (((NOT archived) AND ((ANY (city_id = (hashed SubPlan 2).col1)) OR (unassigned AND
+           assign_city))) OR read_all OR (archived AND archive))
+  Rows Removed by Filter: 5
+Index Scan using contracts_contract_number_key on contracts c   -- enable_seqscan off
+  Filter: (same)
+```
+
+Archived filtering is a row filter inside the RLS predicate; the caller's cities and permissions
+are hashed subplans or init plans computed once per statement. The list walks the contract number
+(keyset order) and filters; with about 1,000 contracts no extra index is justified (CLAUDE.md
+rule 13). SYN-0010 is among the removed rows.
+
+## 12a. Changes made during implementation
+
+- `assign_contract_city` and `move_contract` refuse an archived contract (`rejected:archived`).
+- The bootstrap subject is `pending:<random UUID>`, not `email:<address>` (8.3).
+- Setting ranges: `login_failure_window_seconds` at most 900 (the purge aggregates 15-minute
+  windows and must not delete failures still inside a lockout window);
+  `login_circuit_window_seconds` 60–450 (the circuit spans at most two windows, so at most 900 s).
+- `exceeds_actor` is no longer reachable for the administrator: every permission that is not
+  reserved is in the `administrator` role. The guard stays for other roles; its test uses a
+  temporary role.
+- `request_reprocess` is built; `ingest.enqueue_document` stays deferred to Phase 4 (section 1).
+- The worker does not wait after its last run when `max_runs` is set (tests only).
 
 ## 13. Test map
 
