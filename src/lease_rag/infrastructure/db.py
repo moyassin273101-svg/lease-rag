@@ -69,10 +69,36 @@ class AuthGateway:
         )
         return int(seconds)
 
-    async def record_failure(self, subject_hmac: bytes, max_failures: int, window: int) -> None:
-        await self._call(
-            "SELECT authz.record_auth_failure($1, $2, $3)", subject_hmac, max_failures, window
+    async def source_lockout_seconds(
+        self, source_hmac: bytes, max_failures: int, window: int
+    ) -> int:
+        seconds = await self._call(
+            "SELECT authz.check_source_lockout($1, $2, $3)", source_hmac, max_failures, window
         )
+        return int(seconds)
+
+    async def record_failure(
+        self,
+        subject_hmac: bytes,
+        source_hmac: bytes,
+        max_failures: int,
+        source_max_failures: int,
+        window: int,
+        circuit_threshold: int,
+        circuit_window: int,
+    ) -> int:
+        """Records one failure; returns the seconds the global circuit stays open (0: closed)."""
+        seconds = await self._call(
+            "SELECT authz.record_auth_failure($1, $2, $3, $4, $5, $6, $7)",
+            subject_hmac,
+            source_hmac,
+            max_failures,
+            source_max_failures,
+            window,
+            circuit_threshold,
+            circuit_window,
+        )
+        return int(seconds)
 
     async def create_session(
         self, user_id: UUID, token_hash: bytes, absolute_seconds: int, idle_seconds: int

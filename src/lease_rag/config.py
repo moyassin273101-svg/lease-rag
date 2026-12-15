@@ -6,6 +6,7 @@ as ``SecretStr``, so they do not appear in ``repr`` output or logs. This class h
 the owner, migrator, maintenance, or superuser credentials: the API process never has them.
 """
 
+from ipaddress import IPv4Network, IPv6Network
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
@@ -78,7 +79,18 @@ class Settings(BaseSettings):
 
     # --- Rate limits (ADR-0010). Values are settings, reviewed after the first month of use.
     login_max_failures: int = Field(default=5, ge=1, le=100)
-    login_failure_window_seconds: int = Field(default=15 * 60, ge=60, le=86400)
+    # At most 15 minutes: the purge keeps failure rows for 15 to 30 minutes (migration 0018), so
+    # a longer window would count fewer failures than it claims.
+    login_failure_window_seconds: int = Field(default=15 * 60, ge=60, le=900)
+    # Failed logins from one source address (the same window).
+    login_source_max_failures: int = Field(default=20, ge=1, le=100)
+    # Global circuit: more than this many failures in one fixed window answers 429 to failing
+    # logins for the rest of it and the next window. Two windows must fit in the retained rows.
+    login_circuit_threshold: int = Field(default=50, ge=1, le=10_000)
+    login_circuit_window_seconds: int = Field(default=300, ge=60, le=450)
+    # Proxies whose X-Forwarded-For is believed (addresses or networks). Empty: the header is
+    # ignored and the socket peer is the source.
+    trusted_proxies: tuple[IPv4Network | IPv6Network, ...] = ()
     rate_limit_api_per_minute: int = Field(default=120, ge=1, le=10_000)
 
     # Automatic city assignment (ADR-0008) is disabled. The capability is not built yet, so the

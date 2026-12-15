@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from lease_rag.api.client_address import client_address
 from lease_rag.api.deps import SESSION_COOKIE, RequestContext, require_session
 from lease_rag.config import Settings
 from lease_rag.dev.data import USERS
@@ -74,7 +75,12 @@ async def dev_login(body: DevLoginRequest, request: Request, response: Response)
     authenticator: Authenticator = request.app.state.authenticator
     settings: Settings = request.app.state.settings
 
-    result = await sessions.login(authenticator, body.username)
+    source = client_address(
+        request.client.host if request.client else None,
+        request.headers.get("x-forwarded-for"),
+        settings.trusted_proxies,
+    )
+    result = await sessions.login(authenticator, body.username, source)
     if result.retry_after_seconds > 0:
         raise HTTPException(
             HTTPStatus.TOO_MANY_REQUESTS,
