@@ -140,13 +140,20 @@ Registering the same files again does **not** help (the answer is `duplicate` an
 loaded); a re-processing request (`authz.request_reprocess`) does write new chunks with search
 text, but no endpoint calls it yet.
 
-Recall on synthetic contracts (ingests 12 contracts, takes a few minutes, needs Tesseract; run
-it inside the development container with `.env.dev` loaded). `LEASE_STORE_DIR` must be the file
-store the loader uses: the evaluation takes jobs from the same queue and keeps the originals it
-registers there. Its contracts stay in the database (unassigned city).
+Recall on synthetic contracts (ingests 12 contracts, takes a few minutes). No compose service
+runs it; it needs the same environment as "The API without Docker" below (Linux, Python 3.12,
+`requirements/dev.txt`) plus Tesseract with the `ara` and `eng` models, and the database port
+reachable. Stop the compose loader and sandboxes first
+(`docker compose --env-file .env.dev --profile ingest stop`): the evaluation serves the one
+ingestion queue itself, with a file store of its own directory, and runs the Stage A steps as
+local processes **without** the containers' isolation. Use it only with a development
+database and synthetic files. Its contracts stay in the database (unassigned city), and its
+originals stay in `<store>`; it reports no recall unless all its contracts are loaded.
 
 ```sh
-LEASE_ENVIRONMENT=development LEASE_STORE_DIR=<store> PYTHONPATH=src \
+set -a && . ./.env.dev && set +a && mkdir -p <store>
+LEASE_ENVIRONMENT=development LEASE_DEV_AUTH=true LEASE_SESSION_COOKIE_SECURE=false \
+LEASE_DB_HOST=127.0.0.1 LEASE_DB_SSLMODE=disable LEASE_STORE_DIR=<store> PYTHONPATH=src \
   python -m lease_rag.dev.evaluation --misses
 ```
 
