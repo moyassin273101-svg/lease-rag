@@ -94,6 +94,25 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-17F — Frontend: real search client for POST /api/search — 2026-12-15
+- Branch `feat/frontend-search-real` from `origin/main`. Draft PR, to merge after PR #17 (the
+  endpoint). Changed only `frontend/`, `docs/design/frontend-api-needs.md` §9, and this file. No new
+  dependency. PR #17's `src/lease_rag/api/search.py` was read as the contract, not merged.
+- `frontend/src/api/search.ts`: `RealSearchClient` (POST `/api/search`, same origin, query in the
+  JSON body only) and `parseSearchResponse` (type guards; a missing, mistyped, or unknown field
+  makes the whole answer an error, never rendered). `ApiResult` gained `invalid` for `422`; the
+  screen says «عبارة البحث غير صالحة.» without the query. `429` asks to wait, no retry.
+- Wiring: every build uses the real client; `VITE_SEARCH_MOCK=1` on a development server selects
+  the mock (`frontend/e2e/README.md`). The production bundle still has no mock (`check:bundle`).
+- Highlights: an `end` past the snippet is clamped; negative, inverted, empty, overlapping ranges
+  and edges inside a surrogate pair are dropped. Tested with an emoji before a highlight.
+- E2E scenario 6 now checks the real endpoint (body only, query out of URL/history/title, results
+  only in A's cities) and is skipped on `404`/`405`. Not run: no dev stack with PR #17 (F-77).
+- Verification: lint, tsc (app and e2e), Vitest, build, `check:bundle`, `npm audit
+  --audit-level=high`, `check_docs.py` — all pass.
+- Questions for the Architect: F-77 (§6). F-72's open points are answered by PR #17 (Arabic
+  `city_name`, UTF-16 offsets, 30/min); the row is left for the Architect to close.
+
 ### P-16F — Frontend: Playwright end-to-end checks against the local dev stack — 2026-12-15
 - Branch `feat/frontend-e2e` from `origin/main` after the PR #14 merge (`7126b4c`). PR opened, not
   merged. Changed only `frontend/` and this file.
@@ -691,3 +710,4 @@ Newest first. One entry per executed prompt.
 | F-72 | Info | P-15F: `POST /api/search` is a frontend proposal (frontend-api-needs.md §9). Open for the backend (P-14 PR-C): whether `city_name` is the Arabic name, the offset unit for `highlights` (proposed: UTF-16 code units), and the rate limit for search | Open — backend to decide |
 | F-73 | Info | P-15F: the dev check used the main checkout's compose project (branch `feat/phase4-ingestion` at the time); starting `api` there made compose recreate `lease-rag-db-1` (data volume kept). Only `api` was started, then stopped and removed; the database container was left running | Open — information |
 | F-74 | Info | P-15F: the detail screen accepts only the hyphenated UUID form the API returns, while the server also parses other UUID spellings (no hyphens, braces, `urn:uuid:`). Such addresses show the not-found view without a request; the visible result equals the server's 404 | Open — information |
+| F-77 | Info | P-17F: e2e scenario 6 against the real `POST /api/search` was not run: no development stack with PR #17 was available. It skips on `404`/`405`; run it once PR #17 is merged | Open — run after PR #17 |
