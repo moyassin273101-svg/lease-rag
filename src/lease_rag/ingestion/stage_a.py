@@ -9,6 +9,7 @@ import errno
 import json
 import os
 import stat
+import tempfile
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
@@ -102,9 +103,16 @@ def result_path(job_dir: Path, step: str) -> Path:
 
 def write_atomic(path: Path, model: BaseModel) -> None:
     """Write to a temporary name, then rename, so a reader never sees half a file."""
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(model.model_dump_json(), encoding="utf-8")
-    tmp.replace(path)
+    # A new, random name created exclusively: a name that can be guessed could be prepared by
+    # a sandbox as a FIFO (the writer would wait forever) or as a link (written elsewhere).
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(model.model_dump_json())
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def read_result(job_dir: Path, step: str) -> BaseModel | None:

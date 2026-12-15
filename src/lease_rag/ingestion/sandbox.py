@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 
 # Where this package is imported from; the step process gets nothing else of the environment.
 _PACKAGE_ROOT: Final = str(Path(__file__).resolve().parents[2])
+# Fixed values, never inherited ones. OMP_THREAD_LIMIT: Tesseract stays on one thread, as the
+# image sets it (Dockerfile.ingest).
+_STEP_ENVIRONMENT: Final = {"PYTHONPATH": _PACKAGE_ROOT, "OMP_THREAD_LIMIT": "1"}
 STEP_TIMEOUT_SECONDS: Final = {"a0": 60, "a1": 300, "a2": 1800}
 _FAILED: Final[dict[str, Callable[[str], BaseModel]]] = {
     "a0": lambda reason: A0Result(ok=False, reason=reason),
@@ -72,7 +75,7 @@ def run_step(job_dir: Path, step: str) -> None:
             capture_output=True,
             timeout=STEP_TIMEOUT_SECONDS[step],
             check=False,
-            env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": _PACKAGE_ROOT},
+            env=_STEP_ENVIRONMENT | {"PATH": os.environ.get("PATH", "")},
         )
         reason = None if completed.returncode == 0 else "crashed"
     except subprocess.TimeoutExpired:

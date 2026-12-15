@@ -21,7 +21,14 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 from pypdf import PdfWriter
-from pypdf.generic import DictionaryObject, NameObject, TextStringObject
+from pypdf.generic import (
+    ArrayObject,
+    DictionaryObject,
+    NameObject,
+    NumberObject,
+    StreamObject,
+    TextStringObject,
+)
 
 from lease_rag.ingestion import sandbox, steps
 from lease_rag.ingestion.stage_a import (
@@ -124,6 +131,33 @@ def test_a0_rejects_embedded_files(tmp_path: Path) -> None:
     assert (result.ok, result.reason) == (False, "embedded_files")
 
 
+def test_a0_rejects_a_file_attachment_annotation(tmp_path: Path) -> None:
+    """An embedded file needs no /EmbeddedFiles name tree: an annotation can carry it."""
+    writer = blank_pdf()
+    stream = StreamObject()
+    stream.set_data(b"synthetic")
+    spec = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Filespec"),
+            NameObject("/F"): TextStringObject("note.txt"),
+            NameObject("/EF"): DictionaryObject({NameObject("/F"): writer._add_object(stream)}),
+        }
+    )
+    annotation = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/FileAttachment"),
+            NameObject("/Rect"): ArrayObject([NumberObject(0)] * 4),
+            NameObject("/FS"): writer._add_object(spec),
+        }
+    )
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([writer._add_object(annotation)])
+    data = pdf_bytes(writer)
+    assert b"/EmbeddedFiles" not in data
+    result = steps.run_a0(job_dir(tmp_path, data))
+    assert (result.ok, result.reason, result.embedded_files) == (False, "embedded_files", True)
+
+
 def test_a0_rejects_encrypted(tmp_path: Path) -> None:
     writer = blank_pdf()
     writer.encrypt("synthetic-test-value")
@@ -191,6 +225,68 @@ def test_a1_scanned_contract_needs_ocr_on_every_page(tmp_path: Path) -> None:
     result = steps.run_a1(job_dir(tmp_path, SCANNED_PDF))
     assert result.ok
     assert [p.source for p in result.pages] == ["ocr"] * 3
+
+
+def test_a1_uses_no_text_layer_when_the_parsers_disagree_on_the_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A layout list of another length cannot be matched to page numbers: text would land on
+    the wrong page. Every page goes to OCR instead."""
+    import pdfminer.high_level
+
+    real = pdfminer.high_level.extract_pages
+    monkeypatch.setattr(
+        pdfminer.high_level, "extract_pages", lambda *a, **k: list(real(*a, **k))[1:]
+    )
+    result = steps.run_a1(job_dir(tmp_path, TEXT_PDF))
+    assert result.ok and result.page_count == 3
+    assert [(page.source, page.text) for page in result.pages] == [("ocr", "")] * 3
+
+
+def test_a2_refuses_a_page_text_over_the_limit_instead_of_cutting_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = job_dir(tmp_path, TEXT_PDF)
+    (directory / "page-001.png").write_bytes(b"synthetic")
+    page = A1Page(number=1, source="ocr", image="page-001.png", reason="too_few_letters_or_broken")
+    write_atomic(result_path(directory, "a1"), A1Result(ok=True, page_count=1, pages=[page]))
+    monkeypatch.setattr(steps, "_tesseract", lambda: "tesseract")
+    length = {"value": steps.MAX_PAGE_TEXT + 1}
+
+    def fake_ocr(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        base = Path(command[2])
+        base.with_suffix(".txt").write_text("x" * length["value"], encoding="utf-8")
+        base.with_suffix(".tsv").write_text("header\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(steps.subprocess, "run", fake_ocr)
+    result = steps.run_a2(directory)
+    assert (result.ok, result.reason, result.pages) == (False, "ocr_text_too_long", [])
+    length["value"] = steps.MAX_PAGE_TEXT  # exactly at the limit: unchanged, complete
+    result = steps.run_a2(directory)
+    assert result.ok and len(result.pages[0].text) == steps.MAX_PAGE_TEXT
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs POSIX")
+def test_write_atomic_cannot_be_held_or_redirected_by_a_prepared_name(tmp_path: Path) -> None:
+    """A sandbox can create entries in its job directory: neither a FIFO nor a link at a
+    temporary name may hold the writer or send the result elsewhere."""
+    outside = tmp_path / "outside.txt"
+    outside.write_text("untouched", encoding="utf-8")
+    directory = tmp_path / "job"
+    directory.mkdir()
+    os.mkfifo(directory / ".a0.json.tmp")  # the name an earlier version used
+    (directory / ".a1.json.tmp").symlink_to(outside)
+    write_atomic(result_path(directory, "a0"), A0Result(ok=False, reason="crashed"))  # returns
+    write_atomic(result_path(directory, "a1"), A1Result(ok=False, reason="crashed"))
+    assert read_result(directory, "a0") == A0Result(ok=False, reason="crashed")
+    assert outside.read_text(encoding="utf-8") == "untouched"
+    assert sorted(p.name for p in directory.iterdir()) == [
+        ".a0.json.tmp",
+        ".a1.json.tmp",
+        "a0.json",
+        "a1.json",
+    ]  # no temporary file of ours is left
 
 
 def test_a1_unreadable(tmp_path: Path) -> None:
@@ -299,7 +395,9 @@ def test_t16_the_step_process_gets_no_database_or_other_environment(
     monkeypatch.setattr(sandbox.subprocess, "run", fake_run)
     directory = job_dir(tmp_path, TEXT_PDF)
     sandbox.run_step(directory, "a0")
-    assert set(seen["env"]) == {"PATH", "PYTHONPATH"}
+    # Fixed values only; the OCR thread limit of the image is among them.
+    assert set(seen["env"]) == {"PATH", "PYTHONPATH", "OMP_THREAD_LIMIT"}
+    assert seen["env"]["OMP_THREAD_LIMIT"] == "1"
     assert seen["command"][:3] == [sys.executable, "-m", "lease_rag.ingestion.steps"]
     # The fake wrote no result, so the poller records a failed one.
     assert read_result(directory, "a0") == A0Result(ok=False, reason="no_result")

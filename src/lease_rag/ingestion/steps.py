@@ -98,7 +98,9 @@ def run_a0(job_dir: Path) -> A0Result:
             )
         root = reader.trailer["/Root"]
         javascript = _has_key(root, "/JavaScript") or _has_key(root, "/JS")
-        embedded = _has_key(root, "/EmbeddedFiles")
+        # The name tree, or a file specification with an embedded stream anywhere (for example
+        # a file-attachment annotation), which needs no name tree.
+        embedded = _has_key(root, "/EmbeddedFiles") or _has_key(root, "/EF")
         pages = len(reader.pages)
     except Exception:  # any parser failure: the file is rejected, the reason is a code
         return A0Result(ok=False, reason="unreadable", sha256=digest, size_bytes=size)
@@ -176,6 +178,10 @@ def run_a1(job_dir: Path) -> A1Result:
             raw_pages = [_page_lines(page) for page in extract_pages(path, laparams=LAParams())]
         except Exception:
             raw_pages = []
+        if len(raw_pages) != count:
+            # The two parsers disagree on the pages: a layout cannot be matched to a page
+            # number, so no text layer is used and every page goes to OCR.
+            raw_pages = []
         pages: list[A1Page] = []
         for index in range(count):
             raw = raw_pages[index] if index < len(raw_pages) else ""
@@ -242,6 +248,10 @@ def ocr_available() -> bool:
     return {"ara", "eng"} <= set(listed.stdout.split())
 
 
+class OcrTextTooLong(ValueError):
+    """The text read from one page is longer than a page may be."""
+
+
 def ocr_image(image: Path) -> tuple[str, float]:
     with tempfile.TemporaryDirectory(dir=image.parent) as work:
         base = Path(work) / "out"
@@ -266,7 +276,10 @@ def ocr_image(image: Path) -> tuple[str, float]:
         )
         text = base.with_suffix(".txt").read_text(encoding="utf-8")
         tsv = base.with_suffix(".tsv").read_text(encoding="utf-8")
-    return normalize_display(text)[:MAX_PAGE_TEXT], _mean_confidence(tsv)
+    normalized = normalize_display(text)
+    if len(normalized) > MAX_PAGE_TEXT:
+        raise OcrTextTooLong  # never a silently shortened page
+    return normalized, _mean_confidence(tsv)
 
 
 def run_a2(job_dir: Path) -> A2Result:
@@ -281,6 +294,8 @@ def run_a2(job_dir: Path) -> A2Result:
             continue
         try:
             text, confidence = ocr_image(job_dir / page.image)
+        except OcrTextTooLong:
+            return A2Result(ok=False, reason="ocr_text_too_long")
         except (subprocess.SubprocessError, OSError):
             return A2Result(ok=False, reason="ocr_failed")
         pages.append(A2Page(number=page.number, text=text, confidence=confidence))

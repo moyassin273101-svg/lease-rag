@@ -175,6 +175,12 @@ Newest first. One entry per executed prompt.
   old `.env.dev`. Not changed, recorded in F-84 and F-88 to F-91, each answered on the PR.
 - CodeRabbit's review of these commits: 2 inline comments (1 major), 1 test note, 1 finding;
   all valid, all fixed (F-87).
+- CodeRabbit's review of PR #17 (stacked on this branch) had six comments on this PR's files,
+  all valid, fixed here: the step process keeps the OCR thread limit; results are published
+  through an exclusively created temporary file; a file-attachment annotation counts as an
+  embedded file; no text layer is used when the two parsers disagree on the page count; an
+  OCR page text over the limit fails the job instead of being cut; the smoke script refuses a
+  database that holds other versions of its files and waits for the scratch cleanup.
 - OPEN-23 and OPEN-24 were then decided by the project lead (§4, database-security.md);
   documentation only here. The current `DOC-…` handling does not contradict OPEN-23: the
   provisional number stays, the read number is an unverified field, duplicates are found by
