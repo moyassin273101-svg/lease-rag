@@ -38,13 +38,13 @@ Rules for editing this file:
 | | |
 |---|---|
 | Phase | **3a — Database and authorization, local development only** (P-12). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
-| Branch | `feat/phase3a-db-authz` → PR opened by P-12 (not merged by Claude Code). Merged: PR #8 (`feat/phase2-skeleton`) as `b4752b0`; PR #7 (`docs/post-merge-0010`); PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
+| Branch | `feat/frontend-admin-chat` from `main` (`e41b556`) → PR opened by P-14F (not merged by Claude Code). `main` includes PR #10 (`feat/phase3a-db-authz`) as `e41b556`; earlier merges: PR #8 as `b4752b0`; PR #7; PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
-| Commits | `main` includes the PR #8 merge (P-11, P-11b, P-11c). P-12 commits on `feat/phase3a-db-authz`, in the order of the prompt: plan + ADR-0012; infrastructure; roles and migration runner; schema; grants and RLS; `authz` and `maint` functions; data layer; development data; authentication; endpoints; tests; frontend; Semgrep rule; CI; docs |
+| Commits | `main` includes the PR #10 merge (P-12). P-14F commits on `feat/frontend-admin-chat` in small steps: react-router dependency (MIT); routing shell, permission-based menu, Arabic formatting; admin screens with typed mocks; chat shell with streaming mock and citation panel; tests; missing-endpoint document and this file |
 | CI | `.github/workflows/ci.yml`: since P-12 `python-quality` starts PostgreSQL from `compose.yaml`, checks `pg_hba.conf`, migrates, seeds, and runs unit and database tests together (database tests as `lease_app`). `main` protected: PR + `ci-summary` required. Results for the P-12 PR: see the PR checks |
-| Code / DB / schema | Local only: 16 tables with RLS enabled and forced, 46 policies, 24 `authz` / `maint` functions, migration runner, development seed, purge job; API with development login, `/me`, contracts list and detail; React page with login, user, contracts, logout. Details: [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: documents, fields, chunks, embeddings, ingestion, renewal links, archiving, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-12** — Phase 3a: local PostgreSQL + pgvector, roles, migrations, core schema, RLS, `authz` functions, development-only authentication, first scoped contract endpoints (2026-12-14) |
-| Next prompt | P-13 — to be written by the Architect after the P-12 report (findings F-49 to F-62) |
+| Code / DB / schema | Local only: 16 tables with RLS enabled and forced, 46 policies, 24 `authz` / `maint` functions, migration runner, development seed, purge job; API with development login, `/me`, contracts list and detail. Frontend since P-14F: routes Login / Contracts / Admin / Chat, menu from `/me` permissions, admin screens on typed mocks (pending city queue, city list, users), chat shell with a streamed mock and a citation page panel, Persian/Arabic-Indic dates and digits, RTL. Details: [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md), missing endpoints: [docs/design/frontend-api-needs.md](docs/design/frontend-api-needs.md). Not built: documents, fields, chunks, embeddings, ingestion, renewal links, archiving, real authentication (ADR-0012), language-model calls, the admin and chat APIs. Spike code: `spikes/pdf_extraction/` (throwaway) |
+| Last prompt executed | **P-14F** — Frontend only: routes, permission-based menu, admin screens on typed mocks, chat shell, accessibility, tests (2026-12-15) |
+| Next prompt | To be written by the Architect after the P-14F report (findings F-63 to F-65) |
 | Blocking decisions | OPEN-7 (blocks any real contract in the system and any hosted processing, ADR-0003; now also carries the retention question of OPEN-5 and the move to Microsoft Entra ID, ADR-0012); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-16 (blocks go-live); OPEN-12 (hosting: TLS, secrets, purge schedule, proxy). Decided in P-12: OPEN-5, OPEN-14, OPEN-15, OPEN-20. OPEN-21 does not block v1 |
 
 ## 4. Decisions
@@ -88,6 +88,33 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-14F — Frontend: admin screens and chat shell, frontend only — 2026-12-15
+- Branch `feat/frontend-admin-chat` from `main` (`e41b556`). PR opened, not merged. No file outside
+  `frontend/` changed except `docs/design/frontend-api-needs.md` (asked for by the prompt) and this
+  file (protocol). No backend, migration, test/db, compose, CI, or secret change.
+- Dependency: `react-router` 8.5.4, license verified as MIT on npm; its two transitive packages
+  (`cookie-es`, `@remix-run/route-pattern`) are MIT as well. Approved by name in the prompt; no
+  other dependency. No external font, script, analytics, or CDN. System fonts only.
+- Built: app shell with routes Login (development), Contracts, Admin, Chat; menu and admin tabs
+  shown from `GET /api/me` permissions (presentation only, no role-name check); admin pending-city
+  queue (suggestion, confidence, confirm/correct), city list with variants and the system city,
+  users with their cities and active state; chat shell with a message list, POST-body-only input,
+  streaming-ready rendering, citation chips that open a contract page panel (Escape and close
+  button return focus to the chip); Arabic-Indic digits and Arabic month names; focus styles,
+  labels, table captions, live regions.
+- Mocks: `frontend/src/mocks/admin.ts` and `frontend/src/mocks/chat.ts`, all synthetic (contract
+  numbers start `SYN-`, users labelled `(تجريبي)` / mock). Every mocked screen shows a visible
+  `role="note"` **mock** badge. Missing endpoints and request/response shapes:
+  `docs/design/frontend-api-needs.md` (admin queue/assign/cities/users, chat stream, contract page,
+  and the missing `chat:query` permission).
+- Verification run (local): ESLint, `tsc --noEmit`, Vitest 37 tests in 4 files, `vite build`,
+  `npm audit --audit-level=high` (0 vulnerabilities). `check_docs.py` on the repository.
+- Not done / deferred: no admin or chat endpoint; chat is a local mock, not a model call; admin
+  actions are mock-only and do not persist; no browser check with a real server; `chat:query` is
+  not in the permission catalogue; mock modules are still in the production bundle until the
+  endpoints exist.
+- Questions for the Architect: F-63 to F-65 (§6).
 
 ### P-12 — Phase 3a: database, RLS, authz functions, development login, first endpoints — 2026-12-14
 - Branch `feat/phase3a-db-authz` from `main` after the PR #8 merge. PR opened, not merged.
