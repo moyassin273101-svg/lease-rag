@@ -56,6 +56,7 @@ services:
   db:
     # PostgreSQL 17 with pgvector, pinned by digest (docs/design/phase3a-plan.md section 2).
     image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+    networks: ["default", "ingest-db"]
     command:
       - postgres
       - -c
@@ -176,6 +177,9 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    # ADR-0007: the loader holds the ingestion credential and extracted text; it reaches the
+    # database and nothing else.
+    networks: ["ingest-db"]
     environment:
       LEASE_DB_HOST: db
       LEASE_DB_NAME: ${LEASE_DB_NAME:?}
@@ -197,6 +201,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks: ["ingest-db"]
     environment:
       LEASE_ENVIRONMENT: development
       LEASE_DB_HOST: db
@@ -231,6 +236,12 @@ services:
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
+
+networks:
+  default: {}
+  # No route out and none in: the database, the loader and the registrar only.
+  ingest-db:
+    internal: true
 
 volumes:
   lease-rag-pgdata:

@@ -71,6 +71,20 @@ def test_the_loader_reads_the_store_and_cannot_write_it() -> None:
     assert all_services["register"]["profiles"] == ["tools"]
 
 
+def test_the_loader_and_the_registrar_reach_the_database_and_nothing_else() -> None:
+    """ADR-0007: no route out for the services that hold an ingestion credential."""
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    assert compose["networks"]["ingest-db"] == {"internal": True}
+    for name in ("loader", "register"):
+        service = compose["services"][name]
+        assert service["networks"] == ["ingest-db"], name
+        assert "network_mode" not in service
+        assert "ports" not in service
+    assert compose["services"]["db"]["networks"] == ["default", "ingest-db"]
+    others = set(compose["services"]) - {"db", "loader", "register"}
+    assert all("networks" not in compose["services"][name] for name in others)
+
+
 def test_ingest_image_matches_the_api_base_and_is_not_root() -> None:
     api = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     ingest = (ROOT / "Dockerfile.ingest").read_text(encoding="utf-8")
