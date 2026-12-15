@@ -349,3 +349,61 @@ def test_read_result_reads_a_bounded_number_of_bytes(
     monkeypatch.setattr(stage_a, "MAX_RESULT_BYTES", 10)
     with pytest.raises(ValueError, match="too large"):
         read_result(tmp_path, "a0")
+
+
+def test_read_result_is_bounded_when_the_file_grows_after_the_size_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lease_rag.ingestion import stage_a
+
+    path = result_path(tmp_path, "a0")
+    write_atomic(path, A0Result(ok=True, page_count=1))
+    size = path.stat().st_size
+    monkeypatch.setattr(stage_a, "MAX_RESULT_BYTES", size)
+    assert read_result(tmp_path, "a0") == A0Result(ok=True, page_count=1)  # exactly at the limit
+
+    requested: list[int] = []
+    real_fdopen, real_fstat = os.fdopen, os.fstat
+
+    class Counting:
+        def __init__(self, handle: Any) -> None:
+            self._handle = handle
+
+        def __enter__(self) -> "Counting":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            self._handle.close()
+
+        def read(self, count: int) -> bytes:
+            requested.append(count)
+            return bytes(self._handle.read(count))
+
+    def checked_then_grown(descriptor: int) -> os.stat_result:
+        status = real_fstat(descriptor)  # the size check sees the small file ...
+        with path.open("ab") as writer:  # ... and the sandbox appends before the read
+            writer.write(b" " * 1000)
+        return status
+
+    monkeypatch.setattr(stage_a.os, "fdopen", lambda fd, mode: Counting(real_fdopen(fd, mode)))
+    monkeypatch.setattr(stage_a.os, "fstat", checked_then_grown)
+    with pytest.raises(ValueError, match="too large"):
+        read_result(tmp_path, "a0")
+    assert requested == [size + 1]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs POSIX")
+def test_read_result_does_not_wait_on_a_fifo_or_follow_a_link(tmp_path: Path) -> None:
+    """A sandbox could replace its result by something that blocks or points elsewhere."""
+    os.mkfifo(result_path(tmp_path, "a0"))  # nobody writes: a plain open would block forever
+    with pytest.raises(ValueError, match="not a regular file"):
+        read_result(tmp_path, "a0")
+    outside = tmp_path / "outside.json"
+    write_atomic(outside, A1Result(ok=True, page_count=0, pages=[]))
+    result_path(tmp_path, "a1").symlink_to(outside)
+    with pytest.raises(ValueError, match="not a regular file"):
+        read_result(tmp_path, "a1")
+    result_path(tmp_path, "a2").mkdir()
+    with pytest.raises(ValueError, match="not a regular file"):
+        read_result(tmp_path, "a2")
+    assert not sandbox.ready(tmp_path, "a1")

@@ -6,6 +6,8 @@ contract is in one place.
 """
 
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
@@ -92,13 +94,28 @@ def write_atomic(path: Path, model: BaseModel) -> None:
 def read_result(job_dir: Path, step: str) -> BaseModel | None:
     """The step's result, ``None`` while it is missing. Raises ValueError if it is invalid."""
     path = result_path(job_dir, step)
-    if not path.is_file():
-        return None
-    if path.stat().st_size > MAX_RESULT_BYTES:
-        raise ValueError("result too large")
     model = RESULT_MODELS[step]
-    # Bounded read: the file may grow between the size check and the read.
-    with path.open("rb") as handle:
+    # The path is written by a sandbox: open it without following a link and without waiting
+    # (a FIFO would block the reader), then check what was opened, not what the name said.
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise ValueError("result is not a regular file") from error
+    try:
+        status = os.fstat(descriptor)
+    except OSError:
+        os.close(descriptor)
+        raise
+    if not stat.S_ISREG(status.st_mode):
+        os.close(descriptor)
+        raise ValueError("result is not a regular file")
+    with os.fdopen(descriptor, "rb") as handle:
+        if status.st_size > MAX_RESULT_BYTES:
+            raise ValueError("result too large")
+        # Bounded read: the file may grow between the size check and the read.
         raw = handle.read(MAX_RESULT_BYTES + 1)
     if len(raw) > MAX_RESULT_BYTES:
         raise ValueError("result too large")
