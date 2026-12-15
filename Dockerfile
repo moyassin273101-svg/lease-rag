@@ -2,7 +2,7 @@
 # into a virtual environment; the final stage copies only that environment and the source.
 # The base image is pinned by digest (python:3.12-slim). Update the digest by hand, verified with
 # `docker buildx imagetools inspect python:3.12-slim` (docs/devsecops/ci-cd.md, Maintenance).
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
@@ -15,7 +15,7 @@ RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip uninstall --yes pip
 
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS final
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS final
 
 # Install the operating-system security updates published since the base image was built
 # (P-11b: the image-scan job fails on HIGH/CRITICAL findings that have a fix).
