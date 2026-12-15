@@ -54,9 +54,7 @@ def audit(owner: Owner, marker: int) -> list[tuple[object, ...]]:
     ]
 
 
-def test_t48_refused_while_an_active_administrator_exists(
-    bootstrap_sql: Sql, owner: Owner
-) -> None:
+def test_t48_refused_while_an_active_administrator_exists(bootstrap_sql: Sql, owner: Owner) -> None:
     email = new_email()
     marker = owner.audit_marker()
     assert bootstrap_sql.call(None, ADMINISTRATOR, email, "First admin (dev)") == (
@@ -65,9 +63,7 @@ def test_t48_refused_while_an_active_administrator_exists(
     assert audit(owner, marker) == [
         (None, "bootstrap.administrator", "rejected", "administrator_exists", None)
     ]
-    assert not owner.run(
-        ("app.users",), "SELECT 1 FROM app.users WHERE lower(email) = $1", email
-    )
+    assert not owner.run(("app.users",), "SELECT 1 FROM app.users WHERE lower(email) = $1", email)
 
 
 def test_t48_creates_the_first_administrator_once(bootstrap_sql: Sql, owner: Owner) -> None:
@@ -94,12 +90,12 @@ def test_t48_creates_the_first_administrator_once(bootstrap_sql: Sql, owner: Own
     )
 
 
-def test_t48_an_existing_user_is_activated_not_duplicated(
-    bootstrap_sql: Sql, owner: Owner
-) -> None:
+def test_t48_an_existing_user_is_activated_not_duplicated(bootstrap_sql: Sql, owner: Owner) -> None:
     deactivate(owner, "admin")
     marker = owner.audit_marker()
-    assert bootstrap_sql.call(None, ADMINISTRATOR, "admin@dev.invalid", "Rent manager (dev)") == "ok"
+    assert (
+        bootstrap_sql.call(None, ADMINISTRATOR, "admin@dev.invalid", "Rent manager (dev)") == "ok"
+    )
     assert user_by_email(owner, "admin@dev.invalid")["is_active"] is True
     assert owner.audit_since(marker)[0]["detail"] == {"created": False}
 
@@ -136,9 +132,7 @@ def test_t49_read_all_is_granted_to_the_administrator_only(
     assert bootstrap_sql.call(None, GRANT, "admin@dev.invalid") == "rejected:no_change"
     assert bootstrap_sql.call(None, GRANT, "city_a@dev.invalid") == "rejected:not_administrator"
     assert bootstrap_sql.call(None, GRANT, "nobody@dev.invalid") == "rejected:unknown_user"
-    assert (
-        bootstrap_sql.call(None, GRANT, "folder-sync@service.invalid") == "rejected:unknown_user"
-    )
+    assert bootstrap_sql.call(None, GRANT, "folder-sync@service.invalid") == "rejected:unknown_user"
     assert [row[1:4] for row in audit(owner, marker)] == [
         ("bootstrap.grant_read_all", "ok", None),
         ("bootstrap.grant_read_all", "rejected", "no_change"),
@@ -199,6 +193,7 @@ def test_t48_only_the_bootstrap_login_executes_the_procedure(connect, login: str
 )
 def test_t48_the_bootstrap_login_can_do_nothing_else(bootstrap_sql: Sql, statement: str) -> None:
     error = bootstrap_sql.error(None, statement)
-    assert isinstance(
-        error, asyncpg.InsufficientPrivilegeError | asyncpg.InvalidSchemaNameError
-    ), (statement, error)
+    assert isinstance(error, asyncpg.InsufficientPrivilegeError | asyncpg.InvalidSchemaNameError), (
+        statement,
+        error,
+    )

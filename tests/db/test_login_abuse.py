@@ -28,7 +28,9 @@ def digest(n: int) -> bytes:
 
 
 def failure_count(owner: Owner) -> int:
-    return int(owner.run(("app.auth_failures",), "SELECT count(*) AS n FROM app.auth_failures")[0]["n"])
+    return int(
+        owner.run(("app.auth_failures",), "SELECT count(*) AS n FROM app.auth_failures")[0]["n"]
+    )
 
 
 # ------------------------------------------------------------------ database functions
