@@ -179,7 +179,22 @@ Details and the test map are in [docs/design/phase4-plan.md](../design/phase4-pl
   does not replace their text source and OCR confidence (F-89); whoever holds the `lease_fetch`
   credential can register a new version for any existing source item (F-90). All three need a
   decision before the Graph fetcher (Phase 4b).
-- No embedding, no search, no model call (PR-C and Phase 5).
+- No embedding and no model call (Phase 5).
+
+**Keyword search (Phase 5a, P-14 PR-C)**
+
+- Migration 0020 adds `search_text` and the generated `search_tsv` to `contract_chunks`. No new
+  grant, policy, or function: search reads chunks as `lease_app` through the existing policy, so
+  it returns only rows the caller may read (T6 at the API). The search text is a normalized copy
+  of contract text and is as sensitive as the chunk.
+- Term weights are counted over the caller's visible rows only, so the order of results does not
+  depend on chunks of other cities (tested).
+- The query text is not written to the application log or the audit log; reads allowed only by
+  `contract:read_all` are audited per contract with operation `search` (T51).
+- Migration 0021 allows a second limit name, `search`, in `rate_limit_state` (same own-rows
+  policy). It is named `*.destructive.sql` because it replaces a CHECK constraint.
+- The GIN index is not used under row level security (F-93); the sequential scan is correct and
+  fast at development size, unmeasured at the target size.
 
 ## 1. Data classification
 

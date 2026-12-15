@@ -250,3 +250,8 @@ Response:
   screen; error messages never repeat the query.
 - Open for the backend: whether `city_name` is the Arabic name (the mock assumes it is), and the
   rate limit for search (ADR-0010 sets 10 per minute for chat).
+- **Backend (P-14 PR-C):** built as written above. `city_name` is the Arabic name. Search has
+  its own limit of 30 per minute and user (`429` with `Retry-After`), next to the general one.
+  The permission checked is `contract:read`. A body with unknown fields is refused (`422`).
+  Results come from the newest extraction of each contract; archived contracts are never
+  returned. A query of question words only returns an empty list.
