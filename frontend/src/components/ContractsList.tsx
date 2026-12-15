@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { fetchContracts, type Contract } from '../api/contracts'
+import { formatDate } from '../utils/format'
 
 type LoadState = 'loading' | 'ready' | 'error' | 'limited'
 
@@ -16,8 +17,8 @@ interface ContractsListProps {
 }
 
 function period(contract: Contract): string {
-  // Unicode en dash between two ISO dates; the cell is rendered left-to-right.
-  return `${contract.effectiveFrom ?? '?'} – ${contract.effectiveTo ?? '?'}`
+  // Arabic dates with Arabic-Indic digits, separated by a Unicode en dash.
+  return `${formatDate(contract.effectiveFrom)} – ${formatDate(contract.effectiveTo)}`
 }
 
 /**
@@ -95,9 +96,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
                 </td>
                 <td>{contract.city.nameAr}</td>
                 <td>{STATUS_LABELS[contract.status] ?? contract.status}</td>
-                <td dir="ltr" className="table__code">
-                  {period(contract)}
-                </td>
+                <td className="table__code">{period(contract)}</td>
               </tr>
             ))}
           </tbody>

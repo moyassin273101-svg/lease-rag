@@ -1,56 +1,24 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { App } from './App'
+import {
+  calls,
+  empty,
+  json,
+  jsonResponse,
+  stubApi,
+  urlOf,
+  type Routes,
+} from './test/stubApi'
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+})
 
 afterEach(() => {
   cleanup()
 })
-
-type Handler = (init: RequestInit | undefined) => Response | Promise<Response>
-type Routes = Record<string, Handler>
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-}
-
-const empty = (status: number) => () => new Response(null, { status })
-const json =
-  (body: unknown, status = 200) =>
-  () =>
-    jsonResponse(body, status)
-
-function urlOf(input: RequestInfo | URL): string {
-  if (typeof input === 'string') {
-    return input
-  }
-  return input instanceof URL ? input.href : input.url
-}
-
-/** Answers by "METHOD path". An unexpected call fails the test instead of passing silently. */
-function stubApi(routes: Routes) {
-  const fetchMock = vi.fn<typeof fetch>((input, init) => {
-    const url = urlOf(input)
-    const key = `${init?.method ?? 'GET'} ${url}`
-    const handler = routes[key]
-    if (handler === undefined) {
-      return Promise.reject(new Error(`unexpected request: ${key}`))
-    }
-    return Promise.resolve(handler(init))
-  })
-  vi.stubGlobal('fetch', fetchMock)
-  return fetchMock
-}
-
-function calls(fetchMock: ReturnType<typeof stubApi>): string[] {
-  return fetchMock.mock.calls.map(([input, init]) => {
-    const url = urlOf(input)
-    return `${init?.method ?? 'GET'} ${url}`
-  })
-}
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -110,9 +78,10 @@ describe('application shell', () => {
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveAttribute('data-state', 'ok')
     })
-    expect(await screen.findByRole('region', { name: 'المحادثة' })).toHaveTextContent(
-      'ستظهر المحادثة هنا.',
-    )
+    const nav = await screen.findByRole('navigation', { name: 'التنقل الرئيسي' })
+    expect(within(nav).getByRole('link', { name: 'العقود' })).toHaveAttribute('href', '/contracts')
+    expect(within(nav).getByRole('link', { name: 'المحادثة' })).toHaveAttribute('href', '/chat')
+    expect(within(nav).queryByRole('link', { name: 'الإدارة' })).not.toBeInTheDocument()
   })
 
   it('says so when the server cannot be reached, and shows no data', async () => {
@@ -258,7 +227,7 @@ describe('signed-in user', () => {
     expect(rows[0]).toHaveTextContent('SYN-0001')
     expect(rows[0]).toHaveTextContent('الرياض')
     expect(rows[0]).toHaveTextContent('ساري')
-    expect(rows[0]).toHaveTextContent('2024-01-01 – 2024-12-31')
+    expect(rows[0]).toHaveTextContent('١ يناير ٢٠٢٤ – ٣١ ديسمبر ٢٠٢٤')
     expect(rows[1]).toHaveTextContent('SYN-0004')
     expect(rows[1]).toHaveTextContent('جدة')
     expect(rows[1]).toHaveTextContent('منتهٍ')

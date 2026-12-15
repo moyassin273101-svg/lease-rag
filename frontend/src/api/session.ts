@@ -10,6 +10,8 @@ export interface City {
 export interface Me {
   displayName: string
   cities: City[]
+  /** Permission codes. Shown so the UI can hide what the user cannot do; the server decides. */
+  permissions: string[]
 }
 
 export interface DevUser {
@@ -45,12 +47,29 @@ export function parseList<T>(value: unknown, parseItem: (item: unknown) => T | n
   return items
 }
 
+function parseStringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) {
+    return null
+  }
+  const items: string[] = []
+  for (const raw of value as unknown[]) {
+    if (!isString(raw)) {
+      return null
+    }
+    items.push(raw)
+  }
+  return items
+}
+
 function parseMe(body: unknown): Me | null {
   if (!isRecord(body) || !isString(body['display_name'])) {
     return null
   }
   const cities = parseList(body['cities'], parseCity)
-  return cities === null ? null : { displayName: body['display_name'], cities }
+  const permissions = parseStringList(body['permissions'])
+  return cities === null || permissions === null
+    ? null
+    : { displayName: body['display_name'], cities, permissions }
 }
 
 function parseDevUser(value: unknown): DevUser | null {
