@@ -5,14 +5,15 @@ writes is reachable only through the job-scoped policies (0014), i.e. only for t
 the job it has claimed. For each job:
 
 1. ``ingest.claim_job`` with a lease.
-2. A per-job scratch directory (mode 0700) gets a read-only copy of the stored file and a
-   request; the Stage A sandboxes (no credentials, no network) write their results there. The
-   loader heartbeats while it waits, with a deadline.
+2. A scratch directory of this attempt (mode 0700, a new name per claim) gets a read-only copy
+   of the stored file and a request; the Stage A sandboxes (no credentials, no network) write
+   their results there. The loader heartbeats while it waits, with a deadline.
 3. Cross-check: A0 and A1 page counts and the pages produced must agree, and A0's SHA-256 must be
    the job's; otherwise ``integrity_mismatch`` and nothing is loaded (T22).
 4. One transaction: extraction run, pages, page count, fields, chunks, city suggestion, run
    succeeded, ``finish_job``. A failure rolls it back and fails the job.
-5. The scratch directory is deleted in every case.
+5. The scratch directory is deleted in every case; one left by a loader that was stopped hard
+   is removed by the next loader once no attempt can still own it.
 
 Logs carry job IDs, counts, and result codes only, never contract text.
 """
@@ -20,12 +21,14 @@ Logs carry job IDs, counts, and result codes only, never contract text.
 import asyncio
 import contextlib
 import logging
+import secrets
 import shutil
 import signal
 import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
@@ -136,10 +139,13 @@ class Loader:
     async def run_once(self) -> str | None:
         """Claim and process one job. Returns its outcome, or ``None`` when the queue is empty."""
         s = self._settings
+        self._sweep()
         job_id = await self._in_context(_CLAIM, s.ingest_worker, s.ingest_lease_seconds)
         if job_id is None:
             return None
-        job_dir = s.scratch_dir / str(job_id)
+        # One directory per ATTEMPT: a step process left over from an earlier attempt of this
+        # job cannot publish into this one, and this attempt's cleanup removes only its own.
+        job_dir = s.scratch_dir / f"{job_id}.{secrets.token_hex(8)}"
         self._last_beat = time.monotonic()  # the claim started the lease
         try:
             async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
@@ -163,11 +169,26 @@ class Loader:
         logger.info("job %s: %s", job_id, outcome)
         return str(outcome)
 
+    def _sweep(self) -> None:
+        """Remove directories no attempt can still own: left by a loader that was stopped hard
+        (also after its job was finished or dead). An attempt lives at most the Stage A time
+        limit plus one lease, so anything older belongs to nobody."""
+        s = self._settings
+        limit = s.ingest_stage_a_timeout_seconds + s.ingest_lease_seconds
+        oldest = datetime.now(UTC).timestamp() - limit
+        for entry in s.scratch_dir.iterdir():
+            try:
+                abandoned = entry.is_dir() and entry.stat().st_mtime < oldest
+            except FileNotFoundError:  # removed by its owner meanwhile
+                continue
+            if abandoned:
+                shutil.rmtree(entry, ignore_errors=True)
+                logger.info("removed an abandoned scratch directory")
+
     def _prepare(self, job_dir: Path, job_id: UUID, sha256: str) -> None:
         source = self._settings.store_dir / f"{sha256}.pdf"
         if not source.is_file():
             raise JobFailure("stored_file_missing", retryable=False)
-        shutil.rmtree(job_dir, ignore_errors=True)  # left over from a crashed attempt
         job_dir.mkdir(mode=0o700, parents=False)
         job_dir.chmod(0o700)
         target = job_dir / INPUT_NAME
@@ -375,9 +396,19 @@ async def run_forever(settings: IngestSettings, stop: asyncio.Event) -> None:
         await connection.close()
 
 
+def unique_worker(label: str) -> str:
+    """The configured label plus a random part, new for every process: the job functions
+    compare the worker label, so a loader that was replaced (or a second loader started with
+    the same configuration) cannot renew, fail or finish another process's claim."""
+    return f"{label[:55]}:{secrets.token_hex(4)}"
+
+
 def main() -> int:
     configure_logging("INFO")
-    settings = IngestSettings()
+    configured = IngestSettings()
+    settings = configured.model_copy(
+        update={"ingest_worker": unique_worker(configured.ingest_worker)}
+    )
 
     async def serve() -> None:
         stop = asyncio.Event()

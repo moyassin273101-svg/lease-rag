@@ -16,8 +16,10 @@ no credentials) is checked in ``tests/unit/test_compose_sandbox.py`` and by the 
 import asyncio
 import hashlib
 import json
+import os
 import shutil
 import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,7 +29,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from dbsupport import ENV, Owner, Sql, city_id
+from dbsupport import ENV, Owner, Sql, city_id, queue_job
 
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
@@ -530,6 +532,75 @@ def test_a_stage_a_timeout_is_retried_until_the_job_is_dead(
     (row,) = documents(owner)
     assert row["status"] in ("dead", "failed")
     assert list(pipeline.scratch.iterdir()) == []
+
+
+def test_each_attempt_gets_its_own_scratch_directory(pipeline: Pipeline, owner: Owner) -> None:
+    """A step left over from an earlier attempt of the same job cannot publish into this
+    attempt's directory, and this attempt removes only its own directory."""
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    (job,) = owner.run(
+        ("app.ingestion_jobs",), "SELECT id FROM app.ingestion_jobs WHERE status = 'queued'"
+    )
+    earlier = pipeline.scratch / f"{job['id']}.{'0' * 16}"
+    earlier.mkdir()
+    # What a late step of the earlier attempt publishes: a refusal.
+    write_atomic(result_path(earlier, "a0"), steps.A0Result(ok=False, reason="crashed"))
+    seen: set[str] = set()
+    pipeline.during_job = lambda: seen.update(p.name for p in pipeline.scratch.iterdir())
+    assert pipeline.run() == ["succeeded"]  # the late result was not this attempt's
+    (mine,) = seen - {earlier.name}
+    assert mine.startswith(f"{job['id']}.") and len(mine) == len(earlier.name)
+    assert list(pipeline.scratch.iterdir()) == [earlier]
+
+
+def test_an_abandoned_scratch_directory_is_removed_and_a_young_one_is_kept(
+    pipeline: Pipeline,
+) -> None:
+    """ADR-0004: a loader stopped hard leaves its directory; the next loader removes it once no
+    attempt can still own it (Stage A time limit plus one lease), also with an empty queue."""
+    limit = (
+        pipeline.ingest_settings.ingest_stage_a_timeout_seconds
+        + pipeline.ingest_settings.ingest_lease_seconds
+    )
+    old, young = pipeline.scratch / "old-attempt", pipeline.scratch / "young-attempt"
+    for directory, age in ((old, limit + 60), (young, limit - 60)):
+        directory.mkdir()
+        (directory / "input.pdf").write_bytes(b"synthetic")
+        moment = time.time() - age
+        os.utime(directory, (moment, moment))
+    assert pipeline.run() == []  # nothing queued
+    assert list(pipeline.scratch.iterdir()) == [young]
+
+
+def test_the_loader_process_takes_a_label_of_its_own() -> None:
+    """The job functions compare the worker label: two processes started with the same
+    configuration must not be able to renew, fail or finish each other's claim."""
+    first, second = loader_module.unique_worker("loader-1"), loader_module.unique_worker("loader-1")
+    assert first != second
+    assert first.startswith("loader-1:")
+    longest = loader_module.unique_worker("w" * 64)
+    assert len(longest) == 64
+    for label in (first, longest):
+        IngestSettings(ingest_worker=label)  # still a valid label
+
+
+def test_another_label_cannot_touch_a_live_claim(ingest_sql: Sql, owner: Owner) -> None:
+    job = queue_job(owner, "SYN-0001")
+    first, second = loader_module.unique_worker("loader-1"), loader_module.unique_worker("loader-1")
+    assert ingest_sql.call(SERVICE_FOLDER_SYNC, "SELECT ingest.claim_job($1, 300)", first) == job
+    assert not ingest_sql.call(
+        SERVICE_FOLDER_SYNC, "SELECT ingest.heartbeat_job($1, $2, 300)", job, second
+    )
+    assert not ingest_sql.call(SERVICE_FOLDER_SYNC, "SELECT ingest.finish_job($1, $2)", job, second)
+    assert (
+        ingest_sql.call(
+            SERVICE_FOLDER_SYNC, "SELECT ingest.fail_job($1, $2, 'test_error', true)", job, second
+        )
+        is None
+    )
+    assert ingest_sql.call(
+        SERVICE_FOLDER_SYNC, "SELECT ingest.heartbeat_job($1, $2, 300)", job, first
+    )
 
 
 def test_t31_during_a_job_the_loader_login_reaches_that_contract_only(
