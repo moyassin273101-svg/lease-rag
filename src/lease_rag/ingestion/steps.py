@@ -40,25 +40,41 @@ from lease_rag.ingestion.stage_a import (
 
 RENDER_DPI: Final = 300
 OCR_TIMEOUT_SECONDS: Final = 120
+MAX_SCAN_OBJECTS: Final = 200_000
 
 
 # --- A0 -------------------------------------------------------------------------------------
 
 
-def _has_key(node: Any, key: str, depth: int = 0) -> bool:
-    """True if a PDF dictionary tree holds ``key`` (bounded depth; no stream is decoded)."""
+def _has_key(root: Any, key: str) -> bool:
+    """True if the PDF object graph under ``root`` holds ``key`` (no stream is decoded).
+
+    Every indirect object is visited once, so back-references (``/Parent``) cost nothing, and the
+    walk is bounded by ``MAX_SCAN_OBJECTS``; a larger graph counts as holding the key (rejected).
+    """
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
-    if depth > 12:
-        return False
-    if isinstance(node, IndirectObject):
-        node = node.get_object()
-    if isinstance(node, DictionaryObject):
-        if key in node:
+    seen: set[tuple[int, int]] = set()
+    stack: list[Any] = [root]
+    visited = 0
+    while stack:
+        node = stack.pop()
+        if isinstance(node, IndirectObject):
+            reference = (node.idnum, node.generation)
+            if reference in seen:
+                continue
+            seen.add(reference)
+            node = node.get_object()
+        visited += 1
+        if visited > MAX_SCAN_OBJECTS:
             return True
-        return any(_has_key(value, key, depth + 1) for value in node.values())
-    if isinstance(node, ArrayObject):
-        return any(_has_key(value, key, depth + 1) for value in node)
+        if isinstance(node, DictionaryObject):
+            if key in node:
+                return True
+            # Raw values: indexing would resolve references and lose their identity.
+            stack.extend(node.raw_get(name) for name in node)
+        elif isinstance(node, ArrayObject):
+            stack.extend(list.__iter__(node))
     return False
 
 

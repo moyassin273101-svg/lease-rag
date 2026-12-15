@@ -1,0 +1,323 @@
+"""Stage A (ADR-0004, ADR-0009): result models, A0/A1/A2 steps, the sandbox poller; T16 (part).
+
+Inputs are the synthetic fixtures (tests/fixtures/synthetic) and PDFs built here with pypdf.
+The OCR test needs the Tesseract binary with the ara and eng models; it is skipped without it,
+except in CI (``LEASE_REQUIRE_OCR_TESTS=1``), where a missing Tesseract is a failure.
+"""
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+from pypdf import PdfWriter
+from pypdf.generic import DictionaryObject, NameObject, TextStringObject
+
+from lease_rag.ingestion import sandbox, steps
+from lease_rag.ingestion.stage_a import (
+    INPUT_NAME,
+    MAX_PAGES,
+    REQUEST_NAME,
+    A0Result,
+    A1Page,
+    A1Result,
+    A2Result,
+    Request,
+    read_result,
+    result_path,
+    write_atomic,
+)
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic"
+TEXT_PDF = FIXTURES / "syn-001-text.pdf"
+SCANNED_PDF = FIXTURES / "syn-003-scanned.pdf"
+JOB = "00000000-0000-0000-0000-00000000abcd"
+
+
+def job_dir(tmp_path: Path, pdf: bytes | Path) -> Path:
+    directory = tmp_path / JOB
+    directory.mkdir()
+    data = pdf.read_bytes() if isinstance(pdf, Path) else pdf
+    (directory / INPUT_NAME).write_bytes(data)
+    write_atomic(directory / REQUEST_NAME, Request(job_id=JOB))
+    return directory
+
+
+def pdf_bytes(writer: PdfWriter) -> bytes:
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def blank_pdf(pages: int = 1) -> PdfWriter:
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=200, height=200)
+    return writer
+
+
+# --- models ----------------------------------------------------------------------------------
+
+
+def test_models_are_strict() -> None:
+    with pytest.raises(ValidationError):
+        A0Result.model_validate({"ok": True, "extra": 1})
+    with pytest.raises(ValidationError):
+        A0Result.model_validate({"ok": True, "page_count": MAX_PAGES + 1})
+    with pytest.raises(ValidationError):
+        A1Page.model_validate(
+            {"number": 1, "source": "ocr", "image": "../etc/passwd", "reason": "x_y"}
+        )
+    with pytest.raises(ValidationError):
+        Request.model_validate({"job_id": "not a uuid; rm -rf /"})
+
+
+def test_read_result_validates_and_limits(tmp_path: Path) -> None:
+    assert read_result(tmp_path, "a0") is None
+    result_path(tmp_path, "a0").write_text(json.dumps({"ok": True, "unknown": 1}), encoding="utf-8")
+    with pytest.raises(ValidationError):
+        read_result(tmp_path, "a0")
+    write_atomic(result_path(tmp_path, "a0"), A0Result(ok=False, reason="encrypted"))
+    assert read_result(tmp_path, "a0") == A0Result(ok=False, reason="encrypted")
+    assert not list(tmp_path.glob(".*.tmp"))  # the temporary file was renamed
+
+
+# --- A0 --------------------------------------------------------------------------------------
+
+
+def test_a0_accepts_a_synthetic_contract(tmp_path: Path) -> None:
+    result = steps.run_a0(job_dir(tmp_path, TEXT_PDF))
+    assert result.ok
+    assert result.page_count == 3
+    assert len(result.sha256 or "") == 64
+    assert not (result.javascript or result.embedded_files or result.encrypted)
+
+
+def test_a0_rejects_javascript(tmp_path: Path) -> None:
+    writer = blank_pdf()
+    action = DictionaryObject(
+        {
+            NameObject("/S"): NameObject("/JavaScript"),
+            NameObject("/JS"): TextStringObject("app.alert(1);"),
+        }
+    )
+    writer.root_object[NameObject("/OpenAction")] = action
+    result = steps.run_a0(job_dir(tmp_path, pdf_bytes(writer)))
+    assert (result.ok, result.reason, result.javascript) == (False, "javascript", True)
+
+
+def test_a0_rejects_embedded_files(tmp_path: Path) -> None:
+    writer = blank_pdf()
+    writer.add_attachment("note.txt", b"synthetic")
+    result = steps.run_a0(job_dir(tmp_path, pdf_bytes(writer)))
+    assert (result.ok, result.reason) == (False, "embedded_files")
+
+
+def test_a0_rejects_encrypted(tmp_path: Path) -> None:
+    writer = blank_pdf()
+    writer.encrypt("synthetic-test-value")
+    result = steps.run_a0(job_dir(tmp_path, pdf_bytes(writer)))
+    assert (result.ok, result.reason) == (False, "encrypted")
+
+
+def test_a0_rejects_too_many_pages_and_garbage(tmp_path: Path) -> None:
+    result = steps.run_a0(job_dir(tmp_path, pdf_bytes(blank_pdf(MAX_PAGES + 1))))
+    assert (result.ok, result.reason) == (False, "page_limit")
+    other = tmp_path / "other"
+    other.mkdir()
+    result = steps.run_a0(job_dir(other, b"%PDF-1.7 this is not a pdf"))
+    assert (result.ok, result.reason) == (False, "unreadable")
+
+
+def test_a0_scan_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(steps, "MAX_SCAN_OBJECTS", 3)
+    result = steps.run_a0(job_dir(tmp_path, pdf_bytes(blank_pdf(5))))
+    assert (result.ok, result.reason) == (False, "javascript")  # too large to scan: refused
+
+
+def test_a0_rejects_a_file_over_the_size_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(steps, "MAX_FILE_BYTES", 100)
+    result = steps.run_a0(job_dir(tmp_path, TEXT_PDF))
+    assert (result.ok, result.reason) == (False, "file_too_large")
+
+
+# --- A1 --------------------------------------------------------------------------------------
+
+
+def test_a1_reads_the_text_layer_in_logical_order(tmp_path: Path) -> None:
+    truth = json.loads(TEXT_PDF.with_suffix(".json").read_text(encoding="utf-8"))
+    result = steps.run_a1(job_dir(tmp_path, TEXT_PDF))
+    assert result.ok
+    assert result.page_count == 3
+    assert [p.source for p in result.pages] == ["text_layer_repaired"] * 3
+    assert truth["contract_number"] in result.pages[0].text
+    assert not list((tmp_path / JOB).glob("page-*.png"))
+
+
+def test_a1_sends_a_page_without_text_to_ocr(tmp_path: Path) -> None:
+    result = steps.run_a1(job_dir(tmp_path, pdf_bytes(blank_pdf())))
+    assert result.ok
+    (page,) = result.pages
+    assert (page.source, page.image, page.text) == ("ocr", "page-001.png", "")
+    assert (tmp_path / JOB / "page-001.png").is_file()
+
+
+def test_a1_scanned_contract_needs_ocr_on_every_page(tmp_path: Path) -> None:
+    result = steps.run_a1(job_dir(tmp_path, SCANNED_PDF))
+    assert result.ok
+    assert [p.source for p in result.pages] == ["ocr"] * 3
+
+
+def test_a1_unreadable(tmp_path: Path) -> None:
+    result = steps.run_a1(job_dir(tmp_path, b"not a pdf"))
+    assert (result.ok, result.reason) == (False, "unreadable")
+
+
+# --- A2 --------------------------------------------------------------------------------------
+
+
+def test_a2_mean_confidence_ignores_non_words() -> None:
+    header = "\t".join(["level"] * 12)
+    rows = [
+        "\t".join(["5", *["0"] * 9, "90", "word"]),
+        "\t".join(["5", *["0"] * 9, "70", "word"]),
+        "\t".join(["4", *["0"] * 9, "-1", ""]),
+    ]
+    assert steps._mean_confidence("\n".join([header, *rows])) == 0.8
+    assert steps._mean_confidence(header) == 0.0
+
+
+def test_a2_without_an_a1_result(tmp_path: Path) -> None:
+    assert steps.run_a2(job_dir(tmp_path, TEXT_PDF)) == A2Result(ok=False, reason="no_a1_result")
+
+
+def tesseract_available() -> bool:
+    if shutil.which("tesseract") is None:
+        return False
+    languages = subprocess.run(
+        ["tesseract", "--list-langs"],  # noqa: S607 (test environment probe)
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    return {"ara", "eng"} <= set(languages)
+
+
+@pytest.fixture
+def ocr() -> None:
+    if not tesseract_available():
+        if os.environ.get("LEASE_REQUIRE_OCR_TESTS") == "1":
+            pytest.fail("LEASE_REQUIRE_OCR_TESTS=1 but Tesseract with ara+eng is missing")
+        pytest.skip("Tesseract with ara and eng is not installed")
+
+
+@pytest.mark.usefixtures("ocr")
+def test_a2_reads_a_scanned_page(tmp_path: Path) -> None:
+    truth = json.loads(SCANNED_PDF.with_suffix(".json").read_text(encoding="utf-8"))
+    directory = job_dir(tmp_path, SCANNED_PDF)
+    a1 = steps.run_a1(directory)
+    first = A1Result(ok=True, page_count=a1.page_count, pages=a1.pages[:1])
+    write_atomic(result_path(directory, "a1"), first)
+    result = steps.run_a2(directory)
+    assert result.ok
+    (page,) = result.pages
+    assert page.number == 1
+    assert 0.5 < page.confidence <= 1.0
+    assert truth["contract_number"].split("-")[1] in page.text
+
+
+# --- step entry point ------------------------------------------------------------------------
+
+
+def test_steps_main(tmp_path: Path) -> None:
+    assert steps.main(["a9", str(tmp_path)]) == 2
+    directory = job_dir(tmp_path, TEXT_PDF)
+    assert steps.main(["a0", str(directory)]) == 0
+    result = read_result(directory, "a0")
+    assert isinstance(result, A0Result)
+    assert result.ok
+
+
+# --- sandbox poller --------------------------------------------------------------------------
+
+
+def test_ready_follows_the_step_order(tmp_path: Path) -> None:
+    directory = job_dir(tmp_path, TEXT_PDF)
+    assert sandbox.ready(directory, "a0")
+    assert not sandbox.ready(directory, "a1")  # no A0 result yet
+    write_atomic(result_path(directory, "a0"), A0Result(ok=False, reason="javascript"))
+    assert not sandbox.ready(directory, "a0")  # done
+    assert not sandbox.ready(directory, "a1")  # A0 refused the file
+    result_path(directory, "a0").unlink()
+    write_atomic(result_path(directory, "a0"), A0Result(ok=True, page_count=1))
+    assert sandbox.ready(directory, "a1")
+    text_page = A1Page(number=1, source="text_layer_repaired", text="نص", reason="text_layer")
+    write_atomic(result_path(directory, "a1"), A1Result(ok=True, page_count=1, pages=[text_page]))
+    assert not sandbox.ready(directory, "a2")  # nothing to OCR
+
+
+def test_ready_needs_a_request(tmp_path: Path) -> None:
+    directory = job_dir(tmp_path, TEXT_PDF)
+    (directory / REQUEST_NAME).unlink()
+    assert not sandbox.ready(directory, "a0")
+
+
+def test_poll_once_runs_the_step_in_a_fresh_process(tmp_path: Path) -> None:
+    directory = job_dir(tmp_path, TEXT_PDF)
+    (tmp_path / "stray-file").write_text("x", encoding="utf-8")
+    assert sandbox.poll_once(tmp_path, "a0") == 1
+    assert sandbox.poll_once(tmp_path, "a0") == 0  # done once
+    result = read_result(directory, "a0")
+    assert isinstance(result, A0Result)
+    assert result.ok
+
+
+def test_t16_the_step_process_gets_no_database_or_other_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LEASE_DB_INGEST_PASSWORD", "synthetic-not-a-secret")
+    monkeypatch.setenv("LEASE_DB_HOST", "db")
+    seen: dict[str, Any] = {}
+
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        seen["command"], seen["env"] = command, kwargs["env"]
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(sandbox.subprocess, "run", fake_run)
+    directory = job_dir(tmp_path, TEXT_PDF)
+    sandbox.run_step(directory, "a0")
+    assert set(seen["env"]) == {"PATH", "PYTHONPATH"}
+    assert seen["command"][:3] == [sys.executable, "-m", "lease_rag.ingestion.steps"]
+    # The fake wrote no result, so the poller records a failed one.
+    assert read_result(directory, "a0") == A0Result(ok=False, reason="no_result")
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [("crash", "crashed"), ("timeout", "timeout")],
+)
+def test_a_crash_or_timeout_becomes_a_failed_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str, reason: str
+) -> None:
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return subprocess.CompletedProcess(command, -9)
+
+    monkeypatch.setattr(sandbox.subprocess, "run", fake_run)
+    directory = job_dir(tmp_path, TEXT_PDF)
+    write_atomic(result_path(directory, "a0"), A0Result(ok=True, page_count=3))
+    sandbox.run_step(directory, "a1")
+    assert read_result(directory, "a1") == A1Result(ok=False, reason=reason)
+
+
+def test_sandbox_main_rejects_an_unknown_step() -> None:
+    assert sandbox.main(["b1"]) == 2
