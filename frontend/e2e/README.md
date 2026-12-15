@@ -1,0 +1,39 @@
+# End-to-end checks (Playwright)
+
+Browser checks of the frontend against the **local development stack** with the synthetic
+development seed. Not part of CI.
+
+## Prerequisites
+
+1. The development stack runs as the repository README describes (`db`, `migrate`, `seed`, `api`).
+   The API listens on `127.0.0.1:8000`.
+2. Chromium for Playwright: `npx playwright install chromium` (no system packages, no admin rights).
+3. The Vite dev server: `npm run dev` (port 5173). The suite does not start it.
+
+## Users
+
+The development login has **no passwords** (ADR-0012): a user is chosen by user name. The suite
+reads the user names from environment variables, so no account name is fixed in the code:
+
+| Variable | Development seed user | Used for |
+|---|---|---|
+| `E2E_USER_A` | `city_a` (Riyadh, Jeddah) | most scenarios |
+| `E2E_USER_B` | `city_b` (Dammam) | the cross-city (IDOR) scenario |
+| `E2E_ADMIN` | `admin` | admin menu and tabs |
+| `E2E_INACTIVE` | `inactive` | the single failed login |
+
+`E2E_PASS_A`, `E2E_PASS_B`, and `E2E_ADMIN_PASS` are not used: the development login takes no
+password. A real login (ADR-0012) will need them, and they must then come from the environment
+only, never from a file. A test whose variable is unset is skipped with the variable's name.
+
+```sh
+E2E_USER_A=city_a E2E_USER_B=city_b E2E_ADMIN=admin E2E_INACTIVE=inactive npm run test:e2e
+```
+
+## Limits
+
+- One worker, no retries. At most **one** failed login in the whole suite (the login rate limit is
+  5 failures per 15 minutes per source).
+- Every test fails if the page requests anything outside `localhost` / `127.0.0.1`.
+- Traces and screenshots are kept only for failing tests, in `test-results/`, which is git-ignored.
+  Do not attach them to issues or pull requests.

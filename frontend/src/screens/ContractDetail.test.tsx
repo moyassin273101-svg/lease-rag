@@ -1,0 +1,153 @@
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { App } from '../App'
+import { calls, json, stubApi, type Routes } from '../test/stubApi'
+
+const LIVE = 'GET /api/health/live'
+const ME = 'GET /api/me'
+const DEV_USERS = 'GET /api/auth/dev-users'
+
+const ID = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'
+const OTHER_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
+const DETAIL = `GET /api/contracts/${ID}`
+const OTHER = `GET /api/contracts/${OTHER_ID}`
+
+const RIYADH = { id: 'c-1', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
+const READER = {
+  id: 'u-1',
+  display_name: 'قارئ تجريبي',
+  cities: [RIYADH],
+  permissions: ['contract:read'],
+}
+const CONTRACT = {
+  id: ID,
+  contract_number: 'SYN-3001',
+  status: 'active',
+  effective_from: '2025-02-01',
+  effective_to: '2026-01-31',
+  city: RIYADH,
+  archived: false,
+  page_count: 14,
+}
+const NOT_FOUND_BODY = { error: { code: 'not_found', message: 'Not Found', request_id: 'r1' } }
+const NOT_FOUND_TEXT = 'العقد غير موجود أو لا تملك صلاحية الوصول إليه'
+
+function base(extra: Routes): Routes {
+  return { [LIVE]: json({ status: 'ok' }), [ME]: json(READER), ...extra }
+}
+
+function open(path: string) {
+  window.history.replaceState(null, '', path)
+  return render(<App />)
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('contract detail', () => {
+  it('shows exactly the fields the API returns, with Arabic digits and dates', async () => {
+    stubApi(base({ [DETAIL]: json(CONTRACT) }))
+    open(`/contracts/${ID}`)
+
+    const heading = await screen.findByRole('heading', { name: /SYN-3001/ })
+    const section = heading.closest('section')
+    if (section === null) {
+      throw new Error('no section')
+    }
+    const fields = within(section)
+    expect(fields.getByText('الرياض')).toBeInTheDocument()
+    expect(fields.getByText('ساري')).toBeInTheDocument()
+    expect(fields.getByText('١ فبراير ٢٠٢٥')).toBeInTheDocument()
+    expect(fields.getByText('٣١ يناير ٢٠٢٦')).toBeInTheDocument()
+    expect(fields.getByText('١٤')).toBeInTheDocument()
+    // Not archived: no archive row is invented.
+    expect(fields.queryByText('مؤرشف')).not.toBeInTheDocument()
+    expect(section).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('shows one identical view for a missing, a forbidden, and a malformed ID', async () => {
+    // The server answers missing and forbidden with the same 404; the page must not tell them apart.
+    stubApi(base({ [DETAIL]: json(NOT_FOUND_BODY, 404), [OTHER]: json(NOT_FOUND_BODY, 404) }))
+
+    const first = open(`/contracts/${ID}`)
+    await screen.findByRole('heading', { name: NOT_FOUND_TEXT })
+    const missing = first.container.querySelector('main')?.innerHTML
+    cleanup()
+
+    const second = open(`/contracts/${OTHER_ID}`)
+    await screen.findByRole('heading', { name: NOT_FOUND_TEXT })
+    const forbidden = second.container.querySelector('main')?.innerHTML
+    cleanup()
+
+    const third = open('/contracts/not-a-uuid')
+    await screen.findByRole('heading', { name: NOT_FOUND_TEXT })
+    const malformed = third.container.querySelector('main')?.innerHTML
+
+    expect(missing).toBeDefined()
+    expect(forbidden).toBe(missing)
+    expect(malformed).toBe(missing)
+  })
+
+  it('never calls the API for a malformed ID', async () => {
+    const fetchMock = stubApi(base({}))
+    open('/contracts/..%2Fadmin')
+
+    expect(await screen.findByRole('heading', { name: NOT_FOUND_TEXT })).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call.includes('/contracts'))).toEqual([])
+  })
+
+  it('goes back to the login screen on 401', async () => {
+    stubApi({
+      ...base({ [DETAIL]: json({ error: { code: 'unauthorized' } }, 401) }),
+      [DEV_USERS]: json({ users: [] }),
+    })
+    open(`/contracts/${ID}`)
+
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+  })
+
+  it('asks the user to wait on 429, without retrying', async () => {
+    const fetchMock = stubApi(base({ [DETAIL]: json({ error: { code: 'too_many_requests' } }, 429) }))
+    open(`/contracts/${ID}`)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('حاولت كثيرًا، انتظر قليلًا')
+    expect(calls(fetchMock).filter((call) => call === DETAIL)).toHaveLength(1)
+  })
+
+  it('shows a generic error with the request ID and nothing from the body', async () => {
+    stubApi(
+      base({
+        [DETAIL]: json(
+          {
+            error: { code: 'internal_error', message: 'Traceback secret', request_id: 'abc123' },
+          },
+          500,
+        ),
+      }),
+    )
+    open(`/contracts/${ID}`)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('تعذّر تحميل العقد.')
+    expect(alert).toHaveTextContent('abc123')
+    expect(screen.queryByText(/Traceback/)).not.toBeInTheDocument()
+  })
+
+  it('is reached from a contracts list row', async () => {
+    stubApi(
+      base({
+        'GET /api/contracts?limit=20': json({ items: [CONTRACT], next_cursor: null }),
+        [DETAIL]: json(CONTRACT),
+      }),
+    )
+    open('/contracts')
+
+    const link = await screen.findByRole('link', { name: 'SYN-3001' })
+    expect(link).toHaveAttribute('href', `/contracts/${ID}`)
+    link.click()
+    expect(await screen.findByRole('heading', { name: /SYN-3001/ })).toBeInTheDocument()
+  })
+})

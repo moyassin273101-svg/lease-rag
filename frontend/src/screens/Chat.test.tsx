@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
 import { json, stubApi, urlOf } from '../test/stubApi'
@@ -19,6 +19,15 @@ function routesFor(me: unknown) {
     [LIVE]: json({ status: 'ok' }),
     [ME]: json(me),
   }
+}
+
+/** The input is enabled once the chat port has loaded; typing earlier would be lost. */
+async function readyInput(): Promise<HTMLElement> {
+  const input = await screen.findByLabelText('سؤالك')
+  await vi.waitFor(() => {
+    expect(input).toBeEnabled()
+  })
+  return input
 }
 
 beforeEach(() => {
@@ -45,7 +54,7 @@ describe('chat shell', () => {
     const fetchMock = stubApi(routesFor(READER))
     render(<App />)
 
-    const input = await screen.findByLabelText('سؤالك')
+    const input = await readyInput()
     const submit = screen.getByRole('button', { name: 'إرسال' })
     expect(submit).toBeDisabled()
 
@@ -66,7 +75,7 @@ describe('chat shell', () => {
     stubApi(routesFor(READER))
     render(<App />)
 
-    const input = await screen.findByLabelText('سؤالك')
+    const input = await readyInput()
     fireEvent.change(input, { target: { value: 'أين شرط التجديد؟' } })
     fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
 
@@ -89,7 +98,7 @@ describe('chat shell', () => {
     stubApi(routesFor(READER))
     render(<App />)
 
-    fireEvent.change(await screen.findByLabelText('سؤالك'), {
+    fireEvent.change(await readyInput(), {
       target: { value: 'اعرض الصفحة' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
@@ -109,5 +118,21 @@ describe('chat shell', () => {
     expect(
       await screen.findByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('chat shell outside development', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('says "not available yet" and disables the input', async () => {
+    vi.stubEnv('DEV', false)
+    stubApi(routesFor(READER))
+    render(<App />)
+
+    expect(await screen.findByText('المحادثة: غير متاح بعد.')).toBeInTheDocument()
+    expect(screen.getByLabelText('سؤالك')).toBeDisabled()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })

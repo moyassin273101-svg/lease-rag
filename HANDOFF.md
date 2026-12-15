@@ -37,7 +37,7 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **4 — Ingestion of synthetic contracts, local development only** (P-14 PR-B, open pull request; `CLAUDE.md` still names 3b, F-74), on top of **3b** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
+| Phase | **4 — Ingestion of synthetic contracts, local development only** (P-14 PR-B, open pull request; `CLAUDE.md` still names 3b, F-79), on top of **3b** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
 | Branch | P-14 in three PRs: `chore/agents-md` (PR-A), then `feat/phase4-ingestion`, `feat/phase5a-search`. Merged: PR #11 (`feat/phase3b-db`, P-13) as `249a0ac`; PR #10 (`feat/phase3a-db-authz`, P-12) as `e41b556`; PR #8 as `b4752b0`; PR #7; PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
 | Commits | `main` includes the PR #10 merge (P-12). P-13 commits on `feat/phase3b-db`: plan; infrastructure; init-env; migrations 0009–0013; grants and RLS (0014); functions (0015–0018); application; CI snapshot summary script; test adaptations; fixes; tests; CI workflow; docs |
@@ -77,6 +77,8 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-14 | `contract:read_all` holder (OPEN-16): only the rent department manager (the administrator), granted only through the bootstrap path; administrators cannot grant it; every read allowed only by it is audited (user, contract, operation, no content) | Accepted (P-13 addendum, project lead) | database-security.md §16, rbac-authorization.md §5 |
 | 2026-12-14 | Audit of reads (OPEN-13, in part): reads allowed only by `read_all` are audited, other reads not yet; `audit_log` kept indefinitely until retention is decided | Accepted in part (P-13) | database-security.md §14, §16 |
 | 2026-12-14 | Rate limits (F-52): 120 requests per minute per user, fixed window; chat 10 per minute; login limits per source and a global circuit (F-51) | Accepted (P-13) | [ADR-0010](docs/adr/0010-right-sized-scalability.md) addendum |
+| 2026-12-15 | Search contract (F-72): `POST /api/search` as in frontend-api-needs.md §9 accepted as a proposal; the backend may adjust it and the frontend follows; rate limit 30 searches per minute per user, within ADR-0010 | Accepted (Architect, recorded in P-16F) | docs/design/frontend-api-needs.md §9 |
+| 2026-12-15 | Chat permission (F-69): chat is gated by `contract:read` or `contract:read_all`; no `chat:query` permission | Accepted (Architect, recorded in P-16F) | docs/design/frontend-api-needs.md §5 |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -117,10 +119,69 @@ Newest first. One entry per executed prompt.
   read-only root, uid 10001, no credential variable, no route to `db`).
 - Existing development databases must be recreated once (`down -v`, delete `.env.dev`, start at
   step 1 of the README): `lease_fetch` gets its password only when the database is first created.
-- Not done / deferred: Graph fetcher (Phase 4b, OPEN-17/18); per-job sandbox mounts (F-75);
+- Not done / deferred: Graph fetcher (Phase 4b, OPEN-17/18); per-job sandbox mounts (F-80);
   contract flag on a new version (OPEN-24); search, evaluation, provider ports, `/api/search` (PR-C).
 - Questions for the Architect: OPEN-23 (provisional contract numbers), OPEN-24 (version flag),
-  F-74 (authorize the `CLAUDE.md` phase line), F-75 (accept or design per-job isolation).
+  F-79 (authorize the `CLAUDE.md` phase line), F-80 (accept or design per-job isolation).
+### P-16F — Frontend: Playwright end-to-end checks against the local dev stack — 2026-12-15
+- Branch `feat/frontend-e2e` from `origin/main` after the PR #14 merge (`7126b4c`). PR opened, not
+  merged. Changed only `frontend/` and this file.
+- Dependency: `@playwright/test` 1.66.0, exact pin, devDependency; license Apache-2.0 on npm (also
+  `playwright` and `playwright-core` 1.66.0, Apache-2.0). Approved by name in the prompt. Browser:
+  Chromium headless shell via `npx playwright install chromium`, no system packages.
+- Built: `frontend/playwright.config.ts` (Chromium, 1 worker, no retries, locale `ar`, no
+  web server start), `frontend/e2e/` (10 scenarios, own `tsconfig.json`, README), script
+  `test:e2e`; Vitest limited to `src/**/*.test.*`; `frontend/.gitignore` for Playwright output;
+  traces and screenshots only on failure. Not wired into CI. User names come from environment
+  variables only; the development login has no password, so no `E2E_PASS_*` value is used.
+- Run: all 10 scenarios passed in headless Chromium against the development API and the Vite dev
+  server: shell RTL/`ar` and no request outside localhost; A sees only A's cities; detail with
+  Arabic-Indic digits; another city's ID, an unknown UUID, and a malformed ID give one identical
+  view, API `404`; security headers (`Cache-Control: no-store`, `nosniff`, `no-referrer`, CSP,
+  `Permissions-Policy`, `X-Request-ID`); search query not in URL, history, or title, markup shown
+  as text, 500-character limit; menus and admin tabs follow `/me` permissions (presentation
+  only, the server is the gate); keyboard path login → menu → chat chip → Escape returns focus;
+  logout → `/api/me` `401`, protected routes and back show no contract data; one failed login
+  (inactive user) with the generic message.
+- Stack: the database of the main checkout's compose project was running and was reused;
+  `api` was started there with `up --no-deps` (no `worker`, `migrate`, `seed`), then stopped and
+  removed. The Vite dev server on port 5173 was a process left from P-15F (F-75); it was stopped.
+- Verification run (local): ESLint, `tsc --noEmit` (app and e2e), Vitest 57 tests,
+  `vite build`, `npm run check:bundle`, `npm audit --audit-level=high` (0), `npm run test:e2e`
+  (10 passed), `check_docs.py`.
+- Architect decisions recorded in §4: F-72 (search contract accepted as a proposal, 30 searches
+  per minute per user) and F-69 (chat gated by `contract:read` / `contract:read_all`).
+- Not done / deferred: e2e in CI; checks against a real authenticator (ADR-0012).
+- Questions for the Architect: F-75, F-76 (§6).
+
+### P-15F — Frontend: contract detail, search screen (mock), mocks out of production, UI states — 2026-12-15
+- Branch `feat/frontend-search-detail` from `origin/main` (`cffd5f7`). PR opened, not merged. Changed
+  only `frontend/`, `docs/design/frontend-api-needs.md` (§7, §8, new §9), and this file. No new
+  dependency.
+- Built: contract detail `/contracts/:id` on `GET /api/contracts/{id}` (only the returned fields;
+  client-side UUID check, a malformed ID shows the same not-found view as a `404` without a
+  request; `401` to login; `429` message, no retry; other errors generic with the request ID);
+  list rows link to it; search `/search` behind a `SearchClient` port with a development mock
+  (query in the POST body only, trimmed, 500 characters with a counter, one request in flight,
+  plain-text snippets with offset highlights, no score); typed ports (`frontend/src/ports/`) that
+  load the admin, chat, and search mocks only when `import.meta.env.DEV`; production shows
+  «غير متاح بعد»; loading (`aria-busy`), empty, error states and live-region counts on the
+  contracts list, detail, search, and admin screens.
+- Proposed contract `POST /api/search` written in `docs/design/frontend-api-needs.md` §9
+  (proposed — backend may adjust).
+- Verification run (local): ESLint, `tsc --noEmit`, Vitest 57 tests in 8 files (37 earlier tests
+  kept green), production bundle test `src/test/bundle.test.ts` (`npm run check:bundle`; run by
+  CI's `npx vitest run`; shown to fail on a development build), `vite build`,
+  `npm audit --audit-level=high` (0), `check_docs.py`.
+- Dev stack check (F-71): the Chrome automation extension was not connected, so the check ran over
+  HTTP through the Vite dev server's `/api` proxy, not in a browser. Port 5432 was held by the
+  main checkout's database, so `api` was started there with the README compose command (no
+  `worker`, `migrate`, or `seed`), then stopped and removed. Results: page served; dev login
+  `204`; `/me` as City user A; list of 5 contracts; detail `200` with `page_count`; unknown ID,
+  malformed ID, and another city's contract all `404` with identical bodies apart from the
+  request ID; logout `204`, then `/me` `401`.
+- Not done / deferred: rendering in a real browser; real search, admin, and chat endpoints.
+- Questions for the Architect: F-72 to F-74 (§6).
 
 ### P-14F — Frontend: admin screens and chat shell, frontend only — 2026-12-15
 - Branch `feat/frontend-admin-chat` from `main` (`e41b556`). PR opened, not merged. No file outside
@@ -652,12 +713,17 @@ Newest first. One entry per executed prompt.
 | F-67 | Info | P-13: `CLAUDE.md` still says "Plan and what exists: `docs/design/phase3a-plan.md`" under the new phase line; P-13 authorized only the phase line | Resolved (P-14 PR-A): pointer now names the Phase 3b plan |
 | F-68 | Low | P-13: while the global circuit is open, a real user who mistypes their own name gets `429` instead of `401`, and an attacker can keep the circuit open with more than 50 failures per 5 minutes. Correct logins are not affected. The production procedure removes the bootstrap password after use, but that step is not verified in any environment | Open — information |
 | F-69 | Info | P-14F: the chat screen has no permission to gate it; `chat:query` is not in the permission catalogue. The menu gates Chat on `contract:read` / `contract:read_all` as a presentation stand-in until the backend adds `chat:query` or names `contract:read` as the chat permission (docs/design/frontend-api-needs.md §5) | Open — Architect to decide |
-| F-70 | Low | P-14F: the typed mock modules (`frontend/src/mocks/`) are included in the production bundle until the admin and chat endpoints exist; they hold synthetic data only. Remove each mock when its endpoint lands | Open |
-| F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Open — information |
-| F-72 | Medium | P-14 PR-B: the first version of the Stage A0 scan for `/JavaScript`, `/JS`, and `/EmbeddedFiles` followed `/Parent` back-references, so its cost grew exponentially with the page count (about 30 minutes for a 101-page synthetic file): a small crafted PDF could hold a sandbox until its time limit | Resolved in the same PR before it was opened: every object is visited once, the walk is bounded (200,000 objects, larger files are refused), tests added |
-| F-73 | Low | P-14 PR-B: the security snapshot (T14) never included the `ingest` schema (added by P-13), so its grants and its six job functions were outside the reviewed snapshot. T23 did check those functions | Resolved (P-14 PR-B): the snapshot covers `ingest`; the six functions of 0016 appear as added in this PR's snapshot diff next to the two new ones |
-| F-74 | Info | P-14 PR-B: `CLAUDE.md` still says "Current phase: Phase 3b" and rule 3 / "Before starting…" speak of the current phase; P-14 authorized only the AGENTS.md line and the plan pointer | Open — needs authorization to change the phase line |
-| F-75 | Medium | P-14 PR-B: the three Stage A sandboxes mount the whole scratch volume and run under one uid, not one job directory each (ADR-0004 asks for a per-job scratch directory). A step compromised by a malicious PDF could read or alter the files of another job in flight. It still has no network, no credential, and no database access; the loader validates every result against a strict schema and cross-checks page counts and the content hash. A per-job mount needs one container per job (an orchestrator, or the Docker socket, which would be a larger risk) | Open — accept for development, or design the orchestrator before real contracts (OPEN-7) |
-| F-76 | Info | P-14 PR-B: choices beyond the prompt, to confirm: (1) provisional contract number `DOC-<16 hex>`; the read number is only a field (OPEN-23). (2) The renewal suggestion is the field `previous_contract_number`; the loader links nothing. (3) The loader got `SELECT` on three columns of `cities` and two of `city_variants` (reference data) for the city suggestion — planned in the Phase 4 plan before implementation, not added to make a test pass. (4) No flag on a new document version (OPEN-24). (5) Pages are kept per document version on re-processing. (6) The font's license file names "The Amiri Project Authors" with the project URL and no personal address. (7) Development file store: a compose volume, `<sha256>.pdf` (OPEN-8 stays open). (8) The scanned fixture is 0.8 MB in the repository | Open — confirm |
-| F-77 | Info | P-14 PR-B: on the scanned synthetic contract OCR misreads some values (a unit number, a party name). Expected with Tesseract fast models; such fields are stored with `source = 'ocr'`, the page confidence, and `verified = false`, and need the human verification step that is not built yet | Open — information |
-| F-78 | Info | P-14 PR-B: a ShellCheck container image (`koalaman/shellcheck:stable`) was pulled from Docker Hub on the developer machine to lint `scripts/ci/ingest_smoke.sh` once; it is not part of the repository or of CI (actionlint runs ShellCheck on workflow `run:` blocks only, not on script files) | Open — information; consider linting `scripts/**/*.sh` in CI |
+| F-70 | Low | P-14F: the typed mock modules (`frontend/src/mocks/`) are included in the production bundle until the admin and chat endpoints exist; they hold synthetic data only. Remove each mock when its endpoint lands | Resolved (P-15F): mocks load only in development through `frontend/src/ports/`; `src/test/bundle.test.ts` fails if a mock module or `SYN-` value reaches the production bundle |
+| F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Resolved (P-16F): scenarios 1–10 ran in headless Chromium against the development stack and passed (`frontend/e2e/`) |
+| F-75 | Low | P-16F: in P-15F the Vite dev server outlived its stopped background task (the task ended the shell, not the `node` process); it kept port 5173 until P-16F found and stopped it. Stop dev servers by process ID, and check the port afterwards | Open — information |
+| F-76 | Info | P-16F: the e2e suite is local only and not in CI; it needs the dev stack and Chromium. Adding it to CI needs a compose-based job (a `.github/` change, not in this scope) | Open — Architect to decide |
+| F-72 | Info | P-15F: `POST /api/search` is a frontend proposal (frontend-api-needs.md §9). Open for the backend (P-14 PR-C): whether `city_name` is the Arabic name, the offset unit for `highlights` (proposed: UTF-16 code units), and the rate limit for search | Open — backend to decide |
+| F-73 | Info | P-15F: the dev check used the main checkout's compose project (branch `feat/phase4-ingestion` at the time); starting `api` there made compose recreate `lease-rag-db-1` (data volume kept). Only `api` was started, then stopped and removed; the database container was left running | Open — information |
+| F-74 | Info | P-15F: the detail screen accepts only the hyphenated UUID form the API returns, while the server also parses other UUID spellings (no hyphens, braces, `urn:uuid:`). Such addresses show the not-found view without a request; the visible result equals the server's 404 | Open — information |
+| F-77 | Medium | P-14 PR-B: the first version of the Stage A0 scan for `/JavaScript`, `/JS`, and `/EmbeddedFiles` followed `/Parent` back-references, so its cost grew exponentially with the page count (about 30 minutes for a 101-page synthetic file): a small crafted PDF could hold a sandbox until its time limit | Resolved in the same PR before it was opened: every object is visited once, the walk is bounded (200,000 objects, larger files are refused), tests added |
+| F-78 | Low | P-14 PR-B: the security snapshot (T14) never included the `ingest` schema (added by P-13), so its grants and its six job functions were outside the reviewed snapshot. T23 did check those functions | Resolved (P-14 PR-B): the snapshot covers `ingest`; the six functions of 0016 appear as added in this PR's snapshot diff next to the two new ones |
+| F-79 | Info | P-14 PR-B: `CLAUDE.md` still says "Current phase: Phase 3b" and rule 3 / "Before starting…" speak of the current phase; P-14 authorized only the AGENTS.md line and the plan pointer | Open — needs authorization to change the phase line |
+| F-80 | Medium | P-14 PR-B: the three Stage A sandboxes mount the whole scratch volume and run under one uid, not one job directory each (ADR-0004 asks for a per-job scratch directory). A step compromised by a malicious PDF could read or alter the files of another job in flight. It still has no network, no credential, and no database access; the loader validates every result against a strict schema and cross-checks page counts and the content hash. A per-job mount needs one container per job (an orchestrator, or the Docker socket, which would be a larger risk) | Open — accept for development, or design the orchestrator before real contracts (OPEN-7) |
+| F-81 | Info | P-14 PR-B: choices beyond the prompt, to confirm: (1) provisional contract number `DOC-<16 hex>`; the read number is only a field (OPEN-23). (2) The renewal suggestion is the field `previous_contract_number`; the loader links nothing. (3) The loader got `SELECT` on three columns of `cities` and two of `city_variants` (reference data) for the city suggestion — planned in the Phase 4 plan before implementation, not added to make a test pass. (4) No flag on a new document version (OPEN-24). (5) Pages are kept per document version on re-processing. (6) The font's license file names "The Amiri Project Authors" with the project URL and no personal address. (7) Development file store: a compose volume, `<sha256>.pdf` (OPEN-8 stays open). (8) The scanned fixture is 0.8 MB in the repository | Open — confirm |
+| F-82 | Info | P-14 PR-B: on the scanned synthetic contract OCR misreads some values (a unit number, a party name). Expected with Tesseract fast models; such fields are stored with `source = 'ocr'`, the page confidence, and `verified = false`, and need the human verification step that is not built yet | Open — information |
+| F-83 | Info | P-14 PR-B: a ShellCheck container image (`koalaman/shellcheck:stable`) was pulled from Docker Hub on the developer machine to lint `scripts/ci/ingest_smoke.sh` once; it is not part of the repository or of CI (actionlint runs ShellCheck on workflow `run:` blocks only, not on script files) | Open — information; consider linting `scripts/**/*.sh` in CI |

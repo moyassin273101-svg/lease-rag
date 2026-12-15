@@ -175,6 +175,15 @@ the open panel, and the panel is closed by Escape or its close button.
 |---|---|---|
 | `frontend/src/mocks/admin.ts` | `GET /api/admin/pending-contracts`, `GET /api/cities`, `POST /api/admin/contracts/{id}/city`, `GET /api/admin/cities`, `GET /api/admin/users` | Pending queue, city list, users |
 | `frontend/src/mocks/chat.ts` | `POST /api/chat` (streamed) and `GET /api/contracts/{id}/pages/{page}` | Chat and contract page panel |
+| `frontend/src/mocks/search.ts` | `POST /api/search` (§9) | Search |
+
+Since P-15F the screens reach the mocks only through typed ports in `frontend/src/ports/`
+(`AdminPort`, `ChatPort`, `SearchClient`). A port loads its mock with a dynamic import guarded by
+`import.meta.env.DEV`, so a production build contains no mock module and no `SYN-` value; there
+the screen says «غير متاح بعد» (not available yet). `frontend/src/test/bundle.test.ts` (also
+`npm run check:bundle`) builds the application in production mode and fails if any mock module
+or `SYN-` value reaches the bundle. Replacing a mock is a one-file change: an `src/api/*` client
+that implements the port.
 
 All mock values are synthetic: contract numbers start with `SYN-`, users are labelled
 `(تجريبي)` / "(mock)", and no real contract text or personal data appears (CLAUDE.md rule 15).
@@ -187,6 +196,57 @@ All mock values are synthetic: contract numbers start with `SYN-`, users are lab
   of `contract:assign_city`, `city:manage`, `user:manage`, `user:manage_cities`.
 - Direct navigation to a screen the permissions do not suggest shows a "no permission" panel; the
   server still decides, so this is not a security control.
-- No user text is ever placed in an address. The chat question is a POST body.
+- No user text is ever placed in an address. The chat question and the search query are POST
+  bodies; neither goes into the history state or the document title.
 - All mock data carries a visible **mock** badge (`role="note"`).
 - Dates are Arabic with Arabic-Indic digits; contract numbers stay left-to-right identifiers.
+- `GET /api/contracts/{id}` (P-15F): the detail screen sends only an ID of UUID form; any other
+  value shows the same «العقد غير موجود أو لا تملك صلاحية الوصول إليه» view as a `404`, without a
+  request. `401` returns to the login screen, `429` asks the user to wait (no automatic retry),
+  any other error shows a generic message with the `request_id` (from `X-Request-ID` or the
+  error body) and nothing else from the response.
+
+## 9. POST /api/search (proposed for P-14 PR-C)
+
+**Status: proposed — the backend may adjust; the frontend follows the backend.** Built against
+`frontend/src/mocks/search.ts` through the `SearchClient` port (`frontend/src/ports/search.ts`).
+
+**`POST /api/search`** — permission `contract:read` or `contract:read_all` (the frontend shows the
+menu item for either; the server decides). Results only from contracts the caller may see, under
+the same city scope and RLS as `/contracts`.
+
+Request body (JSON; the query is never in the URL):
+
+```json
+{ "query": "string, 1–500 characters after trimming", "limit": 10 }
+```
+
+`limit` is optional, an integer from 1 to 20.
+
+Response:
+
+```json
+{
+  "results": [
+    {
+      "contract_id": "uuid",
+      "contract_number": "SYN-2001",
+      "city_name": "الرياض",
+      "page": 3,
+      "snippet": "plain text",
+      "highlights": [{ "start": 12, "end": 18 }]
+    }
+  ],
+  "request_id": "string"
+}
+```
+
+- `snippet` is plain text. The frontend renders it as text only and never as HTML; markup in a
+  snippet is shown literally.
+- `highlights` are offsets into `snippet` in UTF-16 code units (JavaScript string indexes),
+  `start` inclusive, `end` exclusive. Out-of-range, empty, and overlapping ranges are ignored.
+- No score is returned or shown. No total is returned.
+- Errors use the existing error body. `401`, `429`, and other errors are handled as on the detail
+  screen; error messages never repeat the query.
+- Open for the backend: whether `city_name` is the Arabic name (the mock assumes it is), and the
+  rate limit for search (ADR-0010 sets 10 per minute for chat).

@@ -5,6 +5,7 @@ import { fetchMe, type Me } from './api/session'
 import {
   canManageAdmin,
   canReadContracts,
+  canSearch,
   canUseChat,
   hasAnyPermission,
   PERMISSION,
@@ -17,8 +18,10 @@ import { MainNav } from './components/MainNav'
 import { AdminIndex, AdminPage } from './screens/AdminPage'
 import { ChatScreen } from './screens/ChatScreen'
 import { CityListScreen } from './screens/CityListScreen'
+import { ContractDetailScreen } from './screens/ContractDetail'
 import { NoPermission, NotFound } from './screens/Messages'
 import { PendingCityQueue } from './screens/PendingCityQueue'
+import { SearchScreen } from './screens/SearchScreen'
 import { UsersScreen } from './screens/UsersScreen'
 
 type Session =
@@ -117,6 +120,22 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           ) : (
             <NoPermission />
           )
+        }
+      />
+      <Route
+        path="/contracts/:id"
+        element={
+          canReadContracts(me) ? (
+            <ContractDetailScreen onSessionEnded={onSessionEnded} />
+          ) : (
+            <NoPermission />
+          )
+        }
+      />
+      <Route
+        path="/search"
+        element={
+          canSearch(me) ? <SearchScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
         }
       />
       <Route path="/chat" element={canUseChat(me) ? <ChatScreen /> : <NoPermission />} />

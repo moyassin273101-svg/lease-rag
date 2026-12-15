@@ -189,14 +189,14 @@ Built as planned, with these differences and additions.
 
 | Topic | Plan | Built |
 |---|---|---|
-| Sandbox mount (§4) | — | Each sandbox mounts the scratch **root** (all job directories), not one job's directory: a per-job mount needs one container per job, started by an orchestrator or through the Docker socket, and neither was built. Finding F-75 |
+| Sandbox mount (§4) | — | Each sandbox mounts the scratch **root** (all job directories), not one job's directory: a per-job mount needs one container per job, started by an orchestrator or through the Docker socket, and neither was built. Finding F-80 |
 | Page image for OCR | Rendered page images | Written by A1 as 8-bit grayscale PNG with the standard library; no image library is in the ingestion image (Pillow is a development dependency of the generator only) |
-| A0 object scan | Look for `/JavaScript`, `/JS`, `/EmbeddedFiles` | Each PDF object is visited once and the walk is bounded (200,000 objects; a larger file is refused). The first version followed `/Parent` links and took minutes on a 101-page file (found by a test, fixed, F-72) |
+| A0 object scan | Look for `/JavaScript`, `/JS`, `/EmbeddedFiles` | Each PDF object is visited once and the walk is bounded (200,000 objects; a larger file is refused). The first version followed `/Parent` links and took minutes on a 101-page file (found by a test, fixed, F-77) |
 | Step environment | No database variables | The step process gets `PATH` and the package location only; nothing is inherited |
 | Pages on re-processing | — | Pages belong to the document version; a second run of the same version keeps them (`ON CONFLICT DO NOTHING`) and adds fields and chunks under a new run |
 | City suggestion | One row when exactly one city follows the location label | Written only while the contract is still in the reserved city; confidence 0.6 × the page's OCR confidence (0.6 for a text layer) |
 | T33 "flag the contract" | Open question | Not built: no flag column (OPEN-24). The new version and its job are audited |
-| Security snapshot (T14) | Regenerate | The snapshot did not cover the `ingest` schema since Phase 3b; it does now, so the six job functions of 0016 appear as added next to the two new ones (F-73) |
+| Security snapshot (T14) | Regenerate | The snapshot did not cover the `ingest` schema since Phase 3b; it does now, so the six job functions of 0016 appear as added next to the two new ones (F-78) |
 | CI | Build, Trivy, Tesseract on the runner, smoke run | As planned; the smoke run also checks isolation on the running containers (network mode, read-only root, uid, no credential variable, no route to the database host) |
 
 **Numbers.** 19 migrations; 94 policies (9 new); 45 `SECURITY DEFINER` functions (2 new); 21

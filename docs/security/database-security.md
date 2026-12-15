@@ -153,7 +153,7 @@ Details and the test map are in [docs/design/phase4-plan.md](../design/phase4-pl
   development the files are in a compose volume, written by the register tool, read-only for the
   loader.
 - The three sandboxes share the scratch volume and one uid, so a compromised step could read or
-  change the files of another job that is in flight (finding F-75). The loader's schema
+  change the files of another job that is in flight (finding F-80). The loader's schema
   validation and cross-checks limit what a changed result can do; a per-job mount needs an
   orchestrator that starts one container per job, which this phase did not build.
 - No embedding, no search, no model call (PR-C and Phase 5).

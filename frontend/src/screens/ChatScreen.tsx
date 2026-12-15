@@ -1,11 +1,9 @@
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 
 import { MockBadge } from '../components/MockBadge'
-import {
-  getMockContractPage,
-  streamMockAnswer,
-  type Citation,
-} from '../mocks/chat'
+import { NotAvailable } from '../components/NotAvailable'
+import { loadChatPort, type ChatPort, type Citation, type ContractPageText } from '../ports/chat'
+import { usePort } from '../ports/usePort'
 import { formatNumber } from '../utils/format'
 
 interface DisplayMessage {
@@ -34,6 +32,8 @@ export function ChatScreen() {
   const [question, setQuestion] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [selected, setSelected] = useState<Citation | null>(null)
+  const chat = usePort(loadChatPort)
+  const port = chat.state === 'ready' ? chat.port : null
 
   useEffect(
     () => () => {
@@ -60,7 +60,7 @@ export function ChatScreen() {
   async function send(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
     const text = question.trim()
-    if (text === '' || streaming) {
+    if (text === '' || streaming || port === null) {
       return
     }
     setQuestion('')
@@ -75,7 +75,7 @@ export function ChatScreen() {
     const controller = new AbortController()
     activeStream.current = controller
     try {
-      const outcome = await streamMockAnswer(
+      const outcome = await port.streamAnswer(
         { question: text },
         {
           onDelta: (delta) => {
@@ -110,8 +110,9 @@ export function ChatScreen() {
         <h2 id="chat-title" className="panel__title">
           المحادثة
         </h2>
-        <MockBadge label="المحادثة والمراجع" />
+        {chat.state !== 'unavailable' && <MockBadge label="المحادثة والمراجع" />}
       </div>
+      {chat.state === 'unavailable' && <NotAvailable what="المحادثة" />}
 
       <div className="chat__messages" aria-live="polite" aria-busy={streaming}>
         {messages.length === 0 ? (
@@ -181,7 +182,7 @@ export function ChatScreen() {
           rows={3}
           maxLength={MAX_QUESTION_LENGTH}
           value={question}
-          disabled={streaming}
+          disabled={streaming || port === null}
           aria-describedby={hintId}
           onChange={(event) => {
             setQuestion(event.target.value)
@@ -190,19 +191,47 @@ export function ChatScreen() {
         <p id={hintId} className="muted form__hint">
           يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. الإجابة الحالية تجريبية.
         </p>
-        <button type="submit" className="button button--primary" disabled={streaming || question.trim() === ''}>
+        <button type="submit" className="button button--primary" disabled={streaming || port === null || question.trim() === ''}>
           إرسال
         </button>
       </form>
 
-      {selected !== null && <ContractPagePanel citation={selected} onClose={closePanel} />}
+      {selected !== null && port !== null && (
+        <ContractPagePanel port={port} citation={selected} onClose={closePanel} />
+      )}
     </section>
   )
 }
 
-function ContractPagePanel({ citation, onClose }: { citation: Citation; onClose: () => void }) {
+interface ContractPagePanelProps {
+  readonly port: ChatPort
+  readonly citation: Citation
+  readonly onClose: () => void
+}
+
+function ContractPagePanel({ port, citation, onClose }: ContractPagePanelProps) {
   const closeRef = useRef<HTMLButtonElement>(null)
-  const page = getMockContractPage(citation)
+  const [page, setPage] = useState<ContractPageText | 'loading' | 'error'>('loading')
+
+  useEffect(() => {
+    let active = true
+    setPage('loading')
+    port.getContractPage(citation).then(
+      (value) => {
+        if (active) {
+          setPage(value)
+        }
+      },
+      () => {
+        if (active) {
+          setPage('error')
+        }
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [port, citation])
 
   useEffect(() => {
     closeRef.current?.focus()
@@ -221,7 +250,12 @@ function ContractPagePanel({ citation, onClose }: { citation: Citation; onClose:
   }, [onClose])
 
   return (
-    <aside className="contract-panel" role="region" aria-labelledby="contract-panel-title">
+    <aside
+      className="contract-panel"
+      role="region"
+      aria-labelledby="contract-panel-title"
+      aria-busy={page === 'loading'}
+    >
       <div className="panel__head">
         <h3 id="contract-panel-title" className="admin__subtitle">
           صفحة العقد
@@ -237,7 +271,17 @@ function ContractPagePanel({ citation, onClose }: { citation: Citation; onClose:
         <span>صفحة {formatNumber(citation.page)}</span>
       </p>
       <MockBadge label="نص صفحة العقد" />
-      <p className="contract-panel__text">{page.text}</p>
+      {page === 'loading' && (
+        <p className="muted" role="status">
+          جارٍ التحميل…
+        </p>
+      )}
+      {page === 'error' && (
+        <p className="problem" role="alert">
+          تعذّر تحميل الصفحة.
+        </p>
+      )}
+      {typeof page === 'object' && <p className="contract-panel__text">{page.text}</p>}
     </aside>
   )
 }

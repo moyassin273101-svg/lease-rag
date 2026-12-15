@@ -1,35 +1,33 @@
-import { useEffect, useState } from 'react'
-
+import { LoadStatus } from '../components/LoadStatus'
 import { MockBadge } from '../components/MockBadge'
-import { loadAdminUsers, type AdminUser } from '../mocks/admin'
+import { loadAdminPort, type AdminPort } from '../ports/admin'
+import { usePortData } from '../ports/usePort'
+import { formatNumber } from '../utils/format'
+
+const readUsers = (port: AdminPort) => port.loadAdminUsers()
 
 /** Users with the cities granted to them. Granting and revoking cities need `user:manage_cities`. */
 export function UsersScreen() {
-  const [users, setUsers] = useState<AdminUser[] | null>(null)
-
-  useEffect(() => {
-    let active = true
-    void loadAdminUsers().then((items) => {
-      if (active) {
-        setUsers(items)
-      }
-    })
-    return () => {
-      active = false
-    }
-  }, [])
+  const data = usePortData(loadAdminPort, readUsers)
+  const users = data.state === 'ready' ? data.data : null
 
   return (
-    <section className="admin__panel" aria-labelledby="users-title">
+    <section className="admin__panel" aria-labelledby="users-title" aria-busy={data.state === 'loading'}>
       <div className="panel__head">
         <h3 id="users-title" className="admin__subtitle">
           المستخدمون
         </h3>
-        <MockBadge label="قائمة المستخدمين" />
+        {data.state !== 'unavailable' && <MockBadge label="قائمة المستخدمين" />}
       </div>
       <p className="muted">تظهر المدن المسندة إلى كل مستخدم؛ لا يمنح الدور وحده رؤية أي عقد.</p>
-      {users === null && <p className="muted">جارٍ التحميل…</p>}
-      {users !== null && (
+      <LoadStatus data={data} what="قائمة المستخدمين" />
+      {users !== null && users.length === 0 && <p className="muted">لا يوجد مستخدمون.</p>}
+      {users !== null && users.length > 0 && (
+        <p className="visually-hidden" role="status">
+          عدد المستخدمين: {formatNumber(users.length)}
+        </p>
+      )}
+      {users !== null && users.length > 0 && (
         <div className="table-scroll">
           <table className="table">
             <caption className="visually-hidden">المستخدمون والمدن المسندة إليهم</caption>
