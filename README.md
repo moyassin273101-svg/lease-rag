@@ -117,7 +117,13 @@ docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs
   The PDFs there are generated, not committed (`.gitignore` refuses every PDF): running the
   tests writes them, and so does the generator command below with
   `--out tests/fixtures/synthetic --count 4 --seed 7 --scanned-every 3`.
-  It prints `new_contract`, `new_version`, or `duplicate` per file.
+  It prints `new_contract`, `new_version`, or `duplicate` per file. The source item of a file
+  is its name without the extension, whatever the folder: a different file with the same name is
+  registered as a **new version of the same contract**. Keep names unique across input folders.
+- The loader and `register` are on a compose network without a route out (`ingest-db`,
+  `internal: true`): they reach the database and nothing else (ADR-0007).
+- The contracts of the development seed (`SYN-…`) have no stored PDF. A re-processing request
+  for one of them ends as a dead job with `stored_file_missing`; re-process registered files.
 - A registered contract starts in the reserved "unassigned" city with a provisional number
   (`DOC-…`); the city found in the text is a suggestion for the administrator, never applied.
 - More synthetic contracts (needs the development requirements, Linux, Python 3.12):
@@ -142,9 +148,18 @@ The production procedure is in
 
 **Upgrading from Phase 3a or 3b.** Phase 3b added database logins (`lease_ingest`,
 `lease_bootstrap`) and Phase 4 gives `lease_fetch` a password; the database sets these only on
-its first start. An existing development database must be
-recreated: `docker compose --env-file .env.dev --profile api down -v`, delete `.env.dev`, and
-begin again at step 1.
+its first start. An existing development database must be recreated **once**. `docker compose
+... down -v` does not work with an old `.env.dev` (the new `compose.yaml` refuses to run without
+the new passwords), so remove the project's containers and volumes with Docker itself:
+
+```sh
+docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=lease-rag)
+docker volume rm lease-rag_lease-rag-pgdata lease-rag_lease-rag-store lease-rag_lease-rag-scratch
+docker volume ls -q --filter name=lease-rag_    # must print nothing before you go on
+```
+
+(A volume that does not exist yet gives "no such volume"; that is fine.) Then delete `.env.dev`
+and begin again at step 1. All data in that database is synthetic and is seeded again.
 
 To start over, delete the volume (`down -v`) **and** `.env.dev`, then begin at step 1: the
 passwords in a new `.env.dev` do not match an old database.
