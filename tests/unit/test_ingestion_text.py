@@ -155,7 +155,7 @@ CITIES = {"c-riyadh": ["الرياض"], "c-jeddah": ["جدة", "جده"], "c-mad
 
 
 def test_city_from_the_location_label() -> None:
-    contract = build_contract(random.Random(1)  # noqa: S311, 1, None)
+    contract = build_contract(random.Random(1), 1, None)  # noqa: S311
     names = {contract.city_code: [contract.city_name_ar]}
     names["other"] = ["مدينة غير موجودة"]
     suggestion = suggest_city(page_texts(contract), names)
