@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
 import { json, stubApi, urlOf } from '../test/stubApi'
@@ -109,5 +109,21 @@ describe('chat shell', () => {
     expect(
       await screen.findByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('chat shell outside development', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('says "not available yet" and disables the input', async () => {
+    vi.stubEnv('DEV', false)
+    stubApi(routesFor(READER))
+    render(<App />)
+
+    expect(await screen.findByText('المحادثة: غير متاح بعد.')).toBeInTheDocument()
+    expect(screen.getByLabelText('سؤالك')).toBeDisabled()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })
