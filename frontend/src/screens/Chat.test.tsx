@@ -21,6 +21,15 @@ function routesFor(me: unknown) {
   }
 }
 
+/** The input is enabled once the chat port has loaded; typing earlier would be lost. */
+async function readyInput(): Promise<HTMLElement> {
+  const input = await screen.findByLabelText('سؤالك')
+  await vi.waitFor(() => {
+    expect(input).toBeEnabled()
+  })
+  return input
+}
+
 beforeEach(() => {
   window.history.replaceState(null, '', '/chat')
 })
@@ -45,7 +54,7 @@ describe('chat shell', () => {
     const fetchMock = stubApi(routesFor(READER))
     render(<App />)
 
-    const input = await screen.findByLabelText('سؤالك')
+    const input = await readyInput()
     const submit = screen.getByRole('button', { name: 'إرسال' })
     expect(submit).toBeDisabled()
 
@@ -66,7 +75,7 @@ describe('chat shell', () => {
     stubApi(routesFor(READER))
     render(<App />)
 
-    const input = await screen.findByLabelText('سؤالك')
+    const input = await readyInput()
     fireEvent.change(input, { target: { value: 'أين شرط التجديد؟' } })
     fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
 
@@ -89,7 +98,7 @@ describe('chat shell', () => {
     stubApi(routesFor(READER))
     render(<App />)
 
-    fireEvent.change(await screen.findByLabelText('سؤالك'), {
+    fireEvent.change(await readyInput(), {
       target: { value: 'اعرض الصفحة' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
