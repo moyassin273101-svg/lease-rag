@@ -118,7 +118,7 @@ Newest first. One entry per executed prompt.
   actionlint, zizmor, ShellCheck clean; `scripts/ci/ingest_smoke.sh` OK on the real containers
   (2 synthetic contracts, 6 pages, 18 chunks, 0 verified fields; each sandbox: network `none`,
   read-only root, uid 10001, no credential variable, no route to `db`).
-- CodeRabbit on PR #16: 12 comments (2 major, 10 minor), all valid, all fixed in the PR: missing
+- CodeRabbit on PR #16: 13 comments (2 major, 11 minor; the last one: fixtures are generated aside and compared before the PDFs are copied), all valid, all fixed in the PR: missing
   PDF fixtures (now generated), loader exits when its connection is lost, one heartbeat clock per
   job and a sleep bounded by the renewal interval, `enqueue_document` retries when the contract's
   city changes during registration, the register tool stores the hashed bytes through a unique
