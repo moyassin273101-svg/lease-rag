@@ -572,6 +572,51 @@ def test_an_abandoned_scratch_directory_is_removed_and_a_young_one_is_kept(
     assert list(pipeline.scratch.iterdir()) == [young]
 
 
+def test_the_sweep_never_follows_a_link_and_survives_planted_entries(
+    pipeline: Pipeline, tmp_path: Path
+) -> None:
+    """The sandboxes can create entries in the scratch root: an old link to a directory is
+    not followed and not a reason to stop claiming."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_bytes(b"synthetic")
+    long_ago = time.time() - 10**6
+    os.utime(outside, (long_ago, long_ago))
+    (pipeline.scratch / "link").symlink_to(outside, target_is_directory=True)
+    (pipeline.scratch / "dangling").symlink_to(tmp_path / "missing" / "child")
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    assert (outside / "keep").exists()
+    assert sorted(p.name for p in pipeline.scratch.iterdir()) == ["dangling", "link"]
+
+
+def test_a_file_over_the_size_limit_is_neither_stored_nor_registered(
+    pipeline: Pipeline, owner: Owner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(register, "MAX_FILE_BYTES", TEXT_1.stat().st_size - 1)
+    before = len(documents(owner))
+    assert pipeline.register(TEXT_1) == ["rejected:too_large"]
+    assert list(pipeline.store.iterdir()) == []
+    assert len(documents(owner)) == before
+    monkeypatch.setattr(register, "MAX_FILE_BYTES", TEXT_1.stat().st_size)
+    assert pipeline.register(TEXT_1) == ["new_contract"]  # exactly at the limit
+
+
+def test_the_loader_refuses_a_stored_file_over_the_limit_before_copying_it(
+    pipeline: Pipeline, owner: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    monkeypatch.setattr(loader_module, "MAX_FILE_BYTES", 100)
+    copied: list[str] = []
+    pipeline.during_job = lambda: copied.append("stage a ran")
+    (outcome,) = pipeline.run()
+    assert outcome.endswith(":input_too_large")
+    (row,) = documents(owner)
+    assert (row["status"], row["last_error_class"]) == ("failed", "input_too_large")
+    assert copied == []  # Stage A never saw it
+    assert list(pipeline.scratch.iterdir()) == []
+
+
 def test_the_loader_process_takes_a_label_of_its_own() -> None:
     """The job functions compare the worker label: two processes started with the same
     configuration must not be able to renew, fail or finish each other's claim."""

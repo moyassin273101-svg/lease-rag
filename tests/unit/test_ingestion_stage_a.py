@@ -5,6 +5,7 @@ The OCR test needs the Tesseract binary with the ara and eng models; it is skipp
 except in CI (``LEASE_REQUIRE_OCR_TESTS=1``), where a missing Tesseract is a failure.
 """
 
+import errno
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import sys
 import zlib
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -32,6 +34,7 @@ from lease_rag.ingestion.stage_a import (
     A2Result,
     Request,
     read_result,
+    real_directories,
     result_path,
     write_atomic,
 )
@@ -406,4 +409,43 @@ def test_read_result_does_not_wait_on_a_fifo_or_follow_a_link(tmp_path: Path) ->
     result_path(tmp_path, "a2").mkdir()
     with pytest.raises(ValueError, match="not a regular file"):
         read_result(tmp_path, "a2")
+    # Readiness reads the step before: an invalid A0 must mean "not ready", not an error.
+    write_atomic(tmp_path / REQUEST_NAME, Request(job_id=str(uuid4())))
+    result_path(tmp_path, "a1").unlink()
+    result_path(tmp_path, "a0").unlink()
+    result_path(tmp_path, "a0").symlink_to(outside)
     assert not sandbox.ready(tmp_path, "a1")
+
+
+def test_read_result_lets_an_error_of_the_reader_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Out of descriptors is not the sandbox's invalid output: the job must stay retryable."""
+    from lease_rag.ingestion import stage_a
+
+    write_atomic(result_path(tmp_path, "a0"), A0Result(ok=True, page_count=1))
+
+    def no_descriptor(*_: object) -> int:
+        raise OSError(errno.EMFILE, "too many open files")
+
+    monkeypatch.setattr(stage_a.os, "open", no_descriptor)
+    with pytest.raises(OSError, match="too many open files") as raised:
+        read_result(tmp_path, "a0")
+    assert not isinstance(raised.value, ValueError)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs POSIX")
+def test_entries_planted_in_the_scratch_root_stop_nobody(tmp_path: Path) -> None:
+    """A sandbox shares the scratch root: a link, a dangling link or a FIFO there must not
+    stop the poll of the sandboxes or the loader's sweep, and a link is never followed."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    (scratch / "job").mkdir()
+    (scratch / "link").symlink_to(elsewhere, target_is_directory=True)
+    (scratch / "dangling").symlink_to(tmp_path / "locked" / "child")
+    (scratch / "file").write_bytes(b"x")
+    os.mkfifo(scratch / "fifo")
+    assert [path.name for path, _ in real_directories(scratch)] == ["job"]
+    assert sandbox.poll_once(scratch, "a0") == 0

@@ -117,7 +117,8 @@ docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs
   The PDFs there are generated, not committed (`.gitignore` refuses every PDF): running the
   tests writes them, and so does the generator command below with
   `--out tests/fixtures/synthetic --count 4 --seed 7 --scanned-every 3`.
-  It prints `new_contract`, `new_version`, or `duplicate` per file. The source item of a file
+  It prints `new_contract`, `new_version`, or `duplicate` per file (`rejected:too_large` for a
+  file over 20 MiB, which is not stored). The source item of a file
   is its name without the extension, whatever the folder: a different file with the same name is
   registered as a **new version of the same contract**. Keep names unique across input folders.
 - The loader and `register` are on a compose network without a route out (`ingest-db`,

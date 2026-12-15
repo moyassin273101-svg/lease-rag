@@ -29,6 +29,7 @@ from lease_rag.ingestion.stage_a import (
     A1Result,
     A2Result,
     read_result,
+    real_directories,
     result_path,
     write_atomic,
 )
@@ -89,7 +90,7 @@ def run_step(job_dir: Path, step: str) -> None:
 def poll_once(scratch: Path, step: str) -> int:
     """Run the step for every ready job directory; returns how many ran."""
     ran = 0
-    for job_dir in sorted(p for p in scratch.iterdir() if p.is_dir()):
+    for job_dir, _ in real_directories(scratch):
         if ready(job_dir, step):
             run_step(job_dir, step)
             ran += 1

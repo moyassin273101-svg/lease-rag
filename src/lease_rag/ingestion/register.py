@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Final
 
 from lease_rag.infrastructure.pg import FetchSettings, connect
+from lease_rag.ingestion.stage_a import MAX_FILE_BYTES
 
 MODIFIED_BY: Final = "uploader@dev.invalid"
 _ENQUEUE: Final = "SELECT ingest.enqueue_document($1, $2, $3, $4, $5, $6)"
@@ -37,8 +38,15 @@ def source_values(path: Path, digest: bytes) -> tuple[str, str, str, datetime, s
     )
 
 
+class TooLarge(ValueError):
+    """The file is larger than Stage A accepts; it is neither stored nor registered."""
+
+
 def store(path: Path, store_dir: Path) -> bytes:
-    data = path.read_bytes()
+    with path.open("rb") as source:
+        data = source.read(MAX_FILE_BYTES + 1)  # never more than the limit in memory
+    if len(data) > MAX_FILE_BYTES:
+        raise TooLarge(path.name)
     digest = hashlib.sha256(data).digest()
     target = store_dir / f"{digest.hex()}.pdf"
     if not target.exists():
@@ -64,7 +72,11 @@ async def register(settings: FetchSettings, paths: Sequence[Path]) -> list[str]:
     results: list[str] = []
     try:
         for path in paths:
-            digest = store(path, settings.store_dir)
+            try:
+                digest = store(path, settings.store_dir)
+            except TooLarge:
+                results.append("rejected:too_large")
+                continue
             async with connection.transaction():
                 results.append(
                     str(await connection.fetchval(_ENQUEUE, *source_values(path, digest)))

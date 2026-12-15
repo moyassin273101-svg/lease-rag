@@ -40,12 +40,14 @@ from lease_rag.infrastructure.pg import IngestSettings, connect, principal_trans
 from lease_rag.ingestion.fields import chunk_document, extract_fields, suggest_city
 from lease_rag.ingestion.stage_a import (
     INPUT_NAME,
+    MAX_FILE_BYTES,
     REQUEST_NAME,
     A0Result,
     A1Result,
     A2Result,
     Request,
     read_result,
+    real_directories,
     write_atomic,
 )
 from lease_rag.log import configure_logging
@@ -176,12 +178,8 @@ class Loader:
         s = self._settings
         limit = s.ingest_stage_a_timeout_seconds + s.ingest_lease_seconds
         oldest = datetime.now(UTC).timestamp() - limit
-        for entry in s.scratch_dir.iterdir():
-            try:
-                abandoned = entry.is_dir() and entry.stat().st_mtime < oldest
-            except FileNotFoundError:  # removed by its owner meanwhile
-                continue
-            if abandoned:
+        for entry, modified in real_directories(s.scratch_dir):
+            if modified < oldest:
                 shutil.rmtree(entry, ignore_errors=True)
                 logger.info("removed an abandoned scratch directory")
 
@@ -189,6 +187,8 @@ class Loader:
         source = self._settings.store_dir / f"{sha256}.pdf"
         if not source.is_file():
             raise JobFailure("stored_file_missing", retryable=False)
+        if source.stat().st_size > MAX_FILE_BYTES:  # refused here, before a copy is made
+            raise JobFailure("input_too_large", retryable=False)
         job_dir.mkdir(mode=0o700, parents=False)
         job_dir.chmod(0o700)
         target = job_dir / INPUT_NAME

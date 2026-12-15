@@ -5,6 +5,7 @@ the loader rejects a file that does not validate. The models are shared by both 
 contract is in one place.
 """
 
+import errno
 import json
 import os
 import stat
@@ -80,6 +81,21 @@ class A2Result(_Strict):
 RESULT_MODELS: Final[dict[str, type[BaseModel]]] = {"a0": A0Result, "a1": A1Result, "a2": A2Result}
 
 
+def real_directories(scratch: Path) -> list[tuple[Path, float]]:
+    """The directories directly under the scratch root with their modification times, in name
+    order. Links are never followed and an entry that cannot be examined is left out: the
+    sandboxes can create entries there, and none of them may stop a reader of the root."""
+    found: list[tuple[Path, float]] = []
+    for entry in sorted(scratch.iterdir()):
+        try:
+            status = entry.lstat()
+        except OSError:  # removed meanwhile, or not ours to look at
+            continue
+        if stat.S_ISDIR(status.st_mode):
+            found.append((entry, status.st_mtime))
+    return found
+
+
 def result_path(job_dir: Path, step: str) -> Path:
     return job_dir / f"{step}.json"
 
@@ -103,7 +119,11 @@ def read_result(job_dir: Path, step: str) -> BaseModel | None:
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise ValueError("result is not a regular file") from error
+        # A link, a FIFO without a writer, a directory: the sandbox's doing, so invalid output.
+        # Anything else (no descriptor left, an I/O error) is ours and may pass: let it out.
+        if error.errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR):
+            raise ValueError("result is not a regular file") from error
+        raise
     try:
         status = os.fstat(descriptor)
     except OSError:
