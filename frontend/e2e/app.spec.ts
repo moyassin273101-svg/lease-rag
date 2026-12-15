@@ -150,7 +150,8 @@ test('6. search, real endpoint: query only in the body; results only from A\'s c
   for (const result of body.results) {
     expect(cities.has(result.city_name), `city "${result.city_name}" is one of A's`).toBe(true)
   }
-  await expect(page.getByRole('status')).toContainText('عدد النتائج')
+  const region = page.getByRole('region', { name: 'البحث في العقود' })
+  await expect(region.getByRole('status')).toContainText('عدد النتائج')
 
   expect(page.url()).toBe(before.url)
   expect(await page.title()).toBe(before.title)
