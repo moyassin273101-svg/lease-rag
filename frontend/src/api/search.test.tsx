@@ -89,6 +89,8 @@ describe('RealSearchClient', () => {
     expect(await client.search({ query: 'x' })).toEqual({ kind: 'limited' })
     stubApi({ [SEARCH]: empty(404) })
     expect(await client.search({ query: 'x' })).toEqual({ kind: 'error' })
+    stubApi({ [SEARCH]: json({ error: { request_id: 'req-404' } }, 404) })
+    expect(await client.search({ query: 'x' })).toEqual({ kind: 'error', requestId: 'req-404' })
     stubApi({ [SEARCH]: json({ error: { request_id: 'req-500' } }, 500) })
     expect(await client.search({ query: 'x' })).toEqual({
       kind: 'error',
@@ -98,6 +100,11 @@ describe('RealSearchClient', () => {
 })
 
 describe('parseSearchResponse', () => {
+  it('keeps a result whose highlight is out of range; the renderer drops that range', () => {
+    const body = { ...OK, results: [result({ highlights: [{ start: -1, end: 2 }] })] }
+    expect(parseSearchResponse(body)?.results).toHaveLength(1)
+  })
+
   it('accepts the documented shape', () => {
     expect(parseSearchResponse(OK)).toEqual({
       requestId: 'req-1',
@@ -123,7 +130,7 @@ describe('parseSearchResponse', () => {
     ['bad contract id', { ...OK, results: [result({ contract_id: '../admin' })] }],
     ['page not an integer', { ...OK, results: [result({ page: '3' })] }],
     ['snippet not a string', { ...OK, results: [result({ snippet: { html: '<b>' } })] }],
-    ['bad highlight', { ...OK, results: [result({ highlights: [{ start: -1, end: 2 }] })] }],
+    ['bad highlight', { ...OK, results: [result({ highlights: [{ start: 0.5, end: 2 }] })] }],
     [
       'highlight with extra field',
       {
@@ -197,6 +204,23 @@ describe('search screen over the real client', () => {
     await searchFor('تجديد')
 
     expect((await screen.findByText('تعذّر البحث.')).parentElement).toHaveTextContent('req-500')
+  })
+
+  it('aborts the pending search when the screen unmounts', async () => {
+    let signal: AbortSignal | null | undefined
+    stubApi({
+      ...BASE,
+      [SEARCH]: (init) => {
+        signal = init?.signal
+        return new Promise<Response>(() => undefined)
+      },
+    })
+    await searchFor('تجديد')
+    await vi.waitFor(() => {
+      expect(signal).toBeDefined()
+    })
+    cleanup()
+    expect(signal?.aborted).toBe(true)
   })
 
   it('returns to the sign-in screen on 401', async () => {

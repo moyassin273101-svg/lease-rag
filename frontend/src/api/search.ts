@@ -20,8 +20,10 @@ function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): 
   return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key))
 }
 
+// Any integer is accepted here: a range outside the snippet (negative, inverted, too long) is
+// dropped or clamped by splitHighlights, so one bad range never hides a whole valid answer.
 function isOffset(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+  return typeof value === 'number' && Number.isInteger(value)
 }
 
 function parseHighlight(value: unknown): Highlight | null {
@@ -120,8 +122,9 @@ export class RealSearchClient implements SearchClient {
         return { kind: 'limited' }
       case 'invalid':
         return { kind: 'invalid' }
+      // No route (a stack without PR #17) or an unexpected 404: a generic error that keeps the
+      // server's request ID for support.
       case 'notFound':
-        return { kind: 'error' }
       case 'error':
         return result.requestId === undefined
           ? { kind: 'error' }

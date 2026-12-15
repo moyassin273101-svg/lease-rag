@@ -8,7 +8,7 @@ export type ApiResult<T> =
   | { kind: 'ok'; data: T }
   | { kind: 'unauthorized' }
   | { kind: 'limited' }
-  | { kind: 'notFound' }
+  | { kind: 'notFound'; requestId?: string }
   /** 422: the server rejected the request body. Its details are never shown. */
   | { kind: 'invalid' }
   | { kind: 'error'; requestId?: string }
@@ -82,7 +82,8 @@ export async function request<T>(
       return { kind: 'limited' }
     }
     if (response.status === 404) {
-      return { kind: 'notFound' }
+      const requestId = await requestIdOf(response)
+      return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
     }
     if (response.status === 422) {
       return { kind: 'invalid' }
