@@ -85,7 +85,7 @@ def test_a_changed_applied_migration_stops_the_runner(
     job_environment.setenv("LEASE_MIGRATIONS_DIR", str(MIGRATIONS))
     assert migrate.main() == 0
     with app_sql.transaction():
-        assert app_sql.fetchval("SELECT count(*) FROM pg_catalog.pg_policies") == 46
+        assert app_sql.fetchval("SELECT count(*) FROM pg_catalog.pg_policies") == 85
 
 
 def test_the_runtime_role_cannot_run_migrations(owner: Owner) -> None:
@@ -121,11 +121,18 @@ def test_the_seed_can_be_repeated(job_environment: pytest.MonkeyPatch, owner: Ow
                 ("app.cities", "SELECT count(*) AS n FROM app.cities"),
                 ("app.contracts", "SELECT count(*) AS n FROM app.contracts"),
                 ("app.contract_pages", "SELECT count(*) AS n FROM app.contract_pages"),
+                ("app.contract_documents", "SELECT count(*) AS n FROM app.contract_documents"),
+                ("app.ingestion_jobs", "SELECT count(*) AS n FROM app.ingestion_jobs"),
+                ("app.extraction_runs", "SELECT count(*) AS n FROM app.extraction_runs"),
+                ("app.contract_fields", "SELECT count(*) AS n FROM app.contract_fields"),
+                ("app.contract_chunks", "SELECT count(*) AS n FROM app.contract_chunks"),
             )
         ]
 
     before = counts()
-    assert before == [6, 6, 4, 11, 9, 21]
+    # 6 dev users + the service principal; 6 + the administrator's reader_all (OPEN-16) + the
+    # service role; 10 contracts with one document, job, run, field and chunk each.
+    assert before == [7, 8, 4, 11, 10, 23, 10, 10, 10, 10, 10]
     assert seed.main() == 0
     assert seed.main() == 0
     assert counts() == before

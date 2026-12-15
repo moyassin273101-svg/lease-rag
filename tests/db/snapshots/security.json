@@ -42,6 +42,47 @@
    "settings": []
   },
   {
+   "rolname": "lease_bootstrap",
+   "rolsuper": false,
+   "rolinherit": true,
+   "rolcreaterole": false,
+   "rolcreatedb": false,
+   "rolcanlogin": true,
+   "rolreplication": false,
+   "rolbypassrls": false,
+   "rolconnlimit": -1,
+   "settings": [
+    "idle_in_transaction_session_timeout=30s",
+    "lock_timeout=5s",
+    "search_path=pg_catalog",
+    "statement_timeout=30s"
+   ]
+  },
+  {
+   "rolname": "lease_bootstrap_definer",
+   "rolsuper": false,
+   "rolinherit": true,
+   "rolcreaterole": false,
+   "rolcreatedb": false,
+   "rolcanlogin": false,
+   "rolreplication": false,
+   "rolbypassrls": false,
+   "rolconnlimit": -1,
+   "settings": []
+  },
+  {
+   "rolname": "lease_bootstrap_x",
+   "rolsuper": false,
+   "rolinherit": true,
+   "rolcreaterole": false,
+   "rolcreatedb": false,
+   "rolcanlogin": false,
+   "rolreplication": false,
+   "rolbypassrls": false,
+   "rolconnlimit": -1,
+   "settings": []
+  },
+  {
    "rolname": "lease_db_owner",
    "rolsuper": false,
    "rolinherit": true,
@@ -90,8 +131,23 @@
    "rolbypassrls": false,
    "rolconnlimit": -1,
    "settings": [
-    "search_path=pg_catalog"
+    "idle_in_transaction_session_timeout=30s",
+    "lock_timeout=5s",
+    "search_path=pg_catalog",
+    "statement_timeout=30s"
    ]
+  },
+  {
+   "rolname": "lease_ingest_definer",
+   "rolsuper": false,
+   "rolinherit": true,
+   "rolcreaterole": false,
+   "rolcreatedb": false,
+   "rolcanlogin": false,
+   "rolreplication": false,
+   "rolbypassrls": false,
+   "rolconnlimit": -1,
+   "settings": []
   },
   {
    "rolname": "lease_ingest_rw",
@@ -180,6 +236,20 @@
    "set_option": true
   },
   {
+   "role": "lease_bootstrap_definer",
+   "member": "lease_db_owner",
+   "admin_option": false,
+   "inherit_option": false,
+   "set_option": true
+  },
+  {
+   "role": "lease_bootstrap_x",
+   "member": "lease_bootstrap",
+   "admin_option": false,
+   "inherit_option": true,
+   "set_option": false
+  },
+  {
    "role": "lease_db_owner",
    "member": "lease_migrator",
    "admin_option": false,
@@ -192,6 +262,13 @@
    "admin_option": false,
    "inherit_option": true,
    "set_option": false
+  },
+  {
+   "role": "lease_ingest_definer",
+   "member": "lease_db_owner",
+   "admin_option": false,
+   "inherit_option": false,
+   "set_option": true
   },
   {
    "role": "lease_ingest_rw",
@@ -220,7 +297,9 @@
    "owner": "lease_db_owner",
    "acl": [
     "lease_app_rw=c/lease_db_owner",
+    "lease_bootstrap_x=c/lease_db_owner",
     "lease_db_owner=CTc/lease_db_owner",
+    "lease_ingest_rw=c/lease_db_owner",
     "lease_maint_x=c/lease_db_owner",
     "lease_migrator=c/lease_db_owner"
    ]
@@ -233,7 +312,10 @@
    "acl": [
     "lease_app_rw=U/lease_db_owner",
     "lease_authz_definer=U/lease_db_owner",
+    "lease_bootstrap_definer=U/lease_db_owner",
     "lease_db_owner=UC/lease_db_owner",
+    "lease_ingest_definer=U/lease_db_owner",
+    "lease_ingest_rw=U/lease_db_owner",
     "lease_maint_definer=U/lease_db_owner"
    ]
   },
@@ -243,6 +325,8 @@
    "acl": [
     "lease_app_rw=U/lease_db_owner",
     "lease_authz_definer=U/lease_db_owner",
+    "lease_bootstrap_definer=U/lease_db_owner",
+    "lease_bootstrap_x=U/lease_db_owner",
     "lease_db_owner=UC/lease_db_owner"
    ]
   },
@@ -282,7 +366,10 @@
    "acl": [
     "lease_app_rw=a/lease_db_owner",
     "lease_authz_definer=a/lease_db_owner",
+    "lease_bootstrap_definer=a/lease_db_owner",
     "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_definer=a/lease_db_owner",
+    "lease_ingest_rw=a/lease_db_owner",
     "lease_maint_definer=a/lease_db_owner"
    ]
   },
@@ -329,7 +416,8 @@
    "acl": [
     "lease_app_rw=r/lease_db_owner",
     "lease_authz_definer=r/lease_db_owner",
-    "lease_db_owner=arwdDxtm/lease_db_owner"
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=ar/lease_db_owner"
    ]
   },
   {
@@ -343,13 +431,48 @@
    ]
   },
   {
+   "name": "app.contract_chunks",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=r/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=ar/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=r/lease_db_owner",
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=r/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.contract_pages",
    "owner": "lease_db_owner",
    "rls": true,
    "force_rls": true,
    "acl": [
     "lease_app_rw=r/lease_db_owner",
-    "lease_db_owner=arwdDxtm/lease_db_owner"
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=ar/lease_db_owner"
    ]
   },
   {
@@ -364,12 +487,35 @@
    ]
   },
   {
+   "name": "app.extraction_runs",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=ar/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_authz_definer=ar/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_definer=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.permissions",
    "owner": "lease_db_owner",
    "rls": true,
    "force_rls": true,
    "acl": [
     "lease_authz_definer=r/lease_db_owner",
+    "lease_bootstrap_definer=r/lease_db_owner",
     "lease_db_owner=arwdDxtm/lease_db_owner"
    ]
   },
@@ -392,7 +538,9 @@
    "acl": [
     "lease_app_rw=r/lease_db_owner",
     "lease_authz_definer=r/lease_db_owner",
-    "lease_db_owner=arwdDxtm/lease_db_owner"
+    "lease_bootstrap_definer=r/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
@@ -402,6 +550,7 @@
    "force_rls": true,
    "acl": [
     "lease_authz_definer=r/lease_db_owner",
+    "lease_bootstrap_definer=r/lease_db_owner",
     "lease_db_owner=arwdDxtm/lease_db_owner"
    ]
   },
@@ -433,6 +582,7 @@
    "force_rls": true,
    "acl": [
     "lease_authz_definer=ard/lease_db_owner",
+    "lease_bootstrap_definer=ard/lease_db_owner",
     "lease_db_owner=arwdDxtm/lease_db_owner"
    ]
   },
@@ -483,21 +633,205 @@
    ]
   },
   {
-   "name": "app.contracts.city_id",
+   "name": "app.contract_documents.page_count",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.archived",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.char_end",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.char_start",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.city_id",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.confidence",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.contract_id",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.created_at",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.document_id",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.extraction_run_id",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.field_name",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.id",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.page_number",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.source",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.value_text",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_fields.verified",
+   "acl": [
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.archived",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.archived_at",
    "acl": [
     "lease_authz_definer=w/lease_db_owner"
    ]
   },
   {
+   "name": "app.contracts.archived_by",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.city_id",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.id",
+   "acl": [
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.extraction_runs.error_class",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.extraction_runs.finished_at",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.extraction_runs.status",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.attempts",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.available_at",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.claimed_by",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.last_error_class",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.lease_expires_at",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.status",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.updated_at",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.permissions.code",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
    "name": "app.permissions.id",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
@@ -515,39 +849,60 @@
   {
    "name": "app.user_roles.role_id",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
    "name": "app.user_roles.user_id",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
    "name": "app.users.display_name",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_bootstrap_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.users.email",
+   "acl": [
+    "lease_bootstrap_definer=ar/lease_db_owner"
    ]
   },
   {
    "name": "app.users.external_subject",
    "acl": [
-    "lease_authz_definer=r/lease_db_owner"
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_bootstrap_definer=a/lease_db_owner"
    ]
   },
   {
    "name": "app.users.id",
    "acl": [
     "lease_app_rw=r/lease_db_owner",
-    "lease_authz_definer=r/lease_db_owner"
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_bootstrap_definer=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
    "name": "app.users.is_active",
    "acl": [
     "lease_app_rw=r/lease_db_owner",
-    "lease_authz_definer=r/lease_db_owner"
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_bootstrap_definer=rw/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.users.is_service",
+   "acl": [
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_bootstrap_definer=r/lease_db_owner"
    ]
   }
  ],
@@ -573,6 +928,39 @@
    "cmd": "INSERT",
    "using": null,
    "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.audit_log",
+   "name": "audit_log_bootstrap_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
+  },
+  {
+   "table": "app.audit_log",
+   "name": "audit_log_ingestfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
+  },
+  {
+   "table": "app.audit_log",
+   "name": "audit_log_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(actor_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
   },
   {
    "table": "app.audit_log",
@@ -670,7 +1058,7 @@
     "lease_app_rw"
    ],
    "cmd": "SELECT",
-   "using": "((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
    "with_check": null
   },
   {
@@ -682,6 +1070,28 @@
    ],
    "cmd": "SELECT",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.city_suggestions",
+   "name": "city_suggestions_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = city_suggestions.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.city_suggestions",
+   "name": "city_suggestions_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = city_suggestions.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
    "with_check": null
   },
   {
@@ -707,6 +1117,116 @@
    "with_check": null
   },
   {
+   "table": "app.contract_chunks",
+   "name": "contract_chunks_app_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_chunks",
+   "name": "contract_chunks_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_chunks.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.contract_chunks",
+   "name": "contract_chunks_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_chunks.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_app_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_authz_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_documents.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_loader_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "UPDATE",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_documents.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_documents.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.contract_fields",
+   "name": "contract_fields_app_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_fields",
+   "name": "contract_fields_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_fields.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.contract_fields",
+   "name": "contract_fields_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_fields.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": null
+  },
+  {
    "table": "app.contract_pages",
    "name": "contract_pages_app_select",
    "permissive": "PERMISSIVE",
@@ -714,7 +1234,29 @@
     "lease_app_rw"
    ],
    "cmd": "SELECT",
-   "using": "((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_pages",
+   "name": "contract_pages_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_pages.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.contract_pages",
+   "name": "contract_pages_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_pages.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
    "with_check": null
   },
   {
@@ -725,7 +1267,7 @@
     "lease_app_rw"
    ],
    "cmd": "SELECT",
-   "using": "((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
    "with_check": null
   },
   {
@@ -748,7 +1290,106 @@
    ],
    "cmd": "UPDATE",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
-   "with_check": "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (city_id <> '00000000-0000-0000-0000-000000000001'::uuid))"
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.contracts",
+   "name": "contracts_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contracts.id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": null
+  },
+  {
+   "table": "app.extraction_runs",
+   "name": "extraction_runs_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = extraction_runs.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.extraction_runs",
+   "name": "extraction_runs_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = extraction_runs.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": null
+  },
+  {
+   "table": "app.extraction_runs",
+   "name": "extraction_runs_loader_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "UPDATE",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = extraction_runs.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = extraction_runs.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_authz_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_authz_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_ingestfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_ingestfn_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (status = ANY (ARRAY['queued'::text, 'running'::text])))",
+   "with_check": null
   },
   {
    "table": "app.permissions",
@@ -770,6 +1411,28 @@
    ],
    "cmd": "SELECT",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.permissions",
+   "name": "permissions_bootstrap_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.permissions",
+   "name": "permissions_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(id IN ( SELECT rp.permission_id\n   FROM app.role_permissions rp))",
    "with_check": null
   },
   {
@@ -850,6 +1513,28 @@
    "with_check": null
   },
   {
+   "table": "app.role_permissions",
+   "name": "role_permissions_bootstrap_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.role_permissions",
+   "name": "role_permissions_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(role_id IN ( SELECT ur.role_id\n   FROM app.user_roles ur\n  WHERE (ur.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)))",
+   "with_check": null
+  },
+  {
    "table": "app.roles",
    "name": "roles_authz_select",
    "permissive": "PERMISSIVE",
@@ -858,6 +1543,17 @@
    ],
    "cmd": "SELECT",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.roles",
+   "name": "roles_bootstrap_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
    "with_check": null
   },
   {
@@ -1015,6 +1711,50 @@
    "with_check": null
   },
   {
+   "table": "app.user_roles",
+   "name": "user_roles_bootstrap_delete",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "DELETE",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.user_roles",
+   "name": "user_roles_bootstrap_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.user_roles",
+   "name": "user_roles_bootstrap_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.user_roles",
+   "name": "user_roles_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": null
+  },
+  {
    "table": "app.users",
    "name": "users_app_select",
    "permissive": "PERMISSIVE",
@@ -1034,6 +1774,50 @@
    ],
    "cmd": "SELECT",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.users",
+   "name": "users_bootstrap_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.users",
+   "name": "users_bootstrap_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.users",
+   "name": "users_bootstrap_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.users",
+   "name": "users_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
    "with_check": null
   },
   {
@@ -1060,6 +1844,18 @@
   }
  ],
  "functions": [
+  {
+   "name": "app.contracts_never_back_to_unassigned()",
+   "owner": "lease_db_owner",
+   "security_definer": false,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_db_owner=X/lease_db_owner"
+   ]
+  },
   {
    "name": "authz._actor()",
    "owner": "lease_authz_definer",
@@ -1097,10 +1893,58 @@
    ]
   },
   {
+   "name": "authz._bootstrap_audit(p_action text, p_outcome text, p_reason text, p_user uuid, p_detail jsonb)",
+   "owner": "lease_bootstrap_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_bootstrap_definer=X/lease_bootstrap_definer"
+   ]
+  },
+  {
+   "name": "authz._bootstrap_is_administrator(p_user uuid)",
+   "owner": "lease_bootstrap_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_bootstrap_definer=X/lease_bootstrap_definer"
+   ]
+  },
+  {
+   "name": "authz._can_read_contract(p_actor uuid, p_contract_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz._check_lockout_arguments(p_subject_hmac bytea, p_max_failures integer, p_window_seconds integer)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "i",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._circuit_seconds(p_threshold integer, p_window_seconds integer)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],
@@ -1122,6 +1966,30 @@
   },
   {
    "name": "authz._holds(p_user_id uuid, p_code text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._is_person(p_user_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._is_reserved_role(p_role_id uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "s",
@@ -1171,6 +2039,19 @@
    ]
   },
   {
+   "name": "authz.archive_contract(p_contract_id uuid, p_reason text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.assign_contract_city(p_contract_id uuid, p_city_id uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -1184,7 +2065,59 @@
    ]
   },
   {
+   "name": "authz.bootstrap_administrator(p_email text, p_display_name text)",
+   "owner": "lease_bootstrap_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_bootstrap_definer=X/lease_bootstrap_definer",
+    "lease_bootstrap_x=X/lease_bootstrap_definer"
+   ]
+  },
+  {
+   "name": "authz.bootstrap_grant_read_all(p_email text)",
+   "owner": "lease_bootstrap_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_bootstrap_definer=X/lease_bootstrap_definer",
+    "lease_bootstrap_x=X/lease_bootstrap_definer"
+   ]
+  },
+  {
+   "name": "authz.bootstrap_revoke_read_all(p_email text)",
+   "owner": "lease_bootstrap_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_bootstrap_definer=X/lease_bootstrap_definer",
+    "lease_bootstrap_x=X/lease_bootstrap_definer"
+   ]
+  },
+  {
    "name": "authz.check_auth_lockout(p_subject_hmac bytea, p_max_failures integer, p_window_seconds integer)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.check_source_lockout(p_source_hmac bytea, p_max_failures integer, p_window_seconds integer)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "s",
@@ -1274,7 +2207,20 @@
    ]
   },
   {
-   "name": "authz.record_auth_failure(p_subject_hmac bytea, p_max_failures integer, p_window_seconds integer)",
+   "name": "authz.record_auth_failure(p_subject_hmac bytea, p_source_hmac bytea, p_max_failures integer, p_source_max_failures integer, p_window_seconds integer, p_circuit_threshold integer, p_circuit_window_seconds integer)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.request_reprocess(p_contract_id uuid, p_reason text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
@@ -1352,6 +2298,19 @@
    ]
   },
   {
+   "name": "authz.unarchive_contract(p_contract_id uuid, p_reason text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "maint.purge_expired()",
    "owner": "lease_maint_definer",
    "security_definer": true,
@@ -1383,6 +2342,22 @@
    ]
   },
   {
+   "role": "lease_bootstrap_definer",
+   "schema": "",
+   "object_type": "f",
+   "acl": [
+    "lease_bootstrap_definer=X/lease_bootstrap_definer"
+   ]
+  },
+  {
+   "role": "lease_bootstrap_definer",
+   "schema": "",
+   "object_type": "T",
+   "acl": [
+    "lease_bootstrap_definer=U/lease_bootstrap_definer"
+   ]
+  },
+  {
    "role": "lease_db_owner",
    "schema": "",
    "object_type": "f",
@@ -1396,6 +2371,22 @@
    "object_type": "T",
    "acl": [
     "lease_db_owner=U/lease_db_owner"
+   ]
+  },
+  {
+   "role": "lease_ingest_definer",
+   "schema": "",
+   "object_type": "f",
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "role": "lease_ingest_definer",
+   "schema": "",
+   "object_type": "T",
+   "acl": [
+    "lease_ingest_definer=U/lease_ingest_definer"
    ]
   },
   {

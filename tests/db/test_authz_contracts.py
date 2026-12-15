@@ -182,6 +182,7 @@ def test_t26_a_suggestion_changes_nothing(app_sql: Sql, owner: Owner) -> None:
 def test_t26_assignment_by_a_permitted_user(
     app_sql: Sql, owner: Owner, target: object, verdict: str
 ) -> None:
+    owner.drop_read_all("admin")  # so that only the assignment-queue branch shows SYN-0009
     marker = owner.audit_marker()
     assert app_sql.call(ADMIN, ASSIGN, SYN9, target) == "ok"
 

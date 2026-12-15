@@ -5,7 +5,14 @@ import pytest
 from dbsupport import Sql, city_id, contract_id, role_id, user_id
 
 ADMIN = user_id("admin")
-LOGIN_ROLES = {"lease_migrator", "lease_app", "lease_maint", "lease_ingest", "lease_fetch"}
+LOGIN_ROLES = {
+    "lease_migrator",
+    "lease_app",
+    "lease_maint",
+    "lease_ingest",
+    "lease_fetch",
+    "lease_bootstrap",
+}
 REFUSED = (asyncpg.InsufficientPrivilegeError, asyncpg.InvalidSchemaNameError)
 
 
@@ -44,6 +51,9 @@ def test_the_tests_run_as_the_runtime_role(app_sql: Sql) -> None:
         "SET ROLE lease_authz_definer",
         "SET ROLE lease_maint_definer",
         "SET ROLE lease_migrator",
+        "SET ROLE lease_ingest_definer",
+        "SET ROLE lease_bootstrap_definer",
+        "SET ROLE lease_ingest_rw",
         "COPY app.contracts TO PROGRAM 'cat'",
     ],
 )
@@ -72,7 +82,8 @@ def test_t2_no_role_is_privileged_and_login_roles_own_nothing(app_sql: Sql) -> N
         "SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, "
         "rolcanlogin FROM pg_catalog.pg_roles WHERE rolname LIKE 'lease\\_%'"
     )
-    assert len(roles) == 12
+    # Phase 3b: lease_ingest_definer, lease_bootstrap_definer, lease_bootstrap_x, lease_bootstrap.
+    assert len(roles) == 16
     for role in roles:
         assert not role["rolsuper"], role["rolname"]
         assert not role["rolbypassrls"], role["rolname"]
@@ -203,6 +214,29 @@ NOCITY = user_id("nocity")
             "VALUES ($1, 'api', now(), 0)",
             (NOCITY,),
         ),
+        # Phase 3b: archiving only through authz.archive_contract
+        ("UPDATE app.contracts SET archived = true WHERE id = $1", (SYN1,)),
+        # derived tables and jobs: read-only for the runtime role, no DELETE anywhere
+        ("UPDATE app.contract_documents SET page_count = 1", ()),
+        ("DELETE FROM app.contract_documents WHERE true", ()),
+        ("UPDATE app.contract_fields SET verified = true", ()),
+        ("DELETE FROM app.contract_fields WHERE true", ()),
+        ("UPDATE app.contract_chunks SET text = 'x'", ()),
+        ("DELETE FROM app.contract_chunks WHERE true", ()),
+        ("SELECT * FROM app.ingestion_jobs", ()),
+        ("UPDATE app.ingestion_jobs SET status = 'dead'", ()),
+        ("SELECT * FROM app.extraction_runs", ()),
+        (
+            "INSERT INTO app.contract_chunks (contract_id, city_id, document_id, "
+            "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end) "
+            "SELECT contract_id, city_id, document_id, id, 99, 'x', 1, 1, 0, 1 "
+            "FROM app.extraction_runs",
+            (),
+        ),
+        # job and bootstrap functions belong to other roles
+        ("SELECT ingest.claim_job('w', 60)", ()),
+        ("SELECT authz.bootstrap_administrator('p@dev.invalid', 'p')", ()),
+        ("SELECT authz.bootstrap_grant_read_all('admin@dev.invalid')", ()),
         # migration bookkeeping
         ("SELECT * FROM migrate.schema_migrations", ()),
         # helper and maintenance functions

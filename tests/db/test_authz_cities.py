@@ -1,12 +1,13 @@
 """T24, T34, T35, the city list (OPEN-20), and the role guards."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
 from dbsupport import Owner, Sql, city_id, contract_id, role_id, user_id
 
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
+from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
 
 ADMIN, NOCITY, CITY_A = user_id("admin"), user_id("nocity"), user_id("city_a")
 RIYADH, JEDDAH = city_id("RIYADH"), city_id("JEDDAH")
@@ -60,6 +61,9 @@ def test_t34_city_grant_and_revoke_through_the_functions(app_sql: Sql, owner: Ow
         ("admin", GRANT, ADMIN, RIYADH, "rejected:self"),
         ("admin", REVOKE, ADMIN, RIYADH, "rejected:self"),
         ("admin", GRANT, uuid4(), RIYADH, "rejected:unknown_user"),
+        # The service principal reaches contracts through jobs only, never through cities.
+        ("admin", GRANT, SERVICE_FOLDER_SYNC, RIYADH, "rejected:unknown_user"),
+        ("admin", REVOKE, SERVICE_FOLDER_SYNC, RIYADH, "rejected:unknown_user"),
         ("admin", GRANT, NOCITY, uuid4(), "rejected:invalid_city"),
         ("admin", GRANT, CITY_A, RIYADH, "rejected:no_change"),
         ("admin", REVOKE, NOCITY, RIYADH, "rejected:no_change"),
@@ -308,12 +312,47 @@ def test_role_grant_and_revoke(app_sql: Sql, owner: Owner) -> None:
     assert roles_of(owner, reader) == {role_id("reader_all"), city_reader}
     assert last_audit(owner, marker) == (ADMIN, "role.grant", "ok", None)
     marker = owner.audit_marker()
-    assert app_sql.call(ADMIN, REVOKE_ROLE, reader, role_id("reader_all")) == "ok"
-    assert roles_of(owner, reader) == {city_reader}
+    assert app_sql.call(ADMIN, REVOKE_ROLE, reader, city_reader) == "ok"
+    assert roles_of(owner, reader) == {role_id("reader_all")}
     assert last_audit(owner, marker) == (ADMIN, "role.revoke", "ok", None)
-    # The revocation counts on the next query.
-    with app_sql.transaction(reader):
-        assert app_sql.fetchval("SELECT count(*) FROM app.contracts") == 0
+
+
+MANAGER_ONLY = UUID("00000000-0000-0000-00ff-000000000001")
+
+
+def test_a_role_with_more_than_the_actor_holds_is_refused(app_sql: Sql, owner: Owner) -> None:
+    """exceeds_actor: a user manager without the contract permissions cannot grant them."""
+    tables = ("app.roles", "app.role_permissions", "app.user_roles", "app.permissions")
+    owner.run(
+        tables,
+        "INSERT INTO app.roles (id, name, description, is_system) "
+        "VALUES ($1, 'test_manager', 'Test only', false)",
+        MANAGER_ONLY,
+    )
+    owner.run(
+        tables,
+        "INSERT INTO app.role_permissions (role_id, permission_id) "
+        "SELECT $1, p.id FROM app.permissions p WHERE p.code = 'user:manage'",
+        MANAGER_ONLY,
+    )
+    owner.run(
+        tables,
+        "INSERT INTO app.user_roles (user_id, role_id) VALUES ($1, $2)",
+        user_id("city_b"),
+        MANAGER_ONLY,
+    )
+    marker = owner.audit_marker()
+    assert (
+        app_sql.call(user_id("city_b"), GRANT_ROLE, NOCITY, role_id("administrator"))
+        == "rejected:exceeds_actor"
+    )
+    assert roles_of(owner, NOCITY) == {role_id("city_reader")}
+    assert last_audit(owner, marker) == (
+        user_id("city_b"),
+        "role.grant",
+        "rejected",
+        "exceeds_actor",
+    )
 
 
 @pytest.mark.parametrize(
@@ -324,12 +363,24 @@ def test_role_grant_and_revoke(app_sql: Sql, owner: Owner) -> None:
         ("nocity", REVOKE_ROLE, ADMIN, role_id("administrator"), "denied:permission"),
         ("admin", GRANT_ROLE, ADMIN, role_id("reader_all"), "rejected:self"),
         ("admin", REVOKE_ROLE, ADMIN, role_id("administrator"), "rejected:self"),
-        # The administrator does not hold contract:read_all, so cannot hand it out.
-        ("admin", GRANT_ROLE, NOCITY, role_id("reader_all"), "rejected:exceeds_actor"),
+        # T49 / OPEN-16: contract:read_all and contract:ingest are reserved for the bootstrap
+        # path and the migration, even for an administrator who holds read_all.
+        ("admin", GRANT_ROLE, NOCITY, role_id("reader_all"), "rejected:reserved_role"),
+        ("admin", REVOKE_ROLE, user_id("reader"), role_id("reader_all"), "rejected:reserved_role"),
+        ("admin", GRANT_ROLE, NOCITY, role_id("ingestion_service"), "rejected:reserved_role"),
+        # A service principal is not a user an administrator can manage.
+        ("admin", GRANT_ROLE, SERVICE_FOLDER_SYNC, role_id("city_reader"), "rejected:unknown_user"),
+        (
+            "admin",
+            REVOKE_ROLE,
+            SERVICE_FOLDER_SYNC,
+            role_id("ingestion_service"),
+            "rejected:unknown_user",
+        ),
         ("admin", GRANT_ROLE, uuid4(), role_id("city_reader"), "rejected:unknown_user"),
         ("admin", GRANT_ROLE, NOCITY, uuid4(), "rejected:unknown_role"),
         ("admin", GRANT_ROLE, NOCITY, role_id("city_reader"), "rejected:no_change"),
-        ("admin", REVOKE_ROLE, NOCITY, role_id("reader_all"), "rejected:no_change"),
+        ("admin", REVOKE_ROLE, NOCITY, role_id("administrator"), "rejected:no_change"),
         ("admin", GRANT_ROLE, None, role_id("city_reader"), "rejected:invalid_argument"),
     ],
 )
