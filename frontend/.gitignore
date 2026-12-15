@@ -1,0 +1,6 @@
+# Playwright output: never committed (traces and screenshots can show synthetic contract data).
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+*.zip
