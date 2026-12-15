@@ -33,6 +33,10 @@ def terms(text: str) -> list[str]:
         ("RC-100069", ["rc", "100069"]),
         ("Unit A-5, Tower", ["unit", "a", "5", "tower"]),
         ("عقد؟ «إيجار»، (سكني)!", ["عقد", "ايجار", "سكني"]),
+        ("CAFÉ Straße ΑΒΓ", ["café", "straße", "αβγ"]),  # case of non-ASCII letters
+        ("\ufecb\ufed8\ufeaa", ["عقد"]),  # presentation forms (NFKC), as ingestion stores them
+        ("\ufefb", ["لا"]),  # the lam-alef ligature is two letters
+        ("\uff32\uff23\uff11", ["rc1"]),  # full-width Latin and digit
         ("", []),
         ("؟!،", []),
     ],
@@ -44,6 +48,16 @@ def test_terms_are_folded_and_split(text: str, expected: list[str]) -> None:
 def test_tokens_point_into_the_source_text() -> None:
     text = "رقم العَقْد: RC-7"
     assert [text[t.start : t.end] for t in tokens(text)] == ["رقم", "العَقْد", "RC", "7"]
+
+
+def test_a_query_in_presentation_forms_or_another_case_meets_the_index() -> None:
+    assert query_terms("\ufecb\ufed8\ufeaa") == query_terms("عقد")
+    assert set(query_terms("café")) <= set(index_text("CAFÉ عقد").split())
+    cut = snippet("CAFÉ عقد", query_terms("café عقد"))
+    assert [cut.text[a:b] for a, b in cut.highlights] == ["CAFÉ", "عقد"]
+    # Offsets stay those of the text as it is shown, also when one character is two letters.
+    cut = snippet("\ufefb عقد", ["عقد"])
+    assert [cut.text[a:b] for a, b in cut.highlights] == ["عقد"]
 
 
 def test_a_term_is_cut_at_the_maximum_length() -> None:

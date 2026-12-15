@@ -61,15 +61,30 @@ class Token:
     end: int
 
 
-def _fold_char(ch: str) -> str:
-    """The search form of one character: '' when it is dropped, a non-alphanumeric otherwise
-    when it separates terms."""
+def _fold_one(ch: str) -> str:
     if ch == TATWEEL or unicodedata.category(ch) in ("Mn", "Cf"):
         return ""
     ch = _FOLD.get(ch, ch)
     if ch.isascii():
         return ch.lower() if ch.isalnum() else " "
-    return ch if is_arabic_letter(ch) or ch.isalnum() else " "
+    if is_arabic_letter(ch):
+        return ch
+    if not ch.isalnum():
+        return " "
+    lower = ch.lower()  # Latin, Greek, Cyrillic: one case for the index and the query
+    return lower if len(lower) == 1 else ch
+
+
+def _fold_char(ch: str) -> str:
+    """The search form of one character of the source: '' when it is dropped, ' ' when it
+    separates terms, otherwise one or more term characters. Compatibility forms are resolved
+    first (NFKC, as ingestion does for the stored text): a presentation form of an Arabic
+    letter is that letter, and a lam-alef ligature is two letters."""
+    if ch.isascii():
+        return _fold_one(ch)
+    pieces = [_fold_one(part) for part in unicodedata.normalize("NFKC", ch)]
+    letters = "".join(piece for piece in pieces if piece != " ")
+    return letters if letters or not any(pieces) else " "
 
 
 def tokens(text: str) -> list[Token]:

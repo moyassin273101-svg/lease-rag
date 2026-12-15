@@ -262,9 +262,15 @@ _SEARCH_CHUNKS = (
     "            FROM query, app.contract_chunks ch "
     # A scalar subquery, so the GIN index takes the query as its condition.
     "            WHERE ch.search_tsv @@ (SELECT q FROM query) AND NOT ch.archived "
+    # The current passages (phase3b-plan 4.2): the highest document version that was loaded
+    # (it has a page count), and of that version the newest run that wrote chunks.
+    "              AND ch.document_id = ("
+    "                SELECT d.id FROM app.contract_documents d "
+    "                WHERE d.contract_id = ch.contract_id AND d.page_count IS NOT NULL "
+    "                ORDER BY d.version DESC LIMIT 1) "
     "              AND ch.extraction_run_id = ("
     "                SELECT n.extraction_run_id FROM app.contract_chunks n "
-    "                WHERE n.contract_id = ch.contract_id "
+    "                WHERE n.document_id = ch.document_id "
     "                ORDER BY n.created_at DESC, n.extraction_run_id LIMIT 1)), "
     "pairs AS (SELECT m.id, terms.term FROM matched m JOIN terms ON m.search_tsv @@ terms.q), "
     "weights AS (SELECT term, ln(1 + (SELECT count(*) FROM matched)::float8 / count(*)) AS weight "

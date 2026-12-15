@@ -725,11 +725,16 @@ def _search(client: Any, query: str, limit: int = 20) -> list[dict[str, Any]]:
 def test_search_finds_an_ingested_contract_by_what_its_text_says(
     pipeline: Pipeline, owner: Owner, client: Any
 ) -> None:
-    assert pipeline.register(TEXT_1, TEXT_2, SCANNED) == ["new_contract"] * 3
-    assert pipeline.run() == ["succeeded"] * 3
+    files = [TEXT_1, TEXT_2]
+    if steps.ocr_available():
+        files.append(SCANNED)
+    elif ENV.get("LEASE_REQUIRE_OCR_TESTS") == "1":
+        pytest.fail("LEASE_REQUIRE_OCR_TESTS=1 but Tesseract with ara+eng is missing")
+    assert pipeline.register(*files) == ["new_contract"] * len(files)
+    assert pipeline.run() == ["succeeded"] * len(files)
     numbers = {row["source_item_id"]: row["contract_number"] for row in documents(owner)}
     login(client, "admin")  # new contracts are unassigned: the administrator sees them
-    for path in (TEXT_1, TEXT_2, SCANNED):
+    for path in files:
         expected = truth(path)
         mine = numbers[f"dev:{path.stem}"]
         # The number printed in the contract finds it, on any page (it is chunk context).
@@ -799,3 +804,35 @@ def test_search_uses_the_newest_extraction_run_only(
     after = _search(client, printed)
     assert len(after) == len(before) == chunks // 2  # each passage once, not once per run
     assert [(r["page"], r["snippet"]) for r in after] == [(r["page"], r["snippet"]) for r in before]
+
+
+def test_search_uses_the_latest_loaded_version_whatever_ran_last(
+    pipeline: Pipeline, owner: Owner, client: Any, app_sql: Sql, tmp_path: Path
+) -> None:
+    """Version 2 replaces version 1 in search once it is loaded, a version that is only
+    registered does not hide the loaded one, and a late run of version 1 does not bring it
+    back."""
+    first = tmp_path / "item.pdf"
+    shutil.copyfile(TEXT_1, first)
+    assert pipeline.register(first) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    old, new = truth(TEXT_1)["contract_number"], truth(TEXT_2)["contract_number"]
+    login(client, "admin")
+
+    def pages(printed: str) -> list[int]:
+        return sorted(r["page"] for r in _search(client, printed) if printed in r["snippet"])
+
+    assert pages(old) != [] and pages(new) == []
+    shutil.copyfile(TEXT_2, first)  # the same item with other content
+    assert pipeline.register(first) == ["new_version"]
+    assert pages(old) != [] and pages(new) == []  # registered, not loaded: nothing changes
+    assert pipeline.run() == ["succeeded"]
+    assert pages(old) == [] and pages(new) != []
+    # A run of version 1 that finishes after version 2 (a retry, a re-processing).
+    owner.run(
+        ("app.contract_chunks",),
+        "UPDATE app.contract_chunks SET created_at = now() + interval '1 hour' "
+        "WHERE document_id = (SELECT id FROM app.contract_documents "
+        "                     WHERE source_item_id = 'dev:item' AND version = 1) RETURNING 1",
+    )
+    assert pages(old) == [] and pages(new) != []
