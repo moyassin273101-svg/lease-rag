@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 
 import { fetchMe, type Me } from './api/session'
+import {
+  canManageAdmin,
+  canReadContracts,
+  canUseChat,
+  hasAnyPermission,
+  PERMISSION,
+} from './auth/permissions'
 import { Account } from './components/Account'
-import { ChatArea } from './components/ChatArea'
 import { ContractsList } from './components/ContractsList'
 import { Header } from './components/Header'
 import { LoginScreen } from './components/LoginScreen'
+import { MainNav } from './components/MainNav'
+import { AdminIndex, AdminPage } from './screens/AdminPage'
+import { ChatScreen } from './screens/ChatScreen'
+import { CityListScreen } from './screens/CityListScreen'
+import { NoPermission, NotFound } from './screens/Messages'
+import { PendingCityQueue } from './screens/PendingCityQueue'
+import { UsersScreen } from './screens/UsersScreen'
 
 type Session =
   | { state: 'loading' }
@@ -13,7 +27,20 @@ type Session =
   | { state: 'error' }
   | { state: 'signed-in'; me: Me }
 
+/**
+ * The application shell. The routes are Login, Contracts, Chat, and Admin; the server keeps
+ * deciding what each route may return. The session is asked for once on load and again after a
+ * login; logout drops it.
+ */
 export function App() {
+  return (
+    <BrowserRouter>
+      <AppShell />
+    </BrowserRouter>
+  )
+}
+
+function AppShell() {
   const [session, setSession] = useState<Session>({ state: 'loading' })
   // Raised after a login to ask the server again who is signed in.
   const [check, setCheck] = useState(0)
@@ -49,22 +76,83 @@ export function App() {
   return (
     <div className="shell">
       <Header />
-      <main className="shell__main">
-        {session.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
-        {session.state === 'error' && (
-          <p className="problem" role="alert">
-            تعذّر الاتصال بالخادم.
-          </p>
-        )}
-        {session.state === 'anonymous' && <LoginScreen onSignedIn={signedIn} />}
-        {session.state === 'signed-in' && (
-          <>
+      {session.state === 'signed-in' ? (
+        <div className="shell__body">
+          <MainNav me={session.me} />
+          <main className="shell__main">
             <Account me={session.me} onSignedOut={signedOut} />
-            <ContractsList onSessionEnded={signedOut} />
-            <ChatArea />
-          </>
-        )}
-      </main>
+            <SignedInRoutes me={session.me} onSessionEnded={signedOut} />
+          </main>
+        </div>
+      ) : (
+        <main className="shell__main">
+          {session.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
+          {session.state === 'error' && (
+            <p className="problem" role="alert">
+              تعذّر الاتصال بالخادم.
+            </p>
+          )}
+          {session.state === 'anonymous' && (
+            <Routes>
+              <Route path="/login" element={<LoginScreen onSignedIn={signedIn} />} />
+              <Route path="*" element={<Navigate to="/login" replace />} />
+            </Routes>
+          )}
+        </main>
+      )}
     </div>
+  )
+}
+
+function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => void }) {
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/contracts" replace />} />
+      <Route path="/login" element={<Navigate to="/contracts" replace />} />
+      <Route
+        path="/contracts"
+        element={
+          canReadContracts(me) ? (
+            <ContractsList onSessionEnded={onSessionEnded} />
+          ) : (
+            <NoPermission />
+          )
+        }
+      />
+      <Route path="/chat" element={canUseChat(me) ? <ChatScreen /> : <NoPermission />} />
+      <Route
+        path="/admin"
+        element={canManageAdmin(me) ? <AdminPage me={me} /> : <NoPermission />}
+      >
+        <Route index element={<AdminIndex me={me} />} />
+        <Route
+          path="pending"
+          element={
+            hasAnyPermission(me, [PERMISSION.contractAssignCity]) ? (
+              <PendingCityQueue />
+            ) : (
+              <NoPermission />
+            )
+          }
+        />
+        <Route
+          path="cities"
+          element={
+            hasAnyPermission(me, [PERMISSION.cityManage]) ? <CityListScreen /> : <NoPermission />
+          }
+        />
+        <Route
+          path="users"
+          element={
+            hasAnyPermission(me, [PERMISSION.userManage, PERMISSION.userManageCities]) ? (
+              <UsersScreen />
+            ) : (
+              <NoPermission />
+            )
+          }
+        />
+      </Route>
+      <Route path="*" element={<NotFound />} />
+    </Routes>
   )
 }
