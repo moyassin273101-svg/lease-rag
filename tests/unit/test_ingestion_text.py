@@ -202,3 +202,11 @@ def test_long_text_is_split_below_the_limit() -> None:
 
 def test_empty_document_has_no_chunks() -> None:
     assert chunk_document([(1, "")]) == []
+
+
+def test_no_city_when_the_location_names_two_cities() -> None:
+    assert suggest_city([(1, "موقع العقار: الرياض وجدة")], CITIES) is None
+    assert suggest_city([(1, "موقع العقار: الرياض او جده")], CITIES) is None
+    one = suggest_city([(1, "موقع العقار: الرياض - طريق جدة القديم")], CITIES)
+    assert one is not None  # what follows the separator is the street, not the city
+    assert one.city_id == "c-riyadh"

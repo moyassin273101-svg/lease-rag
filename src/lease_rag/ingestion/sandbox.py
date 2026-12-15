@@ -58,7 +58,7 @@ def ready(job_dir: Path, step: str) -> bool:
             return isinstance(a0, A0Result) and a0.ok
         a1 = read_result(job_dir, "a1")
         return isinstance(a1, A1Result) and a1.ok and any(p.source == "ocr" for p in a1.pages)
-    except ValueError:
+    except (ValueError, FileNotFoundError):  # unreadable, or removed by the loader meanwhile
         return False
 
 
@@ -77,7 +77,12 @@ def run_step(job_dir: Path, step: str) -> None:
     except subprocess.TimeoutExpired:
         reason = "timeout"
     if reason is not None or not result_path(job_dir, step).exists():
-        write_atomic(result_path(job_dir, step), _FAILED[step](reason or "no_result"))
+        try:
+            write_atomic(result_path(job_dir, step), _FAILED[step](reason or "no_result"))
+        except FileNotFoundError:
+            # The loader gave up on the job and removed its directory: nothing to report.
+            logger.info("step %s: job %s was removed", step, job_dir.name)
+            return
     logger.info("step %s done for job %s: %s", step, job_dir.name, reason or "ok")
 
 

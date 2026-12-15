@@ -125,6 +125,7 @@ class Loader:
         self._settings = settings
         self._between_polls = between_polls
         self._sleep = sleep
+        self._last_beat = 0.0  # one heartbeat clock per claimed job, across the Stage A waits
 
     async def _in_context(self, statement: str, *arguments: object) -> Any:
         async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
@@ -139,6 +140,7 @@ class Loader:
         if job_id is None:
             return None
         job_dir = s.scratch_dir / str(job_id)
+        self._last_beat = time.monotonic()  # the claim started the lease
         try:
             async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
                 job = await self._db.fetchrow(_JOB, job_id)
@@ -175,7 +177,7 @@ class Loader:
 
     async def _wait(self, job_dir: Path, job_id: UUID, step: str, deadline: float) -> Any:
         s = self._settings
-        last_beat = time.monotonic()
+        renew_after = s.ingest_lease_seconds / 3
         while True:
             if self._between_polls is not None:
                 self._between_polls()
@@ -188,14 +190,15 @@ class Loader:
             now = time.monotonic()
             if now > deadline:
                 raise JobFailure("stage_a_timeout", retryable=True)
-            if now - last_beat > s.ingest_lease_seconds / 3:
+            if now - self._last_beat > renew_after:
                 alive = await self._in_context(
                     _HEARTBEAT, job_id, s.ingest_worker, s.ingest_lease_seconds
                 )
                 if not alive:
                     raise JobFailure("lease_lost", retryable=True)
-                last_beat = now
-            await self._sleep(s.ingest_poll_seconds)
+                self._last_beat = now
+            # Never sleep past the next renewal, whatever the poll interval is.
+            await self._sleep(min(s.ingest_poll_seconds, renew_after))
 
     async def _wait_for_stage_a(
         self, job_dir: Path, job_id: UUID, expected_sha256: str
@@ -361,6 +364,10 @@ async def run_forever(settings: IngestSettings, stop: asyncio.Event) -> None:
             except Exception as error:
                 logger.warning("loader error: %s", type(error).__name__)
                 outcome = None
+                if connection.is_closed():
+                    # A dead connection cannot be used again: end the process, so that its
+                    # supervisor (compose: restart) starts a new one.
+                    raise ConnectionError("the database connection is closed") from error
             if outcome is None:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), timeout=settings.ingest_poll_seconds * 5)
@@ -381,7 +388,11 @@ def main() -> int:
         await run_forever(settings, stop)
         logger.info("loader stopped")
 
-    asyncio.run(serve())
+    try:
+        asyncio.run(serve())
+    except ConnectionError:
+        logger.error("loader stopped: database connection lost")
+        return 1
     return 0
 
 

@@ -108,8 +108,7 @@ BEGIN
         RETURN 'duplicate';
     END IF;
 
-    SELECT d.contract_id, d.city_id, d.archived, d.version
-      INTO v_contract, v_city, v_archived, v_version
+    SELECT d.contract_id, d.version INTO v_contract, v_version
     FROM app.contract_documents d
     WHERE d.source_item_id = p_source_item_id
     ORDER BY d.version DESC
@@ -117,7 +116,7 @@ BEGIN
     IF v_contract IS NULL THEN
         INSERT INTO app.contracts (contract_number)
         VALUES ('DOC-' || upper(substr(encode(p_content_sha256, 'hex'), 1, 16)))
-        RETURNING id, city_id, archived INTO v_contract, v_city, v_archived;
+        RETURNING id INTO v_contract;
         v_version := 1;
         v_code := 'new_contract';
     ELSE
@@ -125,16 +124,32 @@ BEGIN
         v_code := 'new_version';
     END IF;
 
-    INSERT INTO app.contract_documents (contract_id, city_id, archived, version, source_item_id,
-        source_etag, source_path, source_modified_at, source_modified_by, content_sha256)
-    VALUES (v_contract, v_city, v_archived, v_version, p_source_item_id, p_source_etag,
-        p_source_path, p_source_modified_at, p_source_modified_by, p_content_sha256)
-    RETURNING id INTO v_document;
+    -- The document and the job carry the contract's city and archive flag (composite foreign
+    -- keys). An administrator may assign the city or archive the contract at this very moment;
+    -- this function cannot lock the contract row (it holds no UPDATE there, on purpose), so a
+    -- refused insert is tried again with the values as they are now.
+    FOR v_attempt IN 1..3 LOOP
+        SELECT c.city_id, c.archived INTO v_city, v_archived FROM app.contracts c WHERE c.id = v_contract;
+        BEGIN
+            INSERT INTO app.contract_documents (contract_id, city_id, archived, version,
+                source_item_id, source_etag, source_path, source_modified_at, source_modified_by,
+                content_sha256)
+            VALUES (v_contract, v_city, v_archived, v_version, p_source_item_id, p_source_etag,
+                p_source_path, p_source_modified_at, p_source_modified_by, p_content_sha256)
+            RETURNING id INTO v_document;
 
-    INSERT INTO app.ingestion_jobs (contract_id, city_id, archived, document_id, content_sha256, kind, submitted_by)
-    VALUES (v_contract, v_city, v_archived, v_document, p_content_sha256, 'sync',
-            '00000000-0000-0000-0002-000000000001')
-    RETURNING id INTO v_job;
+            INSERT INTO app.ingestion_jobs (contract_id, city_id, archived, document_id,
+                content_sha256, kind, submitted_by)
+            VALUES (v_contract, v_city, v_archived, v_document, p_content_sha256, 'sync',
+                    '00000000-0000-0000-0002-000000000001')
+            RETURNING id INTO v_job;
+            EXIT;
+        EXCEPTION WHEN foreign_key_violation THEN
+            IF v_attempt = 3 THEN
+                RAISE;
+            END IF;
+        END;
+    END LOOP;
 
     PERFORM ingest._fetch_audit('ok', v_document,
         jsonb_build_object('code', v_code, 'version', v_version, 'job', v_job));

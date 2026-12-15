@@ -164,7 +164,14 @@ def suggest_city(
             for city_id, name in folded_names
             if name and (value == name or value.startswith(name + " "))
         }
-        if len(hits) == 1:
+        # Every known city named anywhere in the value, also after "and" (the letter waw).
+        padded = f" {value} "
+        mentioned = {
+            city_id
+            for city_id, name in folded_names
+            if name and (f" {name} " in padded or f" و{name} " in padded)
+        }
+        if len(hits) == 1 and mentioned <= hits:
             return CitySuggestion(hits.pop(), number)
         return None
     return None

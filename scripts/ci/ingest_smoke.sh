@@ -58,14 +58,14 @@ while :; do
 done
 
 LOADED="SELECT (SELECT count(*) FROM app.contract_pages p JOIN app.contract_documents d
-                 ON d.id = p.document_id WHERE d.source_item_id LIKE 'dev:syn-%') || ' ' ||
+                 ON d.id = p.document_id WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')) || ' ' ||
                (SELECT count(DISTINCT p.text_source) FROM app.contract_pages p
                  JOIN app.contract_documents d ON d.id = p.document_id
-                 WHERE d.source_item_id LIKE 'dev:syn-%') || ' ' ||
+                 WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')) || ' ' ||
                (SELECT count(*) FROM app.contract_chunks c JOIN app.contract_documents d
-                 ON d.id = c.document_id WHERE d.source_item_id LIKE 'dev:syn-%') || ' ' ||
+                 ON d.id = c.document_id WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')) || ' ' ||
                (SELECT count(*) FROM app.contract_fields f JOIN app.contract_documents d
-                 ON d.id = f.document_id WHERE d.source_item_id LIKE 'dev:syn-%' AND f.verified)"
+                 ON d.id = f.document_id WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned') AND f.verified)"
 loaded="$(echo "$LOADED" | sql)"
 echo "pages, text sources, chunks, verified fields: ${loaded}"
 # shellcheck disable=SC2086  # four numbers, split on purpose

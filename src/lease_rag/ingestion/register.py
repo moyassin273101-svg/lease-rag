@@ -12,8 +12,8 @@ one result code per file, never the file's content.
 import asyncio
 import hashlib
 import os
-import shutil
 import sys
+import tempfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,9 +42,15 @@ def store(path: Path, store_dir: Path) -> bytes:
     digest = hashlib.sha256(data).digest()
     target = store_dir / f"{digest.hex()}.pdf"
     if not target.exists():
-        tmp = target.with_name(f".{target.name}.tmp")
-        shutil.copyfile(path, tmp)
-        tmp.replace(target)
+        # The bytes that were hashed, through a temporary file of this call only.
+        handle, name = tempfile.mkstemp(dir=store_dir, prefix=".incoming-", suffix=".tmp")
+        tmp = Path(name)
+        try:
+            with os.fdopen(handle, "wb") as out:
+                out.write(data)
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
     return digest
 
 

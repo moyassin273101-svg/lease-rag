@@ -97,4 +97,9 @@ def read_result(job_dir: Path, step: str) -> BaseModel | None:
     if path.stat().st_size > MAX_RESULT_BYTES:
         raise ValueError("result too large")
     model = RESULT_MODELS[step]
-    return model.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    # Bounded read: the file may grow between the size check and the read.
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_RESULT_BYTES + 1)
+    if len(raw) > MAX_RESULT_BYTES:
+        raise ValueError("result too large")
+    return model.model_validate(json.loads(raw.decode("utf-8")))

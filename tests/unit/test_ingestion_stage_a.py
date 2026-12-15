@@ -8,6 +8,7 @@ except in CI (``LEASE_REQUIRE_OCR_TESTS=1``), where a missing Tesseract is a fai
 import io
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -322,3 +323,29 @@ def test_a_crash_or_timeout_becomes_a_failed_result(
 
 def test_sandbox_main_rejects_an_unknown_step() -> None:
     assert sandbox.main(["b1"]) == 2
+
+
+def test_a_job_removed_by_the_loader_does_not_stop_the_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = job_dir(tmp_path, TEXT_PDF)
+
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        shutil.rmtree(directory)  # the loader's deadline passed while the step ran
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(sandbox.subprocess, "run", fake_run)
+    sandbox.run_step(directory, "a0")  # no exception
+    assert not directory.exists()
+    assert not sandbox.ready(directory, "a1")
+
+
+def test_read_result_reads_a_bounded_number_of_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lease_rag.ingestion import stage_a
+
+    write_atomic(result_path(tmp_path, "a0"), A0Result(ok=True, page_count=1))
+    monkeypatch.setattr(stage_a, "MAX_RESULT_BYTES", 10)
+    with pytest.raises(ValueError, match="too large"):
+        read_result(tmp_path, "a0")

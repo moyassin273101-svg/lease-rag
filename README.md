@@ -242,7 +242,8 @@ A dependency is added only after it has been approved by name (CLAUDE.md). Then:
 
 - Python: edit `requirements/*.in`, recompile on Linux with Python 3.12
   (`pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/runtime.txt requirements/runtime.in`,
-  then the same for `dev`), and commit both files.
+  then the same for `ingest`, then for `dev` — in this order, because each file is a constraint
+  of the next), and commit all three lock files.
 - Frontend: `npm install --save-exact <package>` in `frontend/`, and commit `package.json` and
   `package-lock.json`.
 
