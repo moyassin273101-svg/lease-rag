@@ -4,9 +4,10 @@ RAG system over ~1,000 Arabic lease contracts (PDF). Planned stack: FastAPI, Pos
 The contracts are confidential legal documents and may contain personal data.
 
 **Read `HANDOFF.md` first in every session** — current state, last prompt, open findings.
+Other coding agents follow `AGENTS.md` (scope limits; all rules of this file apply to them).
 
 **Current phase: Phase 3b — database and authorization, local development only (P-13).**
-Plan and what exists: `docs/design/phase3a-plan.md`. Real contracts stay out until OPEN-7.
+Plan and what exists: `docs/design/phase3b-plan.md` (built on `docs/design/phase3a-plan.md`). Real contracts stay out until OPEN-7.
 
 ## Rules for this file
 
