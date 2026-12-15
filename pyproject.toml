@@ -34,6 +34,7 @@ select = [
 "src/lease_rag/ingestion/**" = ["RUF001"]
 "src/lease_rag/dev/synthetic*.py" = ["RUF001"]
 "tests/unit/test_ingestion_*.py" = ["RUF001"]
+"tests/unit/test_search_*.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"

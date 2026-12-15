@@ -35,6 +35,7 @@ from lease_rag.dev.data import (
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
 from lease_rag.infrastructure.pg import MigratorSettings, connect
 from lease_rag.log import configure_logging
+from lease_rag.search.text import index_text
 
 logger = logging.getLogger(__name__)
 
@@ -220,9 +221,11 @@ async def _seed_extraction(connection: Any, contract: DevContract, document_id: 
     chunk_text = f"Synthetic chunk of {contract.number} (dev)."
     await connection.execute(
         "INSERT INTO app.contract_chunks (id, contract_id, city_id, archived, document_id, "
-        "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end) "
-        "SELECT $1, c.id, c.city_id, c.archived, $3, $4, 0, $5, 1, $6, 0, $7 "
-        "FROM app.contracts c WHERE c.id = $2 ON CONFLICT DO NOTHING",
+        "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end, "
+        "search_text) "
+        "SELECT $1, c.id, c.city_id, c.archived, $3, $4, 0, $5, 1, $6, 0, $7, $8 "
+        "FROM app.contracts c WHERE c.id = $2 "
+        "ON CONFLICT (id) DO UPDATE SET search_text = EXCLUDED.search_text",
         dev_id("chunk", f"{contract.number}:0"),
         contract_id,
         document_id,
@@ -230,6 +233,7 @@ async def _seed_extraction(connection: Any, contract: DevContract, document_id: 
         chunk_text,
         contract.pages,
         len(chunk_text),
+        index_text(chunk_text),
     )
 
 
