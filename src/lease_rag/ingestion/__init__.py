@@ -1,4 +1,5 @@
-"""Ingestion pipeline: extract, OCR, normalize, fields, chunk, embed, quality gate.
+"""Contract ingestion (Phase 4): Stage A sandboxes, Stage B loader, development registration.
 
-Runs outside the API process (ADR-0004, ADR-0007, ADR-0009). Empty until Phase 4.
+Design: docs/design/phase4-plan.md; ADR-0004, ADR-0007, ADR-0009. The API process never imports
+this package (the PDF libraries are not in the API image).
 """
