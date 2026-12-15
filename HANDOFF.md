@@ -92,6 +92,33 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-14F — Frontend: admin screens and chat shell, frontend only — 2026-12-15
+- Branch `feat/frontend-admin-chat` from `main` (`e41b556`). PR opened, not merged. No file outside
+  `frontend/` changed except `docs/design/frontend-api-needs.md` (asked for by the prompt) and this
+  file (protocol). No backend, migration, test/db, compose, CI, or secret change.
+- Dependency: `react-router` 8.5.4, license verified as MIT on npm; its two transitive packages
+  (`cookie-es`, `@remix-run/route-pattern`) are MIT as well. Approved by name in the prompt; no
+  other dependency. No external font, script, analytics, or CDN. System fonts only.
+- Built: app shell with routes Login (development), Contracts, Admin, Chat; menu and admin tabs
+  shown from `GET /api/me` permissions (presentation only, no role-name check); admin pending-city
+  queue (suggestion, confidence, confirm/correct), city list with variants and the system city,
+  users with their cities and active state; chat shell with a message list, POST-body-only input,
+  streaming-ready rendering, citation chips that open a contract page panel (Escape and close
+  button return focus to the chip); Arabic-Indic digits and Arabic month names; focus styles,
+  labels, table captions, live regions.
+- Mocks: `frontend/src/mocks/admin.ts` and `frontend/src/mocks/chat.ts`, all synthetic (contract
+  numbers start `SYN-`, users labelled `(تجريبي)` / mock). Every mocked screen shows a visible
+  `role="note"` **mock** badge. Missing endpoints and request/response shapes:
+  `docs/design/frontend-api-needs.md` (admin queue/assign/cities/users, chat stream, contract page,
+  and the missing `chat:query` permission).
+- Verification run (local): ESLint, `tsc --noEmit`, Vitest 37 tests in 4 files, `vite build`,
+  `npm audit --audit-level=high` (0 vulnerabilities). `check_docs.py` on the repository.
+- Not done / deferred: no admin or chat endpoint; chat is a local mock, not a model call; admin
+  actions are mock-only and do not persist; no browser check with a real server; `chat:query` is
+  not in the permission catalogue; mock modules are still in the production bundle until the
+  endpoints exist.
+- Questions for the Architect: F-69 to F-71 (§6).
+
 ### P-14 PR-A — AGENTS.md for other coding agents — 2026-12-15
 - Branch `chore/agents-md`. `AGENTS.md` added (read HANDOFF and CLAUDE first; all CLAUDE.md
   rules apply; frontend agents only under `frontend/` on `feat/frontend-*`; never migrations,
@@ -594,3 +621,6 @@ Newest first. One entry per executed prompt.
 | F-66 | Low | P-13: the circuit tests use real 300-second windows and assume the milliseconds between a test's failures do not cross a window boundary; a rare false failure is possible | Open — information |
 | F-67 | Info | P-13: `CLAUDE.md` still says "Plan and what exists: `docs/design/phase3a-plan.md`" under the new phase line; P-13 authorized only the phase line | Resolved (P-14 PR-A): pointer now names the Phase 3b plan |
 | F-68 | Low | P-13: while the global circuit is open, a real user who mistypes their own name gets `429` instead of `401`, and an attacker can keep the circuit open with more than 50 failures per 5 minutes. Correct logins are not affected. The production procedure removes the bootstrap password after use, but that step is not verified in any environment | Open — information |
+| F-69 | Info | P-14F: the chat screen has no permission to gate it; `chat:query` is not in the permission catalogue. The menu gates Chat on `contract:read` / `contract:read_all` as a presentation stand-in until the backend adds `chat:query` or names `contract:read` as the chat permission (docs/design/frontend-api-needs.md §5) | Open — Architect to decide |
+| F-70 | Low | P-14F: the typed mock modules (`frontend/src/mocks/`) are included in the production bundle until the admin and chat endpoints exist; they hold synthetic data only. Remove each mock when its endpoint lands | Open |
+| F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Open — information |
