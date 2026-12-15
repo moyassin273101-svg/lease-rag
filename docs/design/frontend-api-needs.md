@@ -212,7 +212,8 @@ All mock values are synthetic: contract numbers start with `SYN-`, users are lab
 `frontend/src/api/search.ts` (`RealSearchClient`, the `SearchClient` port in
 `frontend/src/ports/search.ts`) in every build; a development server started with
 `VITE_SEARCH_MOCK=1` uses `frontend/src/mocks/search.ts` instead. The response is checked field by
-field: a missing, mistyped, or unknown field makes the whole answer an error.
+field: a missing, mistyped, or unknown field makes the whole answer an error. Highlight offsets
+must be integers; a range outside the snippet is dropped, not treated as an error.
 
 **`POST /api/search`** — permission `contract:read` or `contract:read_all` (the frontend shows the
 menu item for either; the server decides). Results only from contracts the caller may see, under
