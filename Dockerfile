@@ -47,5 +47,8 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
 # --no-access-log: the server's access log would write query strings; the application writes its
 # own access line without them. --ws none: the API has no WebSocket endpoint; with it off, an
 # upgrade request is handled as plain HTTP by the application instead of being rejected and
-# logged, query string included, by the server. Configuration comes from LEASE_* variables only.
-CMD ["uvicorn", "lease_rag.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--ws", "none"]
+# logged, query string included, by the server. --no-proxy-headers: uvicorn must not rewrite the
+# client address from X-Forwarded-For; the application applies its own trusted-proxy rule
+# (LEASE_TRUSTED_PROXIES, docs/design/phase3b-plan.md section 9.2). Configuration comes from
+# LEASE_* variables only.
+CMD ["uvicorn", "lease_rag.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--ws", "none", "--no-proxy-headers"]

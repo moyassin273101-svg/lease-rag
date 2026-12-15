@@ -153,7 +153,8 @@ JSON answer with the same fields also fits, but the screen would then show all t
 **Permission:** the permission catalogue currently has no `chat:query`, although the design
 documents list it as an example. The frontend gates the chat menu on `contract:read` /
 `contract:read_all` as a presentation stand-in. The backend should either add a `chat:query`
-permission (and return it from `/me`) or state that `contract:read` is the chat permission.
+permission (and return it from `/me`) or state that `contract:read` is the chat permission
+(HANDOFF finding F-69).
 
 ## 6. Contract page panel (citations)
 

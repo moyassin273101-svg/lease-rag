@@ -5,7 +5,7 @@ The contracts are confidential legal documents and may contain personal data.
 
 **Read `HANDOFF.md` first in every session** — current state, last prompt, open findings.
 
-**Current phase: Phase 3a — database and authorization, local development only (P-12).**
+**Current phase: Phase 3b — database and authorization, local development only (P-13).**
 Plan and what exists: `docs/design/phase3a-plan.md`. Real contracts stay out until OPEN-7.
 
 ## Rules for this file

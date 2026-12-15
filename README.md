@@ -56,7 +56,7 @@ sh scripts/dev/init-env.sh          # Linux, macOS, Git Bash
 docker compose --env-file .env.dev up -d --wait db
 docker compose --env-file .env.dev run --rm migrate
 docker compose --env-file .env.dev run --rm seed
-docker compose --env-file .env.dev --profile api up -d --build api
+docker compose --env-file .env.dev --profile api up -d --build api worker
 ```
 
 - `db` is PostgreSQL 17 with pgvector, reachable on `127.0.0.1:5432` only. On its first start it
@@ -66,6 +66,9 @@ docker compose --env-file .env.dev --profile api up -d --build api
   `LEASE_ENVIRONMENT=development` and can be repeated.
 - `api` listens on `127.0.0.1:8000` and connects as `lease_app`, the runtime role. It never
   receives the superuser, owner, or migrator password.
+- `worker` is the maintenance worker: every 5 minutes (`LEASE_PURGE_INTERVAL_SECONDS`) it deletes
+  expired sessions, rate-limit counters, and failed-login rows as `lease_maint`, after writing one
+  audit row per account and 15-minute window of failed logins. It logs counts only.
 
 Check it: `curl -i http://127.0.0.1:8000/health/ready` answers `200` when the API reaches the
 database.
@@ -82,8 +85,8 @@ Open http://127.0.0.1:5173 and pick a user:
 
 | User | Sees |
 |---|---|
-| Rent manager (dev) | Only the contract that has no city yet (the queue to assign) |
-| Read-all reader (dev) | All nine contracts, including the unassigned one |
+| Rent manager (dev) | All ten contracts, including the unassigned and the archived one; holds `contract:read_all` (OPEN-16), so every read outside its own cities is audited |
+| Read-all reader (dev) | All ten contracts (kept separate for the tests) |
 | City user A (dev) | Riyadh and Jeddah: five contracts |
 | City user B (dev) | Dammam: two contracts |
 | No-city user (dev) | Nothing |
@@ -92,10 +95,28 @@ Open http://127.0.0.1:5173 and pick a user:
 **Other commands**
 
 ```sh
-docker compose --env-file .env.dev run --rm purge       # delete expired sessions and counters
+docker compose --env-file .env.dev run --rm purge       # one purge run now (the worker does it every 5 min)
 docker compose --env-file .env.dev --profile api down   # stop; the data stays in the volume
 docker compose --env-file .env.dev --profile api down -v   # stop and delete the database
 ```
+
+**First administrator** (the bootstrap tool, connects as `lease_bootstrap`). The seed already
+creates the development administrator, so here the tool answers `rejected:administrator_exists`;
+on an empty database it creates the first one. It prints result codes only:
+
+```sh
+docker compose --env-file .env.dev run --rm bootstrap administrator --email admin@example.invalid --display-name "First administrator"
+docker compose --env-file .env.dev run --rm bootstrap grant-read-all --email admin@example.invalid
+```
+
+`grant-read-all` is the only way to grant `contract:read_all`, and only to the administrator.
+The production procedure is in
+[database-security.md](docs/security/database-security.md#implementation-status-phase-3b).
+
+**Upgrading from Phase 3a.** Phase 3b adds database logins (`lease_ingest`, `lease_bootstrap`)
+that the database creates only on its first start. An existing development database must be
+recreated: `docker compose --env-file .env.dev --profile api down -v`, delete `.env.dev`, and
+begin again at step 1.
 
 To start over, delete the volume (`down -v`) **and** `.env.dev`, then begin at step 1: the
 passwords in a new `.env.dev` do not match an old database.

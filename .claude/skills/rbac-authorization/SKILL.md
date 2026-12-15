@@ -72,6 +72,11 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
 - Re-processing: **only** `authz.request_reprocess` (`contract:reprocess`), audited; it opens an
   ingestion job. No per-user upload in v1.
 - `contract:read_all` is high-risk: every assignment and removal is audited; holder count reportable.
+  Only the administrator holds it, granted only by the bootstrap tool (`authz.bootstrap_grant_read_all`);
+  `authz.grant_role` refuses it (`rejected:reserved_role`). A read allowed only by `read_all` must
+  write an audit row (user, contract ID, operation, no content) — add it to any new read path.
+- Archived contracts: hidden from city users and the assignment queue; never assigned, moved, or
+  re-processed; no DELETE path exists for contract data.
 - Every change writes an audit row: actor, target, action, time.
 - Invalidate cached permissions on every change. Moves take effect on the next request.
 
@@ -92,10 +97,9 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
 
 ## Undecided — do not decide in code
 
-Who holds `contract:read_all` and how holders are reviewed (OPEN-16), the labelled set for
-automatic city assignment (OPEN-21).
+The labelled set for automatic city assignment (OPEN-21).
 
-Decided, do not reopen in code: authentication is OIDC behind the `Authenticator` interface, users
+Decided, do not reopen in code: only the administrator holds `contract:read_all` (OPEN-16); authentication is OIDC behind the `Authenticator` interface, users
 are provisioned beforehand and never created at first login (OPEN-14, ADR-0012); the rent
 department manager is the administrator, no second approver, guards stay (OPEN-15); the
 administrator maintains the city list through `authz.add_city` / `authz.add_city_variant`

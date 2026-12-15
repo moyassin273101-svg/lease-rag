@@ -59,12 +59,13 @@ jobs:
         run: gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 1 --verbose .
 
   docs-check:
-    name: docs-check (links, IDs, T-numbers, CLAUDE.md size)
+    name: docs-check (links, IDs, T-numbers, CLAUDE.md size, snapshot summary)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # the PR base commit is needed for the snapshot summary
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -73,6 +74,27 @@ jobs:
         run: python -m unittest discover -s tests/ci -v
       - name: Check the repository docs
         run: python scripts/ci/check_docs.py
+      - name: Summarize security snapshot changes (pull requests)
+        # F-62: when tests/db/snapshots/security.json changes, a readable list of the changes goes
+        # to the job summary for the reviewer. Informational: the snapshot test in python-quality is the
+        # gate. The base SHA comes from the event through env, never inlined into the script.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          file=tests/db/snapshots/security.json
+          if git diff --quiet "${BASE_SHA}" HEAD -- "${file}"; then
+            echo "Security snapshot unchanged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          old=-
+          if git cat-file -e "${BASE_SHA}:${file}" 2>/dev/null; then
+            git show "${BASE_SHA}:${file}" > "$RUNNER_TEMP/old-snapshot.json"
+            old="$RUNNER_TEMP/old-snapshot.json"
+          fi
+          # The script writes Markdown (its own heading and lists).
+          python scripts/ci/snapshot_diff.py "${old}" "${file}" >> "$GITHUB_STEP_SUMMARY"
 
   workflow-security:
     name: workflow-security (actionlint, zizmor)
@@ -183,82 +205,10 @@ jobs:
           --no-progress
           .
 
-  image-scan:
-    name: image-scan (build the API image, Trivy image)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Trivy (pinned, checksum-verified)
-        run: |
-          set -euo pipefail
-          asset="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
-          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
-          curl -fsSL --proto '=https' --tlsv1.2 -o "$asset" "$base/$asset"
-          curl -fsSL --proto '=https' --tlsv1.2 -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
-          grep -E "  ${asset}\$" checksums.txt | sha256sum -c -
-          echo "${TRIVY_SHA256}  ${asset}" | sha256sum -c -
-          tar -xzf "$asset" -C "$RUNNER_TEMP/bin" trivy
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Build the API image
-        # Local build only: nothing is pushed, no registry login, no secrets, no build arguments.
-        run: docker build --pull --tag lease-rag-api:ci .
-      - name: Image runs as a non-root user
-        run: |
-          set -euo pipefail
-          # Only the user part decides: "root:root", "root:10001", and "0:10001" are root too.
-          is_root() {
-            case "${1%%:*}" in
-              ""|root|0) return 0 ;;
-              *) return 1 ;;
-            esac
-          }
-          # Self-test of the check, so a mistake in it fails the job instead of passing silently.
-          for rejected in "" root 0 0:0 root:root root:10001 0:10001 :10001; do
-            is_root "${rejected}" || { echo "::error::self-test: '${rejected}' was accepted"; exit 1; }
-          done
-          for accepted in 10001:10001 10001 app app:app; do
-            ! is_root "${accepted}" || { echo "::error::self-test: '${accepted}' was rejected"; exit 1; }
-          done
-          user="$(docker image inspect --format '{{.Config.User}}' lease-rag-api:ci)"
-          echo "image user: ${user}"
-          if is_root "${user}"; then
-            echo "::error::the image must not run as root"
-            exit 1
-          fi
-      - name: Trivy image scan (HIGH and CRITICAL with a fix fail)
-        # Decision of the project lead (P-11b): the gate is "a fix exists". The Debian base
-        # carries HIGH findings for which Debian has published no fix; they cannot be removed
-        # by us and are listed by the next step instead of blocking every build.
-        run: >-
-          trivy image
-          --scanners vuln,secret
-          --severity HIGH,CRITICAL
-          --ignore-unfixed
-          --exit-code 1
-          --disable-telemetry
-          --skip-version-check
-          --no-progress
-          lease-rag-api:ci
-      - name: Trivy image report (HIGH and CRITICAL without a fix, not failing)
-        if: always()
-        run: >-
-          trivy image
-          --scanners vuln
-          --severity HIGH,CRITICAL
-          --exit-code 0
-          --disable-telemetry
-          --skip-version-check
-          --no-progress
-          lease-rag-api:ci
-
   python-quality:
-    name: python-quality (Ruff, mypy, pytest with PostgreSQL)
+    name: python-quality (Ruff, mypy, API image + Trivy, pytest with PostgreSQL)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -282,6 +232,74 @@ jobs:
         run: ruff format --check .
       - name: mypy (strict for src/)
         run: mypy
+      - name: Build the API image once (F-61)
+        id: image
+        # One build per run, under the tag compose.yaml uses, so the compose tools below run this
+        # image instead of building their own. Local only: nothing is pushed, no registry login,
+        # no secrets, no build arguments.
+        run: docker build --pull --tag lease-rag-api:local .
+      - name: Image runs as a non-root user
+        run: |
+          set -euo pipefail
+          # Only the user part decides: "root:root", "root:10001", and "0:10001" are root too.
+          is_root() {
+            case "${1%%:*}" in
+              ""|root|0) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          # Self-test of the check, so a mistake in it fails the job instead of passing silently.
+          for rejected in "" root 0 0:0 root:root root:10001 0:10001 :10001; do
+            is_root "${rejected}" || { echo "::error::self-test: '${rejected}' was accepted"; exit 1; }
+          done
+          for accepted in 10001:10001 10001 app app:app; do
+            ! is_root "${accepted}" || { echo "::error::self-test: '${accepted}' was rejected"; exit 1; }
+          done
+          user="$(docker image inspect --format '{{.Config.User}}' lease-rag-api:local)"
+          echo "image user: ${user}"
+          if is_root "${user}"; then
+            echo "::error::the image must not run as root"
+            exit 1
+          fi
+      - name: Install Trivy (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          asset="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$asset" "$base/$asset"
+          curl -fsSL --proto '=https' --tlsv1.2 -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep -E "  ${asset}\$" checksums.txt | sha256sum -c -
+          echo "${TRIVY_SHA256}  ${asset}" | sha256sum -c -
+          tar -xzf "$asset" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Trivy image scan (HIGH and CRITICAL with a fix fail)
+        # Decision of the project lead (P-11b): the gate is "a fix exists". The Debian base
+        # carries HIGH findings for which Debian has published no fix; they cannot be removed
+        # by us and are listed by the next step instead of blocking every build.
+        run: >-
+          trivy image
+          --scanners vuln,secret
+          --severity HIGH,CRITICAL
+          --ignore-unfixed
+          --exit-code 1
+          --disable-telemetry
+          --skip-version-check
+          --no-progress
+          lease-rag-api:local
+      - name: Trivy image report (HIGH and CRITICAL without a fix, not failing)
+        # Also after a failing scan, but only when the image exists.
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: >-
+          trivy image
+          --scanners vuln
+          --severity HIGH,CRITICAL
+          --exit-code 0
+          --disable-telemetry
+          --skip-version-check
+          --no-progress
+          lease-rag-api:local
+
       - name: Start PostgreSQL (the image pinned in compose.yaml, generated credentials)
         # The same steps as on a developer machine (README): random development credentials
         # are generated into .env.dev on the runner; no repository secret is used and nothing
@@ -307,7 +325,7 @@ jobs:
             'PGPASSWORD="$POSTGRES_PASSWORD" psql -U postgres -d "$LEASE_DB_NAME" -At -v ON_ERROR_STOP=1 -c "SELECT extname, extversion FROM pg_extension WHERE extname = \$\$vector\$\$"' \
             | grep -q '^vector|'
       - name: Migrate and seed (compose tools, as lease_migrator)
-        # Builds the API image and runs the two jobs exactly as the README does. The second
+        # Runs the two jobs with the image built above, as the README does. The second
         # migration run must find nothing to apply.
         run: |
           set -euo pipefail
@@ -378,7 +396,7 @@ jobs:
     # The single check to require in branch protection.
     name: ci-summary
     if: always()
-    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, image-scan, python-quality, frontend-quality]
+    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, python-quality, frontend-quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

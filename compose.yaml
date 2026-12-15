@@ -4,14 +4,20 @@
 #   docker compose --env-file .env.dev up -d --wait db
 #   docker compose --env-file .env.dev run --rm migrate
 #   docker compose --env-file .env.dev run --rm seed
-#   docker compose --env-file .env.dev --profile api up -d --build api
+#   docker compose --env-file .env.dev --profile api up -d --build    # API and maintenance worker
 #
 # Every credential comes from .env.dev. Each service receives only the variables listed for it:
 # the API gets the lease_app password and nothing of the superuser, owner, or migrator.
+# Every service built here uses ONE image, lease-rag-api:local: it is built once and reused
+# (CI builds it with `docker build` before the first `compose run`).
 name: lease-rag
 
-x-tool: &tool
+x-image: &image
+  image: lease-rag-api:local
   build: .
+
+x-tool: &tool
+  <<: *image
   profiles: ["tools"]
   depends_on:
     db:
@@ -46,6 +52,8 @@ services:
       LEASE_DB_MIGRATOR_PASSWORD: ${LEASE_DB_MIGRATOR_PASSWORD:?}
       LEASE_DB_APP_PASSWORD: ${LEASE_DB_APP_PASSWORD:?}
       LEASE_DB_MAINT_PASSWORD: ${LEASE_DB_MAINT_PASSWORD:?}
+      LEASE_DB_INGEST_PASSWORD: ${LEASE_DB_INGEST_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading from Phase 3a")}
+      LEASE_DB_BOOTSTRAP_PASSWORD: ${LEASE_DB_BOOTSTRAP_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading from Phase 3a")}
     ports:
       # Loopback only. Never "5432:5432".
       - "127.0.0.1:${LEASE_DB_PORT:-5432}:5432"
@@ -87,8 +95,41 @@ services:
       LEASE_DB_SSLMODE: disable
       LEASE_DB_MAINT_PASSWORD: ${LEASE_DB_MAINT_PASSWORD:?}
 
+  # First-administrator procedure (docs/design/phase3b-plan.md section 8.3). Arguments follow the
+  # service name: `run --rm bootstrap administrator --email ... --display-name ...`.
+  bootstrap:
+    <<: *tool
+    entrypoint: ["python", "-m", "lease_rag.infrastructure.bootstrap"]
+    command: ["--help"]
+    environment:
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_BOOTSTRAP_PASSWORD: ${LEASE_DB_BOOTSTRAP_PASSWORD:?}
+
+  # Runs maint.purge_expired() every LEASE_PURGE_INTERVAL_SECONDS (default 300) as lease_maint.
+  worker:
+    <<: *image
+    profiles: ["api"]
+    command: ["python", "-m", "lease_rag.infrastructure.worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_MAINT_PASSWORD: ${LEASE_DB_MAINT_PASSWORD:?}
+    # The image's healthcheck asks the HTTP API; the worker serves no HTTP.
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+
   api:
-    build: .
+    <<: *image
     profiles: ["api"]
     depends_on:
       db:

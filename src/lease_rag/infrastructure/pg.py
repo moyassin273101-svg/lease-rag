@@ -1,4 +1,6 @@
-"""Connection settings and a connect helper for the command-line jobs (migrations, seed, purge).
+"""Connection settings and a connect helper for the command-line jobs.
+
+Migrations, seed, purge, the maintenance worker, and the bootstrap tool.
 
 The API process does not use this module: it has its own pool in ``db.py`` and its settings
 class has no field for any of the credentials below. Each job reads only its own credential.
@@ -7,7 +9,7 @@ class has no field for any of the credentials below. Each job reads only its own
 from typing import Any, Literal
 
 import asyncpg
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SslMode = Literal["disable", "require", "verify-full"]
@@ -37,6 +39,19 @@ class MaintenanceSettings(DatabaseTarget):
 
     db_maint_user: str = "lease_maint"
     db_maint_password: SecretStr
+
+
+class WorkerSettings(MaintenanceSettings):
+    """The maintenance worker: the purge credentials and its interval."""
+
+    purge_interval_seconds: int = Field(default=300, ge=60, le=3600)
+
+
+class BootstrapSettings(DatabaseTarget):
+    """Credentials of the first-administrator tool. Set only in the operator's shell."""
+
+    db_bootstrap_user: str = "lease_bootstrap"
+    db_bootstrap_password: SecretStr
 
 
 async def connect(

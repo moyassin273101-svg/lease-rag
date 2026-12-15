@@ -174,3 +174,15 @@ free numbers once it is merged.
       **T45** (rate-limit rows contain no request content).
   - **Follow-up closed.** The index row in `docs/adr/README.md`, the Phase 7 row of the build
     plan, and `HANDOFF.md` now name this ADR.
+- 2026-12-14 (P-13, decision F-52 by the Architect and the project lead). The body above is
+  unchanged; these values complete the table "Initial v1 values":
+  - **General API requests:** 120 per minute per user, fixed one-minute window, state in
+    PostgreSQL (`rate_limit_state`). Until now this was a development assumption; it is now the
+    v1 value.
+  - **Chat requests:** 10 per minute per user and at most 2 in flight, confirmed; applies when
+    chat exists (Phase 6).
+  - **Login abuse limits** (built in P-13, tests T50): in addition to 5 failures per account in
+    15 minutes, 20 failures per source address in 15 minutes (the socket address, or the
+    `X-Forwarded-For` client only when the peer is a configured trusted proxy), and a global
+    circuit: more than 50 failed logins in 5 minutes answers `429` to failing logins for the rest
+    of that window and the next. Known users still log in while the circuit is open.
