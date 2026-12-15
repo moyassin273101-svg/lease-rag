@@ -392,6 +392,98 @@ BEGIN
 END
 $$;
 
+-- ------------------------------------------------------------------ contract city (3a, changed)
+-- As in 0007, plus: an archived contract is read-only (T46), so it is neither assigned nor moved
+-- ('rejected:archived'); unarchive it first.
+
+CREATE OR REPLACE FUNCTION authz.assign_contract_city(p_contract_id uuid, p_city_id uuid) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'contract.assign_city';
+    c_unassigned CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
+    v_actor uuid;
+    v_current uuid;
+    v_archived boolean;
+    v_suggested uuid;
+    v_denied text := authz._authorize(c_action, 'contract:assign_city', 'contract', p_contract_id::text);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_contract_id IS NULL OR p_city_id IS NULL THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'contract', NULL);
+    END IF;
+    SELECT c.city_id, c.archived INTO v_current, v_archived
+    FROM app.contracts c WHERE c.id = p_contract_id FOR UPDATE;
+    -- An unknown contract and one that already has a city get the same answer.
+    IF v_current IS DISTINCT FROM c_unassigned THEN
+        RETURN authz._reject(c_action, 'not_unassigned', 'contract', p_contract_id::text);
+    END IF;
+    IF v_archived THEN
+        RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM app.cities c WHERE c.id = p_city_id AND NOT c.is_system) THEN
+        RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
+    END IF;
+    SELECT s.suggested_city_id INTO v_suggested
+    FROM app.city_suggestions s
+    WHERE s.contract_id = p_contract_id
+    ORDER BY s.created_at DESC, s.id
+    LIMIT 1;
+    UPDATE app.contracts c SET city_id = p_city_id WHERE c.id = p_contract_id;
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'contract', p_contract_id::text,
+        jsonb_build_object(
+            'from_city_id', c_unassigned,
+            'to_city_id', p_city_id,
+            'suggestion', CASE WHEN v_suggested IS NULL THEN 'no_suggestion'
+                               WHEN v_suggested = p_city_id THEN 'confirmed'
+                               ELSE 'corrected' END));
+    RETURN 'ok';
+END
+$$;
+
+CREATE OR REPLACE FUNCTION authz.move_contract(p_contract_id uuid, p_target_city_id uuid) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'contract.move';
+    c_unassigned CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
+    v_actor uuid;
+    v_current uuid;
+    v_archived boolean;
+    v_denied text := authz._authorize(c_action, 'contract:change_city', 'contract', p_contract_id::text);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_contract_id IS NULL OR p_target_city_id IS NULL THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'contract', NULL);
+    END IF;
+    SELECT c.city_id, c.archived INTO v_current, v_archived
+    FROM app.contracts c WHERE c.id = p_contract_id FOR UPDATE;
+    -- An unknown contract and an unassigned one get the same answer.
+    IF v_current IS NULL OR v_current = c_unassigned THEN
+        RETURN authz._reject(c_action, 'invalid_contract', 'contract', p_contract_id::text);
+    END IF;
+    IF v_archived THEN
+        RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM app.cities c WHERE c.id = p_target_city_id AND NOT c.is_system) THEN
+        RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
+    END IF;
+    IF v_current = p_target_city_id THEN
+        RETURN authz._reject(c_action, 'no_change', 'contract', p_contract_id::text);
+    END IF;
+    UPDATE app.contracts c SET city_id = p_target_city_id WHERE c.id = p_contract_id;
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'contract', p_contract_id::text,
+        jsonb_build_object('from_city_id', v_current, 'to_city_id', p_target_city_id));
+    RETURN 'ok';
+END
+$$;
+
 -- ------------------------------------------------------------------ archiving (OPEN-5)
 
 -- The only way to archive a contract. Its derived rows follow through the foreign key cascade
