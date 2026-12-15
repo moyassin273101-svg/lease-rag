@@ -1,11 +1,18 @@
 """The retrieval evaluation: the question set and the recall@k arithmetic (no database)."""
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
 from lease_rag.dev import evaluation
-from lease_rag.dev.evaluation import Question, build_questions, evaluate
+from lease_rag.dev.evaluation import (
+    Question,
+    build_questions,
+    evaluate,
+    provisional_number,
+    write_contracts,
+)
 from lease_rag.dev.synthetic import build_set
 
 
@@ -70,6 +77,22 @@ def test_a_group_without_questions_has_no_row(capsys: pytest.CaptureFixture[str]
     report = asyncio.run(evaluate(search, [question("a", 1)], {"a": "N"}, show_misses=True))
     assert [row[0] for row in report.rows] == ["all", "lookup", "text-layer contracts"]
     assert capsys.readouterr().out == "miss: text page 1: a:1\n"
+
+
+def test_a_file_name_always_carries_the_same_bytes(tmp_path: Path) -> None:
+    """The register tool takes the file name as the source item: the same name with other
+    bytes would be a new version of a contract whose number the evaluation cannot know."""
+    contracts = build_set(3, 7)
+    first = write_contracts(tmp_path, contracts, 7, 3)
+    names = sorted(path.name for path in first.values())
+    assert names == ["syn-001-s7-text.pdf", "syn-002-s7-text.pdf", "syn-003-s7-scanned.pdf"]
+    assert provisional_number(first["syn-001"]).startswith("DOC-")
+    assert len(provisional_number(first["syn-001"])) == 20
+    other = tmp_path / "other"
+    other.mkdir()
+    all_text = write_contracts(other, contracts, 7, 0)
+    assert all_text["syn-003"].name == "syn-003-s7-text.pdf"  # other bytes, other name
+    assert all_text["syn-001"].read_bytes() == first["syn-001"].read_bytes()
 
 
 def test_the_command_refuses_outside_development(

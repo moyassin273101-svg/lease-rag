@@ -2,8 +2,11 @@
 
     python -m lease_rag.dev.evaluation [--count 12] [--seed 7] [--scanned-every 3]
 
-Needs the development database (migrated and seeded), the three ingestion credentials of
-``.env.dev`` and Tesseract. It generates a synthetic set, registers and ingests it with the real
+Needs the development database (migrated and seeded), the ingestion credentials of ``.env.dev``,
+Tesseract, and the file store the loader uses (``LEASE_STORE_DIR``): the evaluation takes jobs
+from the one ingestion queue, so it must be able to serve any job it claims, and the originals
+it registers must stay where a later re-processing finds them. It generates a synthetic set,
+registers and ingests it with the real
 Stage A steps and loader, asks the questions below as the development administrator through the
 same repository query the API uses (RLS applies), and prints a recall@k table. Nothing is sent
 anywhere; the questions and contracts are synthetic.
@@ -142,9 +145,20 @@ def write_contracts(
         data = text_layer_pdf(contract)
         if scanned_every > 0 and position % scanned_every == 0:
             data = scanned_pdf(data, seed * 1000 + position)
-        paths[contract.key] = out / f"{contract.key}.pdf"
+        # The source item is the file name: seed and kind are part of it, so a name always
+        # carries the same bytes and a second run is a duplicate, never a new version.
+        kind = "scanned" if scanned_every > 0 and position % scanned_every == 0 else "text"
+        paths[contract.key] = out / f"{contract.key}-s{seed}-{kind}.pdf"
         paths[contract.key].write_bytes(data)
     return paths
+
+
+class StoreMissing(RuntimeError):
+    def __init__(self, store: Path) -> None:
+        super().__init__(
+            f"the file store {store} does not exist: set LEASE_STORE_DIR to the store the "
+            "loader uses"
+        )
 
 
 def provisional_number(pdf: Path) -> str:
@@ -160,22 +174,30 @@ async def _run(count: int, seed: int, scanned_every: int, show_misses: bool) -> 
     from lease_rag.infrastructure.pg import FetchSettings, IngestSettings, connect
     from lease_rag.infrastructure.repositories import load_principal, search_chunks
     from lease_rag.ingestion import sandbox
-    from lease_rag.ingestion.loader import Loader
+    from lease_rag.ingestion.loader import Loader, unique_worker
     from lease_rag.ingestion.register import register
     from lease_rag.search.text import query_terms
 
     contracts = build_set(count, seed)
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        for name in ("pdf", "store", "scratch"):
+        for name in ("pdf", "scratch"):
             (root / name).mkdir()
         paths = write_contracts(root / "pdf", contracts, seed, scanned_every)
-        fetch = FetchSettings(store_dir=root / "store")
-        ingest = IngestSettings(
-            store_dir=root / "store", scratch_dir=root / "scratch", ingest_poll_seconds=0.05
+        fetch = FetchSettings()
+        if not fetch.store_dir.is_dir():
+            raise StoreMissing(fetch.store_dir)
+        configured = IngestSettings(scratch_dir=root / "scratch", ingest_poll_seconds=0.05)
+        # A label of its own, like every loader process (the job functions compare labels).
+        ingest = configured.model_copy(
+            update={"ingest_worker": unique_worker(configured.ingest_worker)}
         )
         codes = await register(fetch, list(paths.values()))
         sys.stdout.write(f"registered: {len(codes)} ({', '.join(sorted(set(codes)))})\n")
+        if not set(codes) <= {"new_contract", "duplicate"}:
+            # The expected contract number is derived from the file; that holds only for a
+            # contract created from exactly this file.
+            raise RuntimeError("a file was registered as a new version: recreate the database")
 
         def stage_a() -> None:
             for step in ("a0", "a1", "a2"):
@@ -195,6 +217,11 @@ async def _run(count: int, seed: int, scanned_every: int, show_misses: bool) -> 
         finally:
             await connection.close()
         sys.stdout.write(f"jobs: {len(outcomes)}, succeeded: {outcomes.count('succeeded')}\n")
+        if "duplicate" in codes:
+            sys.stdout.write(
+                "note: some contracts were registered before; their results come from that "
+                "earlier ingestion, not from this run\n"
+            )
         numbers = {key: provisional_number(path) for key, path in paths.items()}
 
     database = await Database.connect(Settings())
@@ -227,9 +254,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except NotDevelopment as error:
         sys.stderr.write(f"{error}\n")
         return 2
-    report = asyncio.run(
-        _run(arguments.count, arguments.seed, arguments.scanned_every, arguments.misses)
-    )
+    try:
+        report = asyncio.run(
+            _run(arguments.count, arguments.seed, arguments.scanned_every, arguments.misses)
+        )
+    except (StoreMissing, RuntimeError) as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
     sys.stdout.write(report.markdown() + "\n")
     return 0
 
