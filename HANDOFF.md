@@ -38,12 +38,12 @@ Rules for editing this file:
 | | |
 |---|---|
 | Phase | **3b — Database and authorization, local development only** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
-| Branch | `feat/phase3b-db` → PR opened by P-13 (not merged by Claude Code). Merged: PR #10 (`feat/phase3a-db-authz`, P-12) as `e41b556`; PR #8 as `b4752b0`; PR #7; PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
+| Branch | P-14 in three PRs: `chore/agents-md` (PR-A), then `feat/phase4-ingestion`, `feat/phase5a-search`. Merged: PR #11 (`feat/phase3b-db`, P-13) as `249a0ac`; PR #10 (`feat/phase3a-db-authz`, P-12) as `e41b556`; PR #8 as `b4752b0`; PR #7; PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
 | Commits | `main` includes the PR #10 merge (P-12). P-13 commits on `feat/phase3b-db`: plan; infrastructure; init-env; migrations 0009–0013; grants and RLS (0014); functions (0015–0018); application; CI snapshot summary script; test adaptations; fixes; tests; CI workflow; docs |
 | CI | `.github/workflows/ci.yml`: since P-13 `python-quality` builds the API image once (tag `lease-rag-api:local`, reused by compose) and runs the non-root check and the Trivy image scans; the `image-scan` job is removed. `docs-check` writes a summary of security-snapshot changes on pull requests. `main` protected: PR + `ci-summary` required. Results for the P-13 PR: see the PR checks |
 | Code / DB / schema | Local only: 21 tables with RLS enabled and forced, 85 policies, 43 `SECURITY DEFINER` functions (`authz`, `ingest`, `maint`), 18 migrations; derived tables (documents, pages, fields, chunks), ingestion jobs and extraction runs with the job-scoped loader; archiving; re-processing requests; first-administrator bootstrap; login abuse limits; maintenance worker; `read_all` read audit. Details: [docs/design/phase3b-plan.md](docs/design/phase3b-plan.md), [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: embeddings (Phase 5), the sync path `ingest.enqueue_document` and ingestion itself (Phase 4), renewal links, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
+| Last prompt executed | **P-14 in progress** (PR-A: AGENTS.md). Previous: **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
 | Next prompt | P-14 — to be written by the Architect after the P-13 report (findings F-63 to F-68) |
 | Blocking decisions | OPEN-7 (blocks any real contract in the system and any hosted processing, ADR-0003; also carries the retention question of OPEN-5 and the move to Microsoft Entra ID, ADR-0012); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-12 (hosting: TLS, secrets, proxy). Decided in P-13: OPEN-16; OPEN-13 in part. OPEN-21 does not block v1 |
 
@@ -91,6 +91,12 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-14 PR-A — AGENTS.md for other coding agents — 2026-12-15
+- Branch `chore/agents-md`. `AGENTS.md` added (read HANDOFF and CLAUDE first; all CLAUDE.md
+  rules apply; frontend agents only under `frontend/` on `feat/frontend-*`; never migrations,
+  `src/`, CI, or secrets). `CLAUDE.md`: one pointer line to `AGENTS.md` and the plan pointer fixed
+  (F-67), both authorized by P-14. Verification: `check_docs.py`.
 
 ### P-13 — Phase 3b: derived tables, jobs, archiving, worker, bootstrap, login abuse limits, CI snapshot report — 2026-12-15
 - Branch `feat/phase3b-db` from `main` after the PR #10 merge. PR opened, not merged. No new
@@ -586,5 +592,5 @@ Newest first. One entry per executed prompt.
 | F-64 | Info | P-13: the database init script now creates `lease_ingest` and `lease_bootstrap` with passwords, so a Phase 3a development database must be recreated (README "Upgrading from Phase 3a") | Open — information |
 | F-65 | Info | P-13 choices to confirm: (1) the role catalogue is reference data in migration 0013 with fixed IDs, and the `administrator` role holds every non-reserved permission, including `contract:archive` and `contract:reprocess`; so `rejected:exceeds_actor` can no longer occur for the administrator (tested with a temporary role); (2) archive and re-process reasons are fixed codes, no free text; (3) the bootstrap subject is `pending:<random UUID>`, not the address; (4) `assign_contract_city` and `move_contract` refuse an archived contract (`rejected:archived`); (5) pages belong to a document version; (6) setting ranges: login window at most 900 s, circuit window 60–450 s | Open — Architect to confirm |
 | F-66 | Low | P-13: the circuit tests use real 300-second windows and assume the milliseconds between a test's failures do not cross a window boundary; a rare false failure is possible | Open — information |
-| F-67 | Info | P-13: `CLAUDE.md` still says "Plan and what exists: `docs/design/phase3a-plan.md`" under the new phase line; P-13 authorized only the phase line | Open — Architect to decide |
+| F-67 | Info | P-13: `CLAUDE.md` still says "Plan and what exists: `docs/design/phase3a-plan.md`" under the new phase line; P-13 authorized only the phase line | Resolved (P-14 PR-A): pointer now names the Phase 3b plan |
 | F-68 | Low | P-13: while the global circuit is open, a real user who mistypes their own name gets `429` instead of `401`, and an attacker can keep the circuit open with more than 50 failures per 5 minutes. Correct logins are not affected. The production procedure removes the bootstrap password after use, but that step is not verified in any environment | Open — information |
