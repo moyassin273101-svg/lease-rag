@@ -13,7 +13,8 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check:bundle": "vitest run src/test/bundle.test.ts"
+    "check:bundle": "vitest run src/test/bundle.test.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "react": "19.3.1",
@@ -21,6 +22,7 @@
     "react-router": "8.5.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
