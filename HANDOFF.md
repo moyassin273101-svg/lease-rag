@@ -77,6 +77,8 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-14 | `contract:read_all` holder (OPEN-16): only the rent department manager (the administrator), granted only through the bootstrap path; administrators cannot grant it; every read allowed only by it is audited (user, contract, operation, no content) | Accepted (P-13 addendum, project lead) | database-security.md §16, rbac-authorization.md §5 |
 | 2026-12-14 | Audit of reads (OPEN-13, in part): reads allowed only by `read_all` are audited, other reads not yet; `audit_log` kept indefinitely until retention is decided | Accepted in part (P-13) | database-security.md §14, §16 |
 | 2026-12-14 | Rate limits (F-52): 120 requests per minute per user, fixed window; chat 10 per minute; login limits per source and a global circuit (F-51) | Accepted (P-13) | [ADR-0010](docs/adr/0010-right-sized-scalability.md) addendum |
+| 2026-12-15 | Search contract (F-72): `POST /api/search` as in frontend-api-needs.md §9 accepted as a proposal; the backend may adjust it and the frontend follows; rate limit 30 searches per minute per user, within ADR-0010 | Accepted (Architect, recorded in P-16F) | docs/design/frontend-api-needs.md §9 |
+| 2026-12-15 | Chat permission (F-69): chat is gated by `contract:read` or `contract:read_all`; no `chat:query` permission | Accepted (Architect, recorded in P-16F) | docs/design/frontend-api-needs.md §5 |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -91,6 +93,37 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-16F — Frontend: Playwright end-to-end checks against the local dev stack — 2026-12-15
+- Branch `feat/frontend-e2e` from `origin/main` after the PR #14 merge (`7126b4c`). PR opened, not
+  merged. Changed only `frontend/` and this file.
+- Dependency: `@playwright/test` 1.66.0, exact pin, devDependency; license Apache-2.0 on npm (also
+  `playwright` and `playwright-core` 1.66.0, Apache-2.0). Approved by name in the prompt. Browser:
+  Chromium headless shell via `npx playwright install chromium`, no system packages.
+- Built: `frontend/playwright.config.ts` (Chromium, 1 worker, no retries, locale `ar`, no
+  web server start), `frontend/e2e/` (10 scenarios, own `tsconfig.json`, README), script
+  `test:e2e`; Vitest limited to `src/**/*.test.*`; `frontend/.gitignore` for Playwright output;
+  traces and screenshots only on failure. Not wired into CI. User names come from environment
+  variables only; the development login has no password, so no `E2E_PASS_*` value is used.
+- Run: all 10 scenarios passed in headless Chromium against the development API and the Vite dev
+  server: shell RTL/`ar` and no request outside localhost; A sees only A's cities; detail with
+  Arabic-Indic digits; another city's ID, an unknown UUID, and a malformed ID give one identical
+  view, API `404`; security headers (`Cache-Control: no-store`, `nosniff`, `no-referrer`, CSP,
+  `Permissions-Policy`, `X-Request-ID`); search query not in URL, history, or title, markup shown
+  as text, 500-character limit; menus and admin tabs follow `/me` permissions (presentation
+  only, the server is the gate); keyboard path login → menu → chat chip → Escape returns focus;
+  logout → `/api/me` `401`, protected routes and back show no contract data; one failed login
+  (inactive user) with the generic message.
+- Stack: the database of the main checkout's compose project was running and was reused;
+  `api` was started there with `up --no-deps` (no `worker`, `migrate`, `seed`), then stopped and
+  removed. The Vite dev server on port 5173 was a process left from P-15F (F-75); it was stopped.
+- Verification run (local): ESLint, `tsc --noEmit` (app and e2e), Vitest 57 tests,
+  `vite build`, `npm run check:bundle`, `npm audit --audit-level=high` (0), `npm run test:e2e`
+  (10 passed), `check_docs.py`.
+- Architect decisions recorded in §4: F-72 (search contract accepted as a proposal, 30 searches
+  per minute per user) and F-69 (chat gated by `contract:read` / `contract:read_all`).
+- Not done / deferred: e2e in CI; checks against a real authenticator (ADR-0012).
+- Questions for the Architect: F-75, F-76 (§6).
 
 ### P-15F — Frontend: contract detail, search screen (mock), mocks out of production, UI states — 2026-12-15
 - Branch `feat/frontend-search-detail` from `origin/main` (`cffd5f7`). PR opened, not merged. Changed
@@ -652,7 +685,9 @@ Newest first. One entry per executed prompt.
 | F-68 | Low | P-13: while the global circuit is open, a real user who mistypes their own name gets `429` instead of `401`, and an attacker can keep the circuit open with more than 50 failures per 5 minutes. Correct logins are not affected. The production procedure removes the bootstrap password after use, but that step is not verified in any environment | Open — information |
 | F-69 | Info | P-14F: the chat screen has no permission to gate it; `chat:query` is not in the permission catalogue. The menu gates Chat on `contract:read` / `contract:read_all` as a presentation stand-in until the backend adds `chat:query` or names `contract:read` as the chat permission (docs/design/frontend-api-needs.md §5) | Open — Architect to decide |
 | F-70 | Low | P-14F: the typed mock modules (`frontend/src/mocks/`) are included in the production bundle until the admin and chat endpoints exist; they hold synthetic data only. Remove each mock when its endpoint lands | Resolved (P-15F): mocks load only in development through `frontend/src/ports/`; `src/test/bundle.test.ts` fails if a mock module or `SYN-` value reaches the production bundle |
-| F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Open — partly checked (P-15F): login, contracts list, contract detail, unknown/malformed/forbidden ID (`404`, same body), and logout checked over HTTP through the Vite dev proxy against the dev API; rendering in a real browser not yet checked (no browser automation available) |
+| F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Resolved (P-16F): scenarios 1–10 ran in headless Chromium against the development stack and passed (`frontend/e2e/`) |
+| F-75 | Low | P-16F: in P-15F the Vite dev server outlived its stopped background task (the task ended the shell, not the `node` process); it kept port 5173 until P-16F found and stopped it. Stop dev servers by process ID, and check the port afterwards | Open — information |
+| F-76 | Info | P-16F: the e2e suite is local only and not in CI; it needs the dev stack and Chromium. Adding it to CI needs a compose-based job (a `.github/` change, not in this scope) | Open — Architect to decide |
 | F-72 | Info | P-15F: `POST /api/search` is a frontend proposal (frontend-api-needs.md §9). Open for the backend (P-14 PR-C): whether `city_name` is the Arabic name, the offset unit for `highlights` (proposed: UTF-16 code units), and the rate limit for search | Open — backend to decide |
 | F-73 | Info | P-15F: the dev check used the main checkout's compose project (branch `feat/phase4-ingestion` at the time); starting `api` there made compose recreate `lease-rag-db-1` (data volume kept). Only `api` was started, then stopped and removed; the database container was left running | Open — information |
 | F-74 | Info | P-15F: the detail screen accepts only the hyphenated UUID form the API returns, while the server also parses other UUID spellings (no hyphens, braces, `urn:uuid:`). Such addresses show the not-found view without a request; the visible result equals the server's 404 | Open — information |
