@@ -1,0 +1,244 @@
+// P-16F end-to-end scenarios against the development stack. Synthetic data only.
+import {
+  ARABIC_DIGIT,
+  displayNameOf,
+  expect,
+  me,
+  NOT_FOUND_TEXT,
+  signIn,
+  test,
+  userFrom,
+} from './support'
+
+const NAV = 'التنقل الرئيسي'
+
+test('1. shell is RTL Arabic and nothing is requested outside localhost', async ({ page }) => {
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { name: 'تسجيل الدخول' })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar')
+  // The external-request guard (support.ts) fails the test if anything left localhost.
+})
+
+test('2. user A sees only contracts in their own cities', async ({ page }) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  const cities = new Set((await me(page)).cities.map((city) => city.name_ar))
+  expect(cities.size).toBeGreaterThan(0)
+
+  await page.goto('/contracts')
+  const rows = page.locator('table tbody tr')
+  await expect(rows.first()).toBeVisible()
+  const shown = await rows.locator('td:nth-child(2)').allInnerTexts()
+  expect(shown.length).toBeGreaterThan(0)
+  for (const city of shown) {
+    expect(cities.has(city.trim()), `city "${city}" is one of A's cities`).toBe(true)
+  }
+})
+
+test('3. contract detail opens from the list with Arabic-Indic digits', async ({ page }) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  await page.goto('/contracts')
+  const link = page.locator('table tbody tr a').first()
+  const number = (await link.innerText()).trim()
+
+  const response = page.waitForResponse((r) => /\/api\/contracts\/[0-9a-f-]{36}$/.test(r.url()))
+  await link.click()
+  expect((await response).status()).toBe(200)
+
+  await expect(page.getByRole('heading', { name: new RegExp(number) })).toBeVisible()
+  const fields = page.locator('dl.fields')
+  await expect(fields.getByText('عدد الصفحات')).toBeVisible()
+  await expect(fields.getByText('المدينة')).toBeVisible()
+  expect(await fields.innerText()).toMatch(ARABIC_DIGIT)
+  expect(await fields.innerText()).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+})
+
+test('4. IDOR: another city, unknown, and malformed IDs give one identical view', async ({
+  page,
+  browser,
+}) => {
+  const userA = userFrom('E2E_USER_A')
+  const userB = userFrom('E2E_USER_B')
+
+  // Read a contract ID visible to B, in B's own browser context.
+  const contextB = await browser.newContext()
+  const pageB = await contextB.newPage()
+  await signIn(pageB, userB)
+  const listB = await pageB.request.get('/api/contracts?limit=1')
+  expect(listB.status()).toBe(200)
+  const idOfB = ((await listB.json()) as { items: { id: string }[] }).items[0]?.id
+  expect(idOfB).toBeDefined()
+  await contextB.close()
+
+  await signIn(page, userA)
+  const unknown = crypto.randomUUID()
+  const views: string[] = []
+
+  for (const id of [idOfB ?? '', unknown]) {
+    const response = page.waitForResponse((r) => r.url().endsWith(`/api/contracts/${id}`))
+    await page.goto(`/contracts/${id}`)
+    expect((await response).status(), 'API status').toBe(404)
+    await expect(page.getByRole('heading', { name: NOT_FOUND_TEXT })).toBeVisible()
+    views.push(await page.locator('main').innerText())
+  }
+
+  // A malformed ID is not sent by the page; the API itself answers it with the same 404.
+  expect((await page.request.get('/api/contracts/not-a-uuid')).status()).toBe(404)
+  await page.goto('/contracts/not-a-uuid')
+  await expect(page.getByRole('heading', { name: NOT_FOUND_TEXT })).toBeVisible()
+  views.push(await page.locator('main').innerText())
+
+  expect(views[1]).toBe(views[0])
+  expect(views[2]).toBe(views[0])
+})
+
+test('5. API responses carry the security headers', async ({ page }) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  for (const path of ['/api/me', '/api/contracts?limit=1', '/api/contracts/not-a-uuid']) {
+    const response = await page.request.get(path)
+    const headers = response.headers()
+    expect(headers['cache-control'], path).toContain('no-store')
+    expect(headers['x-content-type-options'], path).toBe('nosniff')
+    expect(headers['referrer-policy'], path).toBe('no-referrer')
+    expect(headers['content-security-policy'], path).toBeTruthy()
+    expect(headers['permissions-policy'], path).toBeTruthy()
+    expect(headers['x-request-id'], path).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+  }
+})
+
+test('6. search: query stays out of the address, history, and title; markup is text', async ({
+  page,
+}) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  page.on('dialog', () => {
+    throw new Error('a dialog opened: markup was executed')
+  })
+  await page.goto('/search')
+  const input = page.getByLabel('عبارة البحث')
+  await expect(input).toBeEnabled()
+  const before = { url: page.url(), title: await page.title() }
+
+  const query = 'نص <script>'
+  await input.fill(query)
+  await page.getByRole('button', { name: 'بحث', exact: true }).click()
+  const results = page.getByRole('list', { name: 'نتائج البحث' })
+  await expect(results).toBeVisible()
+
+  expect(page.url()).toBe(before.url)
+  expect(await page.title()).toBe(before.title)
+  const history: string = await page.evaluate(() => JSON.stringify(window.history.state))
+  expect(history).not.toContain('script')
+  expect(history).not.toContain('نص')
+
+  await expect(results.getByText('<script>alert(1)</script>', { exact: false })).toBeVisible()
+  expect(await page.locator('.search__snippet script').count()).toBe(0)
+
+  await input.fill('ب'.repeat(600))
+  expect((await input.inputValue()).length).toBe(500)
+})
+
+test('7. menus follow permissions (presentation only; the server is the gate)', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  const nav = page.getByRole('navigation', { name: NAV })
+  await expect(nav.getByRole('link', { name: 'العقود' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'الإدارة' })).toHaveCount(0)
+  for (const path of ['/admin', '/admin/pending', '/admin/cities', '/admin/users']) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' })).toBeVisible()
+    await expect(page.locator('table')).toHaveCount(0)
+  }
+
+  const adminContext = await browser.newContext()
+  const adminPage = await adminContext.newPage()
+  await signIn(adminPage, userFrom('E2E_ADMIN'))
+  const permissions = new Set((await me(adminPage)).permissions)
+  await adminPage.getByRole('navigation', { name: NAV }).getByRole('link', { name: 'الإدارة' }).click()
+  const tabs = [
+    { name: 'العقود بانتظار المدينة', needs: ['contract:assign_city'] },
+    { name: 'المدن', needs: ['city:manage'] },
+    { name: 'المستخدمون', needs: ['user:manage', 'user:manage_cities'] },
+  ]
+  for (const tab of tabs) {
+    const expected = tab.needs.some((code) => permissions.has(code)) ? 1 : 0
+    await expect(adminPage.getByRole('link', { name: tab.name, exact: true })).toHaveCount(expected)
+  }
+  await adminContext.close()
+})
+
+test('8. keyboard: login, menu, citation chip, Escape returns focus', async ({ page }) => {
+  const name = await displayNameOf(page, userFrom('E2E_USER_A'))
+  await page.goto('/login')
+  const loginButton = page.getByRole('button', { name, exact: true })
+  await expect(loginButton).toBeVisible()
+
+  async function tabTo(target: ReturnType<typeof page.getByRole>, limit = 40): Promise<void> {
+    for (let step = 0; step < limit; step += 1) {
+      if (await target.evaluate((element) => element === document.activeElement)) {
+        return
+      }
+      await page.keyboard.press('Tab')
+    }
+    throw new Error('element not reached with Tab')
+  }
+
+  await tabTo(loginButton)
+  await page.keyboard.press('Enter')
+  const nav = page.getByRole('navigation', { name: NAV })
+  await expect(nav).toBeVisible()
+
+  const chatLink = nav.getByRole('link', { name: 'المحادثة' })
+  await tabTo(chatLink)
+  await page.keyboard.press('Enter')
+  const question = page.getByLabel('سؤالك')
+  await expect(question).toBeEnabled()
+  await question.focus()
+  await page.keyboard.type('أين شرط التجديد؟')
+  await tabTo(page.getByRole('button', { name: 'إرسال' }))
+  await page.keyboard.press('Enter')
+
+  const chip = page.getByRole('button', { name: /^عرض العقد / }).first()
+  await expect(chip).toBeVisible()
+  await tabTo(chip)
+  await expect(chip).toBeFocused()
+  await page.keyboard.press('Enter')
+  const panel = page.getByRole('region', { name: 'صفحة العقد' })
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'إغلاق' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(chip).toBeFocused()
+})
+
+test('9. logout ends the session; protected routes and back show no contract data', async ({
+  page,
+}) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  await page.goto('/contracts')
+  const firstNumber = (await page.locator('table tbody tr a').first().innerText()).trim()
+
+  await page.getByRole('button', { name: 'تسجيل الخروج' }).click()
+  await expect(page.getByRole('heading', { name: 'تسجيل الدخول' })).toBeVisible()
+  expect((await page.request.get('/api/me')).status()).toBe(401)
+
+  await page.goto('/contracts')
+  await expect(page).toHaveURL(/\/login$/)
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'تسجيل الدخول' })).toBeVisible()
+  await expect(page.getByText(firstNumber)).toHaveCount(0)
+})
+
+test('10. one failed login shows a generic message', async ({ page }) => {
+  // The only intentional failed login in the suite (rate limit: 5 per 15 minutes).
+  const name = await displayNameOf(page, userFrom('E2E_INACTIVE'))
+  await page.goto('/login')
+  const response = page.waitForResponse((r) => r.url().endsWith('/api/auth/dev-login'))
+  await page.getByRole('button', { name, exact: true }).click()
+  expect((await response).status()).toBe(401)
+
+  const alert = page.getByRole('alert')
+  await expect(alert).toHaveText('تعذّر تسجيل الدخول.')
+  expect(await alert.innerText()).not.toMatch(/غير موجود|غير نشط|موقوف|exist|inactive/i)
+})
