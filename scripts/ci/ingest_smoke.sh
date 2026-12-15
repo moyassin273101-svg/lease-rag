@@ -35,7 +35,14 @@ for name in syn-001-text syn-003-scanned; do
   [ -f "tests/fixtures/synthetic/${name}.pdf" ] || fail "tests/fixtures/synthetic/${name}.pdf is missing: generate the synthetic set first"
 done
 
-compose run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf
+# The checks below count the documents of these two source items. They are right only if each
+# item has ONE version: a "new_version" answer means the database holds other content under
+# these names from an earlier run, and the counts would mix the two.
+registered="$(compose run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf)"
+echo "${registered}"
+if echo "${registered}" | grep -Ev ': (new_contract|duplicate)$' | grep -q .; then
+  fail "the smoke files are registered with other content already: recreate the development database"
+fi
 # shellcheck disable=SC2086  # the list is meant to be split
 compose --profile ingest up --detach $SANDBOXES loader
 
@@ -95,8 +102,15 @@ for service in $SANDBOXES; do
 done
 
 loader="$(compose --profile ingest ps --quiet loader)"
-left="$(docker exec "${loader}" sh -c 'ls -A /scratch | wc -l')"
-[ "${left}" = "0" ] || fail "the scratch directory still holds ${left} job directories"
+# The loader commits "succeeded" and then removes its scratch directory: give it a moment.
+attempt=0
+while :; do
+  left="$(docker exec "${loader}" sh -c 'ls -A /scratch | wc -l')"
+  [ "${left}" = "0" ] && break
+  attempt=$((attempt + 1))
+  [ "${attempt}" -lt 15 ] || fail "the scratch directory still holds ${left} job directories"
+  sleep 1
+done
 if docker exec "${loader}" sh -c ': > /store/probe' 2>/dev/null; then
   fail "the loader wrote to the store"
 fi
