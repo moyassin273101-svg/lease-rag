@@ -1,16 +1,11 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 
 import { fetchContracts, type Contract } from '../api/contracts'
-import { formatDate } from '../utils/format'
+import { formatDate, formatNumber } from '../utils/format'
+import { STATUS_LABELS } from './contractStatus'
 
 type LoadState = 'loading' | 'ready' | 'error' | 'limited'
-
-const STATUS_LABELS: Record<string, string> = {
-  active: 'ساري',
-  expired: 'منتهٍ',
-  renewed: 'مُجدَّد',
-  archived: 'مؤرشف',
-}
 
 interface ContractsListProps {
   onSessionEnded: () => void
@@ -71,10 +66,17 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
   }
 
   return (
-    <section className="panel contracts" aria-labelledby="contracts-title">
+    <section
+      className="panel contracts"
+      aria-labelledby="contracts-title"
+      aria-busy={state === 'loading'}
+    >
       <h2 id="contracts-title" className="panel__title">
         العقود
       </h2>
+      <p className="visually-hidden" role="status">
+        {state === 'ready' ? `عدد العقود المعروضة: ${formatNumber(contracts.length)}` : ''}
+      </p>
       {state === 'ready' && contracts.length === 0 && (
         <p className="muted">لا توجد عقود متاحة لك.</p>
       )}
@@ -92,7 +94,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
             {contracts.map((contract) => (
               <tr key={contract.id}>
                 <td dir="ltr" className="table__code">
-                  {contract.contractNumber}
+                  <Link to={`/contracts/${contract.id}`} dir="ltr">{contract.contractNumber}</Link>
                 </td>
                 <td>{contract.city.nameAr}</td>
                 <td>{STATUS_LABELS[contract.status] ?? contract.status}</td>
@@ -103,6 +105,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
         </table>
       )}
       {state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
+
       {state === 'error' && (
         <p className="problem" role="alert">
           تعذّر تحميل العقود.

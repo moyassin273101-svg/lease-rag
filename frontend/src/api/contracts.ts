@@ -8,6 +8,13 @@ export interface Contract {
   effectiveFrom: string | null
   effectiveTo: string | null
   city: City
+  /** Reported as true only to holders of contract:archive or contract:read_all. */
+  archived: boolean
+}
+
+/** GET /api/contracts/{id}: the list fields plus the page count (ContractDetailOut). */
+export interface ContractDetail extends Contract {
+  pageCount: number
 }
 
 export interface ContractPage {
@@ -43,7 +50,39 @@ function parseContract(value: unknown): Contract | null {
     effectiveFrom: value['effective_from'],
     effectiveTo: value['effective_to'],
     city,
+    archived: value['archived'] === true,
   }
+}
+
+function parseDetail(value: unknown): ContractDetail | null {
+  const contract = parseContract(value)
+  if (contract === null || !isRecord(value)) {
+    return null
+  }
+  const pageCount = value['page_count']
+  if (typeof pageCount !== 'number' || !Number.isInteger(pageCount) || pageCount < 0) {
+    return null
+  }
+  return { ...contract, pageCount }
+}
+
+// Contract IDs are UUIDs, written the way the API returns them (8-4-4-4-12 hex digits).
+const CONTRACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** True when `value` has the form of a contract ID. Says nothing about access: the server decides. */
+export function isContractId(value: string): boolean {
+  return CONTRACT_ID.test(value)
+}
+
+/**
+ * One contract. The caller checks `isContractId` first, so nothing but a well-formed ID ever goes
+ * into the address. Missing and forbidden contracts both come back as `notFound`.
+ */
+export function fetchContract(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<ContractDetail>> {
+  return request(`/contracts/${encodeURIComponent(id)}`, parseDetail, signal ? { signal } : {})
 }
 
 function parsePage(body: unknown): ContractPage | null {
