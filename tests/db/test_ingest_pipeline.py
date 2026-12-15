@@ -829,10 +829,11 @@ def test_search_uses_the_latest_loaded_version_whatever_ran_last(
     assert pipeline.run() == ["succeeded"]
     assert pages(old) == [] and pages(new) != []
     # A run of version 1 that finishes after version 2 (a retry, a re-processing).
-    owner.run(
-        ("app.contract_chunks",),
+    moved = owner.run(
+        ("app.contract_chunks", "app.contract_documents"),
         "UPDATE app.contract_chunks SET created_at = now() + interval '1 hour' "
         "WHERE document_id = (SELECT id FROM app.contract_documents "
         "                     WHERE source_item_id = 'dev:item' AND version = 1) RETURNING 1",
     )
+    assert len(moved) > 0  # the chunks of version 1 are now the newest of the contract
     assert pages(old) == [] and pages(new) != []

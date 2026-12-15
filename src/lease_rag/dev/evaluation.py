@@ -3,9 +3,12 @@
     python -m lease_rag.dev.evaluation [--count 12] [--seed 7] [--scanned-every 3]
 
 Needs the development database (migrated and seeded), the ingestion credentials of ``.env.dev``,
-Tesseract, and the file store the loader uses (``LEASE_STORE_DIR``): the evaluation takes jobs
-from the one ingestion queue, so it must be able to serve any job it claims, and the originals
-it registers must stay where a later re-processing finds them. It generates a synthetic set,
+the development requirements, Tesseract, and a file store (``LEASE_STORE_DIR``) that is the one
+any other loader of this database uses: the evaluation takes jobs from the one ingestion queue,
+so it must be able to serve any job it claims, and the originals it registers must stay where
+a later re-processing finds them. It runs the Stage A steps as local processes, WITHOUT the
+container isolation of the compose sandboxes, for whatever job is queued: synthetic data and a
+development database only, and stop the compose loader first. It generates a synthetic set,
 registers and ingests it with the real
 Stage A steps and loader, asks the questions below as the development administrator through the
 same repository query the API uses (RLS applies), and prints a recall@k table. Nothing is sent
@@ -153,6 +156,24 @@ def write_contracts(
     return paths
 
 
+# The evaluation's contracts that have a loaded document (read as the administrator, under RLS).
+_LOADED: Final = (
+    "SELECT DISTINCT c.contract_number FROM app.contracts c "
+    "JOIN app.contract_documents d ON d.contract_id = c.id "
+    "WHERE c.contract_number = ANY($1::text[]) AND d.page_count IS NOT NULL"
+)
+_LOADED_POLLS: Final = 30
+_LOADED_POLL_SECONDS: Final = 2.0
+
+
+class NotLoaded(RuntimeError):
+    def __init__(self, missing: int, total: int) -> None:
+        super().__init__(
+            f"{missing} of {total} evaluation contracts are not loaded (a job failed, or "
+            "another loader holds it): no recall is reported"
+        )
+
+
 class StoreMissing(RuntimeError):
     def __init__(self, store: Path) -> None:
         super().__init__(
@@ -237,6 +258,17 @@ async def _run(count: int, seed: int, scanned_every: int, show_misses: bool) -> 
                 return [(hit.contract_number, hit.page) for hit in hits]
 
         questions = build_questions(contracts, scanned_every)
+        # Score only when every contract of THIS evaluation is loaded: "nothing to claim" is
+        # not that (another loader may hold a job, a retry may be waiting).
+        wanted = sorted(numbers.values())
+        for _ in range(_LOADED_POLLS):
+            async with database.user_transaction(administrator) as tx:
+                loaded = {row["contract_number"] for row in await tx.fetch(_LOADED, wanted)}
+            if loaded == set(wanted):
+                break
+            await asyncio.sleep(_LOADED_POLL_SECONDS)
+        else:
+            raise NotLoaded(len(wanted) - len(loaded), len(wanted))
         return await evaluate(search, questions, numbers, show_misses=show_misses)
     finally:
         await database.close()

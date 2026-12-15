@@ -230,6 +230,48 @@ def test_t51_search_results_allowed_only_by_read_all_are_audited_per_contract(
     assert _read_audit(owner, marker) == []
 
 
+def test_t51_one_returned_read_all_result_is_exactly_one_audit_row_in_the_same_transaction(
+    client: TestClient, owner: Owner
+) -> None:
+    """Architect decision on F-98: what is RETURNED through read_all only is audited, in the
+    transaction of the read; a city-scoped result writes no read_all row."""
+    login(client, "reader")
+    marker = owner.audit_marker()
+    (result,) = post(client, {"query": "SYN-0006", "limit": 1}).json()["results"]
+    assert result["contract_number"] == "SYN-0006"
+    assert _read_audit(owner, marker) == [
+        (user_id("reader"), str(contract_id("SYN-0006")), "read_all", {"operation": "search"})
+    ]
+    # Several passages of one contract in one answer are one read of that contract.
+    marker = owner.audit_marker()
+    assert numbers(client, "zzzunknownzzz") == []
+    assert _read_audit(owner, marker) == []  # nothing returned, nothing audited
+    client.cookies.clear()
+    login(client, "city_b")
+    marker = owner.audit_marker()
+    (result,) = post(client, {"query": "SYN-0006", "limit": 1}).json()["results"]
+    assert result["contract_number"] == "SYN-0006"
+    assert _read_audit(owner, marker) == []
+
+
+def test_the_read_all_audit_row_and_the_read_share_one_transaction(
+    client: TestClient, owner: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the audit row cannot be written, the search fails: no unaudited result is returned."""
+    from lease_rag.infrastructure import repositories
+
+    monkeypatch.setattr(repositories, "_AUDIT_READ_ALL", "SELECT 1 / 0")
+    login(client, "reader")
+    marker = owner.audit_marker()
+    response = post(client, {"query": "SYN-0006", "limit": 1})
+    assert response.status_code == 500
+    assert "results" not in response.json()
+    assert _read_audit(owner, marker) == []
+    client.cookies.clear()
+    login(client, "city_b")  # no read_all row is needed here: the search still works
+    assert post(client, {"query": "SYN-0006", "limit": 1}).status_code == 200
+
+
 def test_the_query_text_reaches_no_log_and_no_audit_row(
     client: TestClient, owner: Owner, caplog: pytest.LogCaptureFixture
 ) -> None:
