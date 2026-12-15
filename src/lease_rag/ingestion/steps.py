@@ -205,6 +205,17 @@ def _tesseract() -> str:
     return path
 
 
+def ocr_available() -> bool:
+    """True when the Tesseract binary and the ara and eng models are installed."""
+    path = shutil.which("tesseract")
+    if path is None:
+        return False
+    listed = subprocess.run(  # noqa: S603 (fixed arguments)
+        [path, "--list-langs"], capture_output=True, text=True, check=False, timeout=30
+    )
+    return {"ara", "eng"} <= set(listed.stdout.split())
+
+
 def ocr_image(image: Path) -> tuple[str, float]:
     with tempfile.TemporaryDirectory(dir=image.parent) as work:
         base = Path(work) / "out"

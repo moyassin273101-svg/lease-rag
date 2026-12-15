@@ -8,7 +8,6 @@ except in CI (``LEASE_REQUIRE_OCR_TESTS=1``), where a missing Tesseract is a fai
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -199,21 +198,9 @@ def test_a2_without_an_a1_result(tmp_path: Path) -> None:
     assert steps.run_a2(job_dir(tmp_path, TEXT_PDF)) == A2Result(ok=False, reason="no_a1_result")
 
 
-def tesseract_available() -> bool:
-    if shutil.which("tesseract") is None:
-        return False
-    languages = subprocess.run(
-        ["tesseract", "--list-langs"],  # noqa: S607 (test environment probe)
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.split()
-    return {"ara", "eng"} <= set(languages)
-
-
 @pytest.fixture
 def ocr() -> None:
-    if not tesseract_available():
+    if not steps.ocr_available():
         if os.environ.get("LEASE_REQUIRE_OCR_TESTS") == "1":
             pytest.fail("LEASE_REQUIRE_OCR_TESTS=1 but Tesseract with ara+eng is missing")
         pytest.skip("Tesseract with ara and eng is not installed")

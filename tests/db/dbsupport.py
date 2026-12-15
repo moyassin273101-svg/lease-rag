@@ -24,6 +24,7 @@ LOGINS: Final = {
     "migrator": ("lease_migrator", "LEASE_DB_MIGRATOR_PASSWORD"),
     "ingest": ("lease_ingest", "LEASE_DB_INGEST_PASSWORD"),
     "bootstrap": ("lease_bootstrap", "LEASE_DB_BOOTSTRAP_PASSWORD"),
+    "fetch": ("lease_fetch", "LEASE_DB_FETCH_PASSWORD"),
 }
 # Tables the owner helper may open, with the statement that lifts FORCE on each. The statements
 # are constants of this file: nothing here is built from input.
