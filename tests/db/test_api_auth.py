@@ -202,7 +202,9 @@ def test_lockout_also_stops_a_correct_login_for_that_subject(make_client) -> Non
 def test_t11_a_database_error_gives_the_generic_body(
     capsys: pytest.CaptureFixture[str], make_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def failing(tx: UserTransaction, after: str | None, limit: int) -> list[object]:
+    async def failing(
+        tx: UserTransaction, principal: object, after: str | None, limit: int
+    ) -> list[object]:
         # A real error from the real database: the runtime role may not read this table.
         await tx.fetch("SELECT token_hash FROM app.sessions")
         return []
@@ -280,7 +282,8 @@ def test_t12_one_pooled_connection_carries_no_context_between_users(owner: Owner
 
     seen = asyncio.run(scenario())
     counts, pids = seen[0:24:4], set(seen[1:24:4])
-    assert counts == [5, 2, 0, 9, 2, 5]
+    # The read-all reader also sees the archived contract (SYN-0010).
+    assert counts == [5, 2, 0, 10, 2, 5]
     assert len(pids) == 1  # really one connection
     assert seen[2:24:4] == [0] * 6
     assert all(value in (None, "") for value in seen[3:24:4])

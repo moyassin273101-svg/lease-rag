@@ -21,7 +21,12 @@ from pydantic import BaseModel
 from lease_rag.api.deps import RequestContext, require_permission
 from lease_rag.api.me import CityOut
 from lease_rag.domain.permissions import Permission
-from lease_rag.infrastructure.repositories import ContractRow, get_contract, list_contracts
+from lease_rag.infrastructure.repositories import (
+    ContractRow,
+    audit_listed,
+    get_contract,
+    list_contracts,
+)
 
 router = APIRouter(prefix="/contracts", tags=["contracts"])
 
@@ -37,6 +42,8 @@ class ContractOut(BaseModel):
     effective_from: datetime.date | None
     effective_to: datetime.date | None
     city: CityOut
+    # Visible only to holders of contract:archive or contract:read_all.
+    archived: bool
 
 
 class ContractDetailOut(ContractOut):
@@ -73,6 +80,7 @@ def _contract(row: ContractRow) -> ContractOut:
         effective_from=row.effective_from,
         effective_to=row.effective_to,
         city=_city(row),
+        archived=row.archived,
     )
 
 
@@ -86,8 +94,10 @@ async def list_visible_contracts(
 ) -> ContractListOut:
     """One page of the caller's contracts, ordered by contract number. No total is returned."""
     after = None if cursor is None else _decode_cursor(cursor)
-    rows = await list_contracts(context.tx, after, limit + 1)
+    rows = await list_contracts(context.tx, context.principal, after, limit + 1)
     page = rows[:limit]
+    # Only the returned page counts as read (OPEN-16); the look-ahead row is not returned.
+    await audit_listed(context.tx, page)
     return ContractListOut(
         items=[_contract(row) for row in page],
         next_cursor=_encode_cursor(page[-1].contract_number) if len(rows) > limit else None,
@@ -104,7 +114,7 @@ async def get_visible_contract(
         parsed = UUID(contract_id)
     except ValueError:
         parsed = None
-    row = None if parsed is None else await get_contract(context.tx, parsed)
+    row = None if parsed is None else await get_contract(context.tx, context.principal, parsed)
     if row is None or row.page_count is None:
         raise HTTPException(HTTPStatus.NOT_FOUND)
     return ContractDetailOut(**_contract(row).model_dump(), page_count=row.page_count)

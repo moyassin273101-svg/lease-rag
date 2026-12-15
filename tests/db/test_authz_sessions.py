@@ -9,6 +9,7 @@ import pytest
 from dbsupport import ENV, Owner, Sql, user_id
 from pydantic import SecretStr
 
+from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
 from lease_rag.infrastructure import purge
 from lease_rag.infrastructure.pg import MaintenanceSettings
 
@@ -38,12 +39,19 @@ def test_t23_resolve_login_returns_null_for_unknown_and_inactive_alike(
     assert app_sql.call(None, "SELECT authz.resolve_login($1)", "x" * 300) is None
     assert app_sql.call(None, "SELECT authz.resolve_login($1)", "' OR is_active --") is None
     rows = owner.audit_since(marker)
-    # One row per attempt; the failures are indistinguishable and carry no subject.
+    # A success is audited; failures are counted in app.auth_failures by the API and audited in
+    # aggregate by the purge (F-51, migration 0018), so they leave no row here.
     assert [(row["action"], row["outcome"], row["actor_user_id"]) for row in rows] == [
         ("auth.login", "ok", CITY_A),
-        *[("auth.login", "failed", None)] * 6,
     ]
     assert all(row["target_id"] is None and row["detail"] is None for row in rows)
+
+
+def test_a_service_principal_never_logs_in_or_holds_a_session(app_sql: Sql) -> None:
+    """T31: the folder-sync principal exists for jobs only."""
+    assert app_sql.call(None, "SELECT authz.resolve_login('service:folder-sync')") is None
+    _, digest = new_token()
+    assert app_sql.call(None, CREATE, SERVICE_FOLDER_SYNC, digest, 28800, 1800) is False
 
 
 def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
@@ -53,20 +61,31 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
         "  pg_catalog.has_function_privilege('lease_app', p.oid, 'EXECUTE') AS app_execute, "
         "  pg_catalog.pg_get_userbyid(p.proowner) AS owner "
         "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
-        "WHERE n.nspname IN ('authz', 'maint', 'app', 'migrate')"
+        "WHERE n.nspname IN ('authz', 'maint', 'app', 'migrate', 'ingest')"
     )
-    assert len(rows) == 24
-    for row in rows:
+    # 24 of Phase 3a; 8 more in authz (3 helpers, the circuit, the source lockout, archive,
+    # unarchive, re-process; record_auth_failure replaced, not added); 5 bootstrap; 6 ingest. The
+    # trigger function of 0009 is not SECURITY DEFINER and is left out here.
+    functions = [row for row in rows if row["name"] != "app.contracts_never_back_to_unassigned"]
+    assert len(functions) == 43
+    for row in functions:
         assert not row["public_execute"], row["name"]
         assert row["prosecdef"], row["name"]
         assert row["proconfig"] == ["search_path=pg_catalog, pg_temp"], row["name"]
         schema, name = row["name"].split(".")
-        assert (
-            row["owner"] == {"authz": "lease_authz_definer", "maint": "lease_maint_definer"}[schema]
-        )
+        bootstrap = name.startswith(("bootstrap_", "_bootstrap_"))
+        expected_owner = {
+            "authz": "lease_bootstrap_definer" if bootstrap else "lease_authz_definer",
+            "maint": "lease_maint_definer",
+            "ingest": "lease_ingest_definer",
+        }[schema]
+        assert row["owner"] == expected_owner, row["name"]
         assert row["app_execute"] == (
-            schema == "authz" and not name.startswith("_") and name != "normalize_city_name"
-        )
+            schema == "authz"
+            and not name.startswith("_")
+            and not bootstrap
+            and name != "normalize_city_name"
+        ), row["name"]
 
 
 def test_t23_other_roles_cannot_reach_the_login_functions(maint_sql: Sql) -> None:
@@ -222,7 +241,12 @@ def test_t44_purge_removes_expired_sessions_only(
     assert [row["token_hash"] for row in sessions(owner)] == [live]
     audit = owner.audit_since(marker)
     assert [(row["action"], row["actor_user_id"]) for row in audit] == [("maint.purge", None)]
-    assert audit[0]["detail"] == {"sessions": 1, "auth_failures": 0, "rate_limit_state": 0}
+    assert audit[0]["detail"] == {
+        "sessions": 1,
+        "auth_failures": 0,
+        "auth_failure_windows": 0,
+        "rate_limit_state": 0,
+    }
 
 
 def test_purge_job_runs_as_the_maintenance_login(owner: Owner) -> None:
@@ -234,4 +258,9 @@ def test_purge_job_runs_as_the_maintenance_login(owner: Owner) -> None:
         db_maint_password=SecretStr(ENV["LEASE_DB_MAINT_PASSWORD"]),
     )
     counts = asyncio.run(purge.run(settings))
-    assert counts == {"sessions": 0, "auth_failures": 0, "rate_limit_state": 0}
+    assert counts == {
+        "sessions": 0,
+        "auth_failures": 0,
+        "auth_failure_windows": 0,
+        "rate_limit_state": 0,
+    }

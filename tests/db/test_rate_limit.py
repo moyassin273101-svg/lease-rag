@@ -11,6 +11,9 @@ HIT = (
     "ON CONFLICT (user_id, limit_name) DO UPDATE SET request_count = r.request_count + 1 "
     "RETURNING request_count"
 )
+# subject, source, max per subject, max per source, window, circuit threshold, circuit window
+RECORD = "SELECT authz.record_auth_failure($1, $2, 5, 20, 900, 50, 300)"
+SOURCE = b"n" * 32
 
 
 def test_t45_rate_limit_state_holds_a_user_a_window_and_a_count_only(app_sql: Sql) -> None:
@@ -31,7 +34,13 @@ def test_t45_rate_limit_state_holds_a_user_a_window_and_a_count_only(app_sql: Sq
         "SELECT a.attname FROM pg_catalog.pg_attribute a "
         "WHERE a.attrelid = 'app.auth_failures'::regclass AND a.attnum > 0 AND NOT a.attisdropped"
     )
-    assert {row["attname"] for row in failures} == {"id", "subject_hmac", "occurred_at"}
+    # Keyed digests only: never the subject or the address itself (F-51).
+    assert {row["attname"] for row in failures} == {
+        "id",
+        "subject_hmac",
+        "source_hmac",
+        "occurred_at",
+    }
 
 
 def test_t45_a_user_reaches_only_the_own_counter(app_sql: Sql) -> None:
@@ -62,22 +71,24 @@ def test_t45_a_user_reaches_only_the_own_counter(app_sql: Sql) -> None:
         assert app_sql.fetchval("SELECT request_count FROM app.rate_limit_state") == 1
 
 
-def test_t45_purge_after_24_hours_and_failed_logins_after_15_minutes(
+def test_t45_purge_after_24_hours_and_failed_logins_of_completed_windows(
     app_sql: Sql, maint_sql: Sql, owner: Owner
 ) -> None:
     app_sql.call(CITY_A, HIT, CITY_A)
     app_sql.call(CITY_B, HIT, CITY_B)
     for subject in (b"a" * 32, b"b" * 32):
-        app_sql.call(None, "SELECT authz.record_auth_failure($1, 5, 900)", subject)
+        app_sql.call(None, RECORD, subject, SOURCE)
     owner.run(
         ("app.rate_limit_state",),
         "UPDATE app.rate_limit_state SET updated_at = now() - "
         "interval '25 hours' WHERE user_id = $1 RETURNING 1",
         CITY_A,
     )
+    # Older than 30 minutes is always before the cutoff (start of the current 15-minute window
+    # minus 15 minutes); a fresh row is never.
     owner.run(
         ("app.auth_failures",),
-        "UPDATE app.auth_failures SET occurred_at = now() - interval '16 "
+        "UPDATE app.auth_failures SET occurred_at = now() - interval '31 "
         "minutes' WHERE subject_hmac = $1 RETURNING 1",
         b"a" * 32,
     )
@@ -93,9 +104,9 @@ def test_lockout_after_the_configured_number_of_failures(app_sql: Sql, owner: Ow
     subject, other = b"s" * 32, b"o" * 32
     marker = owner.audit_marker()
     for _ in range(4):
-        app_sql.call(None, "SELECT authz.record_auth_failure($1, 5, 900)", subject)
+        assert app_sql.call(None, RECORD, subject, SOURCE) == 0
     assert app_sql.call(None, "SELECT authz.check_auth_lockout($1, 5, 900)", subject) == 0
-    app_sql.call(None, "SELECT authz.record_auth_failure($1, 5, 900)", subject)
+    assert app_sql.call(None, RECORD, subject, SOURCE) == 0
     wait = app_sql.call(None, "SELECT authz.check_auth_lockout($1, 5, 900)", subject)
     assert 890 <= wait <= 900
     assert app_sql.call(None, "SELECT authz.check_auth_lockout($1, 5, 900)", other) == 0
@@ -116,13 +127,36 @@ def test_lockout_after_the_configured_number_of_failures(app_sql: Sql, owner: Ow
     "arguments", [(b"short", 5, 900), (b"s" * 32, 0, 900), (b"s" * 32, 5, 10), (None, 5, 900)]
 )
 def test_lockout_arguments_are_validated(app_sql: Sql, arguments: tuple[object, ...]) -> None:
-    for statement in (
-        "SELECT authz.check_auth_lockout($1, $2, $3)",
-        "SELECT authz.record_auth_failure($1, $2, $3)",
+    subject, maximum, window = arguments
+    for statement, values in (
+        ("SELECT authz.check_auth_lockout($1, $2, $3)", arguments),
+        ("SELECT authz.check_source_lockout($1, $2, $3)", arguments),
+        # the subject, then the source, in each position
+        (
+            "SELECT authz.record_auth_failure($1, $2, $3, $3, $4, 50, 300)",
+            (subject, SOURCE, maximum, window),
+        ),
+        (
+            "SELECT authz.record_auth_failure($1, $2, $3, $3, $4, 50, 300)",
+            (SOURCE, subject, maximum, window),
+        ),
     ):
         assert isinstance(
-            app_sql.error(None, statement, *arguments), asyncpg.InvalidParameterValueError
-        )
+            app_sql.error(None, statement, *values), asyncpg.InvalidParameterValueError
+        ), statement
+
+
+@pytest.mark.parametrize(("threshold", "window"), [(0, 300), (50, 59), (50, 451), (None, 300)])
+def test_circuit_arguments_are_validated(app_sql: Sql, threshold: object, window: object) -> None:
+    error = app_sql.error(
+        None,
+        "SELECT authz.record_auth_failure($1, $2, 5, 20, 900, $3, $4)",
+        b"s" * 32,
+        SOURCE,
+        threshold,
+        window,
+    )
+    assert isinstance(error, asyncpg.InvalidParameterValueError)
 
 
 def test_api_limit_is_per_user_and_shared_by_every_instance(make_client, owner: Owner) -> None:

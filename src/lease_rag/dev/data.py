@@ -5,15 +5,16 @@ reserved ``.invalid`` domain, contract numbers start with ``SYN-``. City names a
 geography. Arabic text is written as code-point escapes so that the file reads the same in
 every editor.
 
-These are development assumptions, not business decisions: the real roles, administrators, and
-holders of ``contract:read_all`` are decided elsewhere (OPEN-15, OPEN-16).
+These are development assumptions, not business decisions: the real roles and administrators are
+decided elsewhere (OPEN-15). Only the administrator holds ``contract:read_all`` (OPEN-16); the
+separate read-all reader exists for tests.
 """
 
 from dataclasses import dataclass
 from typing import Final
 from uuid import UUID, uuid5
 
-from lease_rag.domain.permissions import Permission
+from lease_rag.domain.permissions import ROLE_ADMINISTRATOR, ROLE_CITY_READER, ROLE_READER_ALL
 
 _NAMESPACE: Final = UUID("6f1d1c5e-3b7a-4c53-9d0e-5a1e2f3b4c5d")
 UNASSIGNED_CITY_ID: Final = UUID("00000000-0000-0000-0000-000000000001")
@@ -30,13 +31,6 @@ class DevCity:
     code: str
     name: str
     name_ar: str
-
-
-@dataclass(frozen=True)
-class DevRole:
-    name: str
-    description: str
-    permissions: tuple[Permission, ...]
 
 
 @dataclass(frozen=True)
@@ -67,6 +61,7 @@ class DevContract:
     ocr_pages: tuple[int, ...] = ()
     renews: str | None = None
     suggested_city: str | None = None
+    archived: bool = False
 
 
 # Spelling variants are not seeded: the administrator adds them with authz.add_city_variant.
@@ -87,31 +82,16 @@ CITIES: Final = (
     DevCity("BURAIDAH", "Buraidah", "\u0628\u0631\u064a\u062f\u0629"),
 )
 
-ROLES: Final = (
-    DevRole(
-        "administrator",
-        "User, role, and city management; contract city assignment (rent department manager)",
-        (
-            Permission.CONTRACT_READ,
-            Permission.CONTRACT_ASSIGN_CITY,
-            Permission.CONTRACT_CHANGE_CITY,
-            Permission.USER_MANAGE,
-            Permission.USER_MANAGE_CITIES,
-            Permission.CITY_MANAGE,
-        ),
-    ),
-    DevRole(
-        "reader_all",
-        "Reads every contract, including unassigned ones",
-        (Permission.CONTRACT_READ, Permission.CONTRACT_READ_ALL),
-    ),
-    DevRole(
-        "city_reader", "Reads the contracts of the granted cities", (Permission.CONTRACT_READ,)
-    ),
-)
+# The role catalogue is created by migration 0013 with fixed IDs; the seed only grants roles.
+ROLE_IDS: Final = {
+    "administrator": ROLE_ADMINISTRATOR,
+    "reader_all": ROLE_READER_ALL,
+    "city_reader": ROLE_CITY_READER,
+}
 
 USERS: Final = (
-    DevUser("admin", "Rent manager (dev)", ("administrator",)),
+    # OPEN-16: the rent department manager (the administrator) also holds contract:read_all.
+    DevUser("admin", "Rent manager (dev)", ("administrator", "reader_all")),
     DevUser("reader", "Read-all reader (dev)", ("reader_all",)),
     DevUser("city_a", "City user A (dev)", ("city_reader",), ("RIYADH", "JEDDAH")),
     DevUser("city_b", "City user B (dev)", ("city_reader",), ("DAMMAM",)),
@@ -129,4 +109,6 @@ CONTRACTS: Final = (
     DevContract("SYN-0007", "DAMMAM", "active", "2024-09-01", "2025-08-31", 2, ocr_pages=(1, 2)),
     DevContract("SYN-0008", "MAKKAH", "active", "2024-04-01", "2025-03-31", 2),
     DevContract("SYN-0009", None, "active", "2024-10-01", "2025-09-30", 2, suggested_city="JEDDAH"),
+    # Archived (a duplicate upload): hidden from city users; visible to contract:archive holders.
+    DevContract("SYN-0010", "RIYADH", "active", "2024-03-01", "2026-02-28", 2, archived=True),
 )

@@ -9,6 +9,7 @@ import datetime
 from dataclasses import dataclass
 from uuid import UUID
 
+from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure.db import Row, UserTransaction
 
 
@@ -37,6 +38,9 @@ class ContractRow:
     effective_from: datetime.date | None
     effective_to: datetime.date | None
     city: CityRow
+    archived: bool
+    # False when the caller sees this contract only through contract:read_all (OPEN-16).
+    own_access: bool
     page_count: int | None = None
 
 
@@ -120,18 +124,46 @@ async def audit(
     )
 
 
+# own_access: whether the caller could read the contract without contract:read_all, i.e. the
+# other branches of the ARCHIVE_AWARE_SELECT policy (0014) over the caller's own rows ($3: user,
+# $4: holds contract:assign_city, $5: holds contract:archive, from the loaded principal). RLS
+# already decided that the row is visible; this column only decides whether the read is audited.
 _LIST_CONTRACTS = (
-    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, "
-    "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar "
+    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, c.archived, "
+    "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
+    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $3) "
+    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $4::boolean))) "
+    " OR (c.archived AND $5::boolean)) AS own_access "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     "WHERE ($1::text IS NULL OR c.contract_number > $1) "
     "ORDER BY c.contract_number LIMIT $2"
 )
+# Same own_access rule ($2: user, $3: assign_city, $4: archive). Pages belong to a document
+# version; the count is the latest version's.
 _GET_CONTRACT = (
-    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, "
+    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, c.archived, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
-    "(SELECT count(*) FROM app.contract_pages p WHERE p.contract_id = c.id) AS page_count "
-    "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id WHERE c.id = $1"
+    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $2) "
+    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $3::boolean))) "
+    " OR (c.archived AND $4::boolean)) AS own_access, "
+    "(SELECT count(*) FROM app.contract_pages p "
+    " WHERE p.contract_id = c.id AND p.document_id = "
+    "   (SELECT d.id FROM app.contract_documents d WHERE d.contract_id = c.id "
+    "    ORDER BY d.version DESC LIMIT 1)) AS page_count "
+    "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    "WHERE c.id = $1"
+)
+# One row per contract read only through contract:read_all: identifiers only, no content.
+_AUDIT_READ_ALL = (
+    "INSERT INTO app.audit_log "
+    "  (actor_user_id, action, outcome, reason_code, target_type, target_id, detail) "
+    "SELECT $1, 'contract.read', 'ok', 'read_all', 'contract', t.id::text, "
+    "       jsonb_build_object('operation', $3::text) "
+    "FROM unnest($2::uuid[]) AS t(id)"
 )
 
 
@@ -143,19 +175,58 @@ def _contract(row: Row, page_count: int | None = None) -> ContractRow:
         effective_from=row["effective_from"],
         effective_to=row["effective_to"],
         city=CityRow(row["city_id"], row["city_code"], row["city_name"], row["city_name_ar"]),
+        archived=row["archived"],
+        own_access=row["own_access"],
         page_count=page_count,
     )
 
 
+async def _audit_read_all(
+    tx: UserTransaction, contracts: list[ContractRow], operation: str
+) -> None:
+    """Audit the reads that only contract:read_all allowed, in the request's transaction."""
+    ids = [contract.id for contract in contracts if not contract.own_access]
+    if ids:
+        await tx.execute(_AUDIT_READ_ALL, tx.user_id, ids, operation)
+
+
 async def list_contracts(
-    tx: UserTransaction, after_number: str | None, limit: int
+    tx: UserTransaction, principal: Principal, after_number: str | None, limit: int
 ) -> list[ContractRow]:
-    """Contracts visible to the current user, by contract number, after the given one."""
-    rows = await tx.fetch(_LIST_CONTRACTS, after_number, limit)
+    """Contracts visible to the current user, by contract number, after the given one.
+
+    Writes no audit row: the caller passes the page it actually returns to ``audit_listed``
+    (a look-ahead row used for the cursor is not a read).
+    """
+    rows = await tx.fetch(
+        _LIST_CONTRACTS,
+        after_number,
+        limit,
+        tx.user_id,
+        Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
+        Permission.CONTRACT_ARCHIVE in principal.permissions,
+    )
     return [_contract(row) for row in rows]
 
 
-async def get_contract(tx: UserTransaction, contract_id: UUID) -> ContractRow | None:
+async def audit_listed(tx: UserTransaction, contracts: list[ContractRow]) -> None:
+    """Audit the returned page of a list request."""
+    await _audit_read_all(tx, contracts, "list")
+
+
+async def get_contract(
+    tx: UserTransaction, principal: Principal, contract_id: UUID
+) -> ContractRow | None:
     """One contract if the current user may see it; otherwise None, whatever the reason."""
-    row = await tx.fetchrow(_GET_CONTRACT, contract_id)
-    return None if row is None else _contract(row, int(row["page_count"]))
+    row = await tx.fetchrow(
+        _GET_CONTRACT,
+        contract_id,
+        tx.user_id,
+        Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
+        Permission.CONTRACT_ARCHIVE in principal.permissions,
+    )
+    if row is None:
+        return None
+    contract = _contract(row, int(row["page_count"]))
+    await _audit_read_all(tx, [contract], "get")
+    return contract

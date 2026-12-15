@@ -22,7 +22,7 @@ READABLE_TABLES = (
 )
 CITY_A_NUMBERS = ["SYN-0001", "SYN-0002", "SYN-0003", "SYN-0004", "SYN-0005"]
 CITY_B_NUMBERS = ["SYN-0006", "SYN-0007"]
-ALL_NUMBERS = [f"SYN-000{n}" for n in range(1, 10)]
+ALL_NUMBERS = [f"SYN-{n:04d}" for n in range(1, 11)]
 
 
 def numbers(sql: Sql) -> list[str]:
@@ -139,7 +139,8 @@ def test_t18_user_without_a_city_sees_no_contract(app_sql: Sql) -> None:
 def test_t19_read_all_sees_everything_including_unassigned(app_sql: Sql) -> None:
     with app_sql.transaction(user_id("reader")):
         assert numbers(app_sql) == ALL_NUMBERS
-        assert app_sql.fetchval("SELECT count(*) FROM app.contract_pages") == 21
+        # Including the archived SYN-0010 and its 2 pages (read-only, T46).
+        assert app_sql.fetchval("SELECT count(*) FROM app.contract_pages") == 23
         assert app_sql.fetchval("SELECT count(*) FROM app.city_suggestions") == 1
 
 
@@ -235,12 +236,16 @@ def test_t25_unassigned_contract_is_invisible_to_city_users(app_sql: Sql, userna
         )
 
 
-def test_t25_unassigned_contract_is_visible_to_read_all_and_to_the_assigner(app_sql: Sql) -> None:
+def test_t25_unassigned_contract_is_visible_to_read_all_and_to_the_assigner(
+    app_sql: Sql, owner: Owner
+) -> None:
     assert "SYN-0009" in visible(app_sql, "reader")
-    # The administrator holds contract:assign_city and no city: the unassigned queue only.
-    assert visible(app_sql, "admin") == ["SYN-0009"]
+    # Without read_all, the administrator (contract:assign_city, contract:archive, no city) sees
+    # the unassigned queue and the archived contracts only.
+    owner.drop_read_all("admin")
+    assert visible(app_sql, "admin") == ["SYN-0009", "SYN-0010"]
     with app_sql.transaction(user_id("admin")):
-        assert app_sql.fetchval("SELECT count(*) FROM app.contract_pages") == 2
+        assert app_sql.fetchval("SELECT count(*) FROM app.contract_pages") == 4
         assert app_sql.fetchval("SELECT count(*) FROM app.city_suggestions") == 1
 
 

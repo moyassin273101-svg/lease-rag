@@ -70,19 +70,34 @@ class SessionService:
         self._gateway = gateway
         self._hmac_key = settings.auth_hmac_key.get_secret_value().encode("utf-8")
         self._max_failures = settings.login_max_failures
+        self._source_max_failures = settings.login_source_max_failures
         self._window = settings.login_failure_window_seconds
+        self._circuit_threshold = settings.login_circuit_threshold
+        self._circuit_window = settings.login_circuit_window_seconds
         self._absolute = settings.session_absolute_seconds
         self._idle = settings.session_idle_seconds
 
-    def _subject_hmac(self, subject: str) -> bytes:
-        # The failed-login counter never stores who was tried, only this keyed digest.
-        return hmac.new(self._hmac_key, subject.encode("utf-8"), hashlib.sha256).digest()
+    def _digest(self, kind: str, value: str) -> bytes:
+        # The failed-login counter never stores who was tried or from where, only keyed digests.
+        # The kind prefix keeps a subject and an address with the same text apart.
+        message = f"{kind}:{value}".encode()
+        return hmac.new(self._hmac_key, message, hashlib.sha256).digest()
 
-    async def login(self, authenticator: Authenticator, username: str) -> LoginResult:
-        """Unknown user, inactive user, and failed verification all end in the same failure."""
-        subject_hmac = self._subject_hmac(authenticator.subject_for(username))
-        locked_for = await self._gateway.lockout_seconds(
-            subject_hmac, self._max_failures, self._window
+    async def login(
+        self, authenticator: Authenticator, username: str, source_address: str
+    ) -> LoginResult:
+        """Unknown user, inactive user, and failed verification all end in the same failure.
+
+        ``source_address`` comes from ``client_address`` (the socket peer, or a trusted proxy's
+        header), never from a value the client chose freely.
+        """
+        subject_hmac = self._digest("subject", authenticator.subject_for(username))
+        source_hmac = self._digest("source", source_address)
+        locked_for = max(
+            await self._gateway.lockout_seconds(subject_hmac, self._max_failures, self._window),
+            await self._gateway.source_lockout_seconds(
+                source_hmac, self._source_max_failures, self._window
+            ),
         )
         if locked_for > 0:
             return LoginResult(retry_after_seconds=locked_for)
@@ -96,8 +111,16 @@ class SessionService:
             )
             if created:
                 return LoginResult(session_value=session_value)
-        await self._gateway.record_failure(subject_hmac, self._max_failures, self._window)
-        return LoginResult()
+        circuit_open_for = await self._gateway.record_failure(
+            subject_hmac,
+            source_hmac,
+            self._max_failures,
+            self._source_max_failures,
+            self._window,
+            self._circuit_threshold,
+            self._circuit_window,
+        )
+        return LoginResult(retry_after_seconds=circuit_open_for)
 
     async def user_for(self, session_value: str | None) -> UUID | None:
         """The user of a valid session. Also moves its idle expiry forward."""

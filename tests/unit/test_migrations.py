@@ -1,6 +1,7 @@
 """The migration runner's rules that need no database: file names, order, destructive content,
 and the history check."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -116,27 +117,57 @@ def test_a_migration_older_than_an_applied_one_is_refused() -> None:
         check_history([_migration(1), _migration(2), _migration(3)], {1: "same", 3: "same"})
 
 
-def test_the_repository_migrations_load_and_none_is_destructive() -> None:
+# Migrations allowed to DROP, each reviewed in docs/design/phase3b-plan.md section 3. A new
+# destructive migration must be added here on purpose.
+APPROVED_DESTRUCTIVE = {
+    "0009_contract_archiving.destructive.sql",
+    "0010_documents_and_pages.destructive.sql",
+    "0015_authz_functions.destructive.sql",
+}
+# Migrations that lift FORCE to load reference data and set it again in the same transaction.
+APPROVED_FORCE_LIFT = {"0013_reference_data.sql"}
+
+
+def test_the_repository_migrations_load_and_only_approved_ones_are_destructive() -> None:
     migrations = load_migrations(REPOSITORY_MIGRATIONS)
     assert [migration.version for migration in migrations] == list(range(1, len(migrations) + 1))
-    assert len(migrations) >= 8
-    assert not any(migration.destructive_allowed for migration in migrations)
+    assert len(migrations) >= 18
+    assert {m.name for m in migrations if m.destructive_allowed} == APPROVED_DESTRUCTIVE
+
+
+def _normalized(sql: str) -> str:
+    statements = "\n".join(line.split("--")[0] for line in sql.splitlines())
+    return " ".join(statements.lower().split())
+
+
+def test_an_approved_force_lift_sets_force_again_on_every_table() -> None:
+    for migration in load_migrations(REPOSITORY_MIGRATIONS):
+        if migration.name not in APPROVED_FORCE_LIFT:
+            continue
+        text = _normalized(migration.sql)
+        lifted = re.findall(r"alter table (app\.\w+) no force row level security", text)
+        assert lifted
+        for table in lifted:
+            # FORCE again after the last lift of that table.
+            last_lift = text.rindex(f"alter table {table} no force row level security")
+            assert f"alter table {table} force row level security" in text[last_lift:], table
 
 
 def test_the_repository_migrations_never_weaken_rls() -> None:
     """Rules of the prompt, checked on the text: no USING (true), no session-level SET of the
     context, no BYPASSRLS, no NO FORCE, no DISABLE."""
     for migration in load_migrations(REPOSITORY_MIGRATIONS):
-        statements = "\n".join(line.split("--")[0] for line in migration.sql.splitlines())
-        text = " ".join(statements.lower().split())
-        for forbidden in (
+        text = _normalized(migration.sql)
+        forbidden_here = (
             "using (true)",
             "with check (true)",
             "bypassrls",
-            "no force row level security",
             "disable row level security",
             "set app.user_id",
             "set session",
             "to public",
-        ):
+        )
+        if migration.name not in APPROVED_FORCE_LIFT:
+            forbidden_here = (*forbidden_here, "no force row level security")
+        for forbidden in forbidden_here:
             assert forbidden not in text, (migration.name, forbidden)

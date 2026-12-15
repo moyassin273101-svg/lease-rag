@@ -18,10 +18,12 @@ from fastapi.testclient import TestClient
 
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
 
-ALL = [f"SYN-000{n}" for n in range(1, 10)]
+ALL = [f"SYN-{n:04d}" for n in range(1, 11)]
 VISIBLE = {
-    "admin": ["SYN-0009"],
+    # OPEN-16: the administrator holds contract:read_all, so sees every contract.
+    "admin": ALL,
     "reader": ALL,
+    # SYN-0010 (Riyadh) is archived: hidden from city users (T46).
     "city_a": ALL[:5],
     "city_b": ["SYN-0006", "SYN-0007"],
     "nocity": [],
@@ -66,6 +68,7 @@ def test_contract_fields_are_an_allow_list(client: TestClient) -> None:
             "name": "Riyadh",
             "name_ar": item["city"]["name_ar"],
         },
+        "archived": False,
     }
     detail = client.get(f"/contracts/{contract_id('SYN-0002')}").json()
     assert detail == {**item, "page_count": 3}
@@ -328,3 +331,92 @@ def test_a_city_without_the_read_permission_gives_nothing(client: TestClient, ow
         user_id("city_b"),
     )
     assert client.get("/contracts").status_code == 403
+
+
+def _read_audit(owner: Owner, marker: int) -> list[tuple[object, ...]]:
+    return [
+        (row["actor_user_id"], row["target_id"], row["reason_code"], row["detail"])
+        for row in owner.audit_since(marker)
+        if row["action"] == "contract.read"
+    ]
+
+
+def test_t51_reads_allowed_only_by_read_all_are_audited_per_contract(
+    client: TestClient, owner: Owner
+) -> None:
+    """OPEN-16: one row per contract the caller sees only through contract:read_all."""
+    login(client, "reader")  # read_all, no city
+    marker = owner.audit_marker()
+    assert listed(client) == ALL
+    rows = _read_audit(owner, marker)
+    assert rows == [
+        (user_id("reader"), str(contract_id(number)), "read_all", {"operation": "list"})
+        for number in ALL
+    ]
+    marker = owner.audit_marker()
+    assert client.get(f"/contracts/{contract_id('SYN-0006')}").status_code == 200
+    assert _read_audit(owner, marker) == [
+        (user_id("reader"), str(contract_id("SYN-0006")), "read_all", {"operation": "get"})
+    ]
+
+
+def test_t51_a_page_audits_only_the_returned_contracts(client: TestClient, owner: Owner) -> None:
+    login(client, "reader")
+    marker = owner.audit_marker()
+    response = client.get("/contracts", params={"limit": 2})
+    assert response.json()["next_cursor"] is not None
+    # The look-ahead row used for the cursor is not a read.
+    assert [row[1] for row in _read_audit(owner, marker)] == [
+        str(contract_id("SYN-0001")),
+        str(contract_id("SYN-0002")),
+    ]
+
+
+def test_t51_reads_allowed_by_own_access_write_no_read_audit(
+    client: TestClient, owner: Owner
+) -> None:
+    # A city user: every visible contract is in an own city.
+    login(client, "city_a")
+    marker = owner.audit_marker()
+    listed(client)
+    client.get(f"/contracts/{contract_id('SYN-0001')}")
+    assert _read_audit(owner, marker) == []
+
+
+def test_t51_the_administrator_is_audited_only_where_read_all_was_needed(
+    client: TestClient, owner: Owner
+) -> None:
+    """The administrator sees the unassigned queue (assign_city) and archived contracts
+    (contract:archive) without read_all; only the assigned, unarchived ones need read_all."""
+    login(client, "admin")
+    marker = owner.audit_marker()
+    listed(client)
+    audited = [row[1] for row in _read_audit(owner, marker)]
+    assert audited == [str(contract_id(number)) for number in ALL[:8]]
+    marker = owner.audit_marker()
+    for number in ("SYN-0009", "SYN-0010"):
+        assert client.get(f"/contracts/{contract_id(number)}").status_code == 200
+    assert _read_audit(owner, marker) == []
+
+
+def test_t51_the_audit_row_holds_no_contract_content(client: TestClient, owner: Owner) -> None:
+    login(client, "reader")
+    marker = owner.audit_marker()
+    client.get(f"/contracts/{contract_id('SYN-0002')}")
+    (row,) = [r for r in owner.audit_since(marker) if r["action"] == "contract.read"]
+    assert row["detail"] == {"operation": "get"}
+    assert row["target_type"] == "contract"
+    assert "SYN-0002" not in str(row)
+
+
+def test_t46_city_users_get_404_for_an_archived_contract_in_their_city(
+    client: TestClient,
+) -> None:
+    login(client, "city_a")
+    response = client.get(f"/contracts/{contract_id('SYN-0010')}")
+    assert response.status_code == 404
+    assert error_without_request_id(response.json()) == NOT_FOUND
+    login(client, "admin")
+    detail = client.get(f"/contracts/{contract_id('SYN-0010')}").json()
+    assert detail["archived"] is True
+    assert detail["page_count"] == 2

@@ -54,6 +54,65 @@ the only controls verified are those the tests check in the local container and 
 | Rate limits (ADR-0010) | Table in PostgreSQL | Failed logins: 5 in 15 minutes per subject (HMAC), in `auth_failures`. API requests per user: fixed one-minute window in `rate_limit_state`; the default of 120 per minute is a development assumption, **not** an ADR-0010 value |
 | Grants and policies | In the migration that creates the table | All in one migration (`0006`), after the tables: one place to review. Tables are created with RLS enabled and forced, so no table is ever open in between |
 
+## Implementation status (Phase 3b)
+
+Built by P-13 on top of Phase 3a, again for the **local development database** only. Details,
+policies, query plans, and the test map are in
+[docs/design/phase3b-plan.md](../design/phase3b-plan.md).
+
+**What exists in addition**
+
+- Tables `contract_documents` (versions and provenance), `ingestion_jobs`, `extraction_runs`,
+  `contract_fields`, `contract_chunks`; `contract_pages` now belongs to a document version.
+  `chunk_embeddings` is **not** created (Phase 5). Every table has RLS enabled and forced.
+- `lease_ingest_rw` / `lease_ingest` with the job-scoped policies of §5.4, acting as the service
+  principal; the job functions `ingest.claim_job`, `heartbeat_job`, `finish_job`, `fail_job`
+  (owner `lease_ingest_definer`). `ingest.enqueue_document` and the fetcher roles' privileges are
+  **not** built (Phase 4).
+- Archiving through `authz.archive_contract` / `unarchive_contract`: the `archived` flag reaches
+  every derived row through the composite foreign key; archived rows are hidden from city users
+  and the assignment queue, readable by `contract:read_all` and `contract:archive` holders.
+  An archived contract cannot be assigned, moved, or re-processed.
+- **No `DELETE` path for contract data**: no role holds `DELETE` on a contract or derived table,
+  and no policy allows it (test T47). Deleting a contract is a future, separately designed
+  procedure.
+- `authz.request_reprocess` (one job per call, idempotent while a job is open).
+- First administrator: `lease_bootstrap` / `lease_bootstrap_x` and the functions
+  `authz.bootstrap_administrator`, `bootstrap_grant_read_all`, `bootstrap_revoke_read_all` (owner
+  `lease_bootstrap_definer`). The role catalogue (administrator, reader_all, city_reader,
+  ingestion_service) is fixed reference data with fixed IDs (migration 0013).
+- Login abuse limits: per subject (5 failures in 15 minutes) and per source address (20), plus a
+  global circuit (more than 50 failures in 5 minutes answers `429` to failing logins for the rest
+  of that window and the next). Failed logins are aggregated into one audit row per subject and
+  15-minute window by the purge, not audited per attempt.
+- Maintenance worker (compose service `worker`) running `maint.purge_expired()` every 5 minutes.
+- Reads allowed only by `contract:read_all` are audited (OPEN-16, T51).
+
+**Bootstrap procedure for production** (the tool and functions exist; no production environment
+exists yet, so the procedure itself is not verified there):
+
+1. The operator gives `lease_bootstrap` a password for this session only, as part of the one-time
+   superuser setup of §4. (In development the init script sets it from `.env.dev`.)
+2. From a machine that can reach the database, with `LEASE_DB_BOOTSTRAP_PASSWORD` set only in
+   that shell, run
+   `python -m lease_rag.infrastructure.bootstrap administrator --email … --display-name …`
+   (compose: `docker compose run --rm bootstrap administrator …`). It succeeds only while no
+   active user holds `user:manage`; afterwards it answers `rejected:administrator_exists`.
+3. If OPEN-16 applies, `grant-read-all --email …` for that administrator. This is the **only**
+   way `contract:read_all` is granted; administrators cannot grant it through `authz.grant_role`.
+4. Remove the `lease_bootstrap` password again (`ALTER ROLE lease_bootstrap PASSWORD NULL`) and
+   clear the shell. Every call is audited; the tool prints result codes only, never the address.
+
+**Where Phase 3b refined this document**
+
+| Topic | This document said | Implemented |
+|---|---|---|
+| Job-scoped branch (§5.4) | Correlated per row | A hashed subplan over open jobs, evaluated once per statement ([plan §12](../design/phase3b-plan.md#12-query-plans)) |
+| Reserved city on update | `WITH CHECK (city_id <> UNASSIGNED)` on the update policy | A trigger `contracts_never_back_to_unassigned`, which also binds the owner |
+| Loader deletes | `DELETE` on derived tables | No `DELETE`: re-processing adds rows under a new extraction run |
+| Failed-login audit | Every call audited | Successes audited per call; failures aggregated per subject and window (F-51) |
+| Rate limit value | 120/min was a development assumption | ADR-0010 addendum: 120 requests per minute per user, fixed window; chat 10 per minute |
+
 ## 1. Data classification
 
 Everything derived from a contract carries the classification of the contract.
@@ -153,8 +212,10 @@ Privileges are held by `NOLOGIN` group roles. Login roles are members and hold n
 | `lease_app` | `LOGIN` | FastAPI runtime | Member of `lease_app_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing |
 | `lease_ro` | Group, `NOLOGIN` | Reporting privilege set | `SELECT` on approved tables/views only |
 | `lease_readonly` | `LOGIN` | Approved reporting | Member of `lease_ro`. `NOBYPASSRLS`. `default_transaction_read_only = on`. Created only if a reporting need is confirmed **[OPEN-9]** |
-| `lease_ingest_rw` | Group, `NOLOGIN` | **Proposed.** Loader privilege set | `SELECT` on `contracts` and `contract_documents`, with column-level `UPDATE` only on document provenance and version columns and on contract flag columns (for example `source_missing`); `SELECT/INSERT/UPDATE/DELETE` only on `contract_pages`, `contract_fields`, `contract_chunks`, `chunk_embeddings`, and `extraction_runs`; on the ingestion job table (not named yet, architecture ARCH-9) `SELECT` plus column-level `UPDATE` on claim/status/progress columns only, never `submitted_by` or `contract_id`; column-level `SELECT` on the access-lookup columns (rules below); `INSERT` on the audit table. No `INSERT` on `contracts`, `contract_documents`, or the job table (only `ingest.enqueue_document` and `authz.request_reprocess` create them). No DDL, no access to chat tables, no write on RBAC tables, `cities`, `user_cities`, `contracts.city_id`, or the access-lookup columns. Gets its own policies per command, only for the commands granted here; its predicate is the **job-scoped** branch of §5.4, never the city or `contract:read_all` branch |
-| `lease_ingest` | `LOGIN` | **Proposed.** Loader: ingestion Stage B ("load") only, outside the API process | Member of `lease_ingest_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Holds **no Graph credential** and has **no internet egress** (decided P-09, D-26). Stage A (steps A0 validate, A1 parse/render, A2 OCR) runs in separate sandboxes and holds **no** database credentials ([ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md), architecture §4). Stage B fails a job with status `integrity_mismatch` and loads nothing if the A0 page count differs from the pages produced by A1/A2. Acts as the service principal (below); what it may touch is decided by the job it has claimed, not by a city (§5.4). Credentials exist only in the Stage B worker |
+| `lease_ingest_rw` | Group, `NOLOGIN` | **Built (P-13)** as below, except: no `DELETE` anywhere, and no `chunk_embeddings` yet (Phase 5). Loader privilege set | `SELECT` on `contracts` and `contract_documents`, with column-level `UPDATE` only on document provenance and version columns and on contract flag columns (for example `source_missing`); `SELECT/INSERT/UPDATE/DELETE` only on `contract_pages`, `contract_fields`, `contract_chunks`, `chunk_embeddings`, and `extraction_runs`; on the ingestion job table (not named yet, architecture ARCH-9) `SELECT` plus column-level `UPDATE` on claim/status/progress columns only, never `submitted_by` or `contract_id`; column-level `SELECT` on the access-lookup columns (rules below); `INSERT` on the audit table. No `INSERT` on `contracts`, `contract_documents`, or the job table (only `ingest.enqueue_document` and `authz.request_reprocess` create them). No DDL, no access to chat tables, no write on RBAC tables, `cities`, `user_cities`, `contracts.city_id`, or the access-lookup columns. Gets its own policies per command, only for the commands granted here; its predicate is the **job-scoped** branch of §5.4, never the city or `contract:read_all` branch |
+| `lease_ingest` | `LOGIN` | **Built (P-13)**, development only. Loader: ingestion Stage B ("load") only, outside the API process | Member of `lease_ingest_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Holds **no Graph credential** and has **no internet egress** (decided P-09, D-26). Stage A (steps A0 validate, A1 parse/render, A2 OCR) runs in separate sandboxes and holds **no** database credentials ([ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md), architecture §4). Stage B fails a job with status `integrity_mismatch` and loads nothing if the A0 page count differs from the pages produced by A1/A2. Acts as the service principal (below); what it may touch is decided by the job it has claimed, not by a city (§5.4). Credentials exist only in the Stage B worker |
+| `lease_bootstrap_x` | Group, `NOLOGIN` | **Built (P-13).** First-administrator privilege set | `EXECUTE` on the three `authz.bootstrap_*` functions only; no table privilege |
+| `lease_bootstrap` | `LOGIN` | **Built (P-13).** One-time bootstrap tool | Member of `lease_bootstrap_x`. Password set only for a bootstrap session, then removed (procedure above) |
 | `lease_fetch_x` | Group, `NOLOGIN` | **Proposed.** Fetcher privilege set (decided P-09, D-26) | `EXECUTE` on `ingest.enqueue_document(...)` and nothing else: no `SELECT`, `INSERT`, `UPDATE`, or `DELETE` on any table, no other function |
 | `lease_fetch` | `LOGIN` | **Proposed.** Fetcher: the folder-sync process that talks to Microsoft Graph | Member of `lease_fetch_x`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Holds the Graph certificate; network egress only to Microsoft Graph endpoints and the database. Cannot read contract data: a compromise of the fetcher exposes no stored contract |
 
@@ -597,6 +658,13 @@ cities, the two permission checks) run once per query, not per row; the join to 
 primary key. Nine rows prove the shape, not the speed: the plan is measured again on the loaded
 database before any index decision.
 
+### Measured plans (Phase 3b)
+
+[phase3b-plan.md §12](../design/phase3b-plan.md#12-query-plans): the loader's job-scoped branch
+is a hashed subplan over open jobs, computed once per statement, with the chunk lookup on its
+foreign-key index; archived filtering in the contracts list is a row filter inside the RLS
+predicate on the keyset scan. No new index was needed.
+
 ## 11. Secrets management
 
 - No password, connection string, or key in source code, migrations, Docker files, or documentation.
@@ -658,7 +726,8 @@ layer or the hosting platform, and must be confirmed per environment before rele
 | Re-processing requested (`authz.request_reprocess`): actor, contract ID, reason code | Application audit table |
 | Sync events (written by `ingest.enqueue_document`): added, duplicate ignored, new version, moved or renamed, `source_missing` | Application audit table: source item id, document ID, event, time — no path text beyond what provenance already stores |
 | Denied authorization attempts | Application audit table, with reason code |
-| Sensitive document access | Application audit table: user, contract ID, operation. Level of detail **[OPEN-13]** |
+| Sensitive document access | Reads allowed **only** by `contract:read_all` (not by the reader's own cities): one row per contract and read, with user, contract ID, operation, no content (OPEN-16, built in P-13). Other reads are not audited yet **[OPEN-13]** |
+| Failed logins | One aggregated row per subject HMAC and 15-minute window (failure and distinct-source counts), written by the purge; lockouts and the circuit opening audited when they happen |
 | Administrative operations | PostgreSQL log + audit table |
 
 Never logged: passwords, tokens, session tokens and their hashes, connection strings, contract text, chunk text, extracted personal
@@ -719,6 +788,12 @@ Required automated tests, run against a real PostgreSQL instance once one exists
 | T43 | The session table stores only a hash of the session token: no column holds the token, the raw token appears in no table and no log, `lease_app` cannot `SELECT` the table directly, and `authz.resolve_session` returns a user only for the matching hash; `PUBLIC` cannot execute it | SQL + API |
 | T44 | An expired session is rejected: past its absolute expiry or its idle expiry `authz.resolve_session` returns `NULL` (same result as an unknown hash and as an inactive user), and the automatic purge removes expired rows | SQL + integration |
 | T45 | Rate-limit state rows contain `user_id`, counters, and timestamps only — no request content, question text, or contract identifiers; rows older than 24 hours are purged; only `lease_app_rw` holds privileges on the table, and a user's context reaches only that user's rows | SQL |
+| T46 | An archived contract and all its derived rows are invisible to city users and to the assignment queue, and visible (`SELECT` only) to holders of `contract:read_all` and of `contract:archive`; only `authz.archive_contract` / `authz.unarchive_contract` change the state, with a permission check, a reason code, the cascade to derived rows in the same transaction, and one audit row | SQL + API |
+| T47 | No role can delete contract data: no `DELETE` or `TRUNCATE` privilege and no `DELETE` policy on any contract or contract-derived table; the only `DELETE` privileges are the listed ones on authorization and system tables; a contract can never return to the reserved `UNASSIGNED` city, whatever the role | SQL |
+| T48 | `authz.bootstrap_administrator` succeeds only while no active user holds `user:manage`, then refuses; it creates or activates the user, grants the administrator role, and writes one audit row; only the bootstrap login can execute the bootstrap functions | SQL |
+| T49 | No administrator can grant or revoke `contract:read_all` (or `contract:ingest`) through `authz.grant_role` / `authz.revoke_role`, even one who holds `contract:read_all`; `authz.bootstrap_grant_read_all` grants it only to an active administrator | SQL |
+| T50 | Login abuse: a source that failed too often is refused with `429`; `X-Forwarded-For` is used only when the direct peer is a configured trusted proxy; above the global threshold failing logins answer `429` for the next window and are not recorded, while a known user still logs in; failed attempts are audited as one aggregated row per subject and window, without the subject; failure rows are purged | SQL + API |
+| T51 | A contract read (list or detail, which includes derived rows) that is allowed only by the `contract:read_all` branch writes one audit row with the user, the contract ID, and the operation, and no content; a read allowed by the reader's own cities writes none | API |
 
 No cross-organization tests: single organization ([ADR-0001](../adr/0001-single-organization.md)).
 Cross-city isolation is covered by T5, T6, T18–T21, T24–T27, and T35. The scalability decisions of
@@ -750,10 +825,10 @@ ADR-0010 are covered by T40–T45.
 | OPEN-10 | Backup retention, RPO, and RTO targets? | Backup design | Open |
 | OPEN-11 | Which embedding model and dimension? Is contract text allowed to leave the network for embedding or generation? | Vector column, index, data flow | **Decided 2026-12-13:** allowed, conditional on OPEN-7 — [ADR-0003](../adr/0003-hosted-models-with-conditions.md). Model and dimension: architecture ARCH-2 |
 | OPEN-12 | Hosting: on-premises, private cloud, or managed PostgreSQL? Which secrets manager? | Encryption, network, secrets | Open |
-| OPEN-13 | Must every contract read be audited, or only denials and admin actions? Log retention period? | Audit volume and design | Open |
+| OPEN-13 | Must every contract read be audited, or only denials and admin actions? Log retention period? | Audit volume and design | **Partly decided 2026-12-14 (P-13):** reads allowed only by `contract:read_all` are audited; other reads not yet. `audit_log` is kept indefinitely until retention is decided |
 | OPEN-14 | How do users authenticate (corporate SSO / local accounts)? | `users` table, identity mapping | **Decided (interim + target), see [ADR-0012](../adr/0012-authentication.md):** generic OIDC behind the `Authenticator` interface; users are provisioned beforehand, never created at first login. External personal accounts only while the data is synthetic; real contracts require Microsoft Entra ID (blocking, with OPEN-7). Phase 3a has the development login only |
 | OPEN-15 | Who are the administrators, and is a second approver required for granting access? Includes the holders of `contract:assign_city`, `contract:change_city`, `user:manage_cities`, and `contract:link_renewal` | Separation of duties | **Decided 2026-12-14 (P-12):** the rent department manager is the administrator and holds these permissions. No second approver; the guards stay (no self-assignment, no grant beyond the actor's own permissions, every change audited). The technical bootstrap role is separate from the business administrator |
-| OPEN-16 | Who holds `contract:read_all`, and how is the holder list reviewed? (Linked to OPEN-15) | Role design, go-live | Open |
+| OPEN-16 | Who holds `contract:read_all`, and how is the holder list reviewed? (Linked to OPEN-15) | Role design, go-live | **Decided 2026-12-14 by the project lead:** only the rent department manager (the administrator) holds it, granted only through the bootstrap path; administrators cannot grant it; every read allowed only by it is audited. Holder review: the holder is one person, visible in the audit of the bootstrap grant |
 | OPEN-17 | Where is the synced contract folder? (A SharePoint document library is recommended; a personal OneDrive is discouraged) | Folder sync configuration ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) | Open |
 | OPEN-18 | IT approval for the Microsoft Graph application: `Sites.Selected` with read on the one site or library, admin consent, certificate credential | Folder sync; Phase 4 | Open — project lead reports approval is obtainable |
 | OPEN-19 | Who may write to the source folder? (Anyone who can write there can insert a document into the system) | Poisoning risk R19 | Open |

@@ -8,12 +8,15 @@
 set -eu
 
 : "${LEASE_DB_NAME:?}" "${LEASE_DB_MIGRATOR_PASSWORD:?}" "${LEASE_DB_APP_PASSWORD:?}" "${LEASE_DB_MAINT_PASSWORD:?}"
+: "${LEASE_DB_INGEST_PASSWORD:?}" "${LEASE_DB_BOOTSTRAP_PASSWORD:?}"
 
 psql --no-psqlrc -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v db="$LEASE_DB_NAME" \
   -v migrator_pw="$LEASE_DB_MIGRATOR_PASSWORD" \
   -v app_pw="$LEASE_DB_APP_PASSWORD" \
-  -v maint_pw="$LEASE_DB_MAINT_PASSWORD" <<'SQL'
+  -v maint_pw="$LEASE_DB_MAINT_PASSWORD" \
+  -v ingest_pw="$LEASE_DB_INGEST_PASSWORD" \
+  -v bootstrap_pw="$LEASE_DB_BOOTSTRAP_PASSWORD" <<'SQL'
 SET log_statement = 'none';
 SET log_min_error_statement = 'panic';
 SET log_min_duration_statement = -1;
@@ -26,6 +29,10 @@ CREATE ROLE lease_app_rw        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBY
 CREATE ROLE lease_maint_x       NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 CREATE ROLE lease_ingest_rw     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 CREATE ROLE lease_fetch_x       NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+-- Phase 3b (docs/design/phase3b-plan.md section 2): job functions, first-administrator procedure.
+CREATE ROLE lease_ingest_definer    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+CREATE ROLE lease_bootstrap_definer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+CREATE ROLE lease_bootstrap_x       NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 
 CREATE ROLE lease_migrator LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
   PASSWORD :'migrator_pw';
@@ -33,8 +40,14 @@ CREATE ROLE lease_app      LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE N
   PASSWORD :'app_pw';
 CREATE ROLE lease_maint    LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
   PASSWORD :'maint_pw';
--- Created now, used from Phase 4. No password (they cannot log in) and no privilege at all.
-CREATE ROLE lease_ingest   LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+-- The loader (ingestion Stage B). Its privileges are job-scoped (phase3b-plan.md section 7).
+CREATE ROLE lease_ingest   LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
+  PASSWORD :'ingest_pw';
+-- The first-administrator tool only. In production its password exists only in the operator's
+-- environment while the procedure runs.
+CREATE ROLE lease_bootstrap LOGIN INHERIT  NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
+  PASSWORD :'bootstrap_pw';
+-- Created now, used from Phase 4. No password (it cannot log in) and no privilege at all.
 CREATE ROLE lease_fetch    LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 
 -- The migrator works only through SET ROLE (NOINHERIT: it holds nothing by itself).
@@ -42,10 +55,13 @@ GRANT lease_db_owner TO lease_migrator WITH INHERIT FALSE, SET TRUE;
 -- The owner hands functions to the definer roles (ALTER FUNCTION ... OWNER TO needs SET ROLE).
 GRANT lease_authz_definer TO lease_db_owner WITH INHERIT FALSE, SET TRUE;
 GRANT lease_maint_definer TO lease_db_owner WITH INHERIT FALSE, SET TRUE;
+GRANT lease_ingest_definer TO lease_db_owner WITH INHERIT FALSE, SET TRUE;
+GRANT lease_bootstrap_definer TO lease_db_owner WITH INHERIT FALSE, SET TRUE;
 GRANT lease_app_rw    TO lease_app    WITH INHERIT TRUE, SET FALSE;
 GRANT lease_maint_x   TO lease_maint  WITH INHERIT TRUE, SET FALSE;
 GRANT lease_ingest_rw TO lease_ingest WITH INHERIT TRUE, SET FALSE;
 GRANT lease_fetch_x   TO lease_fetch  WITH INHERIT TRUE, SET FALSE;
+GRANT lease_bootstrap_x TO lease_bootstrap WITH INHERIT TRUE, SET FALSE;
 
 -- Per-role settings. All application SQL is schema-qualified.
 ALTER ROLE lease_app SET search_path = pg_catalog;
@@ -61,6 +77,13 @@ ALTER ROLE lease_migrator SET statement_timeout = '5min';
 ALTER ROLE lease_migrator SET lock_timeout = '10s';
 ALTER ROLE lease_migrator SET idle_in_transaction_session_timeout = '5min';
 ALTER ROLE lease_ingest SET search_path = pg_catalog;
+ALTER ROLE lease_ingest SET statement_timeout = '30s';
+ALTER ROLE lease_ingest SET lock_timeout = '5s';
+ALTER ROLE lease_ingest SET idle_in_transaction_session_timeout = '30s';
+ALTER ROLE lease_bootstrap SET search_path = pg_catalog;
+ALTER ROLE lease_bootstrap SET statement_timeout = '30s';
+ALTER ROLE lease_bootstrap SET lock_timeout = '5s';
+ALTER ROLE lease_bootstrap SET idle_in_transaction_session_timeout = '30s';
 ALTER ROLE lease_fetch SET search_path = pg_catalog;
 
 CREATE DATABASE :"db" OWNER lease_db_owner ENCODING 'UTF8';
@@ -69,7 +92,7 @@ CREATE DATABASE :"db" OWNER lease_db_owner ENCODING 'UTF8';
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
 REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
 REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"db" TO lease_migrator, lease_app_rw, lease_maint_x;
+GRANT CONNECT ON DATABASE :"db" TO lease_migrator, lease_app_rw, lease_maint_x, lease_ingest_rw, lease_bootstrap_x;
 
 \connect :"db"
 SET log_statement = 'none';
@@ -87,8 +110,10 @@ CREATE SCHEMA ext     AUTHORIZATION lease_db_owner;
 CREATE EXTENSION vector WITH SCHEMA ext;
 
 -- New objects get no grants automatically: every grant is a line in a reviewed migration.
-ALTER DEFAULT PRIVILEGES FOR ROLE lease_db_owner, lease_authz_definer, lease_maint_definer
+ALTER DEFAULT PRIVILEGES FOR ROLE lease_db_owner, lease_authz_definer, lease_maint_definer,
+  lease_ingest_definer, lease_bootstrap_definer
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE lease_db_owner, lease_authz_definer, lease_maint_definer
+ALTER DEFAULT PRIVILEGES FOR ROLE lease_db_owner, lease_authz_definer, lease_maint_definer,
+  lease_ingest_definer, lease_bootstrap_definer
   REVOKE USAGE ON TYPES FROM PUBLIC;
 SQL

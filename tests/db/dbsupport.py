@@ -12,8 +12,9 @@ import asyncpg
 from fastapi.testclient import TestClient
 
 from lease_rag.config import Settings
-from lease_rag.dev.data import CITIES, CONTRACTS, UNASSIGNED_CITY_ID, USERS, dev_id
+from lease_rag.dev.data import CITIES, CONTRACTS, ROLE_IDS, UNASSIGNED_CITY_ID, USERS, dev_id
 from lease_rag.dev.seed import seed
+from lease_rag.domain.permissions import ROLE_INGESTION_SERVICE, SERVICE_FOLDER_SYNC
 
 ENV: Final = {name: value for name, value in os.environ.items() if name.startswith("LEASE_")}
 ORIGIN: Final = "http://testserver"
@@ -21,11 +22,16 @@ LOGINS: Final = {
     "app": ("lease_app", "LEASE_DB_APP_PASSWORD"),
     "maint": ("lease_maint", "LEASE_DB_MAINT_PASSWORD"),
     "migrator": ("lease_migrator", "LEASE_DB_MIGRATOR_PASSWORD"),
+    "ingest": ("lease_ingest", "LEASE_DB_INGEST_PASSWORD"),
+    "bootstrap": ("lease_bootstrap", "LEASE_DB_BOOTSTRAP_PASSWORD"),
 }
 # Tables the owner helper may open, with the statement that lifts FORCE on each. The statements
 # are constants of this file: nothing here is built from input.
 _LIFT_FORCE: Final = {
     "app.users": "ALTER TABLE app.users NO FORCE ROW LEVEL SECURITY",
+    "app.roles": "ALTER TABLE app.roles NO FORCE ROW LEVEL SECURITY",
+    "app.permissions": "ALTER TABLE app.permissions NO FORCE ROW LEVEL SECURITY",
+    "app.role_permissions": "ALTER TABLE app.role_permissions NO FORCE ROW LEVEL SECURITY",
     "app.user_roles": "ALTER TABLE app.user_roles NO FORCE ROW LEVEL SECURITY",
     "app.user_cities": "ALTER TABLE app.user_cities NO FORCE ROW LEVEL SECURITY",
     "app.cities": "ALTER TABLE app.cities NO FORCE ROW LEVEL SECURITY",
@@ -37,6 +43,11 @@ _LIFT_FORCE: Final = {
     "app.sessions": "ALTER TABLE app.sessions NO FORCE ROW LEVEL SECURITY",
     "app.auth_failures": "ALTER TABLE app.auth_failures NO FORCE ROW LEVEL SECURITY",
     "app.rate_limit_state": "ALTER TABLE app.rate_limit_state NO FORCE ROW LEVEL SECURITY",
+    "app.contract_documents": "ALTER TABLE app.contract_documents NO FORCE ROW LEVEL SECURITY",
+    "app.ingestion_jobs": "ALTER TABLE app.ingestion_jobs NO FORCE ROW LEVEL SECURITY",
+    "app.extraction_runs": "ALTER TABLE app.extraction_runs NO FORCE ROW LEVEL SECURITY",
+    "app.contract_fields": "ALTER TABLE app.contract_fields NO FORCE ROW LEVEL SECURITY",
+    "app.contract_chunks": "ALTER TABLE app.contract_chunks NO FORCE ROW LEVEL SECURITY",
 }
 _SET_FORCE: Final = {
     table: statement.replace(" NO FORCE ", " FORCE ") for table, statement in _LIFT_FORCE.items()
@@ -56,7 +67,12 @@ def city_id(code: str) -> UUID:
 
 
 def role_id(name: str) -> UUID:
-    return dev_id("role", name)
+    """The fixed ID of a role of migration 0013."""
+    return {**ROLE_IDS, "ingestion_service": ROLE_INGESTION_SERVICE}[name]
+
+
+CATALOGUE_ROLES: Final = [*ROLE_IDS.values(), ROLE_INGESTION_SERVICE]
+SEEDED_USERS: Final = [dev_id("user", user.username) for user in USERS]
 
 
 class Sql:
@@ -143,6 +159,16 @@ class Owner:
                 self._sql.execute(_SET_FORCE[table])
         return rows
 
+    def drop_read_all(self, username: str) -> None:
+        """Remove reader_all from a user, to test the other branches alone (the dev
+        administrator holds it, OPEN-16). Undone by ``reset``."""
+        self.run(
+            ("app.user_roles",),
+            "DELETE FROM app.user_roles WHERE user_id = $1 AND role_id = $2",
+            user_id(username),
+            role_id("reader_all"),
+        )
+
     def audit_marker(self) -> int:
         rows = self.run(("app.audit_log",), "SELECT coalesce(max(id), 0) AS id FROM app.audit_log")
         return int(rows[0]["id"])
@@ -165,6 +191,7 @@ class Owner:
             (
                 contract_id(contract.number),
                 UNASSIGNED_CITY_ID if contract.city is None else city_id(contract.city),
+                contract.archived,
             )
             for contract in CONTRACTS
         ]
@@ -172,27 +199,70 @@ class Owner:
             self._sql.execute("SET LOCAL ROLE lease_db_owner")
             for lift in _LIFT_FORCE.values():
                 self._sql.execute(lift)
+            # Derived rows are removed and written again by the seed with the contracts' seeded
+            # city and archive state (children first: the foreign keys RESTRICT).
             for statement in (
                 "DELETE FROM app.sessions WHERE true",
                 "DELETE FROM app.auth_failures WHERE true",
                 "DELETE FROM app.rate_limit_state WHERE true",
                 "DELETE FROM app.city_variants WHERE true",
                 "DELETE FROM app.user_cities WHERE true",
-                "DELETE FROM app.user_roles WHERE true",
+                "DELETE FROM app.contract_chunks WHERE true",
+                "DELETE FROM app.contract_fields WHERE true",
+                "DELETE FROM app.extraction_runs WHERE true",
+                "DELETE FROM app.ingestion_jobs WHERE true",
+                "DELETE FROM app.city_suggestions WHERE true",
+                "DELETE FROM app.contract_pages WHERE true",
+                "DELETE FROM app.contract_documents WHERE true",
+                # The trigger refuses a move back to the reserved city for every role; only the
+                # reset of the seeded state needs it, inside this transaction.
+                "ALTER TABLE app.contracts DISABLE TRIGGER contracts_never_back_to_unassigned",
             ):
                 self._sql.execute(statement)
-            for contract, city in contract_cities:
+            self._sql.execute("DELETE FROM app.user_roles WHERE user_id <> $1", SERVICE_FOLDER_SYNC)
+            self._sql.execute(
+                "INSERT INTO app.user_roles (user_id, role_id) VALUES ($1, $2) "
+                "ON CONFLICT DO NOTHING",
+                SERVICE_FOLDER_SYNC,
+                ROLE_INGESTION_SERVICE,
+            )
+            # Roles a test added (the catalogue of migration 0013 stays).
+            self._sql.execute(
+                "DELETE FROM app.role_permissions WHERE role_id <> ALL($1::uuid[])", CATALOGUE_ROLES
+            )
+            self._sql.execute("DELETE FROM app.roles WHERE id <> ALL($1::uuid[])", CATALOGUE_ROLES)
+            # Contracts a test created (the seeded ones are restored below).
+            self._sql.execute(
+                "DELETE FROM app.contracts WHERE id <> ALL($1::uuid[])",
+                [contract for contract, _, _ in contract_cities],
+            )
+            for contract, city, archived in contract_cities:
                 self._sql.execute(
-                    "UPDATE app.contracts SET city_id = $2 WHERE id = $1 AND city_id <> $2",
+                    "UPDATE app.contracts SET city_id = $2, archived = $3, "
+                    "archived_at = CASE WHEN $3 THEN coalesce(archived_at, now()) END, "
+                    "archived_by = CASE WHEN $3 THEN coalesce(archived_by, $4) END "
+                    "WHERE id = $1",
                     contract,
                     city,
+                    archived,
+                    user_id("admin"),
                 )
+            self._sql.execute(
+                "ALTER TABLE app.contracts ENABLE TRIGGER contracts_never_back_to_unassigned"
+            )
             for user in USERS:
                 self._sql.execute(
                     "UPDATE app.users SET is_active = $2 WHERE id = $1 AND is_active <> $2",
                     user_id(user.username),
                     user.is_active,
                 )
+            # Users created by a test (bootstrap) stay, because audit rows may name them; they
+            # are deactivated and hold no role.
+            self._sql.execute(
+                "UPDATE app.users SET is_active = false "
+                "WHERE id <> ALL($1::uuid[]) AND NOT is_service AND is_active",
+                SEEDED_USERS,
+            )
             self._sql.execute(
                 "DELETE FROM app.cities WHERE NOT is_system AND id <> ALL($1::uuid[])",
                 [city_id(city.code) for city in CITIES],
@@ -200,6 +270,32 @@ class Owner:
             for force in _SET_FORCE.values():
                 self._sql.execute(force)
         self._sql._run(seed(self._sql._connection))
+
+
+def document_id(number: str, version: int = 1) -> UUID:
+    return dev_id("document", f"{number}:{version}")
+
+
+def queue_job(owner: Owner, number: str, *, kind: str = "sync", max_attempts: int = 3) -> UUID:
+    """A queued job for the seeded document of a contract (the sync path itself is Phase 4).
+
+    The seeded job of that document is finished, so this is its only open job.
+    """
+    rows = owner.run(
+        ("app.ingestion_jobs", "app.contracts", "app.contract_documents"),
+        "INSERT INTO app.ingestion_jobs (contract_id, city_id, archived, document_id, "
+        "content_sha256, kind, reason, max_attempts, submitted_by) "
+        "SELECT c.id, c.city_id, c.archived, d.id, d.content_sha256, $3, "
+        "CASE WHEN $3 = 'reprocess' THEN 'other' END, $4, $5 "
+        "FROM app.contracts c JOIN app.contract_documents d ON d.contract_id = c.id "
+        "WHERE c.id = $1 AND d.id = $2 RETURNING id",
+        contract_id(number),
+        document_id(number),
+        kind,
+        max_attempts,
+        SERVICE_FOLDER_SYNC,
+    )
+    return UUID(str(rows[0]["id"]))
 
 
 def api_settings(**overrides: Any) -> Settings:
