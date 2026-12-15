@@ -29,7 +29,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from dbsupport import ENV, Owner, Sql, city_id, queue_job
+from dbsupport import ENV, ORIGIN, Owner, Sql, city_id, login, queue_job, user_id
 
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
@@ -709,3 +709,93 @@ def test_the_loader_reads_the_city_list_with_its_permission_only(ingest_sql: Sql
     ):
         error = ingest_sql.error(SERVICE_FOLDER_SYNC, statement)
         assert isinstance(error, asyncpg.InsufficientPrivilegeError), statement
+
+
+# --- Phase 5a: search over ingested contracts ---------------------------------------------------
+
+
+def _search(client: Any, query: str, limit: int = 20) -> list[dict[str, Any]]:
+    response = client.post(
+        "/search", json={"query": query, "limit": limit}, headers={"Origin": ORIGIN}
+    )
+    assert response.status_code == 200, response.status_code
+    return list(response.json()["results"])
+
+
+def test_search_finds_an_ingested_contract_by_what_its_text_says(
+    pipeline: Pipeline, owner: Owner, client: Any
+) -> None:
+    assert pipeline.register(TEXT_1, TEXT_2, SCANNED) == ["new_contract"] * 3
+    assert pipeline.run() == ["succeeded"] * 3
+    numbers = {row["source_item_id"]: row["contract_number"] for row in documents(owner)}
+    login(client, "admin")  # new contracts are unassigned: the administrator sees them
+    for path in (TEXT_1, TEXT_2, SCANNED):
+        expected = truth(path)
+        mine = numbers[f"dev:{path.stem}"]
+        # The number printed in the contract finds it, on any page (it is chunk context).
+        for question, page in (
+            (f"ما رقم الوحدة في العقد رقم {expected['contract_number']}؟", 1),
+            (f"كم قيمة الإيجار السنوية في العقد رقم {expected['contract_number']}؟", 2),
+        ):
+            results = _search(client, question, limit=3)
+            assert (mine, page) in [(r["contract_number"], r["page"]) for r in results], path.name
+            assert results[0]["contract_number"] == mine
+        (first, *_) = _search(client, expected["contract_number"], limit=1)
+        assert first["highlights"] != []
+        for mark in first["highlights"]:
+            assert (
+                0 <= mark["start"] < mark["end"] <= len(first["snippet"].encode("utf-16-le")) // 2
+            )
+
+
+def test_t6_ingested_chunks_follow_the_contract_city(
+    pipeline: Pipeline, owner: Owner, client: Any, app_sql: Sql
+) -> None:
+    """Unassigned: only who may assign cities finds it. Assigned to Dammam: its users do, and
+    Riyadh's still do not."""
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    (row,) = documents(owner)
+    number, printed = row["contract_number"], truth(TEXT_1)["contract_number"]
+
+    def found(username: str) -> bool:
+        client.cookies.clear()
+        login(client, username)
+        return number in [r["contract_number"] for r in _search(client, printed)]
+
+    assert [found(user) for user in ("admin", "city_a", "city_b", "nocity")] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+    assigned = app_sql.call(
+        user_id("admin"),
+        "SELECT authz.assign_contract_city($1, $2)",
+        row["contract_id"],
+        city_id("DAMMAM"),
+    )
+    assert assigned == "ok"
+    assert [found(user) for user in ("city_a", "city_b", "nocity")] == [False, True, False]
+
+
+def test_search_uses_the_newest_extraction_run_only(
+    pipeline: Pipeline, owner: Owner, client: Any, app_sql: Sql
+) -> None:
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    (row,) = documents(owner)
+    login(client, "admin")
+    printed = truth(TEXT_1)["contract_number"]
+    before = _search(client, printed)
+    assert before != []
+    reprocess = app_sql.call(
+        user_id("admin"), "SELECT authz.request_reprocess($1, $2)", row["contract_id"], "other"
+    )
+    assert reprocess == "ok"
+    assert pipeline.run() == ["succeeded"]
+    assert counts(owner, row["contract_id"])["runs"] == 2
+    chunks = counts(owner, row["contract_id"])["chunks"]
+    after = _search(client, printed)
+    assert len(after) == len(before) == chunks // 2  # each passage once, not once per run
+    assert [(r["page"], r["snippet"]) for r in after] == [(r["page"], r["snippet"]) for r in before]

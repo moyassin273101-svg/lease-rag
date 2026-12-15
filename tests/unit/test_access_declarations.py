@@ -28,6 +28,7 @@ SESSION_ONLY = {"/me", "/auth/logout"}
 EXPECTED = {
     "/contracts": Permission.CONTRACT_READ,
     "/contracts/{contract_id}": Permission.CONTRACT_READ,
+    "/search": Permission.CONTRACT_READ,
 }
 
 
