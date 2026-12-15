@@ -197,6 +197,7 @@ Built as planned, with these differences and additions.
 | City suggestion | One row when exactly one city follows the location label | Written only while the contract is still in the reserved city; confidence 0.6 × the page's OCR confidence (0.6 for a text layer) |
 | T33 "flag the contract" | Open question | Not built: no flag column (OPEN-24). The new version and its job are audited |
 | Security snapshot (T14) | Regenerate | The snapshot did not cover the `ingest` schema since Phase 3b; it does now, so the six job functions of 0016 appear as added next to the two new ones (F-78) |
+| Fixtures | PDFs under `tests/fixtures/synthetic` | Only the ground-truth JSON is committed. `.gitignore` refuses every PDF (the guard against committing a real contract) and was not given an exception; the tests write the PDFs with the deterministic generator when they are missing |
 | CI | Build, Trivy, Tesseract on the runner, smoke run | As planned; the smoke run also checks isolation on the running containers (network mode, read-only root, uid, no credential variable, no route to the database host) |
 
 **Numbers.** 19 migrations; 94 policies (9 new); 45 `SECURITY DEFINER` functions (2 new); 21

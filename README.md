@@ -114,6 +114,9 @@ docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs
 - `register` stands in for the folder sync (Phase 4b). It runs only in development, connects as
   `lease_fetch` (which can call `ingest.enqueue_document` and nothing else), and reads files from
   `tests/fixtures/synthetic` (set `LEASE_REGISTER_INPUT` to another folder of **synthetic** files).
+  The PDFs there are generated, not committed (`.gitignore` refuses every PDF): running the
+  tests writes them, and so does the generator command below with
+  `--out tests/fixtures/synthetic --count 4 --seed 7 --scanned-every 3`.
   It prints `new_contract`, `new_version`, or `duplicate` per file.
 - A registered contract starts in the reserved "unassigned" city with a provisional number
   (`DOC-…`); the city found in the text is a suggestion for the administrator, never applied.

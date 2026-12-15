@@ -28,6 +28,13 @@ fail() {
 
 SANDBOXES="stage-a0 stage-a1 stage-a2"
 
+# The synthetic PDFs are generated, not committed (.gitignore refuses every PDF); the test suite
+# writes them, or: LEASE_ENVIRONMENT=development PYTHONPATH=src python -m lease_rag.dev.synthetic \
+#   --out tests/fixtures/synthetic --count 4 --seed 7 --scanned-every 3
+for name in syn-001-text syn-003-scanned; do
+  [ -f "tests/fixtures/synthetic/${name}.pdf" ] || fail "tests/fixtures/synthetic/${name}.pdf is missing: generate the synthetic set first"
+done
+
 compose run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf
 # shellcheck disable=SC2086  # the list is meant to be split
 compose --profile ingest up --detach $SANDBOXES loader
