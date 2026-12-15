@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:bundle": "vitest run src/test/bundle.test.ts"
   },
   "dependencies": {
     "react": "19.3.1",
