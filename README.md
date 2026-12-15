@@ -100,6 +100,30 @@ docker compose --env-file .env.dev --profile api down   # stop; the data stays i
 docker compose --env-file .env.dev --profile api down -v   # stop and delete the database
 ```
 
+**Ingestion (Phase 4, synthetic contracts only).** Three sandbox containers read the PDF (A0:
+structure checks; A1: text layer; A2: OCR with Tesseract) without network access, credentials, or
+a writable root file system; the loader writes pages, fields, and chunks as `lease_ingest`, which
+reaches a contract only while it holds that contract's job.
+
+```sh
+docker compose --env-file .env.dev --profile ingest up -d --build stage-a0 stage-a1 stage-a2 loader
+docker compose --env-file .env.dev run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf
+docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs and result codes only
+```
+
+- `register` stands in for the folder sync (Phase 4b). It runs only in development, connects as
+  `lease_fetch` (which can call `ingest.enqueue_document` and nothing else), and reads files from
+  `tests/fixtures/synthetic` (set `LEASE_REGISTER_INPUT` to another folder of **synthetic** files).
+  It prints `new_contract`, `new_version`, or `duplicate` per file.
+- A registered contract starts in the reserved "unassigned" city with a provisional number
+  (`DOC-…`); the city found in the text is a suggestion for the administrator, never applied.
+- More synthetic contracts (needs the development requirements, Linux, Python 3.12):
+  `LEASE_ENVIRONMENT=development PYTHONPATH=src python -m lease_rag.dev.synthetic --out <folder> --count 12`.
+- `sh scripts/ci/ingest_smoke.sh` runs the whole path once and checks the sandboxes' isolation.
+
+Real contracts must not be registered: the repository, the fixtures, and this database hold
+synthetic data only (CLAUDE.md rule 15, OPEN-7).
+
 **First administrator** (the bootstrap tool, connects as `lease_bootstrap`). The seed already
 creates the development administrator, so here the tool answers `rejected:administrator_exists`;
 on an empty database it creates the first one. It prints result codes only:
@@ -113,8 +137,9 @@ docker compose --env-file .env.dev run --rm bootstrap grant-read-all --email adm
 The production procedure is in
 [database-security.md](docs/security/database-security.md#implementation-status-phase-3b).
 
-**Upgrading from Phase 3a.** Phase 3b adds database logins (`lease_ingest`, `lease_bootstrap`)
-that the database creates only on its first start. An existing development database must be
+**Upgrading from Phase 3a or 3b.** Phase 3b added database logins (`lease_ingest`,
+`lease_bootstrap`) and Phase 4 gives `lease_fetch` a password; the database sets these only on
+its first start. An existing development database must be
 recreated: `docker compose --env-file .env.dev --profile api down -v`, delete `.env.dev`, and
 begin again at step 1.
 

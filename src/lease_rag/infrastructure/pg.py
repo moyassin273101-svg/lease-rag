@@ -7,8 +7,11 @@ The API process does not use this module: it has its own pool in ``db.py`` and i
 class has no field for any of the credentials below. Each job reads only its own credential.
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from uuid import UUID
 
 import asyncpg
 from pydantic import Field, SecretStr
@@ -91,3 +94,15 @@ async def connect(
         timeout=10,
         server_settings={"application_name": application_name},
     )
+
+
+@asynccontextmanager
+async def principal_transaction(connection: Any, principal: UUID) -> AsyncIterator[None]:
+    """One transaction of a command-line job acting as a service principal.
+
+    Sets the transaction-local user context first, as ``Database.user_transaction`` does for the
+    API (CLAUDE.md rule 7: ``set_config(..., true)``, never a session-level ``SET``).
+    """
+    async with connection.transaction():
+        await connection.execute("SELECT set_config('app.user_id', $1, true)", str(principal))
+        yield

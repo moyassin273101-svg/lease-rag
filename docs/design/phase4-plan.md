@@ -1,6 +1,7 @@
 # Phase 4 plan (P-14 PR-B) — synthetic contracts, ingestion pipeline, dev registration
 
-Status: plan, written before the implementation (P-14). Development environment only: the local
+Status: plan, written before the implementation (P-14); **results and deviations of PR-B are in
+[section 12](#12-results-pr-b)**. Development environment only: the local
 compose stack with **synthetic** contracts. No real contract, no hosted model, no network egress
 from any Stage A step. Search (PR-C) has its own section at the end.
 
@@ -163,7 +164,7 @@ committed under `tests/fixtures/synthetic/` (synthetic only, rule 15); larger se
 ## 9. CI
 
 `python-quality` also builds `lease-rag-ingest:local` (no push), runs Trivy on it with the same
-gate, installs Debian's Tesseract packages on the runner for the A2 tests, and runs a compose
+gate, installs the runner's (Ubuntu) Tesseract packages for the A2 tests, and runs a compose
 smoke test: register the fixture set, start the Stage A services and the loader, wait for the
 jobs, check counts.
 
@@ -181,3 +182,29 @@ has no Arabic stemmer), GIN index; query normalized the same way; ranking `ts_ra
 inside the user transaction (RLS); server maximum k; archived excluded by RLS. Evaluation harness
 with 40+ synthetic questions; provider interfaces with a fake provider; `POST /api/search`
 (`chat:query`, rate limit, query in the body).
+
+## 12. Results (PR-B)
+
+Built as planned, with these differences and additions.
+
+| Topic | Plan | Built |
+|---|---|---|
+| Sandbox mount (§4) | — | Each sandbox mounts the scratch **root** (all job directories), not one job's directory: a per-job mount needs one container per job, started by an orchestrator or through the Docker socket, and neither was built. Finding F-75 |
+| Page image for OCR | Rendered page images | Written by A1 as 8-bit grayscale PNG with the standard library; no image library is in the ingestion image (Pillow is a development dependency of the generator only) |
+| A0 object scan | Look for `/JavaScript`, `/JS`, `/EmbeddedFiles` | Each PDF object is visited once and the walk is bounded (200,000 objects; a larger file is refused). The first version followed `/Parent` links and took minutes on a 101-page file (found by a test, fixed, F-72) |
+| Step environment | No database variables | The step process gets `PATH` and the package location only; nothing is inherited |
+| Pages on re-processing | — | Pages belong to the document version; a second run of the same version keeps them (`ON CONFLICT DO NOTHING`) and adds fields and chunks under a new run |
+| City suggestion | One row when exactly one city follows the location label | Written only while the contract is still in the reserved city; confidence 0.6 × the page's OCR confidence (0.6 for a text layer) |
+| T33 "flag the contract" | Open question | Not built: no flag column (OPEN-24). The new version and its job are audited |
+| Security snapshot (T14) | Regenerate | The snapshot did not cover the `ingest` schema since Phase 3b; it does now, so the six job functions of 0016 appear as added next to the two new ones (F-73) |
+| CI | Build, Trivy, Tesseract on the runner, smoke run | As planned; the smoke run also checks isolation on the running containers (network mode, read-only root, uid, no credential variable, no route to the database host) |
+
+**Numbers.** 19 migrations; 94 policies (9 new); 45 `SECURITY DEFINER` functions (2 new); 21
+tables, unchanged. Synthetic fixtures: 4 contracts, 3 pages each (3 text-layer, 1 scanned, 1
+renewal pair). On the fixtures the field rules find every ground-truth field of the text-layer
+contracts; on the scanned contract OCR misreads some values (for example a unit number), which
+is why OCR fields are never marked verified.
+
+**Tests** (`tests/unit/test_ingestion_text.py`, `test_ingestion_stage_a.py`, `test_synthetic.py`,
+`test_compose_sandbox.py`; `tests/db/test_ingest_pipeline.py`): T16, T22, T30, T31, T32, T33, T38,
+the end-to-end load with lineage, and the unit tests of section 8.

@@ -33,7 +33,7 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
-from lease_rag.infrastructure.pg import IngestSettings, connect
+from lease_rag.infrastructure.pg import IngestSettings, connect, principal_transaction
 from lease_rag.ingestion.fields import chunk_document, extract_fields, suggest_city
 from lease_rag.ingestion.stage_a import (
     INPUT_NAME,
@@ -52,7 +52,6 @@ logger = logging.getLogger(__name__)
 UNASSIGNED_CITY: Final = UUID("00000000-0000-0000-0000-000000000001")
 TEXT_FIELD_CONFIDENCE: Final = 0.9
 
-_CONTEXT: Final = "SELECT set_config('app.user_id', $1, true)"
 _CLAIM: Final = "SELECT ingest.claim_job($1, $2)"
 _HEARTBEAT: Final = "SELECT ingest.heartbeat_job($1, $2, $3)"
 _FINISH: Final = "SELECT ingest.finish_job($1, $2)"
@@ -128,8 +127,7 @@ class Loader:
         self._sleep = sleep
 
     async def _in_context(self, statement: str, *arguments: object) -> Any:
-        async with self._db.transaction():
-            await self._db.execute(_CONTEXT, str(SERVICE_FOLDER_SYNC))
+        async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
             return await self._db.fetchval(statement, *arguments)
 
     # --- one job ---------------------------------------------------------------------------
@@ -142,8 +140,7 @@ class Loader:
             return None
         job_dir = s.scratch_dir / str(job_id)
         try:
-            async with self._db.transaction():
-                await self._db.execute(_CONTEXT, str(SERVICE_FOLDER_SYNC))
+            async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
                 job = await self._db.fetchrow(_JOB, job_id)
             sha256 = bytes(job["content_sha256"]).hex()
             self._prepare(job_dir, job_id, sha256)
@@ -258,8 +255,7 @@ class Loader:
         chunks = chunk_document(texts)
         s = self._settings
         try:
-            async with self._db.transaction():
-                await self._db.execute(_CONTEXT, str(SERVICE_FOLDER_SYNC))
+            async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
                 contract = await self._db.fetchrow(_CONTRACT, job["contract_id"])
                 if contract is None:
                     raise JobFailure("contract_not_reachable", retryable=True)

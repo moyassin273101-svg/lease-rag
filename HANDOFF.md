@@ -37,13 +37,13 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **3b — Database and authorization, local development only** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
+| Phase | **4 — Ingestion of synthetic contracts, local development only** (P-14 PR-B, open pull request; `CLAUDE.md` still names 3b, F-74), on top of **3b** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
 | Branch | P-14 in three PRs: `chore/agents-md` (PR-A), then `feat/phase4-ingestion`, `feat/phase5a-search`. Merged: PR #11 (`feat/phase3b-db`, P-13) as `249a0ac`; PR #10 (`feat/phase3a-db-authz`, P-12) as `e41b556`; PR #8 as `b4752b0`; PR #7; PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
 | Commits | `main` includes the PR #10 merge (P-12). P-13 commits on `feat/phase3b-db`: plan; infrastructure; init-env; migrations 0009–0013; grants and RLS (0014); functions (0015–0018); application; CI snapshot summary script; test adaptations; fixes; tests; CI workflow; docs |
 | CI | `.github/workflows/ci.yml`: since P-13 `python-quality` builds the API image once (tag `lease-rag-api:local`, reused by compose) and runs the non-root check and the Trivy image scans; the `image-scan` job is removed. `docs-check` writes a summary of security-snapshot changes on pull requests. `main` protected: PR + `ci-summary` required. Results for the P-13 PR: see the PR checks |
-| Code / DB / schema | Local only: 21 tables with RLS enabled and forced, 85 policies, 43 `SECURITY DEFINER` functions (`authz`, `ingest`, `maint`), 18 migrations; derived tables (documents, pages, fields, chunks), ingestion jobs and extraction runs with the job-scoped loader; archiving; re-processing requests; first-administrator bootstrap; login abuse limits; maintenance worker; `read_all` read audit. Details: [docs/design/phase3b-plan.md](docs/design/phase3b-plan.md), [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: embeddings (Phase 5), the sync path `ingest.enqueue_document` and ingestion itself (Phase 4), renewal links, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-14 in progress** (PR-A: AGENTS.md). Previous: **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
+| Code / DB / schema | With P-14 PR-B (not merged yet): 94 policies, 45 functions, 19 migrations, `ingest.enqueue_document`, Stage A sandboxes, Stage B loader, synthetic generator and fixtures. On `main`: Local only: 21 tables with RLS enabled and forced, 85 policies, 43 `SECURITY DEFINER` functions (`authz`, `ingest`, `maint`), 18 migrations; derived tables (documents, pages, fields, chunks), ingestion jobs and extraction runs with the job-scoped loader; archiving; re-processing requests; first-administrator bootstrap; login abuse limits; maintenance worker; `read_all` read audit. Details: [docs/design/phase3b-plan.md](docs/design/phase3b-plan.md), [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: embeddings (Phase 5), the sync path `ingest.enqueue_document` and ingestion itself (Phase 4), renewal links, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
+| Last prompt executed | **P-14 in progress** (PR-A merged as PR #12; PR-B `feat/phase4-ingestion` open; PR-C next). Previous: **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
 | Next prompt | P-14 — to be written by the Architect after the P-13 report (findings F-63 to F-68) |
 | Blocking decisions | OPEN-7 (blocks any real contract in the system and any hosted processing, ADR-0003; also carries the retention question of OPEN-5 and the move to Microsoft Entra ID, ADR-0012); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-12 (hosting: TLS, secrets, proxy). Decided in P-13: OPEN-16; OPEN-13 in part. OPEN-21 does not block v1 |
 
@@ -92,9 +92,35 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
-### P-14 PR-B — Phase 4 ingestion (in progress) — 2026-12-15
-- Branch `feat/phase4-ingestion`; `origin/main` merged in (PR #12, #13).
+### P-14 PR-B — Phase 4 ingestion on synthetic contracts — 2026-12-15
+- Branch `feat/phase4-ingestion` from `main` (`249a0ac`); `origin/main` merged in (PR #12, #13).
+  Pull request opened, not merged.
+- Changed files: `docs/design/phase4-plan.md` (plan, then results §12); `requirements/ingest.in`,
+  `ingest.txt` (new), `dev.in`, `dev.txt`; `src/lease_rag/dev/fonts/` (Amiri + OFL), `dev/synthetic.py`,
+  `dev/synthetic_words.py`; `src/lease_rag/ingestion/` (`normalize`, `reading_order`, `fields`,
+  `stage_a`, `steps`, `sandbox`, `loader`, `register`); `infrastructure/pg.py` (ingest and fetch
+  settings); `migrations/0019_enqueue_document.sql`; `docker/postgres/initdb/10-bootstrap.sh`,
+  `scripts/dev/init-env.sh`, `.ps1` (`LEASE_DB_FETCH_PASSWORD`); `Dockerfile.ingest`, `.dockerignore`,
+  `compose.yaml` (stage-a0/a1/a2, loader, register, two volumes); `tests/fixtures/synthetic/`
+  (4 synthetic contracts with ground truth); tests (`tests/unit/test_ingestion_text.py`,
+  `test_ingestion_stage_a.py`, `test_synthetic.py`, `test_compose_sandbox.py`,
+  `tests/db/test_ingest_pipeline.py`; catalogue, counts, and snapshot updated);
+  `.github/workflows/ci.yml`, `scripts/ci/ingest_smoke.sh`; `.github/dependabot.yml`; `pyproject.toml`
+  (scoped Ruff ignores for Arabic text, mypy overrides for untyped PDF libraries); docs (README,
+  ADR-0011 addendum, database-security status and OPEN-23/24, ci-cd).
 - Dependabot: docker entry ignores python minor/major (ADR-0011); digest/patch updates kept. Replaces the one-off `@dependabot ignore` on PR #9.
+- Verification run (local, `lease-dev` container, Python 3.12, PostgreSQL 17 from `compose.yaml`):
+  `ruff check .`, `ruff format --check .`, `mypy` clean; `pytest` 700 passed, coverage 93 %
+  (before the last two small changes; rerun before the push, see the PR); `check_docs` OK;
+  actionlint, zizmor, ShellCheck clean; `scripts/ci/ingest_smoke.sh` OK on the real containers
+  (2 synthetic contracts, 6 pages, 18 chunks, 0 verified fields; each sandbox: network `none`,
+  read-only root, uid 10001, no credential variable, no route to `db`).
+- Existing development databases must be recreated once (`down -v`, delete `.env.dev`, start at
+  step 1 of the README): `lease_fetch` gets its password only when the database is first created.
+- Not done / deferred: Graph fetcher (Phase 4b, OPEN-17/18); per-job sandbox mounts (F-75);
+  contract flag on a new version (OPEN-24); search, evaluation, provider ports, `/api/search` (PR-C).
+- Questions for the Architect: OPEN-23 (provisional contract numbers), OPEN-24 (version flag),
+  F-74 (authorize the `CLAUDE.md` phase line), F-75 (accept or design per-job isolation).
 
 ### P-14F — Frontend: admin screens and chat shell, frontend only — 2026-12-15
 - Branch `feat/frontend-admin-chat` from `main` (`e41b556`). PR opened, not merged. No file outside
@@ -628,3 +654,10 @@ Newest first. One entry per executed prompt.
 | F-69 | Info | P-14F: the chat screen has no permission to gate it; `chat:query` is not in the permission catalogue. The menu gates Chat on `contract:read` / `contract:read_all` as a presentation stand-in until the backend adds `chat:query` or names `contract:read` as the chat permission (docs/design/frontend-api-needs.md §5) | Open — Architect to decide |
 | F-70 | Low | P-14F: the typed mock modules (`frontend/src/mocks/`) are included in the production bundle until the admin and chat endpoints exist; they hold synthetic data only. Remove each mock when its endpoint lands | Open |
 | F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Open — information |
+| F-72 | Medium | P-14 PR-B: the first version of the Stage A0 scan for `/JavaScript`, `/JS`, and `/EmbeddedFiles` followed `/Parent` back-references, so its cost grew exponentially with the page count (about 30 minutes for a 101-page synthetic file): a small crafted PDF could hold a sandbox until its time limit | Resolved in the same PR before it was opened: every object is visited once, the walk is bounded (200,000 objects, larger files are refused), tests added |
+| F-73 | Low | P-14 PR-B: the security snapshot (T14) never included the `ingest` schema (added by P-13), so its grants and its six job functions were outside the reviewed snapshot. T23 did check those functions | Resolved (P-14 PR-B): the snapshot covers `ingest`; the six functions of 0016 appear as added in this PR's snapshot diff next to the two new ones |
+| F-74 | Info | P-14 PR-B: `CLAUDE.md` still says "Current phase: Phase 3b" and rule 3 / "Before starting…" speak of the current phase; P-14 authorized only the AGENTS.md line and the plan pointer | Open — needs authorization to change the phase line |
+| F-75 | Medium | P-14 PR-B: the three Stage A sandboxes mount the whole scratch volume and run under one uid, not one job directory each (ADR-0004 asks for a per-job scratch directory). A step compromised by a malicious PDF could read or alter the files of another job in flight. It still has no network, no credential, and no database access; the loader validates every result against a strict schema and cross-checks page counts and the content hash. A per-job mount needs one container per job (an orchestrator, or the Docker socket, which would be a larger risk) | Open — accept for development, or design the orchestrator before real contracts (OPEN-7) |
+| F-76 | Info | P-14 PR-B: choices beyond the prompt, to confirm: (1) provisional contract number `DOC-<16 hex>`; the read number is only a field (OPEN-23). (2) The renewal suggestion is the field `previous_contract_number`; the loader links nothing. (3) The loader got `SELECT` on three columns of `cities` and two of `city_variants` (reference data) for the city suggestion — planned in the Phase 4 plan before implementation, not added to make a test pass. (4) No flag on a new document version (OPEN-24). (5) Pages are kept per document version on re-processing. (6) The font's license file names "The Amiri Project Authors" with the project URL and no personal address. (7) Development file store: a compose volume, `<sha256>.pdf` (OPEN-8 stays open). (8) The scanned fixture is 0.8 MB in the repository | Open — confirm |
+| F-77 | Info | P-14 PR-B: on the scanned synthetic contract OCR misreads some values (a unit number, a party name). Expected with Tesseract fast models; such fields are stored with `source = 'ocr'`, the page confidence, and `verified = false`, and need the human verification step that is not built yet | Open — information |
+| F-78 | Info | P-14 PR-B: a ShellCheck container image (`koalaman/shellcheck:stable`) was pulled from Docker Hub on the developer machine to lint `scripts/ci/ingest_smoke.sh` once; it is not part of the repository or of CI (actionlint runs ShellCheck on workflow `run:` blocks only, not on script files) | Open — information; consider linting `scripts/**/*.sh` in CI |
