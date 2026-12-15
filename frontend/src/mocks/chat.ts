@@ -6,21 +6,15 @@
 // All text and citations below are synthetic (CLAUDE.md rule 15): no real contract number and no
 // text from a real contract.
 
-export interface Citation {
-  readonly contractId: string
-  readonly contractNumber: string
-  readonly page: number
-}
+import type {
+  ChatPort,
+  ChatQuestionBody,
+  ChatStreamHandlers,
+  Citation,
+  ContractPageText,
+} from '../ports/chat'
 
-export interface ChatQuestionBody {
-  readonly question: string
-}
-
-export interface MockContractPage {
-  readonly contractNumber: string
-  readonly page: number
-  readonly text: string
-}
+type MockContractPage = ContractPageText
 
 const MOCK_ANSWER =
   'بحسب البيانات التجريبية، تنص عقود الإيجار على تجديد تلقائي ما لم يخطر أحد الطرفين الآخر قبل ' +
@@ -49,18 +43,11 @@ const MOCK_PAGES: Readonly<Record<string, MockContractPage>> = {
   },
 }
 
-export interface ChatStreamHandlers {
-  /** Called with each new piece of the assistant's answer. */
-  readonly onDelta: (delta: string) => void
-  /** Called once, after the text, with the citations the answer relies on. */
-  readonly onCitations: (citations: Citation[]) => void
-}
-
 /**
  * Streams a mock answer in small pieces. `signal` stops the stream (for example when the screen
  * is left); the caller is responsible for rendering each piece as it arrives.
  */
-export async function streamMockAnswer(
+async function streamMockAnswer(
   body: ChatQuestionBody,
   handlers: ChatStreamHandlers,
   signal?: AbortSignal,
@@ -90,7 +77,8 @@ export async function streamMockAnswer(
 }
 
 /** The page a citation chip opens. The real endpoint must enforce the same access as the contract. */
-export function getMockContractPage(citation: Citation): MockContractPage {
+async function getMockContractPage(citation: Citation): Promise<MockContractPage> {
+  await Promise.resolve()
   const page = MOCK_PAGES[`${citation.contractId}:${String(citation.page)}`]
   if (page === undefined) {
     return {
@@ -100,4 +88,9 @@ export function getMockContractPage(citation: Citation): MockContractPage {
     }
   }
   return page
+}
+
+export const mockChatPort: ChatPort = {
+  streamAnswer: streamMockAnswer,
+  getContractPage: getMockContractPage,
 }
