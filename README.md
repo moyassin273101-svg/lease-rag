@@ -135,12 +135,19 @@ docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs
 returns the best-matching passages of the contracts the caller may read (contract number, city,
 page, snippet, highlight offsets). The query is never in the URL and is not logged. It needs
 `contract:read` and has its own limit (`LEASE_RATE_LIMIT_SEARCH_PER_MINUTE`, 30). Chunks loaded
-before migration 0020 have no search text: recreate the development database or register the
-files again. Recall on synthetic contracts (ingests 12 contracts, takes a few minutes, needs
-Tesseract; run it inside the development container with `.env.dev` loaded):
+before migration 0020 have no search text: recreate the development database (above).
+Registering the same files again does **not** help (the answer is `duplicate` and nothing is
+loaded); a re-processing request (`authz.request_reprocess`) does write new chunks with search
+text, but no endpoint calls it yet.
+
+Recall on synthetic contracts (ingests 12 contracts, takes a few minutes, needs Tesseract; run
+it inside the development container with `.env.dev` loaded). `LEASE_STORE_DIR` must be the file
+store the loader uses: the evaluation takes jobs from the same queue and keeps the originals it
+registers there. Its contracts stay in the database (unassigned city).
 
 ```sh
-LEASE_ENVIRONMENT=development PYTHONPATH=src python -m lease_rag.dev.evaluation --misses
+LEASE_ENVIRONMENT=development LEASE_STORE_DIR=<store> PYTHONPATH=src \
+  python -m lease_rag.dev.evaluation --misses
 ```
 
 `LEASE_LLM_PROVIDER` is `none`; `fake` (development and tests only) selects an in-process

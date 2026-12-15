@@ -230,8 +230,11 @@ is unchanged.
 **Query.** Inside the caller's transaction as `lease_app` (RLS decides the rows). Any term may
 match; the rank is the sum of `ln(1 + matched chunks / chunks with the term)` over the matched
 terms, then `ts_rank_cd`. Both counts are taken over the rows the caller may read, so the order
-tells nothing about other cities (tested). Archived contracts are left out for everyone; only
-the newest extraction run of a contract is searched; at most 20 results.
+tells nothing about other cities (tested). Archived contracts are left out for everyone; at
+most 20 results. Only the current passages of a contract are searched: the highest document
+version that was loaded (it has a page count), and of it the newest run that wrote chunks. The
+runtime role cannot read `extraction_runs`, so a newer run that wrote no chunk at all is not
+seen (F-97).
 
 **Plan (development database, 118 chunks, `EXPLAIN ANALYZE` as the administrator).** Sequential
 scan of the visible chunks with the policy and the match as filters, 5 ms. The GIN index is
@@ -247,7 +250,8 @@ highlight offsets in UTF-16 code units, request ID). The query is not logged and
 a read allowed only by `contract:read_all` is audited per contract with operation `search`.
 
 **Evaluation** (`python -m lease_rag.dev.evaluation`, development only): 12 synthetic contracts
-(8 with a text layer, 4 scanned), ingested with the real pipeline, 48 questions in two families,
+(8 with a text layer, 4 scanned), registered into the loader's file store and ingested with
+the real pipeline under a worker label of its own, 48 questions in two families,
 asked as the administrator through the repository query of the API. A question is found at k
 when one of the first k results is the expected contract **and** page.
 
