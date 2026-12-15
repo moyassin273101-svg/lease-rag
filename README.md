@@ -147,8 +147,10 @@ reachable. Use a development database that serves **only the evaluation**: recre
 (above), migrate and seed, and register nothing else. The ingestion queue belongs to the
 database, and the compose loader's store is a volume this command cannot write, so the
 evaluation keeps its originals in a directory of its own (`<store>`, keep it as long as the
-database) and refuses to start when the database holds registered documents that are not its
-own. Stop the compose loader and sandboxes first, by name, so the database keeps running:
+database) and refuses to start when the database holds registered contracts that are not its
+own. That check compares contract numbers, not document versions: another file registered
+under the name of an evaluation file becomes a version of an evaluation contract and is not
+noticed, so the rule above (register nothing else) still stands. Stop the compose loader and sandboxes first, by name, so the database keeps running:
 `docker compose --env-file .env.dev --profile ingest stop loader stage-a0 stage-a1 stage-a2`.
 The evaluation runs the Stage A steps as local processes **without** the containers'
 isolation: synthetic files only. Its contracts stay in the database (unassigned city); it

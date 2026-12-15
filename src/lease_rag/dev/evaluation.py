@@ -174,7 +174,9 @@ class NotLoaded(RuntimeError):
         )
 
 
-# Registered documents (provisional numbers) that are not this evaluation's, as the administrator.
+# Registered contracts (provisional numbers) that are not this evaluation's, as the administrator.
+# Contracts, not document versions: a foreign file registered under an evaluation file's name
+# is a version of an evaluation contract and passes this check (README: evaluation-only database).
 _FOREIGN: Final = (
     "SELECT count(*) FROM app.contracts c "
     "WHERE c.contract_number LIKE 'DOC-%' AND c.contract_number <> ALL($1::text[])"
