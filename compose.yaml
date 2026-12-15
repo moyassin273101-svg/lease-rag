@@ -5,6 +5,7 @@
 #   docker compose --env-file .env.dev run --rm migrate
 #   docker compose --env-file .env.dev run --rm seed
 #   docker compose --env-file .env.dev --profile api up -d --build    # API and maintenance worker
+#   docker compose --env-file .env.dev --profile ingest up -d --build # ingestion (Phase 4)
 #
 # Every credential comes from .env.dev. Each service receives only the variables listed for it:
 # the API gets the lease_app password and nothing of the superuser, owner, or migrator.
@@ -15,6 +16,31 @@ name: lease-rag
 x-image: &image
   image: lease-rag-api:local
   build: .
+
+# Ingestion (docs/design/phase4-plan.md): one image for the Stage A sandboxes and the loader.
+x-ingest-image: &ingest-image
+  image: lease-rag-ingest:local
+  build:
+    context: .
+    dockerfile: Dockerfile.ingest
+
+# A Stage A sandbox (ADR-0004, T16): no network at all, no database variable, read-only root,
+# only the scratch volume. Each job runs in a fresh process with a time limit.
+x-sandbox: &sandbox
+  <<: *ingest-image
+  profiles: ["ingest"]
+  network_mode: none
+  restart: unless-stopped
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=64m"]
+  mem_limit: 1g
+  pids_limit: 64
+  environment:
+    LEASE_SCRATCH_DIR: /scratch
+  volumes:
+    - lease-rag-scratch:/scratch
 
 x-tool: &tool
   <<: *image
@@ -54,6 +80,7 @@ services:
       LEASE_DB_MAINT_PASSWORD: ${LEASE_DB_MAINT_PASSWORD:?}
       LEASE_DB_INGEST_PASSWORD: ${LEASE_DB_INGEST_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading from Phase 3a")}
       LEASE_DB_BOOTSTRAP_PASSWORD: ${LEASE_DB_BOOTSTRAP_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading from Phase 3a")}
+      LEASE_DB_FETCH_PASSWORD: ${LEASE_DB_FETCH_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading")}
     ports:
       # Loopback only. Never "5432:5432".
       - "127.0.0.1:${LEASE_DB_PORT:-5432}:5432"
@@ -128,6 +155,61 @@ services:
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
 
+  stage-a0:
+    <<: *sandbox
+    command: ["python", "-m", "lease_rag.ingestion.sandbox", "a0"]
+
+  stage-a1:
+    <<: *sandbox
+    command: ["python", "-m", "lease_rag.ingestion.sandbox", "a1"]
+
+  stage-a2:
+    <<: *sandbox
+    command: ["python", "-m", "lease_rag.ingestion.sandbox", "a2"]
+
+  # Stage B: claims jobs and loads results as lease_ingest (job-scoped). Reads the store, owns
+  # the scratch directories. No Graph credential, no other password.
+  loader:
+    <<: *ingest-image
+    profiles: ["ingest"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_INGEST_PASSWORD: ${LEASE_DB_INGEST_PASSWORD:?}
+    volumes:
+      - lease-rag-scratch:/scratch
+      - lease-rag-store:/store:ro
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+
+  # Development stand-in for the Graph fetcher (Phase 4b): `run --rm register /input/<file>.pdf`.
+  # Only the lease_fetch password (EXECUTE on ingest.enqueue_document, nothing else).
+  register:
+    <<: *ingest-image
+    profiles: ["tools"]
+    entrypoint: ["python", "-m", "lease_rag.ingestion.register"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      LEASE_ENVIRONMENT: development
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_FETCH_PASSWORD: ${LEASE_DB_FETCH_PASSWORD:?}
+    volumes:
+      - lease-rag-store:/store
+      - ${LEASE_REGISTER_INPUT:-./tests/fixtures/synthetic}:/input:ro
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+
   api:
     <<: *image
     profiles: ["api"]
@@ -152,3 +234,7 @@ services:
 
 volumes:
   lease-rag-pgdata:
+  # Ingestion scratch (ADR-0004): per-job directories, deleted after each job. Not backed up.
+  lease-rag-scratch:
+  # Development file store (OPEN-8): one file per content hash.
+  lease-rag-store:

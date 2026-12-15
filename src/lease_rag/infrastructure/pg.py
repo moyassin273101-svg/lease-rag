@@ -1,11 +1,13 @@
 """Connection settings and a connect helper for the command-line jobs.
 
-Migrations, seed, purge, the maintenance worker, and the bootstrap tool.
+Migrations, seed, purge, the maintenance worker, the bootstrap tool, the ingestion loader, and
+the development registration tool.
 
 The API process does not use this module: it has its own pool in ``db.py`` and its settings
 class has no field for any of the credentials below. Each job reads only its own credential.
 """
 
+from pathlib import Path
 from typing import Any, Literal
 
 import asyncpg
@@ -52,6 +54,27 @@ class BootstrapSettings(DatabaseTarget):
 
     db_bootstrap_user: str = "lease_bootstrap"
     db_bootstrap_password: SecretStr
+
+
+class IngestSettings(DatabaseTarget):
+    """The Stage B loader (``lease_ingest``). The Stage A sandboxes get none of this."""
+
+    db_ingest_user: str = "lease_ingest"
+    db_ingest_password: SecretStr
+    scratch_dir: Path = Path("/scratch")
+    store_dir: Path = Path("/store")
+    ingest_worker: str = Field(default="loader-1", pattern=r"^[A-Za-z0-9._:-]{1,64}$")
+    ingest_lease_seconds: int = Field(default=300, ge=30, le=3600)
+    ingest_stage_a_timeout_seconds: int = Field(default=1800, ge=10, le=7200)
+    ingest_poll_seconds: float = Field(default=2.0, ge=0.05, le=60)
+
+
+class FetchSettings(DatabaseTarget):
+    """The development registration tool (``lease_fetch``): EXECUTE on enqueue_document only."""
+
+    db_fetch_user: str = "lease_fetch"
+    db_fetch_password: SecretStr
+    store_dir: Path = Path("/store")
 
 
 async def connect(

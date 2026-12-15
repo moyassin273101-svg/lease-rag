@@ -1,0 +1,331 @@
+"""Stage B loader: ``python -m lease_rag.ingestion.loader`` (docs/design/phase4-plan.md section 5).
+
+Runs as ``lease_ingest`` with the service principal as ``app.user_id``; every row it reads or
+writes is reachable only through the job-scoped policies (0014), i.e. only for the contract of
+the job it has claimed. For each job:
+
+1. ``ingest.claim_job`` with a lease.
+2. A per-job scratch directory (mode 0700) gets a read-only copy of the stored file and a
+   request; the Stage A sandboxes (no credentials, no network) write their results there. The
+   loader heartbeats while it waits, with a deadline.
+3. Cross-check: A0 and A1 page counts and the pages produced must agree, and A0's SHA-256 must be
+   the job's; otherwise ``integrity_mismatch`` and nothing is loaded (T22).
+4. One transaction: extraction run, pages, page count, fields, chunks, city suggestion, run
+   succeeded, ``finish_job``. A failure rolls it back and fails the job.
+5. The scratch directory is deleted in every case.
+
+Logs carry job IDs, counts, and result codes only, never contract text.
+"""
+
+import asyncio
+import logging
+import shutil
+import signal
+import sys
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+from uuid import UUID
+
+from pydantic import ValidationError
+
+from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
+from lease_rag.ingestion.fields import chunk_document, extract_fields, suggest_city
+from lease_rag.ingestion.stage_a import (
+    INPUT_NAME,
+    REQUEST_NAME,
+    A0Result,
+    A1Result,
+    A2Result,
+    Request,
+    read_result,
+    write_atomic,
+)
+from lease_rag.infrastructure.pg import IngestSettings, connect
+from lease_rag.log import configure_logging
+
+logger = logging.getLogger(__name__)
+
+UNASSIGNED_CITY: Final = UUID("00000000-0000-0000-0000-000000000001")
+TEXT_FIELD_CONFIDENCE: Final = 0.9
+
+_CONTEXT: Final = "SELECT set_config('app.user_id', $1, true)"
+_CLAIM: Final = "SELECT ingest.claim_job($1, $2)"
+_HEARTBEAT: Final = "SELECT ingest.heartbeat_job($1, $2, $3)"
+_FINISH: Final = "SELECT ingest.finish_job($1, $2)"
+_FAIL: Final = "SELECT ingest.fail_job($1, $2, $3, $4)"
+_JOB: Final = (
+    "SELECT id, contract_id, document_id, content_sha256 FROM app.ingestion_jobs WHERE id = $1"
+)
+_CONTRACT: Final = "SELECT id, city_id, archived FROM app.contracts WHERE id = $1"
+_CITIES: Final = "SELECT id, name_ar FROM app.cities WHERE NOT is_system"
+_VARIANTS: Final = "SELECT city_id, variant FROM app.city_variants"
+_RUN: Final = (
+    "INSERT INTO app.extraction_runs (contract_id, city_id, archived, job_id, document_id, stage) "
+    "VALUES ($1, $2, $3, $4, $5, 'stage_b') RETURNING id"
+)
+_RUN_DONE: Final = (
+    "UPDATE app.extraction_runs SET status = 'succeeded', finished_at = now() WHERE id = $1"
+)
+# Pages are per document version; a re-processing run of the same version keeps them.
+_PAGE: Final = (
+    "INSERT INTO app.contract_pages (contract_id, city_id, archived, document_id, page_number, "
+    "text_source, ocr_confidence) VALUES ($1, $2, $3, $4, $5, $6, $7) "
+    "ON CONFLICT (document_id, page_number) DO NOTHING"
+)
+_PAGE_COUNT: Final = "UPDATE app.contract_documents SET page_count = $2 WHERE id = $1"
+_FIELD: Final = (
+    "INSERT INTO app.contract_fields (contract_id, city_id, archived, document_id, "
+    "extraction_run_id, field_name, value_text, page_number, char_start, char_end, confidence, "
+    "source, verified) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, false)"
+)
+_CHUNK: Final = (
+    "INSERT INTO app.contract_chunks (contract_id, city_id, archived, document_id, "
+    "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end) "
+    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"
+)
+_SUGGESTION: Final = (
+    "INSERT INTO app.city_suggestions (contract_id, city_id, archived, suggested_city_id, method, "
+    "source, confidence) VALUES ($1, $2, $3, $4, 'label_anchored', $5, $6)"
+)
+
+
+class JobFailure(Exception):
+    """A job ends with this error class; ``retryable`` decides between queue and failed."""
+
+    def __init__(self, error_class: str, retryable: bool) -> None:
+        super().__init__(error_class)
+        self.error_class = error_class
+        self.retryable = retryable
+
+
+@dataclass(frozen=True)
+class PageText:
+    number: int
+    source: str  # text_layer_repaired | ocr
+    text: str
+    confidence: float | None
+
+
+Hook = Callable[[], object]
+
+
+class Loader:
+    def __init__(self, connection: Any, settings: IngestSettings, *, between_polls: Hook | None = None,
+                 sleep: Callable[[float], Awaitable[object]] = asyncio.sleep) -> None:
+        self._db = connection
+        self._settings = settings
+        self._between_polls = between_polls
+        self._sleep = sleep
+
+    async def _in_context(self, statement: str, *arguments: object) -> Any:
+        async with self._db.transaction():
+            await self._db.execute(_CONTEXT, str(SERVICE_FOLDER_SYNC))
+            return await self._db.fetchval(statement, *arguments)
+
+    # --- one job ---------------------------------------------------------------------------
+
+    async def run_once(self) -> str | None:
+        """Claim and process one job. Returns its outcome, or ``None`` when the queue is empty."""
+        s = self._settings
+        job_id = await self._in_context(_CLAIM, s.ingest_worker, s.ingest_lease_seconds)
+        if job_id is None:
+            return None
+        job_dir = s.scratch_dir / str(job_id)
+        try:
+            async with self._db.transaction():
+                await self._db.execute(_CONTEXT, str(SERVICE_FOLDER_SYNC))
+                job = await self._db.fetchrow(_JOB, job_id)
+            sha256 = bytes(job["content_sha256"]).hex()
+            self._prepare(job_dir, job_id, sha256)
+            pages, a0_pages = await self._wait_for_stage_a(job_dir, job_id, sha256)
+            self._cross_check(a0_pages, pages)
+            await self._load(job, pages)
+            outcome = "succeeded"
+        except JobFailure as failure:
+            outcome = await self._in_context(
+                _FAIL, job_id, s.ingest_worker, failure.error_class, failure.retryable
+            ) or "lost"
+            outcome = f"{outcome}:{failure.error_class}"
+        finally:
+            shutil.rmtree(job_dir, ignore_errors=True)
+        logger.info("job %s: %s", job_id, outcome)
+        return str(outcome)
+
+    def _prepare(self, job_dir: Path, job_id: UUID, sha256: str) -> None:
+        source = self._settings.store_dir / f"{sha256}.pdf"
+        if not source.is_file():
+            raise JobFailure("stored_file_missing", retryable=False)
+        shutil.rmtree(job_dir, ignore_errors=True)  # left over from a crashed attempt
+        job_dir.mkdir(mode=0o700, parents=False)
+        job_dir.chmod(0o700)
+        target = job_dir / INPUT_NAME
+        shutil.copyfile(source, target)
+        target.chmod(0o400)
+        write_atomic(job_dir / REQUEST_NAME, Request(job_id=str(job_id)))
+
+    async def _wait(self, job_dir: Path, job_id: UUID, step: str, deadline: float) -> Any:
+        s = self._settings
+        last_beat = time.monotonic()
+        while True:
+            if self._between_polls is not None:
+                self._between_polls()
+            try:
+                result = read_result(job_dir, step)
+            except (ValueError, ValidationError) as error:
+                raise JobFailure("invalid_stage_a_output", retryable=False) from error
+            if result is not None:
+                return result
+            now = time.monotonic()
+            if now > deadline:
+                raise JobFailure("stage_a_timeout", retryable=True)
+            if now - last_beat > s.ingest_lease_seconds / 3:
+                alive = await self._in_context(_HEARTBEAT, job_id, s.ingest_worker, s.ingest_lease_seconds)
+                if not alive:
+                    raise JobFailure("lease_lost", retryable=True)
+                last_beat = now
+            await self._sleep(s.ingest_poll_seconds)
+
+    async def _wait_for_stage_a(
+        self, job_dir: Path, job_id: UUID, expected_sha256: str
+    ) -> tuple[list[PageText], int]:
+        deadline = time.monotonic() + self._settings.ingest_stage_a_timeout_seconds
+        a0 = await self._wait(job_dir, job_id, "a0", deadline)
+        assert isinstance(a0, A0Result)
+        if not a0.ok:
+            raise JobFailure(f"a0_{a0.reason or 'failed'}", retryable=a0.reason in ("timeout", "crashed"))
+        if a0.sha256 != expected_sha256:  # the stored file is not the registered content
+            raise JobFailure("integrity_mismatch", retryable=False)
+        a1 = await self._wait(job_dir, job_id, "a1", deadline)
+        assert isinstance(a1, A1Result)
+        if not a1.ok:
+            raise JobFailure(f"a1_{a1.reason or 'failed'}", retryable=a1.reason in ("timeout", "crashed"))
+        if a1.page_count != a0.page_count:
+            raise JobFailure("integrity_mismatch", retryable=False)
+        ocr_text: dict[int, tuple[str, float]] = {}
+        if any(page.source == "ocr" for page in a1.pages):
+            a2 = await self._wait(job_dir, job_id, "a2", deadline)
+            assert isinstance(a2, A2Result)
+            if not a2.ok:
+                raise JobFailure(f"a2_{a2.reason or 'failed'}", retryable=a2.reason in ("timeout", "crashed"))
+            ocr_text = {page.number: (page.text, page.confidence) for page in a2.pages}
+        pages: list[PageText] = []
+        for page in a1.pages:
+            if page.source == "ocr":
+                if page.number not in ocr_text:
+                    raise JobFailure("integrity_mismatch", retryable=False)
+                text, confidence = ocr_text.pop(page.number)
+                pages.append(PageText(page.number, "ocr", text, confidence))
+            else:
+                pages.append(PageText(page.number, page.source, page.text, None))
+        if ocr_text:  # OCR text for a page A1 did not send to OCR
+            raise JobFailure("integrity_mismatch", retryable=False)
+        return pages, a0.page_count
+
+    @staticmethod
+    def _cross_check(a0_pages: int, pages: list[PageText]) -> None:
+        """A0 count = pages produced, numbered 1..n exactly once (ADR-0004, T22)."""
+        if sorted(page.number for page in pages) != list(range(1, a0_pages + 1)):
+            raise JobFailure("integrity_mismatch", retryable=False)
+
+    async def _load(self, job: Any, pages: list[PageText]) -> None:
+        texts = [(page.number, page.text) for page in pages]
+        by_number = {page.number: page for page in pages}
+        fields = extract_fields(texts)
+        chunks = chunk_document(texts)
+        s = self._settings
+        try:
+            async with self._db.transaction():
+                await self._db.execute(_CONTEXT, str(SERVICE_FOLDER_SYNC))
+                contract = await self._db.fetchrow(_CONTRACT, job["contract_id"])
+                if contract is None:
+                    raise JobFailure("contract_not_reachable", retryable=True)
+                key = (contract["id"], contract["city_id"], contract["archived"])
+                document = job["document_id"]
+                run = await self._db.fetchval(_RUN, *key, job["id"], document)
+                await self._db.executemany(_PAGE, [
+                    (*key, document, page.number, page.source,
+                     None if page.confidence is None else round(page.confidence, 3))
+                    for page in pages
+                ])
+                await self._db.execute(_PAGE_COUNT, document, len(pages))
+                await self._db.executemany(_FIELD, [
+                    (*key, document, run, f.name, f.value, f.page, f.char_start, f.char_end,
+                     self._confidence(by_number[f.page]), by_number[f.page].source)
+                    for f in fields
+                ])
+                await self._db.executemany(_CHUNK, [
+                    (*key, document, run, c.index, c.text, c.page_from, c.page_to, c.char_start, c.char_end)
+                    for c in chunks
+                ])
+                if contract["city_id"] == UNASSIGNED_CITY:
+                    await self._suggest(key, texts, by_number)
+                await self._db.execute(_RUN_DONE, run)
+                if not await self._db.fetchval(_FINISH, job["id"], s.ingest_worker):
+                    raise JobFailure("lease_lost", retryable=True)
+        except JobFailure:
+            raise
+        except Exception as error:  # a database refusal: the whole load is rolled back
+            logger.warning("load failed for job %s: %s", job["id"], type(error).__name__)
+            raise JobFailure("load_failed", retryable=True) from error
+
+    @staticmethod
+    def _confidence(page: PageText) -> float:
+        return round(page.confidence if page.confidence is not None else TEXT_FIELD_CONFIDENCE, 3)
+
+    async def _suggest(self, key: tuple[Any, Any, Any], texts: list[tuple[int, str]],
+                       by_number: dict[int, PageText]) -> None:
+        names: dict[str, list[str]] = {}
+        for row in await self._db.fetch(_CITIES):
+            names.setdefault(str(row["id"]), []).append(row["name_ar"])
+        for row in await self._db.fetch(_VARIANTS):
+            names.setdefault(str(row["city_id"]), []).append(row["variant"])
+        suggestion = suggest_city(texts, names)
+        if suggestion is None:
+            return
+        page = by_number[suggestion.page]
+        confidence = round(0.6 * (page.confidence if page.confidence is not None else 1.0), 3)
+        await self._db.execute(_SUGGESTION, *key, UUID(suggestion.city_id), page.source, confidence)
+
+
+async def run_forever(settings: IngestSettings, stop: asyncio.Event) -> None:
+    connection = await connect(settings, user=settings.db_ingest_user,
+                               password=settings.db_ingest_password, application_name="lease-loader")
+    try:
+        loader = Loader(connection, settings)
+        while not stop.is_set():
+            try:
+                outcome = await loader.run_once()
+            except Exception as error:  # keep the loop alive; the job's lease expires and it is retried
+                logger.warning("loader error: %s", type(error).__name__)
+                outcome = None
+            if outcome is None:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=settings.ingest_poll_seconds * 5)
+                except TimeoutError:
+                    pass
+    finally:
+        await connection.close()
+
+
+def main() -> int:
+    configure_logging("INFO")
+    settings = IngestSettings()
+
+    async def serve() -> None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(signum, stop.set)
+        logger.info("loader started: worker=%s", settings.ingest_worker)
+        await run_forever(settings, stop)
+        logger.info("loader stopped")
+
+    asyncio.run(serve())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
