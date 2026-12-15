@@ -16,9 +16,11 @@ read-only input and writes one result file (``stage_a``); nothing is logged abou
 
 import hashlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Any, Final
 
@@ -138,6 +140,24 @@ def _page_lines(layout_page: Any) -> str:
     return "\n".join(text for _, _, text in lines)
 
 
+def write_gray_png(path: Path, pixels: bytes, width: int, height: int, stride: int) -> None:
+    """An 8-bit grayscale PNG from raw rows, with the standard library only (no image library
+    in the sandbox). ``stride`` is the length of one row in ``pixels``, at least ``width``."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    rows = b"".join(b"\x00" + pixels[row * stride : row * stride + width] for row in range(height))
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows, 1))
+        + chunk(b"IEND", b"")
+    )
+
+
 def run_a1(job_dir: Path) -> A1Result:
     import pypdfium2 as pdfium
     from pdfminer.high_level import extract_pages
@@ -174,7 +194,13 @@ def run_a1(job_dir: Path) -> A1Result:
                 continue
             image_name = f"page-{index + 1:03d}.png"
             bitmap = document[index].render(scale=RENDER_DPI / 72, grayscale=True)
-            bitmap.to_pil().save(job_dir / image_name)
+            write_gray_png(
+                job_dir / image_name,
+                bytes(bitmap.buffer),
+                bitmap.width,
+                bitmap.height,
+                bitmap.stride,
+            )
             pages.append(A1Page(number=index + 1, source="ocr", image=image_name, reason=reason))
         return A1Result(ok=True, page_count=count, pages=pages)
     finally:

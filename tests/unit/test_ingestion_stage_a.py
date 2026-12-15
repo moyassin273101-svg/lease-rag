@@ -8,8 +8,10 @@ except in CI (``LEASE_REQUIRE_OCR_TESTS=1``), where a missing Tesseract is a fai
 import io
 import json
 import os
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -166,7 +168,19 @@ def test_a1_sends_a_page_without_text_to_ocr(tmp_path: Path) -> None:
     assert result.ok
     (page,) = result.pages
     assert (page.source, page.image, page.text) == ("ocr", "page-001.png", "")
-    assert (tmp_path / JOB / "page-001.png").is_file()
+    image = (tmp_path / JOB / "page-001.png").read_bytes()
+    assert image.startswith(b"\x89PNG\r\n\x1a\n")
+    width, height, depth, colour = struct.unpack(">IIBB", image[16:26])
+    assert (width, height, depth, colour) == (834, 834, 8, 0)  # 200 pt at 300 dpi, grayscale
+
+
+def test_gray_png_rows_ignore_the_stride_padding(tmp_path: Path) -> None:
+    pixels = bytes([0, 255, 9, 9, 255, 0, 9, 9])  # two rows of two pixels, stride 4
+    steps.write_gray_png(tmp_path / "p.png", pixels, 2, 2, 4)
+    data = (tmp_path / "p.png").read_bytes()
+    start = data.index(b"IDAT") + 4
+    length = struct.unpack(">I", data[start - 8 : start - 4])[0]
+    assert zlib.decompress(data[start : start + length]) == bytes([0, 0, 255, 0, 255, 0])
 
 
 def test_a1_scanned_contract_needs_ocr_on_every_page(tmp_path: Path) -> None:
