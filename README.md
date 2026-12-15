@@ -143,12 +143,16 @@ text, but no endpoint calls it yet.
 Recall on synthetic contracts (ingests 12 contracts, takes a few minutes). No compose service
 runs it; it needs the same environment as "The API without Docker" below (Linux, Python 3.12,
 `requirements/dev.txt`) plus Tesseract with the `ara` and `eng` models, and the database port
-reachable. Stop the compose loader and sandboxes first
-(`docker compose --env-file .env.dev --profile ingest stop`): the evaluation serves the one
-ingestion queue itself, with a file store of its own directory, and runs the Stage A steps as
-local processes **without** the containers' isolation. Use it only with a development
-database and synthetic files. Its contracts stay in the database (unassigned city), and its
-originals stay in `<store>`; it reports no recall unless all its contracts are loaded.
+reachable. Use a development database that serves **only the evaluation**: recreate it
+(above), migrate and seed, and register nothing else. The ingestion queue belongs to the
+database, and the compose loader's store is a volume this command cannot write, so the
+evaluation keeps its originals in a directory of its own (`<store>`, keep it as long as the
+database) and refuses to start when the database holds registered documents that are not its
+own. Stop the compose loader and sandboxes first, by name, so the database keeps running:
+`docker compose --env-file .env.dev --profile ingest stop loader stage-a0 stage-a1 stage-a2`.
+The evaluation runs the Stage A steps as local processes **without** the containers'
+isolation: synthetic files only. Its contracts stay in the database (unassigned city); it
+reports no recall unless all its contracts are loaded.
 
 ```sh
 set -a && . ./.env.dev && set +a && mkdir -p <store>
