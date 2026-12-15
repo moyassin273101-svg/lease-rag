@@ -58,9 +58,7 @@ def last_audit(owner: Owner, marker: int) -> tuple[object, ...]:
 # ------------------------------------------------------------------ archiving
 
 
-def test_t46_archiving_hides_the_contract_and_every_derived_row(
-    app_sql: Sql, owner: Owner
-) -> None:
+def test_t46_archiving_hides_the_contract_and_every_derived_row(app_sql: Sql, owner: Owner) -> None:
     assert visible_rows(app_sql, "city_a", SYN1) == [1, 1, 3, 1, 1]
     marker = owner.audit_marker()
     assert app_sql.call(ADMIN, ARCHIVE, SYN1, "duplicate") == "ok"
@@ -99,9 +97,12 @@ def test_t46_an_archived_unassigned_contract_leaves_the_assignment_queue(
     # queue branch requires NOT archived. The administrator still sees it as an archive holder.
     owner.drop_read_all("admin")
     with app_sql.transaction(ADMIN):
-        assert app_sql.fetchval(
-            "SELECT count(*) FROM app.contracts WHERE id = $1 AND NOT archived", syn9
-        ) == 0
+        assert (
+            app_sql.fetchval(
+                "SELECT count(*) FROM app.contracts WHERE id = $1 AND NOT archived", syn9
+            )
+            == 0
+        )
         assert app_sql.fetchval("SELECT count(*) FROM app.contracts WHERE id = $1", syn9) == 1
     # An archived contract is read-only: neither assigned nor moved until it is unarchived.
     assert (
