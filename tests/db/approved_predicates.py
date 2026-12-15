@@ -56,6 +56,13 @@ VIA_INGEST_NO_ACTOR: Final = (
     "(pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text) AND (actor_user_id IS "
     "NULL))"
 )
+# Reachable only inside ingest.enqueue_document, called by the fetcher login (migration 0019).
+VIA_FETCH: Final = "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text)"
+VIA_FETCH_NO_ACTOR: Final = (
+    "(pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
+)
+# The loader's read of the city list (reference data for the city suggestion, M5).
+HOLDS_INGEST: Final = _holds("contract:ingest")
 VIA_BOOTSTRAP: Final = "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)"
 VIA_BOOTSTRAP_NO_ACTOR: Final = (
     "(pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text) AND (actor_user_id IS "
@@ -107,6 +114,9 @@ APPROVED: Final = {
     "LOADER_OPEN_JOBS": LOADER_OPEN_JOBS,
     "VIA_INGEST": VIA_INGEST,
     "VIA_INGEST_NO_ACTOR": VIA_INGEST_NO_ACTOR,
+    "VIA_FETCH": VIA_FETCH,
+    "VIA_FETCH_NO_ACTOR": VIA_FETCH_NO_ACTOR,
+    "HOLDS_INGEST": HOLDS_INGEST,
     "VIA_BOOTSTRAP": VIA_BOOTSTRAP,
     "VIA_BOOTSTRAP_NO_ACTOR": VIA_BOOTSTRAP_NO_ACTOR,
     "ACTIVE": ACTIVE,

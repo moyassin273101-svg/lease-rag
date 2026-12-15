@@ -64,10 +64,11 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
         "WHERE n.nspname IN ('authz', 'maint', 'app', 'migrate', 'ingest')"
     )
     # 24 of Phase 3a; 8 more in authz (3 helpers, the circuit, the source lockout, archive,
-    # unarchive, re-process; record_auth_failure replaced, not added); 5 bootstrap; 6 ingest. The
+    # unarchive, re-process; record_auth_failure replaced, not added); 5 bootstrap; 6 ingest;
+    # 2 more in ingest for the sync path (enqueue_document and its audit helper, 0019). The
     # trigger function of 0009 is not SECURITY DEFINER and is left out here.
     functions = [row for row in rows if row["name"] != "app.contracts_never_back_to_unassigned"]
-    assert len(functions) == 43
+    assert len(functions) == 45
     for row in functions:
         assert not row["public_execute"], row["name"]
         assert row["prosecdef"], row["name"]
