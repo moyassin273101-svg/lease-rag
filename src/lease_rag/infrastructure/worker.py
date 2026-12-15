@@ -47,6 +47,8 @@ async def run_forever(
         except Exception as error:  # one failed run must not stop the worker
             logger.warning("purge failed: %s", type(error).__name__)
         runs += 1
+        if max_runs is not None and runs >= max_runs:
+            break  # no wait after the last run
         next_at += interval
         now = clock()
         if next_at <= now:
