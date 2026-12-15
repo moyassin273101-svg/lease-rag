@@ -92,6 +92,10 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-14 PR-B — Phase 4 ingestion (in progress) — 2026-12-15
+- Branch `feat/phase4-ingestion`; `origin/main` merged in (PR #12, #13).
+- Dependabot: docker entry ignores python minor/major (ADR-0011); digest/patch updates kept. Replaces the one-off `@dependabot ignore` on PR #9.
+
 ### P-14F — Frontend: admin screens and chat shell, frontend only — 2026-12-15
 - Branch `feat/frontend-admin-chat` from `main` (`e41b556`). PR opened, not merged. No file outside
   `frontend/` changed except `docs/design/frontend-api-needs.md` (asked for by the prompt) and this
