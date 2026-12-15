@@ -25,6 +25,39 @@ CONTRACT_TABLES: Final = (
     "app.contract_fields",
     "app.contract_chunks",
 )
+# For each table: count its rows, try to delete them all. Constant statements (CLAUDE.md rule 9).
+OWNER_PROBES: Final = {
+    "app.contracts": ("SELECT count(*) FROM app.contracts", "DELETE FROM app.contracts WHERE true"),
+    "app.contract_documents": (
+        "SELECT count(*) FROM app.contract_documents",
+        "DELETE FROM app.contract_documents WHERE true",
+    ),
+    "app.contract_pages": (
+        "SELECT count(*) FROM app.contract_pages",
+        "DELETE FROM app.contract_pages WHERE true",
+    ),
+    "app.city_suggestions": (
+        "SELECT count(*) FROM app.city_suggestions",
+        "DELETE FROM app.city_suggestions WHERE true",
+    ),
+    "app.ingestion_jobs": (
+        "SELECT count(*) FROM app.ingestion_jobs",
+        "DELETE FROM app.ingestion_jobs WHERE true",
+    ),
+    "app.extraction_runs": (
+        "SELECT count(*) FROM app.extraction_runs",
+        "DELETE FROM app.extraction_runs WHERE true",
+    ),
+    "app.contract_fields": (
+        "SELECT count(*) FROM app.contract_fields",
+        "DELETE FROM app.contract_fields WHERE true",
+    ),
+    "app.contract_chunks": (
+        "SELECT count(*) FROM app.contract_chunks",
+        "DELETE FROM app.contract_chunks WHERE true",
+    ),
+}
+assert set(OWNER_PROBES) == set(CONTRACT_TABLES)
 # (table, role) pairs that may delete, and why (plan section 7.4).
 APPROVED_DELETE: Final = {
     ("app.user_roles", "lease_authz_definer"),  # authz.revoke_role
@@ -101,8 +134,8 @@ def test_t47_the_owner_without_lifted_force_reaches_no_row(connect: Callable[[st
     try:
         with sql.transaction():
             sql.execute("SET LOCAL ROLE lease_db_owner")
-            for table in CONTRACT_TABLES:
-                assert sql.fetchval(f"SELECT count(*) FROM {table}") == 0, table  # noqa: S608
-                assert sql.execute(f"DELETE FROM {table} WHERE true") == "DELETE 0", table  # noqa: S608
+            for table, (count, delete) in OWNER_PROBES.items():
+                assert sql.fetchval(count) == 0, table
+                assert sql.execute(delete) == "DELETE 0", table
     finally:
         sql.close()

@@ -16,6 +16,26 @@ from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
 
 WORKER: Final = "worker-1"
 CLAIM: Final = "SELECT ingest.claim_job($1, 300)"
+# One OCR field for the contract's seeded run; three constant variants (CLAUDE.md rule 9).
+OCR_FIELD_WITH_VERIFIER: Final = (
+    "INSERT INTO app.contract_fields (contract_id, city_id, document_id, extraction_run_id, "
+    "field_name, value_text, page_number, char_start, char_end, confidence, source, verified, "
+    "verified_by, verified_at) "
+    "SELECT r.contract_id, r.city_id, r.document_id, r.id, 'rent_amount', '1000', 2, 0, 4, "
+    "0.7, 'ocr', true, $2::uuid, now() FROM app.extraction_runs r WHERE r.contract_id = $1"
+)
+OCR_FIELD_VERIFIED: Final = (
+    "INSERT INTO app.contract_fields (contract_id, city_id, document_id, extraction_run_id, "
+    "field_name, value_text, page_number, char_start, char_end, confidence, source, verified) "
+    "SELECT r.contract_id, r.city_id, r.document_id, r.id, 'rent_amount', '1000', 2, 0, 4, "
+    "0.7, 'ocr', true FROM app.extraction_runs r WHERE r.contract_id = $1"
+)
+OCR_FIELD_UNVERIFIED: Final = (
+    "INSERT INTO app.contract_fields (contract_id, city_id, document_id, extraction_run_id, "
+    "field_name, value_text, page_number, char_start, char_end, confidence, source, verified) "
+    "SELECT r.contract_id, r.city_id, r.document_id, r.id, 'rent_amount', '1000', 2, 0, 4, "
+    "0.7, 'ocr', false FROM app.extraction_runs r WHERE r.contract_id = $1"
+)
 DERIVED: Final = (
     "app.contracts",
     "app.contract_documents",
@@ -25,13 +45,26 @@ DERIVED: Final = (
     "app.contract_fields",
     "app.contract_chunks",
 )
-# Constant statements per table (no identifier is built from input).
-_COUNT: Final = {table: f"SELECT count(*) FROM {table}" for table in DERIVED}  # noqa: S608
-_CONTRACTS_SEEN: Final = {
-    table: f"SELECT DISTINCT {'id' if table == 'app.contracts' else 'contract_id'} AS c "  # noqa: S608
-    f"FROM {table}"
-    for table in DERIVED
+# Constant statements per table, written out (CLAUDE.md rule 9).
+_COUNT: Final = {
+    "app.contracts": "SELECT count(*) FROM app.contracts",
+    "app.contract_documents": "SELECT count(*) FROM app.contract_documents",
+    "app.contract_pages": "SELECT count(*) FROM app.contract_pages",
+    "app.city_suggestions": "SELECT count(*) FROM app.city_suggestions",
+    "app.extraction_runs": "SELECT count(*) FROM app.extraction_runs",
+    "app.contract_fields": "SELECT count(*) FROM app.contract_fields",
+    "app.contract_chunks": "SELECT count(*) FROM app.contract_chunks",
 }
+_CONTRACTS_SEEN: Final = {
+    "app.contracts": "SELECT DISTINCT id AS c FROM app.contracts",
+    "app.contract_documents": "SELECT DISTINCT contract_id AS c FROM app.contract_documents",
+    "app.contract_pages": "SELECT DISTINCT contract_id AS c FROM app.contract_pages",
+    "app.city_suggestions": "SELECT DISTINCT contract_id AS c FROM app.city_suggestions",
+    "app.extraction_runs": "SELECT DISTINCT contract_id AS c FROM app.extraction_runs",
+    "app.contract_fields": "SELECT DISTINCT contract_id AS c FROM app.contract_fields",
+    "app.contract_chunks": "SELECT DISTINCT contract_id AS c FROM app.contract_chunks",
+}
+assert set(_COUNT) == set(_CONTRACTS_SEEN) == set(DERIVED)
 
 
 def seen_contracts(sql: Sql, user: UUID | None = SERVICE_FOLDER_SYNC) -> set[UUID]:
@@ -178,21 +211,10 @@ def test_t32_the_loader_cannot_mark_a_value_as_verified_by_a_person(
 ) -> None:
     queue_job(owner, "SYN-0003")  # page 2 is OCR
     claim(ingest_sql)
-    statement = (
-        "INSERT INTO app.contract_fields (contract_id, city_id, document_id, extraction_run_id, "
-        "field_name, value_text, page_number, char_start, char_end, confidence, source, "
-        "verified{extra_columns}) "
-        "SELECT r.contract_id, r.city_id, r.document_id, r.id, 'rent_amount', '1000', 2, 0, 4, "
-        "0.7, 'ocr', {verified}{extra_values} FROM app.extraction_runs r WHERE r.contract_id = $1"
-    )
     # verified_by is not among the loader's insertable columns.
     error = ingest_sql.error(
         SERVICE_FOLDER_SYNC,
-        statement.format(
-            extra_columns=", verified_by, verified_at",
-            verified="true",
-            extra_values=", $2::uuid, now()",
-        ),
+        OCR_FIELD_WITH_VERIFIER,
         contract_id("SYN-0003"),
         user_id("admin"),
     )
@@ -200,14 +222,14 @@ def test_t32_the_loader_cannot_mark_a_value_as_verified_by_a_person(
     # verified = true without a person is refused by the table itself for OCR values.
     error = ingest_sql.error(
         SERVICE_FOLDER_SYNC,
-        statement.format(extra_columns="", verified="true", extra_values=""),
+        OCR_FIELD_VERIFIED,
         contract_id("SYN-0003"),
     )
     assert isinstance(error, asyncpg.CheckViolationError)
     # An unverified OCR value is what the loader writes.
     with ingest_sql.transaction(SERVICE_FOLDER_SYNC):
         ingest_sql.execute(
-            statement.format(extra_columns="", verified="false", extra_values=""),
+            OCR_FIELD_UNVERIFIED,
             contract_id("SYN-0003"),
         )
 
