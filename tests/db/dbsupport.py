@@ -231,6 +231,11 @@ class Owner:
                 "DELETE FROM app.role_permissions WHERE role_id <> ALL($1::uuid[])", CATALOGUE_ROLES
             )
             self._sql.execute("DELETE FROM app.roles WHERE id <> ALL($1::uuid[])", CATALOGUE_ROLES)
+            # Contracts a test created (the seeded ones are restored below).
+            self._sql.execute(
+                "DELETE FROM app.contracts WHERE id <> ALL($1::uuid[])",
+                [contract for contract, _, _ in contract_cities],
+            )
             for contract, city, archived in contract_cities:
                 self._sql.execute(
                     "UPDATE app.contracts SET city_id = $2, archived = $3, "
@@ -265,6 +270,32 @@ class Owner:
             for force in _SET_FORCE.values():
                 self._sql.execute(force)
         self._sql._run(seed(self._sql._connection))
+
+
+def document_id(number: str, version: int = 1) -> UUID:
+    return dev_id("document", f"{number}:{version}")
+
+
+def queue_job(owner: Owner, number: str, *, kind: str = "sync", max_attempts: int = 3) -> UUID:
+    """A queued job for the seeded document of a contract (the sync path itself is Phase 4).
+
+    The seeded job of that document is finished, so this is its only open job.
+    """
+    rows = owner.run(
+        ("app.ingestion_jobs", "app.contracts", "app.contract_documents"),
+        "INSERT INTO app.ingestion_jobs (contract_id, city_id, archived, document_id, "
+        "content_sha256, kind, reason, max_attempts, submitted_by) "
+        "SELECT c.id, c.city_id, c.archived, d.id, d.content_sha256, $3, "
+        "CASE WHEN $3 = 'reprocess' THEN 'other' END, $4, $5 "
+        "FROM app.contracts c JOIN app.contract_documents d ON d.contract_id = c.id "
+        "WHERE c.id = $1 AND d.id = $2 RETURNING id",
+        contract_id(number),
+        document_id(number),
+        kind,
+        max_attempts,
+        SERVICE_FOLDER_SYNC,
+    )
+    return UUID(str(rows[0]["id"]))
 
 
 def api_settings(**overrides: Any) -> Settings:
