@@ -9,6 +9,8 @@ export type ApiResult<T> =
   | { kind: 'unauthorized' }
   | { kind: 'limited' }
   | { kind: 'notFound' }
+  /** 422: the server rejected the request body. Its details are never shown. */
+  | { kind: 'invalid' }
   | { kind: 'error'; requestId?: string }
 
 export type Parser<T> = (body: unknown) => T | null
@@ -81,6 +83,9 @@ export async function request<T>(
     }
     if (response.status === 404) {
       return { kind: 'notFound' }
+    }
+    if (response.status === 422) {
+      return { kind: 'invalid' }
     }
     if (!response.ok) {
       return errorOf(await requestIdOf(response))

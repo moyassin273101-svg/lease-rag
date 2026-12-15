@@ -1,0 +1,216 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { App } from '../App'
+import { empty, json, stubApi, urlOf } from '../test/stubApi'
+import { parseSearchResponse, RealSearchClient } from './search'
+
+const SEARCH = 'POST /api/search'
+const ID = '00000000-0000-4000-8000-000000000301'
+const READER = {
+  id: 'u-1',
+  display_name: 'قارئ تجريبي',
+  cities: [],
+  permissions: ['contract:read'],
+}
+const BASE = {
+  'GET /api/health/live': json({ status: 'ok' }),
+  'GET /api/me': json(READER),
+}
+
+function result(overrides: Record<string, unknown> = {}) {
+  return {
+    contract_id: ID,
+    contract_number: 'SYN-5001',
+    city_name: 'الرياض',
+    page: 3,
+    snippet: '😀 تجديد العقد',
+    highlights: [{ start: 3, end: 8 }],
+    ...overrides,
+  }
+}
+
+const OK = { results: [result()], request_id: 'req-1' }
+
+async function searchFor(query: string) {
+  render(<App />)
+  const input = await screen.findByLabelText('عبارة البحث')
+  await vi.waitFor(() => {
+    expect(input).toBeEnabled()
+  })
+  fireEvent.change(input, { target: { value: query } })
+  fireEvent.click(screen.getByRole('button', { name: 'بحث' }))
+}
+
+beforeEach(() => {
+  vi.stubEnv('VITE_SEARCH_MOCK', '')
+  window.history.replaceState(null, '', '/search')
+  document.title = 'Lease-RAG'
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
+
+describe('RealSearchClient', () => {
+  it('posts the query and limit in the JSON body only, same origin with credentials', async () => {
+    const fetchMock = stubApi({ [SEARCH]: json(OK) })
+    const outcome = await new RealSearchClient().search({
+      query: 'تجديد',
+      limit: 10,
+    })
+
+    expect(outcome.kind).toBe('ok')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [input, init] = fetchMock.mock.calls[0] ?? []
+    if (input === undefined) {
+      throw new Error('no call')
+    }
+    expect(urlOf(input)).toBe('/api/search')
+    expect(init?.credentials).toBe('same-origin')
+    expect(init?.cache).toBe('no-store')
+    expect(typeof init?.body).toBe('string')
+    expect(JSON.parse(init?.body as string)).toEqual({
+      query: 'تجديد',
+      limit: 10,
+    })
+  })
+
+  it('maps 401, 404, 422, 429 and 500 to outcomes', async () => {
+    const client = new RealSearchClient()
+    stubApi({ [SEARCH]: empty(401) })
+    expect(await client.search({ query: 'x' })).toEqual({
+      kind: 'unauthorized',
+    })
+    stubApi({ [SEARCH]: json({ detail: [{ input: 'x' }] }, 422) })
+    expect(await client.search({ query: 'x' })).toEqual({ kind: 'invalid' })
+    stubApi({ [SEARCH]: empty(429) })
+    expect(await client.search({ query: 'x' })).toEqual({ kind: 'limited' })
+    stubApi({ [SEARCH]: empty(404) })
+    expect(await client.search({ query: 'x' })).toEqual({ kind: 'error' })
+    stubApi({ [SEARCH]: json({ error: { request_id: 'req-500' } }, 500) })
+    expect(await client.search({ query: 'x' })).toEqual({
+      kind: 'error',
+      requestId: 'req-500',
+    })
+  })
+})
+
+describe('parseSearchResponse', () => {
+  it('accepts the documented shape', () => {
+    expect(parseSearchResponse(OK)).toEqual({
+      requestId: 'req-1',
+      results: [
+        {
+          contractId: ID,
+          contractNumber: 'SYN-5001',
+          cityName: 'الرياض',
+          page: 3,
+          snippet: '😀 تجديد العقد',
+          highlights: [{ start: 3, end: 8 }],
+        },
+      ],
+    })
+  })
+
+  it.each([
+    ['not an object', 'x'],
+    ['missing results', { request_id: 'r' }],
+    ['unknown top-level field', { ...OK, total: 1 }],
+    ['unknown result field', { ...OK, results: [{ ...result(), score: 0.9 }] }],
+    ['missing result field', { ...OK, results: [{ ...result(), page: undefined }] }],
+    ['bad contract id', { ...OK, results: [result({ contract_id: '../admin' })] }],
+    ['page not an integer', { ...OK, results: [result({ page: '3' })] }],
+    ['snippet not a string', { ...OK, results: [result({ snippet: { html: '<b>' } })] }],
+    ['bad highlight', { ...OK, results: [result({ highlights: [{ start: -1, end: 2 }] })] }],
+    [
+      'highlight with extra field',
+      {
+        ...OK,
+        results: [result({ highlights: [{ start: 0, end: 1, x: 1 }] })],
+      },
+    ],
+  ])('rejects %s', (_name, body) => {
+    expect(parseSearchResponse(body)).toBeNull()
+  })
+})
+
+describe('search screen over the real client', () => {
+  it('renders results with a link to the detail screen and the page number', async () => {
+    const fetchMock = stubApi({ ...BASE, [SEARCH]: json(OK) })
+    await searchFor('تجديد')
+
+    const list = await screen.findByRole('list', { name: 'نتائج البحث' })
+    const item = within(list).getByRole('listitem')
+    expect(within(item).getByRole('link', { name: 'SYN-5001' })).toHaveAttribute(
+      'href',
+      `/contracts/${ID}`,
+    )
+    expect(item).toHaveTextContent('صفحة ٣')
+    expect(Array.from(item.querySelectorAll('mark'), (mark) => mark.textContent)).toEqual(['تجديد'])
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe('/search')
+    expect(document.title).toBe('Lease-RAG')
+    for (const [request] of fetchMock.mock.calls) {
+      expect(decodeURIComponent(urlOf(request))).not.toContain('تجديد')
+    }
+  })
+
+  it('shows an error, not the data, for a malformed response', async () => {
+    stubApi({
+      ...BASE,
+      [SEARCH]: json({ ...OK, results: [{ ...result(), score: 1 }] }),
+    })
+    await searchFor('تجديد')
+
+    expect(await screen.findByText('تعذّر البحث.')).toBeInTheDocument()
+    expect(screen.queryByText('SYN-5001')).not.toBeInTheDocument()
+  })
+
+  it('says the query is not valid on 422 without echoing it', async () => {
+    stubApi({
+      ...BASE,
+      [SEARCH]: json({ detail: [{ input: 'عبارة سرية' }] }, 422),
+    })
+    await searchFor('عبارة سرية')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('عبارة البحث غير صالحة.')
+    expect(alert).not.toHaveTextContent('سرية')
+  })
+
+  it('asks to wait on 429 and does not retry', async () => {
+    const fetchMock = stubApi({ ...BASE, [SEARCH]: empty(429) })
+    await searchFor('تجديد')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('حاولت كثيرًا، انتظر قليلًا')
+    const searches = fetchMock.mock.calls.filter(([input]) => urlOf(input) === '/api/search')
+    expect(searches).toHaveLength(1)
+  })
+
+  it('shows the request ID on 500', async () => {
+    stubApi({
+      ...BASE,
+      [SEARCH]: json({ error: { request_id: 'req-500' } }, 500),
+    })
+    await searchFor('تجديد')
+
+    expect((await screen.findByText('تعذّر البحث.')).parentElement).toHaveTextContent('req-500')
+  })
+
+  it('returns to the sign-in screen on 401', async () => {
+    let me = 0
+    stubApi({
+      ...BASE,
+      'GET /api/me': () => (me++ === 0 ? json(READER)() : empty(401)()),
+      'GET /api/auth/dev-users': json({ users: [] }),
+      [SEARCH]: empty(401),
+    })
+    await searchFor('تجديد')
+
+    await vi.waitFor(() => {
+      expect(screen.queryByLabelText('عبارة البحث')).not.toBeInTheDocument()
+    })
+  })
+})

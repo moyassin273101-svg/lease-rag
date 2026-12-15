@@ -19,6 +19,7 @@ type SearchState =
   | { readonly state: 'searching' }
   | { readonly state: 'ready'; readonly results: readonly SearchResult[] }
   | { readonly state: 'limited' }
+  | { readonly state: 'invalid' }
   | { readonly state: 'error'; readonly requestId: string | null }
 
 interface SearchScreenProps {
@@ -64,6 +65,9 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
         case 'limited':
           setSearch({ state: 'limited' })
           break
+        case 'invalid':
+          setSearch({ state: 'invalid' })
+          break
         case 'error':
           setSearch({ state: 'error', requestId: outcome.requestId ?? null })
           break
@@ -81,7 +85,7 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
         <h2 id="search-title" className="panel__title">
           البحث في العقود
         </h2>
-        {ready && <MockBadge label="نتائج البحث" />}
+        {client.state === 'ready' && client.port.mock && <MockBadge label="نتائج البحث" />}
       </div>
       {client.state === 'unavailable' && <NotAvailable what="البحث" />}
 
@@ -122,6 +126,11 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
       {search.state === 'limited' && (
         <p className="problem" role="alert">
           حاولت كثيرًا، انتظر قليلًا
+        </p>
+      )}
+      {search.state === 'invalid' && (
+        <p className="problem" role="alert">
+          عبارة البحث غير صالحة.
         </p>
       )}
       {search.state === 'error' && (

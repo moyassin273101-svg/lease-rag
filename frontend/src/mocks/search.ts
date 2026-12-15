@@ -59,6 +59,7 @@ function highlightsFor(snippet: string, terms: readonly string[]): Highlight[] {
 }
 
 export class MockSearchClient implements SearchClient {
+  readonly mock = true
   private requests = 0
 
   async search(body: SearchRequest, signal?: AbortSignal): Promise<SearchOutcome> {
