@@ -8,7 +8,8 @@ export type ApiResult<T> =
   | { kind: 'ok'; data: T }
   | { kind: 'unauthorized' }
   | { kind: 'limited' }
-  | { kind: 'error' }
+  | { kind: 'notFound' }
+  | { kind: 'error'; requestId?: string }
 
 export type Parser<T> = (body: unknown) => T | null
 
@@ -18,6 +19,29 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function isString(value: unknown): value is string {
   return typeof value === 'string'
+}
+
+// The server's request ID (X-Request-ID, also in error bodies). Only a short token is shown to the
+// user, so support can find the log line; anything else in the response is never displayed.
+const SAFE_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+async function requestIdOf(response: Response): Promise<string | undefined> {
+  const header = response.headers.get('X-Request-ID')
+  if (header !== null && SAFE_REQUEST_ID.test(header)) {
+    return header
+  }
+  try {
+    const body: unknown = await response.json()
+    const error = isRecord(body) ? body['error'] : undefined
+    const id = isRecord(error) ? error['request_id'] : undefined
+    return isString(id) && SAFE_REQUEST_ID.test(id) ? id : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function errorOf(requestId: string | undefined): { kind: 'error'; requestId?: string } {
+  return requestId === undefined ? { kind: 'error' } : { kind: 'error', requestId }
 }
 
 interface RequestOptions {
@@ -55,12 +79,15 @@ export async function request<T>(
     if (response.status === 429) {
       return { kind: 'limited' }
     }
+    if (response.status === 404) {
+      return { kind: 'notFound' }
+    }
     if (!response.ok) {
-      return { kind: 'error' }
+      return errorOf(await requestIdOf(response))
     }
     const body: unknown = response.status === 204 ? null : await response.json()
     const data = parse(body)
-    return data === null ? { kind: 'error' } : { kind: 'ok', data }
+    return data === null ? errorOf(await requestIdOf(response)) : { kind: 'ok', data }
   } catch {
     return { kind: 'error' }
   }

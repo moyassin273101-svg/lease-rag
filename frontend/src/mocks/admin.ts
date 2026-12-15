@@ -3,45 +3,16 @@
 // The screens that read these mocks show a "mock" badge. The endpoints the backend still has to
 // provide are listed in docs/design/frontend-api-needs.md.
 //
-// The functions keep the eventual shape of the API client (async, returning plain data) so the
-// screens can switch to `src/api/admin.ts` without changing their own structure.
+// The functions keep the eventual shape of the API client (async, returning plain data) and implement
+// `AdminPort`, which is loaded only in development (src/ports/admin.ts).
 
-export interface AdminCityRef {
-  readonly id: string
-  readonly code: string
-  readonly nameAr: string
-}
-
-export interface CitySuggestion {
-  readonly city: AdminCityRef
-  /** 0 to 1, as the extraction method estimates it. */
-  readonly confidence: number
-  readonly method: string
-}
-
-export interface PendingContract {
-  readonly id: string
-  readonly contractNumber: string
-  readonly pageCount: number
-  readonly receivedAt: string
-  readonly suggestion: CitySuggestion | null
-}
-
-export interface AdminCity extends AdminCityRef {
-  readonly name: string
-  readonly isSystem: boolean
-  readonly variants: readonly string[]
-  readonly contractCount: number
-}
-
-export interface AdminUser {
-  readonly id: string
-  readonly displayName: string
-  readonly username: string
-  readonly isActive: boolean
-  readonly cities: readonly AdminCityRef[]
-  readonly roles: readonly string[]
-}
+import type {
+  AdminCity,
+  AdminCityRef,
+  AdminPort,
+  AdminUser,
+  PendingContract,
+} from '../ports/admin'
 
 const RIYADH: AdminCityRef = { id: 'city-riyadh', code: 'RIYADH', nameAr: 'الرياض' }
 const JEDDAH: AdminCityRef = { id: 'city-jeddah', code: 'JEDDAH', nameAr: 'جدة' }
@@ -50,7 +21,7 @@ const MAKKAH: AdminCityRef = { id: 'city-makkah', code: 'MAKKAH', nameAr: 'مك�
 const MADINAH: AdminCityRef = { id: 'city-madinah', code: 'MADINAH', nameAr: 'المدينة المنورة' }
 
 /** Cities an administrator may assign. The reserved UNASSIGNED city is never among them. */
-export const MOCK_ASSIGNABLE_CITIES: readonly AdminCityRef[] = [
+const MOCK_ASSIGNABLE_CITIES: readonly AdminCityRef[] = [
   RIYADH,
   JEDDAH,
   DAMMAM,
@@ -134,17 +105,17 @@ const MOCK_USER_LIST: readonly AdminUser[] = [
   },
 ]
 
-export async function loadPendingCityQueue(): Promise<PendingContract[]> {
+async function loadPendingCityQueue(): Promise<PendingContract[]> {
   await Promise.resolve()
   return MOCK_PENDING.map((contract) => ({ ...contract }))
 }
 
-export async function loadAdminCities(): Promise<AdminCity[]> {
+async function loadAdminCities(): Promise<AdminCity[]> {
   await Promise.resolve()
   return MOCK_CITY_LIST.map((city) => ({ ...city }))
 }
 
-export async function loadAdminUsers(): Promise<AdminUser[]> {
+async function loadAdminUsers(): Promise<AdminUser[]> {
   await Promise.resolve()
   return MOCK_USER_LIST.map((user) => ({ ...user }))
 }
@@ -154,7 +125,7 @@ export async function loadAdminUsers(): Promise<AdminUser[]> {
  * would send the contract ID in the path and the city ID in the request body; the server checks
  * `contract:assign_city` and the contract's city again.
  */
-export async function confirmMockCity(
+async function confirmMockCity(
   contractId: string,
   cityId: string,
 ): Promise<{ contractId: string; city: AdminCityRef }> {
@@ -165,4 +136,17 @@ export async function confirmMockCity(
     throw new Error('unknown mock contract or city')
   }
   return { contractId, city }
+}
+
+async function loadAssignableCities(): Promise<AdminCityRef[]> {
+  await Promise.resolve()
+  return [...MOCK_ASSIGNABLE_CITIES]
+}
+
+export const mockAdminPort: AdminPort = {
+  loadPendingCityQueue,
+  loadAssignableCities,
+  loadAdminCities,
+  loadAdminUsers,
+  confirmCity: confirmMockCity,
 }

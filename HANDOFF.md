@@ -92,6 +92,35 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-15F — Frontend: contract detail, search screen (mock), mocks out of production, UI states — 2026-12-15
+- Branch `feat/frontend-search-detail` from `origin/main` (`cffd5f7`). PR opened, not merged. Changed
+  only `frontend/`, `docs/design/frontend-api-needs.md` (§7, §8, new §9), and this file. No new
+  dependency.
+- Built: contract detail `/contracts/:id` on `GET /api/contracts/{id}` (only the returned fields;
+  client-side UUID check, a malformed ID shows the same not-found view as a `404` without a
+  request; `401` to login; `429` message, no retry; other errors generic with the request ID);
+  list rows link to it; search `/search` behind a `SearchClient` port with a development mock
+  (query in the POST body only, trimmed, 500 characters with a counter, one request in flight,
+  plain-text snippets with offset highlights, no score); typed ports (`frontend/src/ports/`) that
+  load the admin, chat, and search mocks only when `import.meta.env.DEV`; production shows
+  «غير متاح بعد»; loading (`aria-busy`), empty, error states and live-region counts on the
+  contracts list, detail, search, and admin screens.
+- Proposed contract `POST /api/search` written in `docs/design/frontend-api-needs.md` §9
+  (proposed — backend may adjust).
+- Verification run (local): ESLint, `tsc --noEmit`, Vitest 57 tests in 8 files (37 earlier tests
+  kept green), production bundle test `src/test/bundle.test.ts` (`npm run check:bundle`; run by
+  CI's `npx vitest run`; shown to fail on a development build), `vite build`,
+  `npm audit --audit-level=high` (0), `check_docs.py`.
+- Dev stack check (F-71): the Chrome automation extension was not connected, so the check ran over
+  HTTP through the Vite dev server's `/api` proxy, not in a browser. Port 5432 was held by the
+  main checkout's database, so `api` was started there with the README compose command (no
+  `worker`, `migrate`, or `seed`), then stopped and removed. Results: page served; dev login
+  `204`; `/me` as City user A; list of 5 contracts; detail `200` with `page_count`; unknown ID,
+  malformed ID, and another city's contract all `404` with identical bodies apart from the
+  request ID; logout `204`, then `/me` `401`.
+- Not done / deferred: rendering in a real browser; real search, admin, and chat endpoints.
+- Questions for the Architect: F-72 to F-74 (§6).
+
 ### P-14F — Frontend: admin screens and chat shell, frontend only — 2026-12-15
 - Branch `feat/frontend-admin-chat` from `main` (`e41b556`). PR opened, not merged. No file outside
   `frontend/` changed except `docs/design/frontend-api-needs.md` (asked for by the prompt) and this
@@ -622,5 +651,8 @@ Newest first. One entry per executed prompt.
 | F-67 | Info | P-13: `CLAUDE.md` still says "Plan and what exists: `docs/design/phase3a-plan.md`" under the new phase line; P-13 authorized only the phase line | Resolved (P-14 PR-A): pointer now names the Phase 3b plan |
 | F-68 | Low | P-13: while the global circuit is open, a real user who mistypes their own name gets `429` instead of `401`, and an attacker can keep the circuit open with more than 50 failures per 5 minutes. Correct logins are not affected. The production procedure removes the bootstrap password after use, but that step is not verified in any environment | Open — information |
 | F-69 | Info | P-14F: the chat screen has no permission to gate it; `chat:query` is not in the permission catalogue. The menu gates Chat on `contract:read` / `contract:read_all` as a presentation stand-in until the backend adds `chat:query` or names `contract:read` as the chat permission (docs/design/frontend-api-needs.md §5) | Open — Architect to decide |
-| F-70 | Low | P-14F: the typed mock modules (`frontend/src/mocks/`) are included in the production bundle until the admin and chat endpoints exist; they hold synthetic data only. Remove each mock when its endpoint lands | Open |
-| F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Open — information |
+| F-70 | Low | P-14F: the typed mock modules (`frontend/src/mocks/`) are included in the production bundle until the admin and chat endpoints exist; they hold synthetic data only. Remove each mock when its endpoint lands | Resolved (P-15F): mocks load only in development through `frontend/src/ports/`; `src/test/bundle.test.ts` fails if a mock module or `SYN-` value reaches the production bundle |
+| F-71 | Info | P-14F: admin actions and chat run on local mocks only and do not persist; no browser check against a running server was made. Screens are covered by Vitest + Testing Library only | Open — partly checked (P-15F): login, contracts list, contract detail, unknown/malformed/forbidden ID (`404`, same body), and logout checked over HTTP through the Vite dev proxy against the dev API; rendering in a real browser not yet checked (no browser automation available) |
+| F-72 | Info | P-15F: `POST /api/search` is a frontend proposal (frontend-api-needs.md §9). Open for the backend (P-14 PR-C): whether `city_name` is the Arabic name, the offset unit for `highlights` (proposed: UTF-16 code units), and the rate limit for search | Open — backend to decide |
+| F-73 | Info | P-15F: the dev check used the main checkout's compose project (branch `feat/phase4-ingestion` at the time); starting `api` there made compose recreate `lease-rag-db-1` (data volume kept). Only `api` was started, then stopped and removed; the database container was left running | Open — information |
+| F-74 | Info | P-15F: the detail screen accepts only the hyphenated UUID form the API returns, while the server also parses other UUID spellings (no hyphens, braces, `urn:uuid:`). Such addresses show the not-found view without a request; the visible result equals the server's 404 | Open — information |

@@ -1,21 +1,38 @@
 import { useEffect, useId, useState } from 'react'
 
+import { LoadStatus } from '../components/LoadStatus'
 import { MockBadge } from '../components/MockBadge'
 import {
-  confirmMockCity,
-  loadPendingCityQueue,
-  MOCK_ASSIGNABLE_CITIES,
+  loadAdminPort,
   type AdminCityRef,
+  type AdminPort,
   type PendingContract,
-} from '../mocks/admin'
+} from '../ports/admin'
+import { usePortData } from '../ports/usePort'
 import { formatDate, formatNumber } from '../utils/format'
 
+interface QueueData {
+  readonly port: AdminPort
+  readonly queue: PendingContract[]
+  readonly cities: AdminCityRef[]
+}
+
+async function readQueue(port: AdminPort): Promise<QueueData> {
+  const [queue, cities] = await Promise.all([
+    port.loadPendingCityQueue(),
+    port.loadAssignableCities(),
+  ])
+  return { port, queue, cities }
+}
+
 interface PendingRowProps {
+  readonly port: AdminPort
+  readonly cities: readonly AdminCityRef[]
   readonly contract: PendingContract
   readonly onAssigned: (contract: PendingContract, city: AdminCityRef) => void
 }
 
-function PendingRow({ contract, onAssigned }: PendingRowProps) {
+function PendingRow({ port, cities, contract, onAssigned }: PendingRowProps) {
   const selectId = useId()
   const [choice, setChoice] = useState(contract.suggestion?.city.id ?? '')
   const [busy, setBusy] = useState(false)
@@ -25,7 +42,7 @@ function PendingRow({ contract, onAssigned }: PendingRowProps) {
     setBusy(true)
     setProblem(false)
     try {
-      const result = await confirmMockCity(contract.id, choice)
+      const result = await port.confirmCity(contract.id, choice)
       onAssigned(contract, result.city)
     } catch {
       setProblem(true)
@@ -67,7 +84,7 @@ function PendingRow({ contract, onAssigned }: PendingRowProps) {
             }}
           >
             <option value="">اختر مدينة…</option>
-            {MOCK_ASSIGNABLE_CITIES.map((city) => (
+            {cities.map((city) => (
               <option key={city.id} value={city.id}>
                 {city.nameAr}
               </option>
@@ -94,20 +111,15 @@ function PendingRow({ contract, onAssigned }: PendingRowProps) {
 
 /** Contracts in UNASSIGNED with the system's suggestion, waiting for an administrator. */
 export function PendingCityQueue() {
+  const data = usePortData(loadAdminPort, readQueue)
   const [queue, setQueue] = useState<PendingContract[] | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
-    let active = true
-    void loadPendingCityQueue().then((items) => {
-      if (active) {
-        setQueue(items)
-      }
-    })
-    return () => {
-      active = false
+    if (data.state === 'ready') {
+      setQueue(data.data.queue)
     }
-  }, [])
+  }, [data])
 
   function handleAssigned(contract: PendingContract, city: AdminCityRef) {
     setQueue((current) => (current === null ? null : current.filter((item) => item.id !== contract.id)))
@@ -115,12 +127,12 @@ export function PendingCityQueue() {
   }
 
   return (
-    <section className="admin__panel" aria-labelledby="pending-title">
+    <section className="admin__panel" aria-labelledby="pending-title" aria-busy={data.state === 'loading'}>
       <div className="panel__head">
         <h3 id="pending-title" className="admin__subtitle">
           العقود بانتظار تأكيد المدينة
         </h3>
-        <MockBadge label="قائمة العقود بانتظار المدينة" />
+        {data.state !== 'unavailable' && <MockBadge label="قائمة العقود بانتظار المدينة" />}
       </div>
       <p className="muted">
         كل عقد جديد يبدأ في المدينة المحجوزة «غير مسندة». يؤكد المدير المدينة المقترحة أو يختار غيرها؛
@@ -131,11 +143,16 @@ export function PendingCityQueue() {
           {notice}
         </p>
       )}
-      {queue === null && <p className="muted">جارٍ التحميل…</p>}
+      <LoadStatus data={data} what="قائمة العقود بانتظار المدينة" />
       {queue !== null && queue.length === 0 && (
         <p className="muted">لا توجد عقود بانتظار المدينة.</p>
       )}
       {queue !== null && queue.length > 0 && (
+        <p className="visually-hidden" role="status">
+          عدد العقود بانتظار المدينة: {formatNumber(queue.length)}
+        </p>
+      )}
+      {data.state === 'ready' && queue !== null && queue.length > 0 && (
         <div className="table-scroll">
           <table className="table">
             <caption className="visually-hidden">عقود بانتظار تأكيد المدينة</caption>
@@ -151,7 +168,13 @@ export function PendingCityQueue() {
             </thead>
             <tbody>
               {queue.map((contract) => (
-                <PendingRow key={contract.id} contract={contract} onAssigned={handleAssigned} />
+                <PendingRow
+                  key={contract.id}
+                  port={data.data.port}
+                  cities={data.data.cities}
+                  contract={contract}
+                  onAssigned={handleAssigned}
+                />
               ))}
             </tbody>
           </table>

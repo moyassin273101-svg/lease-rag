@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
 import { json, stubApi } from '../test/stubApi'
@@ -157,5 +157,24 @@ describe('admin screens', () => {
     expect(table).toHaveTextContent('غير نشط')
     expect(table).toHaveTextContent('لا توجد مدن')
     expect(table).toHaveTextContent('city_reader')
+  })
+})
+
+describe('admin screens outside development', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('say "not available yet" and show no mock data or badge', async () => {
+    vi.stubEnv('DEV', false)
+    stubApi(routesFor(ADMIN))
+    window.history.replaceState(null, '', '/admin/pending')
+    render(<App />)
+
+    expect(
+      await screen.findByText('قائمة العقود بانتظار المدينة: غير متاح بعد.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/SYN-/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })

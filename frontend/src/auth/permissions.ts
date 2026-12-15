@@ -21,6 +21,11 @@ export function canReadContracts(me: Me): boolean {
   return hasAnyPermission(me, [PERMISSION.contractRead, PERMISSION.contractReadAll])
 }
 
+/** Search is a read over the user's own contracts; the server applies the same city scope. */
+export function canSearch(me: Me): boolean {
+  return canReadContracts(me)
+}
+
 export function canUseChat(me: Me): boolean {
   return canReadContracts(me)
 }
