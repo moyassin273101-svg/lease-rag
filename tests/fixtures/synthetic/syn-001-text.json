@@ -1,0 +1,50 @@
+{
+  "key": "syn-001",
+  "kind": "text",
+  "contract_number": "RC-100069",
+  "city_code": "KHOBAR",
+  "previous_contract_number": null,
+  "page_count": 3,
+  "fields": [
+    {
+      "name": "contract_number",
+      "value": "RC-100069",
+      "page": 1
+    },
+    {
+      "name": "lessor_name",
+      "value": "شركة المثال للعقارات",
+      "page": 1
+    },
+    {
+      "name": "lessee_name",
+      "value": "هيثم الوهمي",
+      "page": 1
+    },
+    {
+      "name": "unit_number",
+      "value": "A-5",
+      "page": 1
+    },
+    {
+      "name": "start_date_gregorian",
+      "value": "2025-01-09",
+      "page": 2
+    },
+    {
+      "name": "end_date_gregorian",
+      "value": "2026-01-08",
+      "page": 2
+    },
+    {
+      "name": "start_date_hijri",
+      "value": "1446-07-09",
+      "page": 2
+    },
+    {
+      "name": "annual_rent",
+      "value": "173000",
+      "page": 2
+    }
+  ]
+}
