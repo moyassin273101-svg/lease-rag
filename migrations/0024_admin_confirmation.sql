@@ -89,6 +89,9 @@ BEGIN
     IF v_archived THEN
         RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
     END IF;
+    -- The city row is locked until the end of the transaction, so the city cannot be switched
+    -- off between this check and the write (F-104).
+    PERFORM 1 FROM app.cities c WHERE c.id = p_city_id FOR SHARE;
     IF NOT EXISTS (SELECT 1 FROM app.cities c
                    WHERE c.id = p_city_id AND NOT c.is_system AND c.is_active) THEN
         RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
@@ -103,6 +106,12 @@ BEGIN
     WHERE s.contract_id = p_contract_id
     ORDER BY s.created_at DESC, s.id
     LIMIT 1;
+    -- As in the queue: a suggestion of a city that is no longer active was not shown, so the
+    -- audit row does not call the choice a confirmation or a correction of it.
+    IF v_suggested IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM app.cities c WHERE c.id = v_suggested AND c.is_active) THEN
+        v_suggested := NULL;
+    END IF;
     BEGIN
         UPDATE app.contracts c
         SET city_id = p_city_id, contract_number = v_number,
@@ -347,6 +356,9 @@ BEGIN
     -- check of their audit rows; changes of one user are still serialized.
     SELECT u.is_active INTO v_was_active
     FROM app.users u WHERE u.id = p_user_id FOR NO KEY UPDATE;
+    -- The named cities are locked (in a fixed order) until the end of the transaction, so none
+    -- is switched off between this check and the grants below (F-104).
+    PERFORM 1 FROM app.cities c WHERE c.id = ANY(p_city_ids) ORDER BY c.id FOR SHARE;
     -- A city must exist and not be the reserved one; a city the user does not hold yet must
     -- also be active.
     IF EXISTS (
@@ -416,6 +428,9 @@ BEGIN
     IF NOT authz._is_person(p_user_id) THEN
         RETURN authz._reject(c_action, 'unknown_user', 'user', p_user_id::text);
     END IF;
+    -- The city row is locked until the end of the transaction, so the city cannot be switched
+    -- off between this check and the write (F-104).
+    PERFORM 1 FROM app.cities c WHERE c.id = p_city_id FOR SHARE;
     IF NOT EXISTS (SELECT 1 FROM app.cities c
                    WHERE c.id = p_city_id AND NOT c.is_system AND c.is_active) THEN
         RETURN authz._reject(c_action, 'invalid_city', 'user', p_user_id::text);
@@ -458,6 +473,9 @@ BEGIN
     IF v_archived THEN
         RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
     END IF;
+    -- The city row is locked until the end of the transaction, so the city cannot be switched
+    -- off between this check and the write (F-104).
+    PERFORM 1 FROM app.cities c WHERE c.id = p_city_id FOR SHARE;
     IF NOT EXISTS (SELECT 1 FROM app.cities c
                    WHERE c.id = p_city_id AND NOT c.is_system AND c.is_active) THEN
         RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
@@ -467,6 +485,12 @@ BEGIN
     WHERE s.contract_id = p_contract_id
     ORDER BY s.created_at DESC, s.id
     LIMIT 1;
+    -- As in the queue: a suggestion of a city that is no longer active was not shown, so the
+    -- audit row does not call the choice a confirmation or a correction of it.
+    IF v_suggested IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM app.cities c WHERE c.id = v_suggested AND c.is_active) THEN
+        v_suggested := NULL;
+    END IF;
     UPDATE app.contracts c SET city_id = p_city_id WHERE c.id = p_contract_id;
     PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'contract', p_contract_id::text,
         jsonb_build_object(
@@ -506,6 +530,9 @@ BEGIN
     IF v_archived THEN
         RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
     END IF;
+    -- The city row is locked until the end of the transaction, so the city cannot be switched
+    -- off between this check and the write (F-104).
+    PERFORM 1 FROM app.cities c WHERE c.id = p_target_city_id FOR SHARE;
     IF NOT EXISTS (SELECT 1 FROM app.cities c
                    WHERE c.id = p_target_city_id AND NOT c.is_system AND c.is_active) THEN
         RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
