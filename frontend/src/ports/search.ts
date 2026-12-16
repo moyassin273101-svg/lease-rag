@@ -1,7 +1,7 @@
-// The search port: `POST /api/search`, proposed in docs/design/frontend-api-needs.md §9. The
-// query travels only in the request body. Until the backend endpoint exists the only client is
-// the development mock (`src/mocks/search.ts`); the real client will be one file implementing
-// `SearchClient` with `request('/search', parse, { method: 'POST', body })`.
+// The search port: `POST /api/search` (docs/design/frontend-api-needs.md §9, implemented by
+// PR #17). The query travels only in the request body. Every build uses the real client
+// (`src/api/search.ts`); a development server started with VITE_SEARCH_MOCK=1 uses the mock
+// instead. The mock is behind `import.meta.env.DEV`, so it never reaches the production bundle.
 
 export const SEARCH_MAX_QUERY_LENGTH = 500
 export const SEARCH_DEFAULT_LIMIT = 10
@@ -36,16 +36,21 @@ export type SearchOutcome =
   | { readonly kind: 'ok'; readonly data: SearchResponse }
   | { readonly kind: 'unauthorized' }
   | { readonly kind: 'limited' }
+  /** 422: the server did not accept the query. */
+  | { readonly kind: 'invalid' }
   | { readonly kind: 'error'; readonly requestId?: string }
 
 export interface SearchClient {
+  /** True for the development mock: the screen then labels its results as sample data. */
+  readonly mock: boolean
   readonly search: (body: SearchRequest, signal?: AbortSignal) => Promise<SearchOutcome>
 }
 
 export async function loadSearchClient(): Promise<SearchClient | null> {
-  if (!import.meta.env.DEV) {
-    return null
+  if (import.meta.env.DEV && import.meta.env.VITE_SEARCH_MOCK === '1') {
+    const mock = await import('../mocks/search')
+    return new mock.MockSearchClient()
   }
-  const mock = await import('../mocks/search')
-  return new mock.MockSearchClient()
+  const real = await import('../api/search')
+  return new real.RealSearchClient()
 }

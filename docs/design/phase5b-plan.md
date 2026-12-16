@@ -194,14 +194,18 @@ separate database of the local container. `POST /search` is measured as a city u
 
 ## 11. Questions for the Architect
 
-(Question 3 was built as described there; what is left open is F-104.)
+(Question 3 is decided, see below. Question 2 is decided for P-16: `authz.link_renewal`.)
 
 1. Re-processing target (§3.4).
 2. Nothing sets `renews_contract_id`: `authz.link_renewal` (ADR-0006) is not built and the
    confirmation body has no such field. The status `renewed` is derived and tested, but no route
    can produce it yet.
 3. `cities.is_active = false`: built as "not offered and not accepted for a new assignment or a
-   new user grant; existing contracts and grants are untouched". Confirm.
+   new user grant; existing contracts and grants are untouched". **Decided 2026-12-16 (F-104,
+   HANDOFF §4):** confirmed, and extended to every path: `authz.assign_contract_city`,
+   `authz.move_contract` (into the city) and `authz.grant_city` refuse it, the loader does not
+   suggest it, and the confirmation queue does not show a stored suggestion of it. Contracts of
+   the city stay readable for its users and can be moved out by the administrator (audited).
 4. City variants can be added, not removed (no delete path exists for reference data).
 
 ## 12. Results (PR-1)
@@ -266,6 +270,10 @@ destructive), with these points:
 ## 14. Results (PR-3)
 
 ### 14.1 Measurement (F-93)
+
+**Decided 2026-12-16 (Architect, HANDOFF §4):** proposal 2 ("candidates by rarest terms") is
+built in P-16, with targets at 50,000 passages of p95 ≤ 300 ms for a city user and ≤ 800 ms for
+a read-all user. The GIN index is kept until that measurement decides whether it is dropped.
 
 Data: a separate database instance (a second compose project, removed afterwards), migrated and
 seeded, then `python -m lease_rag.dev.loadgen`: 1,000 synthetic contracts over ten cities,

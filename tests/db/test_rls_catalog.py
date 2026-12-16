@@ -92,7 +92,14 @@ POLICIES: Final = (
         "VIA_AUTHZ_NOT_SYSTEM",
         "VIA_AUTHZ_NOT_SYSTEM",
     ),
-    ("app.cities", "cities_loader_select", "SELECT", "lease_ingest_rw", "HOLDS_INGEST", None),
+    (
+        "app.cities",
+        "cities_loader_select",
+        "SELECT",
+        "lease_ingest_rw",
+        "HOLDS_INGEST_ACTIVE_CITY",
+        None,
+    ),
     (
         "app.city_suggestions",
         "city_suggestions_app_select",

@@ -395,7 +395,8 @@ Rules:
     ([ADR-0012](../adr/0012-authentication.md)).
   - `authz.move_contract(contract_id, target_city_id)`: the **only** way to move a contract from
     one city to another. Checks `contract:change_city` for the actor, rejects inactive actors and
-    unknown cities, and system cities as source or target, performs the move (derived rows follow
+    unknown cities, an inactive target city (F-104; a move out of one is allowed), and system
+    cities as source or target, performs the move (derived rows follow
     via the composite FK cascade, §3).
     `lease_app` has no `UPDATE` privilege on `contracts.city_id`, and the `UPDATE` policy's
     `WITH CHECK` blocks writing a row into another city. **No path returns a contract to the
@@ -403,14 +404,15 @@ Rules:
     contract to the right city with this function.
   - `authz.assign_contract_city(contract_id, city_id)`: the **only** way to give an unassigned
     contract its city (`UNASSIGNED` → city, an ordinary move through the cascade). Checks
-    `contract:assign_city`, rejects inactive actors, unknown cities, system cities as the target,
+    `contract:assign_city`, rejects inactive actors, unknown cities, inactive cities (F-104),
+    system cities as the target,
     and a contract that is not in the reserved city; records whether the admin confirmed or
     corrected the suggestion. Bulk confirmation calls it per contract. Automatic assignment, when
     enabled under the ADR-0008 conditions, uses the same path and the same restriction.
   - `authz.grant_city(user_id, city_id)` / `authz.revoke_city(user_id, city_id)`: the **only**
     writers of `user_cities`. Check a permission (for example `user:manage_cities`), reject
-    self-grants, inactive actors, and **system cities** (the reserved `UNASSIGNED` city can never
-    be granted).
+    self-grants, inactive actors, a new grant of an inactive city (F-104; revoking stays
+    possible), and **system cities** (the reserved `UNASSIGNED` city can never be granted).
   - `authz.request_reprocess(contract_id, reason)`: the **only** way a person opens an ingestion
     job (decided P-09, D-24). Checks a permission (for example `contract:reprocess`) and that the
     actor may access the contract; audited. Bulk re-processing after a model change is an

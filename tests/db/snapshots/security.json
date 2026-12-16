@@ -1286,7 +1286,7 @@
     "lease_ingest_rw"
    ],
    "cmd": "SELECT",
-   "using": "(EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text))))",
+   "using": "(is_active AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))))",
    "with_check": null
   },
   {

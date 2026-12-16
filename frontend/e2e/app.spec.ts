@@ -106,31 +106,66 @@ test('5. API responses carry the security headers', async ({ page }) => {
   }
 })
 
-test('6. search: query stays out of the address, history, and title; markup is text', async ({
+test('6. search, real endpoint: query only in the body; results only from A\'s cities', async ({
   page,
 }) => {
   await signIn(page, userFrom('E2E_USER_A'))
+  const cities = new Set((await me(page)).cities.map((city) => city.name_ar))
   page.on('dialog', () => {
     throw new Error('a dialog opened: markup was executed')
   })
   await page.goto('/search')
+  // Probe from the page (same origin, so the server's origin check applies as in the app).
+  const probe = await page.evaluate(async () => {
+    const response = await fetch('/api/search', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ query: 'عقد', limit: 1 }),
+    })
+    return response.status
+  })
+  test.skip(
+    probe === 404 || probe === 405,
+    `POST /api/search answered ${String(probe)}: no search endpoint on this stack (needs PR #17)`,
+  )
+
   const input = page.getByLabel('عبارة البحث')
   await expect(input).toBeEnabled()
   const before = { url: page.url(), title: await page.title() }
 
-  const query = 'نص <script>'
+  const query = 'عقد <script>'
   await input.fill(query)
+  const sent = page.waitForRequest(
+    (request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/search',
+  )
   await page.getByRole('button', { name: 'بحث', exact: true }).click()
-  const results = page.getByRole('list', { name: 'نتائج البحث' })
-  await expect(results).toBeVisible()
+  const request = await sent
+  expect(new URL(request.url()).search).toBe('')
+  expect(decodeURIComponent(request.url())).not.toContain('عقد')
+  expect(request.postDataJSON()).toEqual({ query, limit: 10 })
+  const response = await request.response()
+  expect(response?.status()).toBe(200)
+  const body = (await response?.json()) as { results: { city_name: string }[] }
+  for (const result of body.results) {
+    expect(cities.has(result.city_name), `city "${result.city_name}" is one of A's`).toBe(true)
+  }
+  const region = page.getByRole('region', { name: 'البحث في العقود' })
+  await expect(region.getByRole('status')).toContainText('عدد النتائج')
+  // With results, every row is rendered; without, the empty state is shown (F-99: the dev
+  // database may hold no ingested chunks).
+  if (body.results.length > 0) {
+    const list = region.getByRole('list', { name: 'نتائج البحث' })
+    await expect(list.getByRole('listitem')).toHaveCount(body.results.length)
+  } else {
+    await expect(region.getByText('لا توجد نتائج.')).toBeVisible()
+  }
 
   expect(page.url()).toBe(before.url)
   expect(await page.title()).toBe(before.title)
   const history: string = await page.evaluate(() => JSON.stringify(window.history.state))
   expect(history).not.toContain('script')
-  expect(history).not.toContain('نص')
-
-  await expect(results.getByText('<script>alert(1)</script>', { exact: false })).toBeVisible()
+  expect(history).not.toContain('عقد')
   expect(await page.locator('.search__snippet script').count()).toBe(0)
 
   await input.fill('ب'.repeat(600))

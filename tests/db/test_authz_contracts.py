@@ -246,3 +246,50 @@ def test_t27_nothing_can_write_a_suggestion_or_apply_one(
     assert not app_sql.fetchval(
         "SELECT pg_catalog.has_table_privilege($1, 'app.city_suggestions', $2)", role, privilege
     )
+
+
+# ------------------------------------------------------------------ inactive cities (F-104)
+def _switch_off(owner: Owner, city: object) -> None:
+    owner.run(("app.cities",), "UPDATE app.cities SET is_active = false WHERE id = $1", city)
+
+
+def test_f104_an_inactive_city_takes_no_new_contract_and_no_new_grant(
+    app_sql: Sql, owner: Owner
+) -> None:
+    _switch_off(owner, JEDDAH)
+    marker = owner.audit_marker()
+    grant = "SELECT authz.grant_city($1, $2)"
+    assert app_sql.call(ADMIN, ASSIGN, SYN9, JEDDAH) == "rejected:invalid_city"
+    assert app_sql.call(ADMIN, MOVE, SYN6, JEDDAH) == "rejected:invalid_city"
+    assert app_sql.call(ADMIN, grant, user_id("nocity"), JEDDAH) == "rejected:invalid_city"
+    assert derived_cities(owner, SYN9) == {UNASSIGNED_CITY_ID}
+    assert derived_cities(owner, SYN6) == {DAMMAM}
+    assert visible(app_sql, "nocity") == []
+    assert [
+        (row["action"], row["outcome"], row["reason_code"]) for row in owner.audit_since(marker)
+    ] == [
+        ("contract.assign_city", "rejected", "invalid_city"),
+        ("contract.move", "rejected", "invalid_city"),
+        ("city.grant", "rejected", "invalid_city"),
+    ]
+
+
+def test_f104_contracts_of_an_inactive_city_stay_readable_and_can_be_moved(
+    app_sql: Sql, owner: Owner
+) -> None:
+    before = visible(app_sql, "city_b")
+    assert "SYN-0006" in before
+    _switch_off(owner, DAMMAM)
+    # The users who hold the city read its contracts as before.
+    assert visible(app_sql, "city_b") == before
+    marker = owner.audit_marker()
+    assert app_sql.call(ADMIN, MOVE, SYN6, RIYADH) == "ok"
+    assert derived_cities(owner, SYN6) == {RIYADH}
+    assert "SYN-0006" in visible(app_sql, "city_a")
+    (row,) = owner.audit_since(marker)
+    assert (row["action"], row["outcome"]) == ("contract.move", "ok")
+    assert row["detail"] == {"from_city_id": str(DAMMAM), "to_city_id": str(RIYADH)}
+    # A grant that exists can still be taken away.
+    assert (
+        app_sql.call(ADMIN, "SELECT authz.revoke_city($1, $2)", user_id("city_b"), DAMMAM) == "ok"
+    )

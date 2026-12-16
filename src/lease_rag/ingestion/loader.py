@@ -414,8 +414,11 @@ class Loader:
         names: dict[str, list[str]] = {}
         for row in await self._db.fetch(_CITIES):
             names.setdefault(str(row["id"]), []).append(row["name_ar"])
+        # The list holds the active cities only (the loader's policy, F-104); a spelling of a
+        # city that is not in it suggests nothing.
         for row in await self._db.fetch(_VARIANTS):
-            names.setdefault(str(row["city_id"]), []).append(row["variant"])
+            if str(row["city_id"]) in names:
+                names[str(row["city_id"])].append(row["variant"])
         suggestion = suggest_city(texts, names)
         if suggestion is None:
             return

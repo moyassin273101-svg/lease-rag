@@ -537,6 +537,23 @@ def test_end_to_end_text_contracts_with_lineage(pipeline: Pipeline, owner: Owner
     ]
 
 
+def test_f104_an_inactive_city_is_not_suggested(pipeline: Pipeline, owner: Owner) -> None:
+    """Neither by its name nor by one of its spellings; the load itself is as before."""
+    city = city_id(truth(TEXT_1)["city_code"])
+    owner.run(("app.cities",), "UPDATE app.cities SET is_active = false WHERE id = $1", city)
+    owner.run(
+        ("app.city_variants", "app.cities"),
+        "INSERT INTO app.city_variants (city_id, variant, normalized) "
+        "SELECT id, name_ar, 'f104-test' FROM app.cities WHERE id = $1",
+        city,
+    )
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    found = counts(owner, documents(owner)[0]["contract_id"])
+    assert found["suggestions"] == 0
+    assert found["chunks"] > 0
+
+
 def test_t32_ocr_values_are_unverified_and_carry_confidence(
     pipeline: Pipeline, owner: Owner
 ) -> None:
