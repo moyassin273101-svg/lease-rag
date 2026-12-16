@@ -1,11 +1,14 @@
 # Development and CI dependencies (approved by name in P-11; see docs/adr/0011).
 # Compile on Linux with Python 3.12 (see README.md):
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/dev.txt requirements/dev.in
--r runtime.in
--c runtime.txt
+-r ingest.in
+-c ingest.txt
 pytest
 pytest-cov
 httpx
 ruff
 mypy
 pip-tools
+# Synthetic contract generator, development and tests only (approved by name in P-14).
+reportlab
+arabic-reshaper

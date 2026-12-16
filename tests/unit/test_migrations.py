@@ -117,12 +117,14 @@ def test_a_migration_older_than_an_applied_one_is_refused() -> None:
         check_history([_migration(1), _migration(2), _migration(3)], {1: "same", 3: "same"})
 
 
-# Migrations allowed to DROP, each reviewed in docs/design/phase3b-plan.md section 3. A new
-# destructive migration must be added here on purpose.
+# Migrations allowed to DROP, each reviewed in docs/design/phase3b-plan.md section 3 (0021:
+# docs/design/phase4-plan.md section 13; it replaces one CHECK constraint by a wider one and
+# deletes nothing). A new destructive migration must be added here on purpose.
 APPROVED_DESTRUCTIVE = {
     "0009_contract_archiving.destructive.sql",
     "0010_documents_and_pages.destructive.sql",
     "0015_authz_functions.destructive.sql",
+    "0021_search_rate_limit.destructive.sql",
 }
 # Migrations that lift FORCE to load reference data and set it again in the same transaction.
 APPROVED_FORCE_LIFT = {"0013_reference_data.sql"}

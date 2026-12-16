@@ -256,3 +256,8 @@ Response:
   repeat the query.
 - `city_name` is the Arabic name. The rate limit is 30 searches per user and minute (Architect
   decision, HANDOFF §4).
+- **Backend (P-14 PR-C):** built as written above. `city_name` is the Arabic name. Search has
+  its own limit of 30 per minute and user (`429` with `Retry-After`), next to the general one.
+  The permission checked is `contract:read`. A body with unknown fields is refused (`422`).
+  Results come from the newest extraction of each contract; archived contracts are never
+  returned. A query of question words only returns an empty list.

@@ -100,6 +100,75 @@ docker compose --env-file .env.dev --profile api down   # stop; the data stays i
 docker compose --env-file .env.dev --profile api down -v   # stop and delete the database
 ```
 
+**Ingestion (Phase 4, synthetic contracts only).** Three sandbox containers read the PDF (A0:
+structure checks; A1: text layer; A2: OCR with Tesseract) without network access, credentials, or
+a writable root file system; the loader writes pages, fields, and chunks as `lease_ingest`, which
+reaches a contract only while it holds that contract's job.
+
+```sh
+docker compose --env-file .env.dev --profile ingest up -d --build stage-a0 stage-a1 stage-a2 loader
+docker compose --env-file .env.dev run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf
+docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs and result codes only
+```
+
+- `register` stands in for the folder sync (Phase 4b). It runs only in development, connects as
+  `lease_fetch` (which can call `ingest.enqueue_document` and nothing else), and reads files from
+  `tests/fixtures/synthetic` (set `LEASE_REGISTER_INPUT` to another folder of **synthetic** files).
+  The PDFs there are generated, not committed (`.gitignore` refuses every PDF): running the
+  tests writes them, and so does the generator command below with
+  `--out tests/fixtures/synthetic --count 4 --seed 7 --scanned-every 3`.
+  It prints `new_contract`, `new_version`, or `duplicate` per file (`rejected:too_large` for a
+  file over 20 MiB, which is not stored). The source item of a file
+  is its name without the extension, whatever the folder: a different file with the same name is
+  registered as a **new version of the same contract**. Keep names unique across input folders.
+- The loader and `register` are on a compose network without a route out (`ingest-db`,
+  `internal: true`): they reach the database and nothing else (ADR-0007).
+- The contracts of the development seed (`SYN-…`) have no stored PDF. A re-processing request
+  for one of them ends as a dead job with `stored_file_missing`; re-process registered files.
+- A registered contract starts in the reserved "unassigned" city with a provisional number
+  (`DOC-…`); the city found in the text is a suggestion for the administrator, never applied.
+- More synthetic contracts (needs the development requirements, Linux, Python 3.12):
+  `LEASE_ENVIRONMENT=development PYTHONPATH=src python -m lease_rag.dev.synthetic --out <folder> --count 12`.
+- `sh scripts/ci/ingest_smoke.sh` runs the whole path once and checks the sandboxes' isolation.
+
+**Keyword search (Phase 5a).** `POST /api/search` with a JSON body `{"query": "...", "limit": 10}`
+returns the best-matching passages of the contracts the caller may read (contract number, city,
+page, snippet, highlight offsets). The query is never in the URL and is not logged. It needs
+`contract:read` and has its own limit (`LEASE_RATE_LIMIT_SEARCH_PER_MINUTE`, 30). Chunks loaded
+before migration 0020 have no search text: recreate the development database (above).
+Registering the same files again does **not** help (the answer is `duplicate` and nothing is
+loaded); a re-processing request (`authz.request_reprocess`) does write new chunks with search
+text, but no endpoint calls it yet.
+
+Recall on synthetic contracts (ingests 12 contracts, takes a few minutes). No compose service
+runs it; it needs the same environment as "The API without Docker" below (Linux, Python 3.12,
+`requirements/dev.txt`) plus Tesseract with the `ara` and `eng` models, and the database port
+reachable. Use a development database that serves **only the evaluation**: recreate it
+(above), migrate and seed, and register nothing else. The ingestion queue belongs to the
+database, and the compose loader's store is a volume this command cannot write, so the
+evaluation keeps its originals in a directory of its own (`<store>`, keep it as long as the
+database) and refuses to start when the database holds registered contracts that are not its
+own. That check compares contract numbers, not document versions: another file registered
+under the name of an evaluation file becomes a version of an evaluation contract and is not
+noticed, so the rule above (register nothing else) still stands. Stop the compose loader and sandboxes first, by name, so the database keeps running:
+`docker compose --env-file .env.dev --profile ingest stop loader stage-a0 stage-a1 stage-a2`.
+The evaluation runs the Stage A steps as local processes **without** the containers'
+isolation: synthetic files only. Its contracts stay in the database (unassigned city); it
+reports no recall unless all its contracts are loaded.
+
+```sh
+set -a && . ./.env.dev && set +a && mkdir -p <store>
+LEASE_ENVIRONMENT=development LEASE_DEV_AUTH=true LEASE_SESSION_COOKIE_SECURE=false \
+LEASE_DB_HOST=127.0.0.1 LEASE_DB_SSLMODE=disable LEASE_STORE_DIR=<store> PYTHONPATH=src \
+  python -m lease_rag.dev.evaluation --misses
+```
+
+`LEASE_LLM_PROVIDER` is `none`; `fake` (development and tests only) selects an in-process
+provider without any model. There is no hosted provider.
+
+Real contracts must not be registered: the repository, the fixtures, and this database hold
+synthetic data only (CLAUDE.md rule 15, OPEN-7).
+
 **First administrator** (the bootstrap tool, connects as `lease_bootstrap`). The seed already
 creates the development administrator, so here the tool answers `rejected:administrator_exists`;
 on an empty database it creates the first one. It prints result codes only:
@@ -113,10 +182,20 @@ docker compose --env-file .env.dev run --rm bootstrap grant-read-all --email adm
 The production procedure is in
 [database-security.md](docs/security/database-security.md#implementation-status-phase-3b).
 
-**Upgrading from Phase 3a.** Phase 3b adds database logins (`lease_ingest`, `lease_bootstrap`)
-that the database creates only on its first start. An existing development database must be
-recreated: `docker compose --env-file .env.dev --profile api down -v`, delete `.env.dev`, and
-begin again at step 1.
+**Upgrading from Phase 3a or 3b.** Phase 3b added database logins (`lease_ingest`,
+`lease_bootstrap`) and Phase 4 gives `lease_fetch` a password; the database sets these only on
+its first start. An existing development database must be recreated **once**. `docker compose
+... down -v` does not work with an old `.env.dev` (the new `compose.yaml` refuses to run without
+the new passwords), so remove the project's containers and volumes with Docker itself:
+
+```sh
+docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=lease-rag)
+docker volume rm lease-rag_lease-rag-pgdata lease-rag_lease-rag-store lease-rag_lease-rag-scratch
+docker volume ls -q --filter name=lease-rag_    # must print nothing before you go on
+```
+
+(A volume that does not exist yet gives "no such volume"; that is fine.) Then delete `.env.dev`
+and begin again at step 1. All data in that database is synthetic and is seeded again.
 
 To start over, delete the volume (`down -v`) **and** `.env.dev`, then begin at step 1: the
 passwords in a new `.env.dev` do not match an old database.
@@ -214,7 +293,8 @@ A dependency is added only after it has been approved by name (CLAUDE.md). Then:
 
 - Python: edit `requirements/*.in`, recompile on Linux with Python 3.12
   (`pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/runtime.txt requirements/runtime.in`,
-  then the same for `dev`), and commit both files.
+  then the same for `ingest`, then for `dev` — in this order, because each file is a constraint
+  of the next), and commit all three lock files.
 - Frontend: `npm install --save-exact <package>` in `frontend/`, and commit `package.json` and
   `package-lock.json`.
 

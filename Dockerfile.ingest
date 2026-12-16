@@ -1,0 +1,45 @@
+# Lease-RAG ingestion image: the Stage A sandboxes (stage-a0, stage-a1, stage-a2) and the Stage B
+# loader (docs/design/phase4-plan.md sections 4 and 5). Same pinned base as the API image.
+# Python packages: requirements/ingest.txt (hash-locked; runtime set + pypdf, pypdfium2,
+# pdfminer.six). OCR: Debian's Tesseract with the fast Arabic and English models (ADR-0009).
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+COPY requirements/ingest.txt /tmp/ingest.txt
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --require-hashes --only-binary=:all: -r /tmp/ingest.txt \
+    && /opt/venv/bin/pip uninstall --yes pip
+
+
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS final
+
+# Security updates, then Tesseract 5 with the Debian ara and eng models (tessdata_fast 4.1.0).
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 10001 lease \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin lease \
+    && mkdir -p /scratch /store \
+    && chown 10001:10001 /scratch /store \
+    && chmod 0700 /scratch /store
+
+COPY --from=build /opt/venv /opt/venv
+COPY src/lease_rag /app/src/lease_rag
+
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PYTHONPATH=/app/src \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OMP_THREAD_LIMIT=1
+
+WORKDIR /app
+USER 10001:10001
+
+# The services poll files; there is no HTTP endpoint to check.
+HEALTHCHECK NONE
+
+CMD ["python", "-m", "lease_rag.ingestion.loader"]

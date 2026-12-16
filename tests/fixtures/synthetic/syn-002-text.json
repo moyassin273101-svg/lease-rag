@@ -1,0 +1,50 @@
+{
+  "key": "syn-002",
+  "kind": "text",
+  "contract_number": "RC-100110",
+  "city_code": "RIYADH",
+  "previous_contract_number": null,
+  "page_count": 3,
+  "fields": [
+    {
+      "name": "contract_number",
+      "value": "RC-100110",
+      "page": 1
+    },
+    {
+      "name": "lessor_name",
+      "value": "شركة المثال للعقارات",
+      "page": 1
+    },
+    {
+      "name": "lessee_name",
+      "value": "هيثم النموذجي",
+      "page": 1
+    },
+    {
+      "name": "unit_number",
+      "value": "A-16",
+      "page": 1
+    },
+    {
+      "name": "start_date_gregorian",
+      "value": "2025-07-18",
+      "page": 2
+    },
+    {
+      "name": "end_date_gregorian",
+      "value": "2026-07-17",
+      "page": 2
+    },
+    {
+      "name": "start_date_hijri",
+      "value": "1447-01-22",
+      "page": 2
+    },
+    {
+      "name": "annual_rent",
+      "value": "132000",
+      "page": 2
+    }
+  ]
+}

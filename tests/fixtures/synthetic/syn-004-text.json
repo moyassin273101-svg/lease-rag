@@ -1,0 +1,55 @@
+{
+  "key": "syn-004",
+  "kind": "text",
+  "contract_number": "RC-100157",
+  "city_code": "MADINAH",
+  "previous_contract_number": "RC-100146",
+  "page_count": 3,
+  "fields": [
+    {
+      "name": "contract_number",
+      "value": "RC-100157",
+      "page": 1
+    },
+    {
+      "name": "lessor_name",
+      "value": "شركة النموذج للتطوير",
+      "page": 1
+    },
+    {
+      "name": "lessee_name",
+      "value": "هند الاختباري",
+      "page": 1
+    },
+    {
+      "name": "unit_number",
+      "value": "A-37",
+      "page": 1
+    },
+    {
+      "name": "start_date_gregorian",
+      "value": "2025-02-19",
+      "page": 2
+    },
+    {
+      "name": "end_date_gregorian",
+      "value": "2026-02-18",
+      "page": 2
+    },
+    {
+      "name": "start_date_hijri",
+      "value": "1446-08-20",
+      "page": 2
+    },
+    {
+      "name": "annual_rent",
+      "value": "82000",
+      "page": 2
+    },
+    {
+      "name": "previous_contract_number",
+      "value": "RC-100146",
+      "page": 1
+    }
+  ]
+}

@@ -30,6 +30,11 @@ select = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"] # assert is the point of a test
+# Arabic and Persian letters in these files are the data being normalized, not look-alikes.
+"src/lease_rag/ingestion/**" = ["RUF001"]
+"src/lease_rag/dev/synthetic*.py" = ["RUF001"]
+"tests/unit/test_ingestion_*.py" = ["RUF001"]
+"tests/unit/test_search_*.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -42,6 +47,11 @@ warn_unreachable = true
 [[tool.mypy.overrides]]
 # asyncpg ships no type information; its objects are typed as Any at the boundary (db.py, pg.py).
 module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true
+
+# PDF and font libraries without type information (ingestion and the synthetic generator).
+[[tool.mypy.overrides]]
+module = ["pypdfium2", "pypdfium2.*", "reportlab", "reportlab.*", "arabic_reshaper"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

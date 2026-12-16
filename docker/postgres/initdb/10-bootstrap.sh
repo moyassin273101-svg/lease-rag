@@ -8,7 +8,7 @@
 set -eu
 
 : "${LEASE_DB_NAME:?}" "${LEASE_DB_MIGRATOR_PASSWORD:?}" "${LEASE_DB_APP_PASSWORD:?}" "${LEASE_DB_MAINT_PASSWORD:?}"
-: "${LEASE_DB_INGEST_PASSWORD:?}" "${LEASE_DB_BOOTSTRAP_PASSWORD:?}"
+: "${LEASE_DB_INGEST_PASSWORD:?}" "${LEASE_DB_BOOTSTRAP_PASSWORD:?}" "${LEASE_DB_FETCH_PASSWORD:?}"
 
 psql --no-psqlrc -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v db="$LEASE_DB_NAME" \
@@ -16,7 +16,8 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgre
   -v app_pw="$LEASE_DB_APP_PASSWORD" \
   -v maint_pw="$LEASE_DB_MAINT_PASSWORD" \
   -v ingest_pw="$LEASE_DB_INGEST_PASSWORD" \
-  -v bootstrap_pw="$LEASE_DB_BOOTSTRAP_PASSWORD" <<'SQL'
+  -v bootstrap_pw="$LEASE_DB_BOOTSTRAP_PASSWORD" \
+  -v fetch_pw="$LEASE_DB_FETCH_PASSWORD" <<'SQL'
 SET log_statement = 'none';
 SET log_min_error_statement = 'panic';
 SET log_min_duration_statement = -1;
@@ -47,8 +48,10 @@ CREATE ROLE lease_ingest   LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE N
 -- environment while the procedure runs.
 CREATE ROLE lease_bootstrap LOGIN INHERIT  NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
   PASSWORD :'bootstrap_pw';
--- Created now, used from Phase 4. No password (it cannot log in) and no privilege at all.
-CREATE ROLE lease_fetch    LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+-- The fetcher (Phase 4): EXECUTE on ingest.enqueue_document only (migration 0019). In
+-- development it is the registration tool's login.
+CREATE ROLE lease_fetch    LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
+  PASSWORD :'fetch_pw';
 
 -- The migrator works only through SET ROLE (NOINHERIT: it holds nothing by itself).
 GRANT lease_db_owner TO lease_migrator WITH INHERIT FALSE, SET TRUE;
@@ -85,6 +88,9 @@ ALTER ROLE lease_bootstrap SET statement_timeout = '30s';
 ALTER ROLE lease_bootstrap SET lock_timeout = '5s';
 ALTER ROLE lease_bootstrap SET idle_in_transaction_session_timeout = '30s';
 ALTER ROLE lease_fetch SET search_path = pg_catalog;
+ALTER ROLE lease_fetch SET statement_timeout = '30s';
+ALTER ROLE lease_fetch SET lock_timeout = '5s';
+ALTER ROLE lease_fetch SET idle_in_transaction_session_timeout = '30s';
 
 CREATE DATABASE :"db" OWNER lease_db_owner ENCODING 'UTF8';
 
@@ -92,7 +98,7 @@ CREATE DATABASE :"db" OWNER lease_db_owner ENCODING 'UTF8';
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
 REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
 REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"db" TO lease_migrator, lease_app_rw, lease_maint_x, lease_ingest_rw, lease_bootstrap_x;
+GRANT CONNECT ON DATABASE :"db" TO lease_migrator, lease_app_rw, lease_maint_x, lease_ingest_rw, lease_bootstrap_x, lease_fetch_x;
 
 \connect :"db"
 SET log_statement = 'none';
