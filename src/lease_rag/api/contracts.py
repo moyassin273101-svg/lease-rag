@@ -47,7 +47,10 @@ class ContractOut(BaseModel):
 
 
 class ContractDetailOut(ContractOut):
+    # Pages of the current document version; 0 while no version has been processed.
     page_count: int
+    # A newer version is registered and is not the current one (not processed yet, or failed).
+    newer_version_pending: bool
 
 
 class ContractListOut(BaseModel):
@@ -117,4 +120,8 @@ async def get_visible_contract(
     row = None if parsed is None else await get_contract(context.tx, context.principal, parsed)
     if row is None or row.page_count is None:
         raise HTTPException(HTTPStatus.NOT_FOUND)
-    return ContractDetailOut(**_contract(row).model_dump(), page_count=row.page_count)
+    return ContractDetailOut(
+        **_contract(row).model_dump(),
+        page_count=row.page_count,
+        newer_version_pending=row.newer_version_pending,
+    )

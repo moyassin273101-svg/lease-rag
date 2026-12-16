@@ -51,13 +51,12 @@ from lease_rag.ingestion.stage_a import (
     write_atomic,
 )
 from lease_rag.log import configure_logging
-from lease_rag.search.text import index_text
+from lease_rag.search.text import CONTEXT_FIELDS, chunk_search_text
 
 logger = logging.getLogger(__name__)
 
 UNASSIGNED_CITY: Final = UUID("00000000-0000-0000-0000-000000000001")
 TEXT_FIELD_CONFIDENCE: Final = 0.9
-CONTEXT_FIELDS: Final = frozenset({"contract_number", "lessor_name", "lessee_name", "unit_number"})
 
 _CLAIM: Final = "SELECT ingest.claim_job($1, $2)"
 _HEARTBEAT: Final = "SELECT ingest.heartbeat_job($1, $2, $3)"
@@ -76,11 +75,38 @@ _RUN: Final = (
 _RUN_DONE: Final = (
     "UPDATE app.extraction_runs SET status = 'succeeded', finished_at = now() WHERE id = $1"
 )
-# Pages are per document version; a re-processing run of the same version keeps them.
-_PAGE: Final = (
+# Pages are per document version and follow its current run (F-89): a run that becomes current
+# rewrites the text source and the OCR confidence; a run that does not leaves them as they are.
+_PAGE_INSERT: Final = (
     "INSERT INTO app.contract_pages (contract_id, city_id, archived, document_id, page_number, "
     "text_source, ocr_confidence) VALUES ($1, $2, $3, $4, $5, $6, $7) "
-    "ON CONFLICT (document_id, page_number) DO NOTHING"
+    "ON CONFLICT (document_id, page_number) "
+)
+_PAGE_KEEP: Final = _PAGE_INSERT + "DO NOTHING"
+_PAGE_FOLLOW: Final = _PAGE_INSERT + (
+    "DO UPDATE SET text_source = EXCLUDED.text_source, ocr_confidence = EXCLUDED.ocr_confidence"
+)
+# The current run and version (phase5b-plan.md section 3.1), in the transaction of the chunks.
+# $1 document, $2 run. A database trigger refuses a run without searchable text.
+_CURRENT_RUN: Final = (
+    "UPDATE app.contract_documents SET current_run_id = $2, attention = NULL, "
+    "attention_at = NULL WHERE id = $1"
+)
+# $1 contract, $2 document: lower versions stop being current; this one becomes current unless
+# a higher version is (a late re-processing of an old version does not take the contract back).
+_RETIRE_LOWER: Final = (
+    "UPDATE app.contract_documents SET is_current = false "
+    "WHERE contract_id = $1 AND is_current AND version < "
+    "  (SELECT d.version FROM app.contract_documents d WHERE d.id = $2)"
+)
+_CURRENT_VERSION: Final = (
+    "UPDATE app.contract_documents SET is_current = true "
+    "WHERE id = $2 AND NOT is_current AND NOT EXISTS "
+    "  (SELECT 1 FROM app.contract_documents o WHERE o.contract_id = $1 AND o.is_current)"
+)
+NO_SEARCHABLE_TEXT: Final = "no_searchable_text"
+_ATTENTION: Final = (
+    "UPDATE app.contract_documents SET attention = $2, attention_at = now() WHERE id = $1"
 )
 _PAGE_COUNT: Final = "UPDATE app.contract_documents SET page_count = $2 WHERE id = $1"
 _FIELD: Final = (
@@ -281,7 +307,16 @@ class Loader:
         chunks = chunk_document(texts)
         # Every chunk is also findable by what identifies its contract (the number and the
         # parties as read), because a clause on page 3 does not repeat them.
-        context = index_text(" ".join(f.value for f in fields if f.name in CONTEXT_FIELDS))
+        # In a fixed order (name, place), so that the backfill job writes the same text.
+        context = " ".join(
+            f.value
+            for f in sorted(fields, key=lambda f: (f.name, f.page, f.char_start))
+            if f.name in CONTEXT_FIELDS
+        )
+        search_texts = [chunk_search_text(c.text, context) for c in chunks]
+        # Only a run that wrote searchable text may become current; without it the version
+        # (and run) that was current stays, and the version is marked for an administrator.
+        searchable = any(search_texts)
         s = self._settings
         try:
             async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
@@ -292,7 +327,7 @@ class Loader:
                 document = job["document_id"]
                 run = await self._db.fetchval(_RUN, *key, job["id"], document)
                 await self._db.executemany(
-                    _PAGE,
+                    _PAGE_FOLLOW if searchable else _PAGE_KEEP,
                     [
                         (
                             *key,
@@ -336,14 +371,20 @@ class Loader:
                             c.page_to,
                             c.char_start,
                             c.char_end,
-                            f"{index_text(c.text)} {context}".strip(),
+                            search_text,
                         )
-                        for c in chunks
+                        for c, search_text in zip(chunks, search_texts, strict=True)
                     ],
                 )
                 if contract["city_id"] == UNASSIGNED_CITY:
                     await self._suggest(key, texts, by_number)
                 await self._db.execute(_RUN_DONE, run)
+                if searchable:
+                    await self._db.execute(_CURRENT_RUN, document, run)
+                    await self._db.execute(_RETIRE_LOWER, contract["id"], document)
+                    await self._db.execute(_CURRENT_VERSION, contract["id"], document)
+                else:
+                    await self._db.execute(_ATTENTION, document, NO_SEARCHABLE_TEXT)
                 if not await self._db.fetchval(_FINISH, job["id"], s.ingest_worker):
                     raise JobFailure("lease_lost", retryable=True)
         except JobFailure:

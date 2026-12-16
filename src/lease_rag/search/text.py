@@ -111,6 +111,17 @@ def index_text(text: str) -> str:
     return " ".join(variant for token in tokens(text) for variant in variants(token.term))
 
 
+# Fields that identify a contract. Their values are added to the search text of every chunk
+# (not to the text that is shown): a clause on page 3 does not repeat the number or the parties.
+CONTEXT_FIELDS: Final = frozenset({"contract_number", "lessor_name", "lessee_name", "unit_number"})
+
+
+def chunk_search_text(text: str, context_values: str) -> str:
+    """The stored search text of one chunk: its own terms, then those of the contract's
+    identifying values. One function for the loader and for the backfill of older chunks."""
+    return f"{index_text(text)} {index_text(context_values)}".strip()
+
+
 def query_terms(query: str) -> list[str]:
     """The distinct terms to search for, without question words; at most ``MAX_QUERY_TERMS``."""
     terms: list[str] = []

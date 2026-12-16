@@ -235,6 +235,13 @@ async def _seed_extraction(connection: Any, contract: DevContract, document_id: 
         len(chunk_text),
         index_text(chunk_text),
     )
+    # The seeded version is the contract's current one, with this run (phase5b-plan.md 3).
+    await connection.execute(
+        "UPDATE app.contract_documents SET current_run_id = $2, is_current = true "
+        "WHERE id = $1 AND (current_run_id IS DISTINCT FROM $2 OR NOT is_current)",
+        document_id,
+        run_id,
+    )
 
 
 async def _seed_contracts(connection: Any, city_ids: dict[str, UUID]) -> None:
