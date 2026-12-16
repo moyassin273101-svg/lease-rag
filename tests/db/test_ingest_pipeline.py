@@ -29,9 +29,21 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from dbsupport import ENV, ORIGIN, Owner, Sql, city_id, login, queue_job, user_id
+from dbsupport import (
+    ENV,
+    ORIGIN,
+    Owner,
+    Sql,
+    city_id,
+    contract_id,
+    document_id,
+    login,
+    queue_job,
+    user_id,
+)
 
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
+from lease_rag.dev.seed import seed
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
 from lease_rag.infrastructure.backfill_search_text import backfill
 from lease_rag.infrastructure.pg import FetchSettings, IngestSettings
@@ -1232,3 +1244,63 @@ def test_f95_the_backfill_fills_search_text_and_records_the_current_run(
         "AND relkind = 'r' AND NOT relforcerowsecurity",
     )
     assert forced[0]["n"] == 0
+
+
+def test_a_repeated_seed_does_not_take_the_current_version_back(owner: Owner) -> None:
+    """The seed can be repeated: it leaves a contract whose current version is a later one."""
+    number = "SYN-0001"
+    owner.run(
+        ("app.contract_documents", "app.contracts"),
+        "INSERT INTO app.contract_documents (contract_id, city_id, archived, version, "
+        "source_item_id, source_etag, source_path, source_modified_at, source_modified_by, "
+        "content_sha256) SELECT d.contract_id, d.city_id, d.archived, 2, d.source_item_id, "
+        "'dev-etag-2', d.source_path, now(), d.source_modified_by, sha256('second'::bytea) "
+        "FROM app.contract_documents d WHERE d.id = $1",
+        document_id(number),
+    )
+    # Version 2 becomes current with the seeded run's sibling: a run of its own with a chunk.
+    owner.run(
+        (
+            "app.contract_documents",
+            "app.extraction_runs",
+            "app.contract_chunks",
+            "app.ingestion_jobs",
+        ),
+        "WITH v2 AS (SELECT id, contract_id, city_id, archived, content_sha256 "
+        "            FROM app.contract_documents WHERE contract_id = $1 AND version = 2), "
+        "job AS (INSERT INTO app.ingestion_jobs (contract_id, city_id, archived, document_id, "
+        "          content_sha256, kind, status, attempts, submitted_by) "
+        "        SELECT contract_id, city_id, archived, id, content_sha256, 'sync', 'succeeded', "
+        "               1, $2 FROM v2 RETURNING id), "
+        "run AS (INSERT INTO app.extraction_runs (contract_id, city_id, archived, job_id, "
+        "          document_id, stage, status, finished_at) "
+        "        SELECT v2.contract_id, v2.city_id, v2.archived, job.id, v2.id, 'stage_a', "
+        "               'succeeded', now() FROM v2, job RETURNING id) "
+        "INSERT INTO app.contract_chunks (contract_id, city_id, archived, document_id, "
+        "  extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end, "
+        "  search_text) "
+        "SELECT v2.contract_id, v2.city_id, v2.archived, v2.id, run.id, 0, 'second', 1, 1, 0, 6, "
+        "       'second' FROM v2, run",
+        contract_id(number),
+        SERVICE_FOLDER_SYNC,
+    )
+    owner.run(
+        ("app.contract_documents", "app.extraction_runs", "app.contract_chunks"),
+        "UPDATE app.contract_documents SET is_current = false WHERE id = $1",
+        document_id(number),
+    )
+    owner.run(
+        ("app.contract_documents", "app.extraction_runs", "app.contract_chunks"),
+        "UPDATE app.contract_documents d SET is_current = true, current_run_id = "
+        "  (SELECT r.id FROM app.extraction_runs r WHERE r.document_id = d.id) "
+        "WHERE d.contract_id = $1 AND d.version = 2",
+        contract_id(number),
+    )
+    owner._sql._run(seed(owner._sql._connection))
+    rows = owner.run(
+        ("app.contract_documents",),
+        "SELECT version, is_current FROM app.contract_documents WHERE contract_id = $1 "
+        "ORDER BY version",
+        contract_id(number),
+    )
+    assert [tuple(row) for row in rows] == [(1, False), (2, True)]

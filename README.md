@@ -66,6 +66,9 @@ docker compose --env-file .env.dev --profile api up -d --build api worker
   `migrate` (a new database does not):
   `docker compose --env-file .env.dev run --rm migrate python -m lease_rag.infrastructure.backfill_search_text`.
   It fills missing search text and records each contract's current version; it can be repeated.
+  Keep the loader (`--profile ingest`) stopped from before `migrate` until this step has finished:
+  a job that finishes in between could make an older version current, and the step then leaves
+  that contract as it is.
 - `seed` writes the synthetic users, cities, and contracts. It runs only with
   `LEASE_ENVIRONMENT=development` and can be repeated.
 - `api` listens on `127.0.0.1:8000` and connects as `lease_app`, the runtime role. It never

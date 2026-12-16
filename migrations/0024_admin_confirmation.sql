@@ -152,6 +152,44 @@ AS $$
     ORDER BY c.is_system DESC, c.code
 $$;
 
+-- authz.add_city (0007) with one change: two callers that add the same code or name together
+-- both pass its check, and the second insert then failed with an error. It now gets the same
+-- audited "duplicate" answer as a later caller. The route POST /admin/cities exposes this.
+CREATE OR REPLACE FUNCTION authz.add_city(p_code text, p_name text, p_name_ar text) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'city.add';
+    v_actor uuid;
+    v_id uuid;
+    v_denied text := authz._authorize(c_action, 'city:manage', 'city', NULL);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_code IS NULL OR p_code !~ '^[A-Z][A-Z0-9_]{1,31}$'
+       OR p_name IS NULL OR char_length(btrim(p_name)) NOT BETWEEN 1 AND 100
+       OR p_name_ar IS NULL OR char_length(btrim(p_name_ar)) NOT BETWEEN 1 AND 100 THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'city', NULL);
+    END IF;
+    IF EXISTS (SELECT 1 FROM app.cities c
+               WHERE c.code = p_code OR c.name = btrim(p_name) OR c.name_ar = btrim(p_name_ar)) THEN
+        RETURN authz._reject(c_action, 'duplicate', 'city', NULL);
+    END IF;
+    BEGIN
+        -- is_system is never set here; the reserved row is the only system city.
+        INSERT INTO app.cities (code, name, name_ar)
+        VALUES (p_code, btrim(p_name), btrim(p_name_ar))
+        RETURNING id INTO v_id;
+    EXCEPTION WHEN unique_violation THEN
+        RETURN authz._reject(c_action, 'duplicate', 'city', NULL);
+    END;
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'city', v_id::text, NULL);
+    RETURN 'ok';
+END
+$$;
+
 -- Names, the active flag and new spelling variants of a city. NULL leaves a value as it is.
 -- Everything is checked before anything changes. Variants are only added (OPEN-5: no delete).
 CREATE FUNCTION authz.update_city(
@@ -215,14 +253,20 @@ BEGIN
     IF v_detail = '{}'::jsonb THEN
         RETURN 'ok';
     END IF;
-    UPDATE app.cities c
-    SET name = COALESCE(v_name, c.name),
-        name_ar = COALESCE(v_name_ar, c.name_ar),
-        is_active = COALESCE(p_is_active, c.is_active)
-    WHERE c.id = p_city_id;
-    INSERT INTO app.city_variants (city_id, variant, normalized)
-    SELECT p_city_id, btrim(t.variant), authz.normalize_city_name(t.variant)
-    FROM unnest(v_variants) AS t(variant);
+    BEGIN
+        UPDATE app.cities c
+        SET name = COALESCE(v_name, c.name),
+            name_ar = COALESCE(v_name_ar, c.name_ar),
+            is_active = COALESCE(p_is_active, c.is_active)
+        WHERE c.id = p_city_id;
+        INSERT INTO app.city_variants (city_id, variant, normalized)
+        SELECT p_city_id, btrim(t.variant), authz.normalize_city_name(t.variant)
+        FROM unnest(v_variants) AS t(variant);
+    EXCEPTION WHEN unique_violation THEN
+        -- Another transaction took the name or a variant between the check and the writes;
+        -- both writes of this block are undone.
+        RETURN authz._reject(c_action, 'duplicate', 'city', p_city_id::text);
+    END;
     PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'city', p_city_id::text, v_detail);
     RETURN 'ok';
 END
@@ -294,7 +338,10 @@ BEGIN
     IF NOT authz._is_person(p_user_id) THEN
         RETURN authz._reject(c_action, 'unknown_user', 'user', p_user_id::text);
     END IF;
-    SELECT u.is_active INTO v_was_active FROM app.users u WHERE u.id = p_user_id FOR UPDATE;
+    -- NO KEY: two administrators who change each other must not deadlock on the foreign key
+    -- check of their audit rows; changes of one user are still serialized.
+    SELECT u.is_active INTO v_was_active
+    FROM app.users u WHERE u.id = p_user_id FOR NO KEY UPDATE;
     -- A city must exist and not be the reserved one; a city the user does not hold yet must
     -- also be active.
     IF EXISTS (

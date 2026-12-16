@@ -149,8 +149,9 @@ The routes exist now. Where they differ from the proposals above, the backend's 
 | `GET /api/admin/users` with `username` | No `username` (the table has none; the login subject is a credential). `roles` are display names | — |
 | `POST`/`DELETE …/users/{id}/cities…` | `PATCH /api/admin/users/{user_id}`, body with `is_active` (needs `user:manage`) and/or `city_ids`, the full set after the change (needs `user:manage_cities`). Returns the user | One change route (P-15). Each field needs its own permission: `403` otherwise |
 
-Common to all: unknown body fields are a `422`; a malformed, unknown, reserved or out-of-scope
-object in the path or the body is one `404`; changing oneself is a `403`; `409` is a duplicate
+Common to all: unknown body fields and a body value of the wrong form (for example a `city_id`
+that is not a UUID) are a `422`; a malformed ID in the path, and an unknown, reserved or
+out-of-scope object in the path or the body, are one `404`; changing oneself is a `403`; `409` is a duplicate
 (city code or name, spelling variant, contract number).
 
 Also new:
