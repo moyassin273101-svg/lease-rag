@@ -133,6 +133,38 @@ No e-mail address, external subject, token, or other credential is needed by thi
 `{ "city_id": "uuid" }` for the grant. `authz.grant_city` / `authz.revoke_city` enforce no
 self-grant, no system city, and the audit row. The screen is read-only for now.
 
+### As built by the backend (P-15 PR-2) — §2 to §4
+
+The routes exist now. Where they differ from the proposals above, the backend's shape holds
+(the frontend follows the backend); the reasons are given.
+
+| Proposal | As built | Why |
+|---|---|---|
+| `GET /api/admin/pending-contracts` | `GET /api/admin/pending` (`limit`, `cursor`). Each item also has `number_reading: {value, page, confidence}` or `null`. `suggestion.method` is the stored code (for example `label_anchor`) | Path and the extracted contract number with its page are an Architect decision (OPEN-23) |
+| `POST /api/admin/contracts/{id}/city`, body `{city_id}` | `POST /api/admin/pending/{contract_id}/confirm`, body `{city_id, contract_number}`. `204` on success | City and number are confirmed in one transaction (OPEN-23). The number replaces the provisional `DOC-…` one; a number that starts with `DOC-` is a `422` |
+| `404` or `409` for a concurrent confirmation | `404` (the contract no longer waits). `409` means only: the number is used by another contract. Its body names nothing | One documented behaviour; no leak of another contract |
+| `GET /api/cities` | Built as proposed: active cities without the reserved one, `CityOut` | — |
+| `GET /api/admin/cities` with `contract_count` | No `contract_count`. Each item has `is_active`. The reserved city is listed with `is_system: true` | A count would cross the caller's city scope |
+| `POST /api/admin/cities/{id}/variants` | `PATCH /api/admin/cities/{city_id}`, body with any of `name`, `name_ar`, `is_active`, `add_variants` (a list). Returns the city. `POST /api/admin/cities` returns `201` with the city | One change route (P-15). Variants are only added; none is removed (OPEN-5) |
+| `GET /api/admin/users` with `username` | No `username` (the table has none; the login subject is a credential). `roles` are display names | — |
+| `POST`/`DELETE …/users/{id}/cities…` | `PATCH /api/admin/users/{user_id}`, body with `is_active` (needs `user:manage`) and/or `city_ids`, the full set after the change (needs `user:manage_cities`). Returns the user | One change route (P-15). Each field needs its own permission: `403` otherwise |
+
+Common to all: unknown body fields are a `422`; a malformed, unknown, reserved or out-of-scope
+object in the path or the body is one `404`; changing oneself is a `403`; `409` is a duplicate
+(city code or name, spelling variant, contract number).
+
+Also new:
+
+- `GET /api/admin/needs-attention` (`contract:assign_city`): `{items: [{contract_id,
+  contract_number, city, version, reason, since}], next_cursor}`. `reason` is a code
+  (`no_searchable_text`, or the error class of the last attempt).
+- `GET /api/contracts` and `GET /api/contracts/{id}`: `status` is `active`, `expired` or
+  `renewed` (derived, OPEN-24); `renewed_by` is `{contract_id, contract_number}` or `null`. It is
+  `null` for a renewed contract whose renewing contract the caller cannot read.
+- `GET /api/contracts/{id}/versions` (`contract:assign_city`): `{items: [{version, received_at,
+  page_count, state}]}`, newest first; `state` is `current`, `previous` (label «نسخة سابقة»),
+  `pending` or `needs_attention`.
+
 ## 5. Chat
 
 **`POST /api/chat`** — permission to be defined.

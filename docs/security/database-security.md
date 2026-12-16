@@ -198,7 +198,7 @@ Details and the test map are in [docs/design/phase4-plan.md](../design/phase4-pl
 
 ## Implementation status (Phase 5b)
 
-Built by P-15 (PR-1) for the **local development database** and **synthetic contracts** only.
+Built by P-15 (PR-1, PR-2) for the **local development database** and **synthetic contracts** only.
 Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
 
 - **Current version and run** (migration 0022, F-97, F-88). `contract_documents` records which
@@ -207,6 +207,15 @@ Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
   the chunks, and only for a run that succeeded and wrote searchable text; a trigger refuses
   anything else, whoever writes. Search and the contract detail read these columns. Chunks of
   other versions and runs stay stored and are not returned; nothing is deleted.
+- **Administration (PR-2, migration 0024).** City and number of a waiting contract are confirmed
+  by `authz.confirm_contract` in one transaction, with an audit row that holds the old and the
+  new value of both. Cities and users change through `authz.update_city` and
+  `authz.update_user`. The lists that RLS does not open to the runtime role
+  (`authz.list_users`, `authz.list_cities`) return nothing to a caller without the permission.
+  `authz.is_renewed` answers only for a contract the caller can read. `lease_app_rw` got
+  `EXECUTE` on these functions and no table privilege; `lease_authz_definer` got column-level
+  `UPDATE` on `contracts` (number and its confirmation), `cities` (names, active flag) and
+  `users` (active flag), with policies that exclude the reserved city and service principals.
 - **No new grant for the runtime role.** `lease_app_rw` reads the new columns through its
   existing `SELECT` on `contract_documents` under the city policy. It still cannot read
   `extraction_runs` or `ingestion_jobs`.

@@ -121,6 +121,24 @@ Newest first. One entry per executed prompt.
   - Resolved: F-88, F-89, F-90, F-95, F-97. New: F-99 to F-102.
   - An existing development database: run the backfill step once after `migrate` (README), or
     recreate the database.
+- **PR-2, branch `feat/phase5b-admin-api`** (C, D), stacked on PR-1:
+  - Migration `0024_admin_confirmation.sql` (not destructive): `contracts.number_confirmed_at`
+    and `_by`, `cities.is_active`, column privileges and two policies for the definer role,
+    functions `authz.confirm_contract`, `is_renewed`, `list_cities`, `update_city`,
+    `list_users`, `update_user`.
+  - `api/admin.py` (new): `GET /admin/pending`, `POST /admin/pending/{id}/confirm`,
+    `GET /admin/needs-attention`, `GET /cities`, `GET`/`POST /admin/cities`,
+    `PATCH /admin/cities/{id}`, `GET /admin/users`, `PATCH /admin/users/{id}`.
+    `api/contracts.py`: derived `status`, `renewed_by`, `GET /contracts/{id}/versions`.
+    `api/deps.py` (`require_any_permission`), `api/errors.py` (`error_response`),
+    `infrastructure/admin_repository.py` (new), `infrastructure/repositories.py`,
+    `dev/seed.py`, `dev/data.py` (two end dates).
+  - Tests: `tests/db/test_api_admin.py` (new, 54 cases); the test reset restores numbers,
+    renewals, end dates and cities. Policy list, function count, snapshot, route declarations.
+  - Verification: 894 tests passed, coverage 91.7%; Ruff, mypy, project Semgrep rules,
+    check_docs clean.
+  - `docs/design/frontend-api-needs.md` records where the routes differ from §2 to §4.
+  - New: F-103 to F-106.
 
 ### P-14 fixup — three CodeRabbit threads on #16 and #17 — 2026-12-16
 - Branches `feat/phase4-ingestion` (PR #16) and `feat/phase5a-search` (PR #17, with #16 merged
@@ -867,3 +885,7 @@ Newest first. One entry per executed prompt.
 | F-100 | Low | P-15 PR-1: the backfill job (F-95) and the existing-row step of the current version run with the migration login as the owner role, in a transaction in which row level security of `contract_chunks`, `contract_fields`, `contract_documents` and `extraction_runs` is not forced for the owner. Contract text is read into the job's memory to compute the search text; nothing is logged but counts. The same pattern exists in migration 0013 and in the development seed. A SQL migration could not do it (a repository test refuses a migration that lifts forced row level security, and the normalization lives in Python) | Open — to accept as a deployment step, or to replace by re-processing before any long-lived environment |
 | F-101 | Info | P-15 PR-1: there is one fetch login. "Owning" a source item is therefore proof of knowing the eTag of its latest registered version, not a per-login namespace. Whoever holds the fetch credential **and** the item's current eTag can still register a version. The eTag of the development tool is derived from the file content | Open — per-source logins or namespaces belong to the Graph fetcher (Phase 4b) |
 | F-102 | Info | P-15 PR-1: page rows now follow the current run (F-89), so the text source and OCR confidence of earlier runs of the same version are overwritten. Fields and chunks of earlier runs are kept | Open — information; page evidence per run needs a destructive change of the page key |
+| F-103 | Low | P-15 PR-2: `renewed_by` on `/contracts` names the renewing contract (ID and number) to every caller who can read it. For a holder of `contract:read_all` who reads that second contract only through that permission, no `contract.read` audit row is written for it (the row is written for the listed contract only) | Open — Architect to decide: audit it, or show the link only with own access |
+| F-104 | Low | P-15 PR-2: `cities.is_active = false` is enforced where this prompt changes data: a confirmation into the city and a new grant of it through `PATCH /admin/users/{id}` are refused, and `GET /cities` leaves it out. The older functions `authz.assign_contract_city`, `authz.move_contract` and `authz.grant_city` (no route calls the first two) do not check the flag; existing contracts, grants and suggestions of the city stay as they are | Open — Architect to define what an inactive city means |
+| F-105 | Info | P-15 PR-2: no route or function sets `contracts.renews_contract_id` (`authz.link_renewal` of ADR-0006 is not built; the confirmation body has no such field). The status `renewed` is derived and tested with seeded and test data only | Open — next prompt |
+| F-106 | Info | P-15 PR-2: contracts that exist before migration 0024 keep `number_confirmed_at` empty, so they do not make another contract `renewed` until confirmed. Only development databases exist; the seed marks seeded contracts with a city as confirmed, and a recreated database needs nothing. Also: the audit row of a confirmation holds the old and the new contract number (required by OPEN-23), the first contract-derived value in `audit_log.detail` | Open — information |
