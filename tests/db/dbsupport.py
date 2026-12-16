@@ -289,6 +289,16 @@ class Owner:
                 "DELETE FROM app.cities WHERE NOT is_system AND id <> ALL($1::uuid[])",
                 [city_id(city.code) for city in CITIES],
             )
+            # Two steps: names are unique, and a test may have given one seeded city the name of
+            # another, so every seeded city first gets a temporary name of its own.
+            for city in CITIES:
+                self._sql.execute(
+                    "UPDATE app.cities SET name = 'reset-' || code, name_ar = 'reset-' || code "
+                    "WHERE id = $1 AND (name, name_ar) IS DISTINCT FROM ($2, $3)",
+                    city_id(city.code),
+                    city.name,
+                    city.name_ar,
+                )
             for city in CITIES:
                 self._sql.execute(
                     "UPDATE app.cities SET name = $2, name_ar = $3, is_active = true "
