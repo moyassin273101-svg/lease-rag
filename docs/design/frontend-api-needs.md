@@ -271,7 +271,8 @@ Response:
       "city_name": "الرياض",
       "page": 3,
       "snippet": "plain text",
-      "highlights": [{ "start": 12, "end": 18 }]
+      "highlights": [{ "start": 12, "end": 18 }],
+      "newer_version_pending": false
     }
   ],
   "request_id": "string"
@@ -295,9 +296,12 @@ Response:
   Results come from the newest extraction of each contract; archived contracts are never
   returned. A query of question words only returns an empty list.
 - **Backend (P-15 PR-1):** every result carries `newer_version_pending` (boolean). It is `true`
-  when the contract has a newer document version that is not the current one (queued, failed,
-  or without text); the passage then comes from the version before it. The notice
+  when the contract has a version above its current one (queued, failed, or without text).
+  The passage always comes from the **current** version, which is not necessarily the one just
+  below the newest (version 1 stays current while version 2 failed and version 3 is queued);
+  a contract with no current version has no passages. The notice
   "توجد نسخة أحدث لم تُعالج بعد" is **not built in the frontend yet**: since the review of #20
   the search parser accepts the field and carries it as `newerVersionPending`, and nothing shows
   it; the detail parser ignores it. `GET /api/contracts/{id}` carries the same field, and its
-  `page_count` is the current version's (0 while no version has been processed).
+  `page_count` is the current version's: 0 while no version is current, which includes a
+  version that was processed but gave no searchable text.

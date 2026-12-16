@@ -134,6 +134,11 @@ describe('parseSearchResponse', () => {
     })
   })
 
+  it('carries a pending newer version through to the result', () => {
+    const body = { ...OK, results: [result({ newer_version_pending: true })] }
+    expect(parseSearchResponse(body)?.results[0]?.newerVersionPending).toBe(true)
+  })
+
   it.each([
     ['not an object', 'x'],
     ['missing results', { request_id: 'r' }],
