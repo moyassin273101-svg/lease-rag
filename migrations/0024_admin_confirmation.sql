@@ -36,6 +36,11 @@ CREATE POLICY cities_authz_update ON app.cities
     USING (pg_has_role(session_user, 'lease_app_rw', 'MEMBER') AND NOT is_system)
     WITH CHECK (pg_has_role(session_user, 'lease_app_rw', 'MEMBER') AND NOT is_system);
 
+-- No suggestion of an inactive city: the loader's city list (0019) no longer shows one. The
+-- loader keeps its column privileges as they are; the row is hidden by the policy.
+ALTER POLICY cities_loader_select ON app.cities
+    USING (is_active AND EXISTS (SELECT 1 FROM app.users u JOIN app.user_roles ur ON ur.user_id = u.id JOIN app.role_permissions rp ON rp.role_id = ur.role_id JOIN app.permissions p ON p.id = rp.permission_id WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::uuid AND u.is_active AND p.code = 'contract:ingest'));
+
 -- The user list shows a name and the active flag; no e-mail address and no login subject.
 GRANT SELECT (display_name), UPDATE (is_active) ON app.users TO lease_authz_definer;
 CREATE POLICY users_authz_update ON app.users
@@ -380,6 +385,137 @@ BEGIN
             END IF;
         END LOOP;
     END IF;
+    RETURN 'ok';
+END
+$$;
+
+-- ------------------------------------------------------------------ inactive cities (F-104)
+-- Decided by the project lead (HANDOFF section 4): an inactive city gets no new contract, no
+-- suggestion and no new user grant. Its contracts stay readable for the users who hold it, and
+-- an administrator can move them to another city. authz.confirm_contract and authz.update_user
+-- (below and above) follow the rule already; these three older functions (0015) are restated
+-- with one change each: the target city must be active. The answer stays `invalid_city`.
+CREATE OR REPLACE FUNCTION authz.grant_city(p_user_id uuid, p_city_id uuid) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'city.grant';
+    v_actor uuid;
+    v_denied text := authz._authorize(c_action, 'user:manage_cities', 'user', p_user_id::text);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_user_id IS NULL OR p_city_id IS NULL THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'user', NULL);
+    END IF;
+    IF p_user_id = v_actor THEN
+        RETURN authz._reject(c_action, 'self', 'user', p_user_id::text);
+    END IF;
+    IF NOT authz._is_person(p_user_id) THEN
+        RETURN authz._reject(c_action, 'unknown_user', 'user', p_user_id::text);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM app.cities c
+                   WHERE c.id = p_city_id AND NOT c.is_system AND c.is_active) THEN
+        RETURN authz._reject(c_action, 'invalid_city', 'user', p_user_id::text);
+    END IF;
+    IF EXISTS (SELECT 1 FROM app.user_cities uc WHERE uc.user_id = p_user_id AND uc.city_id = p_city_id) THEN
+        RETURN authz._reject(c_action, 'no_change', 'user', p_user_id::text);
+    END IF;
+    INSERT INTO app.user_cities (user_id, city_id, granted_by) VALUES (p_user_id, p_city_id, v_actor);
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'user', p_user_id::text,
+                         jsonb_build_object('city_id', p_city_id));
+    RETURN 'ok';
+END
+$$;
+
+CREATE OR REPLACE FUNCTION authz.assign_contract_city(p_contract_id uuid, p_city_id uuid) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'contract.assign_city';
+    c_unassigned CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
+    v_actor uuid;
+    v_current uuid;
+    v_archived boolean;
+    v_suggested uuid;
+    v_denied text := authz._authorize(c_action, 'contract:assign_city', 'contract', p_contract_id::text);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_contract_id IS NULL OR p_city_id IS NULL THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'contract', NULL);
+    END IF;
+    SELECT c.city_id, c.archived INTO v_current, v_archived
+    FROM app.contracts c WHERE c.id = p_contract_id FOR UPDATE;
+    -- An unknown contract and one that already has a city get the same answer.
+    IF v_current IS DISTINCT FROM c_unassigned THEN
+        RETURN authz._reject(c_action, 'not_unassigned', 'contract', p_contract_id::text);
+    END IF;
+    IF v_archived THEN
+        RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM app.cities c
+                   WHERE c.id = p_city_id AND NOT c.is_system AND c.is_active) THEN
+        RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
+    END IF;
+    SELECT s.suggested_city_id INTO v_suggested
+    FROM app.city_suggestions s
+    WHERE s.contract_id = p_contract_id
+    ORDER BY s.created_at DESC, s.id
+    LIMIT 1;
+    UPDATE app.contracts c SET city_id = p_city_id WHERE c.id = p_contract_id;
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'contract', p_contract_id::text,
+        jsonb_build_object(
+            'from_city_id', c_unassigned,
+            'to_city_id', p_city_id,
+            'suggestion', CASE WHEN v_suggested IS NULL THEN 'no_suggestion'
+                               WHEN v_suggested = p_city_id THEN 'confirmed'
+                               ELSE 'corrected' END));
+    RETURN 'ok';
+END
+$$;
+
+CREATE OR REPLACE FUNCTION authz.move_contract(p_contract_id uuid, p_target_city_id uuid) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'contract.move';
+    c_unassigned CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
+    v_actor uuid;
+    v_current uuid;
+    v_archived boolean;
+    v_denied text := authz._authorize(c_action, 'contract:change_city', 'contract', p_contract_id::text);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_contract_id IS NULL OR p_target_city_id IS NULL THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'contract', NULL);
+    END IF;
+    SELECT c.city_id, c.archived INTO v_current, v_archived
+    FROM app.contracts c WHERE c.id = p_contract_id FOR UPDATE;
+    -- An unknown contract and an unassigned one get the same answer.
+    IF v_current IS NULL OR v_current = c_unassigned THEN
+        RETURN authz._reject(c_action, 'invalid_contract', 'contract', p_contract_id::text);
+    END IF;
+    IF v_archived THEN
+        RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM app.cities c
+                   WHERE c.id = p_target_city_id AND NOT c.is_system AND c.is_active) THEN
+        RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
+    END IF;
+    IF v_current = p_target_city_id THEN
+        RETURN authz._reject(c_action, 'no_change', 'contract', p_contract_id::text);
+    END IF;
+    UPDATE app.contracts c SET city_id = p_target_city_id WHERE c.id = p_contract_id;
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'contract', p_contract_id::text,
+        jsonb_build_object('from_city_id', v_current, 'to_city_id', p_target_city_id));
     RETURN 'ok';
 END
 $$;

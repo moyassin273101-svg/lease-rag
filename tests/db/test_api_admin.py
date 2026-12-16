@@ -190,6 +190,19 @@ def test_the_queue_lists_the_waiting_contracts_with_suggestion_and_number_readin
     assert item["number_reading"]["page"] == 1
 
 
+def test_the_queue_shows_no_suggestion_of_an_inactive_city(
+    client: TestClient, owner: Owner
+) -> None:
+    owner.run(
+        ("app.cities",), "UPDATE app.cities SET is_active = false WHERE id = $1", city_id("JEDDAH")
+    )
+    login(client, "admin")
+    (item,) = client.get("/admin/pending").json()["items"]
+    assert item["id"] == str(PENDING)
+    assert item["suggestion"] is None
+    assert item["number_reading"] is not None
+
+
 def test_the_queue_is_paged_by_an_opaque_cursor(client: TestClient, owner: Owner) -> None:
     added = [add_pending(owner, f"DOC-TEST{n:04d}") for n in range(2)]
     login(client, "admin")

@@ -78,6 +78,8 @@ class AdminUserRow:
 
 
 # Contracts waiting in the reserved city, oldest first. The suggestion is the newest stored one;
+# a suggestion of a city that is no longer active is not shown (F-104; the city list comes from
+# authz.list_cities(), which answers a holder of contract:assign_city, the queue's permission);
 # the number reading is the best "contract_number" field of the current run. Both are data for
 # the administrator, never an access decision. No other contract text is read.
 _PENDING = (
@@ -90,12 +92,14 @@ _PENDING = (
     "f.value_text AS reading_value, f.page_number AS reading_page, "
     "f.confidence AS reading_confidence "
     "FROM app.contracts c "
-    "LEFT JOIN LATERAL (SELECT g.confidence, g.method, ci.id AS city_id, ci.code, ci.name, "
-    "                          ci.name_ar "
-    "                   FROM app.city_suggestions g "
-    "                   JOIN app.cities ci ON ci.id = g.suggested_city_id "
-    "                   WHERE g.contract_id = c.id "
-    "                   ORDER BY g.created_at DESC, g.id LIMIT 1) s ON true "
+    "LEFT JOIN LATERAL (SELECT n.* FROM ("
+    "                     SELECT g.confidence, g.method, ci.id AS city_id, ci.code, ci.name, "
+    "                            ci.name_ar, ci.is_active "
+    "                     FROM app.city_suggestions g "
+    "                     JOIN authz.list_cities() ci ON ci.id = g.suggested_city_id "
+    "                     WHERE g.contract_id = c.id "
+    "                     ORDER BY g.created_at DESC, g.id LIMIT 1) n "
+    "                   WHERE n.is_active) s ON true "
     "LEFT JOIN LATERAL (SELECT x.value_text, x.page_number, x.confidence "
     "                   FROM app.contract_fields x "
     "                   JOIN app.contract_documents d ON d.id = x.document_id "
