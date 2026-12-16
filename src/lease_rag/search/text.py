@@ -116,10 +116,11 @@ def index_text(text: str) -> str:
 CONTEXT_FIELDS: Final = frozenset({"contract_number", "lessor_name", "lessee_name", "unit_number"})
 
 
-def chunk_search_text(text: str, context_values: str) -> str:
+def chunk_search_text(text: str, indexed_context: str) -> str:
     """The stored search text of one chunk: its own terms, then those of the contract's
-    identifying values. One function for the loader and for the backfill of older chunks."""
-    return f"{index_text(text)} {index_text(context_values)}".strip()
+    identifying values, already indexed once per run with ``index_text``. One function for the
+    loader and for the backfill of older chunks."""
+    return f"{index_text(text)} {indexed_context}".strip()
 
 
 def query_terms(query: str) -> list[str]:
