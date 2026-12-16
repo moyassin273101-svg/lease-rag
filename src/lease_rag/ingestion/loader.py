@@ -51,7 +51,7 @@ from lease_rag.ingestion.stage_a import (
     write_atomic,
 )
 from lease_rag.log import configure_logging
-from lease_rag.search.text import CONTEXT_FIELDS, chunk_search_text
+from lease_rag.search.text import CONTEXT_FIELDS, chunk_search_text, index_text
 
 logger = logging.getLogger(__name__)
 
@@ -315,10 +315,13 @@ class Loader:
         # Every chunk is also findable by what identifies its contract (the number and the
         # parties as read), because a clause on page 3 does not repeat them.
         # In a fixed order (name, place), so that the backfill job writes the same text.
-        context = " ".join(
-            f.value
-            for f in sorted(fields, key=lambda f: (f.name, f.page, f.char_start))
-            if f.name in CONTEXT_FIELDS
+        # Indexed once per run, not once per chunk.
+        context = index_text(
+            " ".join(
+                f.value
+                for f in sorted(fields, key=lambda f: (f.name, f.page, f.char_start))
+                if f.name in CONTEXT_FIELDS
+            )
         )
         search_texts = [chunk_search_text(c.text, context) for c in chunks]
         # Only a run that wrote searchable text may become current; without it the version
