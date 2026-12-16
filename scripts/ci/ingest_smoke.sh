@@ -4,8 +4,9 @@
 #   sh scripts/ci/ingest_smoke.sh        # needs .env.dev, a migrated and seeded database, and
 #                                        # the image lease-rag-ingest:local
 #
-# Registers two synthetic contracts (one text-layer, one scanned) as lease_fetch, starts the three
-# Stage A sandboxes and the loader, waits until both jobs succeeded, and then checks on the
+# Registers two synthetic contracts (one text-layer, one scanned) and a changed copy of the first
+# as lease_fetch, starts the three Stage A sandboxes and the loader, waits until the jobs
+# succeeded, counts what was loaded for the two submitted document versions, and then checks on the
 # RUNNING sandboxes what T16 asks for: no network, no credential, a read-only root file system.
 # Reads state as the database superuser inside the db container (inspection only, as the
 # pg_hba check of the workflow does). Prints counts and status codes, never contract text.
@@ -35,45 +36,77 @@ for name in syn-001-text syn-003-scanned; do
   [ -f "tests/fixtures/synthetic/${name}.pdf" ] || fail "tests/fixtures/synthetic/${name}.pdf is missing: generate the synthetic set first"
 done
 
-# The checks below count the documents of these two source items. They are right only if each
-# item has ONE version: a "new_version" answer means the database holds other content under
-# these names from an earlier run, and the counts would mix the two.
+# The checks count the rows of the document versions submitted in THIS run, found by the hash of
+# the submitted bytes (unique per document version), never by file name: the same name can hold
+# older versions that were loaded by an earlier run.
+document_id() {
+  # $1: a PDF file. Prints the ID of the document version with these bytes, or nothing.
+  digest="$(sha256sum "$1" | cut -c1-64)"
+  case "${digest}" in *[!0-9a-f]* | "") fail "no SHA-256 for $1" ;; esac
+  echo "SELECT id FROM app.contract_documents WHERE content_sha256 = decode('${digest}', 'hex')" | sql
+}
+
 registered="$(compose run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf)"
 echo "${registered}"
-if echo "${registered}" | grep -Ev ': (new_contract|duplicate)$' | grep -q .; then
-  fail "the smoke files are registered with other content already: recreate the development database"
+if echo "${registered}" | grep -Ev ': (new_contract|new_version|duplicate)$' | grep -q .; then
+  fail "a smoke file was not registered"
 fi
+
+# A changed file under the name of the first one: another version of the same source item. It is
+# loaded too, and the checks below must not count it.
+CHANGED_DIR="tests/fixtures/synthetic/.smoke-changed"
+rm -rf "${CHANGED_DIR}"
+mkdir -p "${CHANGED_DIR}"
+trap 'rm -rf "${CHANGED_DIR}"' EXIT
+{
+  cat tests/fixtures/synthetic/syn-001-text.pdf
+  printf '\n%%%% changed copy of the smoke run\n'
+} > "${CHANGED_DIR}/syn-001-text.pdf"
+changed="$(LEASE_REGISTER_INPUT="./${CHANGED_DIR}" compose run --rm register /input/syn-001-text.pdf)"
+echo "changed copy, ${changed}"
+if echo "${changed}" | grep -Ev ': (new_version|duplicate)$' | grep -q .; then
+  fail "the changed copy was not registered as a version of the same source item"
+fi
+
+TEXT_ID="$(document_id tests/fixtures/synthetic/syn-001-text.pdf)"
+SCANNED_ID="$(document_id tests/fixtures/synthetic/syn-003-scanned.pdf)"
+CHANGED_ID="$(document_id "${CHANGED_DIR}/syn-001-text.pdf")"
+for id in "${TEXT_ID}" "${SCANNED_ID}" "${CHANGED_ID}"; do
+  case "${id}" in *[!0-9a-f-]* | "") fail "a submitted document version was not found" ;; esac
+done
+[ "${CHANGED_ID}" != "${TEXT_ID}" ] || fail "the changed copy is not a document version of its own"
+SUBMITTED="'${TEXT_ID}', '${SCANNED_ID}'"
+
 # shellcheck disable=SC2086  # the list is meant to be split
 compose --profile ingest up --detach $SANDBOXES loader
 
-JOBS="SELECT count(*) FILTER (WHERE j.status = 'succeeded') || ' ' ||
-             count(*) FILTER (WHERE j.status NOT IN ('queued', 'running', 'succeeded'))
-      FROM app.ingestion_jobs j JOIN app.contract_documents d ON d.id = j.document_id
-      WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')"
+# Documents with a succeeded job, and jobs that ended otherwise, of the given document versions.
+jobs() {
+  echo "SELECT count(DISTINCT j.document_id) FILTER (WHERE j.status = 'succeeded') || ' ' ||
+               count(*) FILTER (WHERE j.status NOT IN ('queued', 'running', 'succeeded'))
+        FROM app.ingestion_jobs j WHERE j.document_id IN ($1)" | sql
+}
 
 attempt=0
 while :; do
-  state="$(echo "$JOBS" | sql)"
+  state="$(jobs "${SUBMITTED}, '${CHANGED_ID}'")"
   succeeded="${state% *}"
   broken="${state#* }"
-  echo "jobs succeeded: ${succeeded}/2, ended otherwise: ${broken}"
+  echo "documents loaded: ${succeeded}/3, jobs ended otherwise: ${broken}"
   [ "${broken}" = "0" ] || fail "an ingestion job did not succeed"
-  [ "${succeeded}" = "2" ] && break
+  [ "${succeeded}" = "3" ] && break
   attempt=$((attempt + 1))
   [ "${attempt}" -lt 100 ] || fail "the ingestion jobs did not finish in time"
   sleep 3
 done
+[ "$(jobs "${SUBMITTED}")" = "2 0" ] || fail "expected both submitted documents loaded"
 
-LOADED="SELECT (SELECT count(*) FROM app.contract_pages p JOIN app.contract_documents d
-                 ON d.id = p.document_id WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')) || ' ' ||
-               (SELECT count(DISTINCT p.text_source) FROM app.contract_pages p
-                 JOIN app.contract_documents d ON d.id = p.document_id
-                 WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')) || ' ' ||
-               (SELECT count(*) FROM app.contract_chunks c JOIN app.contract_documents d
-                 ON d.id = c.document_id WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')) || ' ' ||
-               (SELECT count(*) FROM app.contract_fields f JOIN app.contract_documents d
-                 ON d.id = f.document_id WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned') AND f.verified)"
-loaded="$(echo "$LOADED" | sql)"
+loaded="$(echo "SELECT (SELECT count(*) FROM app.contract_pages WHERE document_id IN (${SUBMITTED})) || ' ' ||
+                       (SELECT count(DISTINCT text_source) FROM app.contract_pages
+                         WHERE document_id IN (${SUBMITTED})) || ' ' ||
+                       (SELECT count(*) FROM app.contract_chunks WHERE document_id IN (${SUBMITTED})) || ' ' ||
+                       (SELECT count(*) FROM app.contract_fields
+                         WHERE document_id IN (${SUBMITTED}) AND verified)" | sql)"
 echo "pages, text sources, chunks, verified fields: ${loaded}"
 # shellcheck disable=SC2086  # four numbers, split on purpose
 set -- $loaded
@@ -81,6 +114,14 @@ set -- $loaded
 [ "$2" = "2" ] || fail "expected a text-layer and an OCR contract"
 [ "$3" -ge 8 ] || fail "expected chunks for both contracts"
 [ "$4" = "0" ] || fail "a machine-read field is marked verified"
+
+# The count by ID leaves the other version out: the same source items hold more pages than the
+# 6 counted above (the changed copy is loaded), so a count by file name would have been wrong.
+by_name="$(echo "SELECT count(*) FROM app.contract_pages p JOIN app.contract_documents d
+                   ON d.id = p.document_id
+                 WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')" | sql)"
+echo "pages of every version under the two names: ${by_name}"
+[ "${by_name}" -gt 6 ] || fail "the changed copy was not loaded as a version of its own"
 
 for service in $SANDBOXES; do
   container="$(compose --profile ingest ps --quiet "${service}")"
