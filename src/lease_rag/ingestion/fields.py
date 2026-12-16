@@ -149,32 +149,41 @@ def suggest_city(
     ``cities``: city ID -> Arabic names and spelling variants. The first location label wins; a
     value naming no city or more than one gives no suggestion.
     """
-    folded_names = [
-        (city_id, fold(name).text) for city_id, names in cities.items() for name in names
+    names = [
+        (city_id, words)
+        for city_id, spellings in cities.items()
+        for spelling in spellings
+        if (words := _words(fold(spelling).text))
     ]
     for number, text in pages:
         match = _LOCATION_RE.search(fold(text).text)
         if match is None:
             continue
-        value = match.group(1).split(" - ")[0].split(" = ")[0].strip()
-        if value.startswith(_CITY_WORD + " "):
-            value = value[len(_CITY_WORD) + 1 :]
-        hits = {
-            city_id
-            for city_id, name in folded_names
-            if name and (value == name or value.startswith(name + " "))
-        }
-        # Every known city named anywhere in the value, also after "and" (the letter waw).
-        padded = f" {value} "
-        mentioned = {
-            city_id
-            for city_id, name in folded_names
-            if name and (f" {name} " in padded or f" و{name} " in padded)
-        }
-        if len(hits) == 1 and mentioned <= hits:
-            return CitySuggestion(hits.pop(), number)
+        # What follows a dash or an equals sign is the district or the street, not the city.
+        words = _words(match.group(1).split(" - ")[0].split(" = ")[0])
+        if words[:1] == [_CITY_WORD]:
+            words = words[1:]
+        leading = {city_id for city_id, name in names if words[: len(name)] == name}
+        mentioned = {city_id for city_id, name in names if _names(words, name)}
+        if len(leading) == 1 and mentioned == leading:
+            return CitySuggestion(leading.pop(), number)
         return None
     return None
+
+
+def _words(text: str) -> list[str]:
+    """The words of ``text``; spaces and every punctuation mark separate them."""
+    return re.findall(r"\w+", text)
+
+
+def _names(words: list[str], name: list[str]) -> bool:
+    """Whether ``name`` stands in ``words`` as whole words, also after "and" (the letter waw)."""
+    size = len(name)
+    for start in range(len(words) - size + 1):
+        window = words[start : start + size]
+        if window == name or [window[0].removeprefix("و"), *window[1:]] == name:
+            return True
+    return False
 
 
 # --- Chunks -----------------------------------------------------------------------------------

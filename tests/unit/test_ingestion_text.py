@@ -210,3 +210,45 @@ def test_no_city_when_the_location_names_two_cities() -> None:
     one = suggest_city([(1, "موقع العقار: الرياض - طريق جدة القديم")], CITIES)
     assert one is not None  # what follows the separator is the street, not the city
     assert one.city_id == "c-riyadh"
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "الرياض وجدة",
+        "الرياض وجدة، حي المثال",
+        "الرياض، جدة",
+        "الرياض/جدة",
+        "الرياض (جدة)",
+        "مدينة الرياض وجده.",
+        "جدة والمدينة المنورة",
+    ],
+)
+def test_no_city_when_two_cities_are_joined_or_punctuated(location: str) -> None:
+    assert suggest_city([(1, f"موقع العقار: {location}")], CITIES) is None
+
+
+@pytest.mark.parametrize(
+    ("location", "city_id"),
+    [
+        ("الرياض", "c-riyadh"),
+        ("الرياض، حي المثال", "c-riyadh"),
+        ("مدينة جدة.", "c-jeddah"),
+        ("المدينة المنورة، حي المثال", "c-madinah"),
+    ],
+)
+def test_one_city_gives_that_city(location: str, city_id: str) -> None:
+    suggestion = suggest_city([(3, f"موقع العقار: {location}")], CITIES)
+    assert suggestion is not None
+    assert (suggestion.city_id, suggestion.page) == (city_id, 3)
+
+
+@pytest.mark.parametrize("location", ["الرياضية", "جدةالقديمة", "الرياضي، حي المثال"])
+def test_a_city_name_that_only_starts_another_word_is_not_matched(location: str) -> None:
+    assert suggest_city([(1, f"موقع العقار: {location}")], CITIES) is None
+
+
+def test_a_longer_word_does_not_count_as_a_second_city() -> None:
+    one = suggest_city([(1, "موقع العقار: جدة، شارع الرياضيين")], CITIES)
+    assert one is not None
+    assert one.city_id == "c-jeddah"
