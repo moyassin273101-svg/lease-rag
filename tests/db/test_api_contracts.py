@@ -71,7 +71,7 @@ def test_contract_fields_are_an_allow_list(client: TestClient) -> None:
         "archived": False,
     }
     detail = client.get(f"/contracts/{contract_id('SYN-0002')}").json()
-    assert detail == {**item, "page_count": 3}
+    assert detail == {**item, "page_count": 3, "newer_version_pending": False}
     # SYN-0002 renews SYN-0001; the link is not exposed.
     assert "renews" not in str(detail)
 

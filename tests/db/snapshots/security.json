@@ -668,6 +668,20 @@
    ]
   },
   {
+   "name": "app.contract_documents.attention",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner",
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.attention_at",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner",
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.contract_documents.city_id",
    "acl": [
     "lease_ingest_definer=ar/lease_db_owner"
@@ -686,9 +700,21 @@
    ]
   },
   {
+   "name": "app.contract_documents.current_run_id",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.contract_documents.id",
    "acl": [
     "lease_ingest_definer=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.is_current",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
    ]
   },
   {
@@ -700,7 +726,7 @@
   {
    "name": "app.contract_documents.source_etag",
    "acl": [
-    "lease_ingest_definer=a/lease_db_owner"
+    "lease_ingest_definer=ar/lease_db_owner"
    ]
   },
   {
@@ -821,6 +847,18 @@
    "name": "app.contract_fields.verified",
    "acl": [
     "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_pages.ocr_confidence",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_pages.text_source",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
    ]
   },
   {
@@ -1374,6 +1412,28 @@
   },
   {
    "table": "app.contract_documents",
+   "name": "contract_documents_ingestfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_ingestfn_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_ingest_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.contract_documents",
    "name": "contract_documents_loader_select",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -1459,6 +1519,17 @@
    "cmd": "SELECT",
    "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_pages.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
    "with_check": null
+  },
+  {
+   "table": "app.contract_pages",
+   "name": "contract_pages_loader_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "UPDATE",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_pages.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_pages.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
   },
   {
    "table": "app.contracts",
@@ -2090,6 +2161,18 @@
  ],
  "functions": [
   {
+   "name": "app.contract_documents_guard_current()",
+   "owner": "lease_db_owner",
+   "security_definer": false,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_db_owner=X/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.contracts_never_back_to_unassigned()",
    "owner": "lease_db_owner",
    "security_definer": false,
@@ -2580,6 +2663,18 @@
    ]
   },
   {
+   "name": "ingest._enqueue(p_source_item_id text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea, p_is_version boolean, p_previous_etag text)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
    "name": "ingest._fetch_audit(p_outcome text, p_document uuid, p_detail jsonb)",
    "owner": "lease_ingest_definer",
    "security_definer": true,
@@ -2606,6 +2701,19 @@
   },
   {
    "name": "ingest.enqueue_document(p_source_item_id text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_fetch_x=X/lease_ingest_definer",
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.enqueue_version(p_source_item_id text, p_previous_etag text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea)",
    "owner": "lease_ingest_definer",
    "security_definer": true,
    "volatility": "v",
