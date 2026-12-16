@@ -113,6 +113,74 @@ exists yet, so the procedure itself is not verified there):
 | Failed-login audit | Every call audited | Successes audited per call; failures aggregated per subject and window (F-51) |
 | Rate limit value | 120/min was a development assumption | ADR-0010 addendum: 120 requests per minute per user, fixed window; chat 10 per minute |
 
+## Implementation status (Phase 4)
+
+Built by P-14 (PR-B) for the **local development database** and **synthetic contracts** only.
+Details and the test map are in [docs/design/phase4-plan.md](../design/phase4-plan.md).
+
+**What exists in addition**
+
+- `ingest.enqueue_document` (migration 0019, owner `lease_ingest_definer`): the only way a
+  document enters the database, and the only thing the login `lease_fetch` (group
+  `lease_fetch_x`) can do there (T38). It takes the source's provenance values and the content
+  hash; it cannot set a city, a contract number, a status, or any authorization data; it returns
+  `new_contract`, `new_version`, `duplicate`, or `rejected:invalid_argument`. The definer's new
+  privileges are usable only inside a call made by a member of `lease_fetch_x`.
+- A new contract starts in the reserved city with the provisional number `DOC-<16 hex digits of
+  the content hash>` (OPEN-23).
+- The loader may read the city list: column `SELECT` on `cities (id, name_ar, is_system)` and
+  `city_variants (city_id, variant)` for `lease_ingest_rw`, with a policy on `contract:ingest`.
+  City names are reference data; this is what the city **suggestion** (M5) needs. Nothing else of
+  the loader's access changed: contract data stays job-scoped (T31).
+- Stage A (ADR-0004, ADR-0009) as three containers from one image (`Dockerfile.ingest`, uid
+  10001): no network (`network_mode: none`), no credential variable, read-only root file system,
+  tmpfs `/tmp`, all capabilities dropped, and one volume (the scratch directory). Each step runs
+  in a fresh process with a time limit and an environment of two variables. Verified on running
+  containers by `scripts/ci/ingest_smoke.sh` (CI and locally) and declared in T16.
+- Stage B loader as `lease_ingest`: validates every Stage A result against a strict schema with
+  size limits, cross-checks the page counts of A0 and A1 and the pages produced and the content
+  hash against the job's (`integrity_mismatch` otherwise, nothing loaded, T22), and writes the
+  extraction run, pages, fields, chunks, and the city suggestion in one transaction. Fields and
+  chunks carry the document version, the run, the page, and character offsets. No machine-read
+  value is marked verified (T32).
+- Logs of the loader, the sandboxes, and the register tool hold job IDs, counts, and result codes;
+  audit rows of `sync.document` hold the result code, the version, and the job ID — no path, no
+  file name, no person's address.
+
+- The loader takes a worker label of its own per process (the configured label plus a random
+  part), because the job functions compare the label: a replaced or second loader cannot renew,
+  fail, or finish another process's claim. Every attempt gets a scratch directory with a new
+  name, so a step left from an earlier attempt cannot publish into it. A directory left by a
+  loader that was stopped hard is removed by a running loader once it is older than the Stage A
+  time limit plus one lease (about 35 minutes with the defaults); until then, and while no
+  loader runs, the copy of the PDF and the intermediate text stay on the scratch volume.
+- In `compose.yaml` the loader and the register tool are on a network without a route out
+  (`internal: true`), shared only with the database (ADR-0007). This is the development
+  declaration, checked by a test on the file; no production network exists yet.
+- The loader opens a Stage A result without following a link and without waiting, and reads it
+  only if it is a regular file: a sandbox cannot stall the loader with a FIFO at that path.
+
+**Not built, and limits to know**
+
+- The Graph fetcher (Phase 4b; OPEN-17, OPEN-18) and file storage for production (OPEN-8): in
+  development the files are in a compose volume, written by the register tool, read-only for the
+  loader.
+- The three sandboxes share the scratch volume and one uid, so a compromised step could read or
+  change the files of another job that is in flight (finding F-80). The loader's schema
+  validation and cross-checks limit what a changed result can do; a per-job mount needs an
+  orchestrator that starts one container per job, which this phase did not build. For the same
+  reason the A0 and A1 results are not independent evidence: a compromised step can write both.
+  **Release blocker (Architect, 2026-12-15):** accepted for development with synthetic data
+  only; isolation per job and per step is required before any real contract.
+- The job functions do not check a claim generation, only the job, the worker label, and a live
+  lease (F-84). Unique labels per process cover replaced and duplicated loaders.
+- A new document version becomes the contract's latest version when it is registered, before
+  Stage A has validated it (F-88); pages are kept per document version, so a re-processing run
+  does not replace their text source and OCR confidence (F-89); whoever holds the `lease_fetch`
+  credential can register a new version for any existing source item (F-90). All three need a
+  decision before the Graph fetcher (Phase 4b).
+- No embedding, no search, no model call (PR-C and Phase 5).
+
 ## 1. Data classification
 
 Everything derived from a contract carries the classification of the contract.
@@ -835,6 +903,8 @@ ADR-0010 are covered by T40–T45.
 | OPEN-20 | Who owns the canonical city list (adding a city, spelling variants)? | `cities` table, city suggestions | **Decided 2026-12-14 (P-12):** the administrator, through `authz.add_city` and `authz.add_city_variant` (permission `city:manage`, audited; the system city cannot be changed). The screen for it comes later |
 | OPEN-21 | Labelled set for enabling automatic city assignment: who builds it, from which contracts, at least 100 with a known property city, kept outside the repository | Automatic city assignment stays disabled ([ADR-0008](../adr/0008-city-based-access.md)) | Open — not needed for v1 |
 | OPEN-22 | Number of users, peak concurrent users, expected questions per user per day, and growth projection (sizes limits, instances, LLM budget) | Rate limits, API instances, language-model budget | **Decided 2026-12-13:** about 20 users, treated as the worst case for concurrent users; initial limits in [ADR-0010](../adr/0010-right-sized-scalability.md), set by configuration and reviewed after the first month of real use |
+| OPEN-23 | A new contract gets a provisional number (`DOC-…`) because the sync path cannot set a contract number; the number read from the document is a field. Who confirms the read number, and how does it replace the provisional one (uniqueness, corrections)? | Contract numbers shown to users; renewal linking by number | **Decided 2026-12-15 by the project lead:** the number read from the document is never trusted automatically. The administrator (the rent department manager; checked by permission, not by role name) confirms or corrects it in the same pending-confirmation queue as the city, next to the page image, in one action together with the city. Until then the contract keeps its provisional `DOC-…` number and is not used for renewal or duplicate matching. The confirmation is audited: who, when, old value, new value. **Not built yet** (a later prompt: administrator queue API); today the contract keeps `DOC-…` and the read number is an unverified field |
+| OPEN-24 | T33 asks to "flag the contract" when a new version of its document arrives; there is no flag column. Today the new version and its job are audited. Is a visible flag needed, who clears it? | Version review workflow | **Decided 2026-12-15 by the project lead:** three visible statuses, nothing deleted (OPEN-5). *Renewed*: the old contract shows "منتهي — تم تجديده بعقد رقم <number>" with a link to the new contract ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md), `renews_contract_id`). *Expired*: the end date has passed and there is no renewal: "منتهي", derived from the end date, no manual flag. *New version of the same contract* (same confirmed number, uploaded again): the old document is marked "نسخة سابقة"; retrieval and answers use only the latest version; the administrator can open previous versions. **Not built yet** (a later prompt: statuses); today a new version and its job are audited, and a version is recognized by the source item, not by a confirmed number (F-92) |
 
 ## 17. Risks identified
 

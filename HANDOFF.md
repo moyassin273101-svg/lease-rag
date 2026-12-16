@@ -37,13 +37,13 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **3b — Database and authorization, local development only** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
+| Phase | **4 — Ingestion of synthetic contracts, local development only** (P-14 PR-B, open pull request), on top of **3b** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
 | Branch | P-14 in three PRs: `chore/agents-md` (PR-A), then `feat/phase4-ingestion`, `feat/phase5a-search`. Merged: PR #11 (`feat/phase3b-db`, P-13) as `249a0ac`; PR #10 (`feat/phase3a-db-authz`, P-12) as `e41b556`; PR #8 as `b4752b0`; PR #7; PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
 | Commits | `main` includes the PR #10 merge (P-12). P-13 commits on `feat/phase3b-db`: plan; infrastructure; init-env; migrations 0009–0013; grants and RLS (0014); functions (0015–0018); application; CI snapshot summary script; test adaptations; fixes; tests; CI workflow; docs |
 | CI | `.github/workflows/ci.yml`: since P-13 `python-quality` builds the API image once (tag `lease-rag-api:local`, reused by compose) and runs the non-root check and the Trivy image scans; the `image-scan` job is removed. `docs-check` writes a summary of security-snapshot changes on pull requests. `main` protected: PR + `ci-summary` required. Results for the P-13 PR: see the PR checks |
-| Code / DB / schema | Local only: 21 tables with RLS enabled and forced, 85 policies, 43 `SECURITY DEFINER` functions (`authz`, `ingest`, `maint`), 18 migrations; derived tables (documents, pages, fields, chunks), ingestion jobs and extraction runs with the job-scoped loader; archiving; re-processing requests; first-administrator bootstrap; login abuse limits; maintenance worker; `read_all` read audit. Details: [docs/design/phase3b-plan.md](docs/design/phase3b-plan.md), [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: embeddings (Phase 5), the sync path `ingest.enqueue_document` and ingestion itself (Phase 4), renewal links, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-14 in progress** (PR-A: AGENTS.md). Previous: **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
+| Code / DB / schema | With P-14 PR-B (not merged yet): 94 policies, 45 functions, 19 migrations, `ingest.enqueue_document`, Stage A sandboxes, Stage B loader, synthetic generator and fixtures. On `main`: Local only: 21 tables with RLS enabled and forced, 85 policies, 43 `SECURITY DEFINER` functions (`authz`, `ingest`, `maint`), 18 migrations; derived tables (documents, pages, fields, chunks), ingestion jobs and extraction runs with the job-scoped loader; archiving; re-processing requests; first-administrator bootstrap; login abuse limits; maintenance worker; `read_all` read audit. Details: [docs/design/phase3b-plan.md](docs/design/phase3b-plan.md), [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: embeddings (Phase 5), the sync path `ingest.enqueue_document` and ingestion itself (Phase 4), renewal links, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
+| Last prompt executed | **P-14 in progress** (PR-A merged as PR #12; PR-B `feat/phase4-ingestion` open; PR-C next). Previous: **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
 | Next prompt | P-14 — to be written by the Architect after the P-13 report (findings F-63 to F-68) |
 | Blocking decisions | OPEN-7 (blocks any real contract in the system and any hosted processing, ADR-0003; also carries the retention question of OPEN-5 and the move to Microsoft Entra ID, ADR-0012); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-12 (hosting: TLS, secrets, proxy). Decided in P-13: OPEN-16; OPEN-13 in part. OPEN-21 does not block v1 |
 
@@ -79,6 +79,11 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-14 | Rate limits (F-52): 120 requests per minute per user, fixed window; chat 10 per minute; login limits per source and a global circuit (F-51) | Accepted (P-13) | [ADR-0010](docs/adr/0010-right-sized-scalability.md) addendum |
 | 2026-12-15 | Search contract (F-72): `POST /api/search` as in frontend-api-needs.md §9 accepted as a proposal; the backend may adjust it and the frontend follows; rate limit 30 searches per minute per user, within ADR-0010 | Accepted (Architect, recorded in P-16F) | docs/design/frontend-api-needs.md §9 |
 | 2026-12-15 | Chat permission (F-69): chat is gated by `contract:read` or `contract:read_all`; no `chat:query` permission | Accepted (Architect, recorded in P-16F) | docs/design/frontend-api-needs.md §5 |
+| 2026-12-15 | F-80 (shared scratch volume and uid of the Stage A sandboxes): accepted for development with synthetic data only. **Release blocker:** per-job scratch directories (one container per job or equivalent isolation) are required before any real contract | Accepted with a blocker (Architect, P-14 follow-up) | HANDOFF §6 F-80, database-security.md "Implementation status (Phase 4)" |
+| 2026-12-15 | Images: any new container image, including development tools, is pinned by digest and named in the report **before** it is pulled (F-83 accepted after the fact) | Accepted (Architect, P-14 follow-up) | HANDOFF §6 F-83 |
+| 2026-12-15 | PR size: 52 files in P-14 PR-B accepted (fixtures, font, licence, lock files) | Accepted (Architect, P-14 follow-up) | HANDOFF §5 |
+| 2026-12-15 | OPEN-23: the contract number read from a document is confirmed or corrected by the administrator (permission-based) in the same pending-confirmation queue and the same action as the city, next to the page image; until then the contract keeps `DOC-…` and is not used for renewal or duplicate matching; the confirmation is audited (who, when, old value, new value). Documentation only in P-14 PR-B; implementation in a later prompt | Decided (project lead) | database-security.md OPEN-23 |
+| 2026-12-15 | OPEN-24: three visible statuses, nothing deleted: renewed ("منتهي — تم تجديده بعقد رقم <number>", link to the new contract, ADR-0006); expired ("منتهي", derived from the end date); new version of the same confirmed number (old document "نسخة سابقة", retrieval and answers use the latest version only, the administrator can open previous versions). Documentation only in P-14 PR-B; implementation in a later prompt | Decided (project lead) | database-security.md OPEN-24 |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -94,6 +99,73 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-14 PR-B — Phase 4 ingestion on synthetic contracts — 2026-12-15
+- Branch `feat/phase4-ingestion` from `main` (`249a0ac`); `origin/main` merged in (PR #12, #13).
+  Pull request opened, not merged.
+- Changed files: `docs/design/phase4-plan.md` (plan, then results §12); `requirements/ingest.in`,
+  `ingest.txt` (new), `dev.in`, `dev.txt`; `src/lease_rag/dev/fonts/` (Amiri + OFL), `dev/synthetic.py`,
+  `dev/synthetic_words.py`; `src/lease_rag/ingestion/` (`normalize`, `reading_order`, `fields`,
+  `stage_a`, `steps`, `sandbox`, `loader`, `register`); `infrastructure/pg.py` (ingest and fetch
+  settings); `migrations/0019_enqueue_document.sql`; `docker/postgres/initdb/10-bootstrap.sh`,
+  `scripts/dev/init-env.sh`, `.ps1` (`LEASE_DB_FETCH_PASSWORD`); `Dockerfile.ingest`, `.dockerignore`,
+  `compose.yaml` (stage-a0/a1/a2, loader, register, two volumes); `tests/fixtures/synthetic/`
+  (ground truth of 4 synthetic contracts; the PDFs are generated by `tests/conftest.py`, not
+  committed); tests (`tests/unit/test_ingestion_text.py`,
+  `test_ingestion_stage_a.py`, `test_synthetic.py`, `test_compose_sandbox.py`,
+  `tests/db/test_ingest_pipeline.py`; catalogue, counts, and snapshot updated);
+  `.github/workflows/ci.yml`, `scripts/ci/ingest_smoke.sh`; `.github/dependabot.yml`; `pyproject.toml`
+  (scoped Ruff ignores for Arabic text, mypy overrides for untyped PDF libraries); docs (README,
+  ADR-0011 addendum, database-security status and OPEN-23/24, ci-cd).
+- Dependabot: docker entry ignores python minor/major (ADR-0011); digest/patch updates kept. Replaces the one-off `@dependabot ignore` on PR #9.
+- Verification run (local, `lease-dev` container, Python 3.12, PostgreSQL 17 from `compose.yaml`):
+  `ruff check .`, `ruff format --check .`, `mypy` clean; `pytest` 700 passed, coverage 93 %
+  (before the last two small changes; rerun before the push, see the PR); `check_docs` OK;
+  actionlint, zizmor, ShellCheck clean; `scripts/ci/ingest_smoke.sh` OK on the real containers
+  (2 synthetic contracts, 6 pages, 18 chunks, 0 verified fields; each sandbox: network `none`,
+  read-only root, uid 10001, no credential variable, no route to `db`).
+- CodeRabbit on PR #16: 13 comments (2 major, 11 minor; the last one: fixtures are generated aside and compared before the PDFs are copied), all valid, all fixed in the PR: missing
+  PDF fixtures (now generated), loader exits when its connection is lost, one heartbeat clock per
+  job and a sleep bounded by the renewal interval, `enqueue_document` retries when the contract's
+  city changes during registration, the register tool stores the hashed bytes through a unique
+  temporary file, bounded result read, a removed job directory does not stop a sandbox, no city
+  suggestion when two cities are named, smoke assertions scoped to its two documents, lock-file
+  order in the README.
+- Existing development databases must be recreated once (`down -v`, delete `.env.dev`, start at
+  step 1 of the README): `lease_fetch` gets its password only when the database is first created.
+- Not done / deferred: Graph fetcher (Phase 4b, OPEN-17/18); per-job sandbox mounts (F-80);
+  contract flag on a new version (OPEN-24); search, evaluation, provider ports, `/api/search` (PR-C).
+- Questions for the Architect: OPEN-23 (provisional contract numbers), OPEN-24 (version flag),
+  F-79 (authorize the `CLAUDE.md` phase line), F-80 (accept or design per-job isolation).
+- Follow-up (Architect prompt of 2026-12-15, same PR). The CI failure named in the prompt was the
+  first run (`f239f73`): 27 tests needed the synthetic PDFs, which `.gitignore` keeps out of the
+  repository; fixed in `0c83dda` (generated by `tests/conftest.py`); the three runs after it were
+  green. Decisions recorded in §4: F-80 accepted for development and a release blocker; F-79
+  authorized (the `CLAUDE.md` phase line now says Phase 4, that line only); F-83 accepted, new
+  images pinned by digest and named before the pull; 52 files accepted; OPEN-23 and OPEN-24 stay
+  open for the project lead (decided afterwards, see below).
+- CodeRabbit's four reviews also carried 13 findings in the review text, outside the inline
+  comments; they had not been answered. Fixed: a label of its own for every loader process, a
+  scratch directory per attempt, removal of abandoned scratch directories, a compose network
+  without a route out for the loader and the register tool, a result read that cannot block or
+  follow a link (and the test CodeRabbit asked for), the README reset command that works with an
+  old `.env.dev`. Not changed, recorded in F-84 and F-88 to F-91, each answered on the PR.
+- CodeRabbit's review of these commits: 2 inline comments (1 major), 1 test note, 1 finding;
+  all valid, all fixed (F-87).
+- CodeRabbit's review of PR #17 (stacked on this branch) had six comments on this PR's files,
+  all valid, fixed here: the step process keeps the OCR thread limit; results are published
+  through an exclusively created temporary file; a file-attachment annotation counts as an
+  embedded file; no text layer is used when the two parsers disagree on the page count; an
+  OCR page text over the limit fails the job instead of being cut; the smoke script refuses a
+  database that holds other versions of its files and waits for the scratch cleanup.
+- OPEN-23 and OPEN-24 were then decided by the project lead (§4, database-security.md);
+  documentation only here. The current `DOC-…` handling does not contradict OPEN-23: the
+  provisional number stays, the read number is an unverified field, duplicates are found by
+  content hash, and nothing links a renewal. What the decisions need and does not exist: F-92.
+- Recreate an existing development database once (also in the README):
+  `docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=lease-rag)`, then
+  `docker volume rm lease-rag_lease-rag-pgdata lease-rag_lease-rag-store lease-rag_lease-rag-scratch`,
+  check that `docker volume ls -q --filter name=lease-rag_` prints nothing, delete `.env.dev`,
+  start at step 1.
 ### P-16F — Frontend: Playwright end-to-end checks against the local dev stack — 2026-12-15
 - Branch `feat/frontend-e2e` from `origin/main` after the PR #14 merge (`7126b4c`). PR opened, not
   merged. Changed only `frontend/` and this file.
@@ -691,3 +763,19 @@ Newest first. One entry per executed prompt.
 | F-72 | Info | P-15F: `POST /api/search` is a frontend proposal (frontend-api-needs.md §9). Open for the backend (P-14 PR-C): whether `city_name` is the Arabic name, the offset unit for `highlights` (proposed: UTF-16 code units), and the rate limit for search | Open — backend to decide |
 | F-73 | Info | P-15F: the dev check used the main checkout's compose project (branch `feat/phase4-ingestion` at the time); starting `api` there made compose recreate `lease-rag-db-1` (data volume kept). Only `api` was started, then stopped and removed; the database container was left running | Open — information |
 | F-74 | Info | P-15F: the detail screen accepts only the hyphenated UUID form the API returns, while the server also parses other UUID spellings (no hyphens, braces, `urn:uuid:`). Such addresses show the not-found view without a request; the visible result equals the server's 404 | Open — information |
+| F-77 | Medium | P-14 PR-B: the first version of the Stage A0 scan for `/JavaScript`, `/JS`, and `/EmbeddedFiles` followed `/Parent` back-references, so its cost grew exponentially with the page count (about 30 minutes for a 101-page synthetic file): a small crafted PDF could hold a sandbox until its time limit | Resolved in the same PR before it was opened: every object is visited once, the walk is bounded (200,000 objects, larger files are refused), tests added |
+| F-78 | Low | P-14 PR-B: the security snapshot (T14) never included the `ingest` schema (added by P-13), so its grants and its six job functions were outside the reviewed snapshot. T23 did check those functions | Resolved (P-14 PR-B): the snapshot covers `ingest`; the six functions of 0016 appear as added in this PR's snapshot diff next to the two new ones |
+| F-79 | Info | P-14 PR-B: `CLAUDE.md` still says "Current phase: Phase 3b" and rule 3 / "Before starting…" speak of the current phase; P-14 authorized only the AGENTS.md line and the plan pointer | Resolved (Architect, 2026-12-15): the phase line says Phase 4 — ingestion, local development only; no other line changed |
+| F-80 | Medium | P-14 PR-B: the three Stage A sandboxes mount the whole scratch volume and run under one uid, not one job directory each (ADR-0004 asks for a per-job scratch directory). A step compromised by a malicious PDF could read or alter the files of another job in flight. It still has no network, no credential, and no database access; the loader validates every result against a strict schema and cross-checks page counts and the content hash. A per-job mount needs one container per job (an orchestrator, or the Docker socket, which would be a larger risk). For the same reason A0 and A1 are not independent evidence against a compromised step: one uid can write both results (CodeRabbit, PR #16) | **Accepted for development with synthetic data only (Architect, 2026-12-15). Release blocker:** per-job scratch directories (one container per job or equivalent isolation, including between the steps) before any real contract (OPEN-7) |
+| F-81 | Info | P-14 PR-B: choices beyond the prompt, to confirm: (1) provisional contract number `DOC-<16 hex>`; the read number is only a field (OPEN-23). (2) The renewal suggestion is the field `previous_contract_number`; the loader links nothing. (3) The loader got `SELECT` on three columns of `cities` and two of `city_variants` (reference data) for the city suggestion — planned in the Phase 4 plan before implementation, not added to make a test pass. (4) No flag on a new document version (OPEN-24). (5) Pages are kept per document version on re-processing. (6) The font's license file names "The Amiri Project Authors" with the project URL and no personal address. (7) Development file store: a compose volume, `<sha256>.pdf` (OPEN-8 stays open). (8) The synthetic PDFs are **not** committed: `.gitignore` refuses every PDF and that guard was left as it is; the ground-truth JSON is committed and `tests/conftest.py` writes the PDFs with the deterministic generator when they are missing (the first CI run of the PR failed on the missing files) | Open — confirm |
+| F-82 | Info | P-14 PR-B: on the scanned synthetic contract OCR misreads some values (a unit number, a party name). Expected with Tesseract fast models; such fields are stored with `source = 'ocr'`, the page confidence, and `verified = false`, and need the human verification step that is not built yet | Open — information |
+| F-83 | Info | P-14 PR-B: a ShellCheck container image (`koalaman/shellcheck:stable`) was pulled from Docker Hub on the developer machine to lint `scripts/ci/ingest_smoke.sh` once; it is not part of the repository or of CI (actionlint runs ShellCheck on workflow `run:` blocks only, not on script files) | Accepted after the fact (Architect, 2026-12-15). Rule from now on: a new image, development tools included, is pinned by digest and named in the report before it is pulled. Linting `scripts/**/*.sh` in CI stays a suggestion |
+| F-84 | Medium | P-14 PR-B (CodeRabbit, PR #16): the job functions of 0016 accept a heartbeat, a failure, or a completion from whoever names the job's worker label while the lease is live; they do not know which claim it was. With one shared label (`loader-1`) a loader that was replaced, or a second one, could finish or fail the other's claim, and a reclaimed job reused its scratch path, so a late step of the earlier attempt could publish into the new attempt | Resolved for the cases above in the same PR: each loader process adds a random part to its label, each attempt gets a scratch directory of its own, tests added. Remaining (Low, open): a claim generation in the job functions would make this independent of labels; it needs a migration of the Phase 3b functions |
+| F-85 | Low | P-14 PR-B (CodeRabbit): a loader stopped hard after its commit, or whose job then became dead, left the PDF copy and the intermediate text on the scratch volume with nothing to remove them (ADR-0004 asks for deletion) | Resolved in the same PR: a running loader removes scratch directories older than the Stage A time limit plus one lease. Limit to know: nothing is removed while no loader runs |
+| F-86 | Low | P-14 PR-B (CodeRabbit): the loader was on the default compose network, which has a route out; ADR-0007 gives the credentialed loader no internet egress. Also: the loader read a Stage A result with a blocking open after a separate type check, so a sandbox could stall it with a FIFO | Resolved in the same PR for development: network `ingest-db` (`internal: true`) for the loader and the register tool; the result is opened without waiting and without following a link and must be a regular file. No production network exists to verify |
+| F-87 | Low | P-14 PR-B (CodeRabbit, second round): the 20 MiB limit was applied by Stage A0 only, after the register tool had read the whole file into memory and stored it and the loader had copied it to scratch. Also: an entry planted in the scratch root by a sandbox (a link that cannot be examined) could stop the loader's sweep and so every claim; any error while opening a result was treated as invalid output and failed the job for good | Resolved in the same PR: the register tool reads at most the limit plus one byte and answers `rejected:too_large` without storing or registering; the loader refuses a stored file over the limit before copying it (`input_too_large`); the scratch root is listed without following links and entries that cannot be examined are left out (loader and sandboxes); only a link, a FIFO or a directory at a result path counts as invalid output. Open (Info): an original refused by Stage A stays in the file store — who removes it is part of OPEN-5 and OPEN-8 |
+| F-88 | Medium | P-14 PR-B (CodeRabbit): `ingest.enqueue_document` makes a new version the contract's latest version at registration. Until Stage A has validated it (and for good if Stage A refuses it) the contract detail shows no page count and a re-processing request targets the new document, not the last one that succeeded | Open — design decision before the Graph fetcher (Phase 4b): select the latest **succeeded** version for display and re-processing, or keep a pending version aside. Not changed in this PR: it changes `authz` functions of Phase 3b and what a version means (OPEN-24) |
+| F-89 | Low | P-14 PR-B (CodeRabbit): pages are kept per document version (F-81 item 5), so a re-processing run writes new fields and chunks while the page rows keep the text source and OCR confidence of the first run. Nothing reads these values for an access or verification decision today | Open — decide with the human verification step: page evidence per run, or pages rewritten by each run |
+| F-90 | Medium | P-14 PR-B (CodeRabbit): whoever holds the `lease_fetch` credential can register a new version for any existing source item ID, which then inherits that contract's city and archive state; the function checks the caller's group and the argument shapes, not which items the caller owns. The development register tool uses the file name as the item ID, so two different files with one name become versions of one contract | Open — by design the fetcher is the trusted source of item identity (ADR-0007), and a version changes no access rule; the false-version case needs a decision with OPEN-24 before Phase 4b (for example: a new version is not used until an administrator confirms it). README warns about file names. No real data is exposed: synthetic only |
+| F-91 | Info | P-14 PR-B (CodeRabbit): a re-processing request for a contract of the development seed is now claimed by the loader and ends dead with `stored_file_missing`, because the seed has rows and no PDF | Open — information; the refusal is the intended outcome for a missing original (tested). README says so; a seed with stored synthetic PDFs is possible later |
+| F-92 | Info | P-14 PR-B against the decisions on OPEN-23 and OPEN-24 (2026-12-15): no contradiction in what is built, but three gaps for the implementation prompt. (1) There is no confirmation queue for the number: `authz` has no function that replaces `DOC-…`, and `contracts.contract_number` is unique, so a confirmed number that already exists needs a rule. (2) A "new version" is recognized today by the source item ID (ADR-0007), not by "the same confirmed number uploaded again"; the two can differ (a re-upload as a new item). (3) The latest version is the highest version number at registration, before validation (F-88), while OPEN-24 lets retrieval use only the latest version | Open — input for the later prompt (administrator queue API and statuses); nothing changed in this PR |

@@ -105,7 +105,10 @@
    "rolbypassrls": false,
    "rolconnlimit": -1,
    "settings": [
-    "search_path=pg_catalog"
+    "idle_in_transaction_session_timeout=30s",
+    "lock_timeout=5s",
+    "search_path=pg_catalog",
+    "statement_timeout=30s"
    ]
   },
   {
@@ -299,6 +302,7 @@
     "lease_app_rw=c/lease_db_owner",
     "lease_bootstrap_x=c/lease_db_owner",
     "lease_db_owner=CTc/lease_db_owner",
+    "lease_fetch_x=c/lease_db_owner",
     "lease_ingest_rw=c/lease_db_owner",
     "lease_maint_x=c/lease_db_owner",
     "lease_migrator=c/lease_db_owner"
@@ -334,6 +338,16 @@
    "schema": "ext",
    "owner": "lease_db_owner",
    "acl": []
+  },
+  {
+   "schema": "ingest",
+   "owner": "lease_db_owner",
+   "acl": [
+    "lease_db_owner=UC/lease_db_owner",
+    "lease_fetch_x=U/lease_db_owner",
+    "lease_ingest_definer=U/lease_db_owner",
+    "lease_ingest_rw=U/lease_db_owner"
+   ]
   },
   {
    "schema": "maint",
@@ -611,13 +625,15 @@
   {
    "name": "app.cities.id",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
    "name": "app.cities.is_system",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
    ]
   },
   {
@@ -629,13 +645,92 @@
   {
    "name": "app.cities.name_ar",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.city_variants.city_id",
+   "acl": [
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.city_variants.variant",
+   "acl": [
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.archived",
+   "acl": [
+    "lease_ingest_definer=ar/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.city_id",
+   "acl": [
+    "lease_ingest_definer=ar/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.content_sha256",
+   "acl": [
+    "lease_ingest_definer=ar/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.contract_id",
+   "acl": [
+    "lease_ingest_definer=ar/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.id",
+   "acl": [
+    "lease_ingest_definer=r/lease_db_owner"
    ]
   },
   {
    "name": "app.contract_documents.page_count",
    "acl": [
     "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.source_etag",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.source_item_id",
+   "acl": [
+    "lease_ingest_definer=ar/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.source_modified_at",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.source_modified_by",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.source_path",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.version",
+   "acl": [
+    "lease_ingest_definer=ar/lease_db_owner"
    ]
   },
   {
@@ -732,6 +827,7 @@
    "name": "app.contracts.archived",
    "acl": [
     "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=r/lease_db_owner",
     "lease_ingest_rw=r/lease_db_owner"
    ]
   },
@@ -751,12 +847,20 @@
    "name": "app.contracts.city_id",
    "acl": [
     "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=r/lease_db_owner",
     "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.contract_number",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
    ]
   },
   {
    "name": "app.contracts.id",
    "acl": [
+    "lease_ingest_definer=r/lease_db_owner",
     "lease_ingest_rw=r/lease_db_owner"
    ]
   },
@@ -779,6 +883,12 @@
    ]
   },
   {
+   "name": "app.ingestion_jobs.archived",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.ingestion_jobs.attempts",
    "acl": [
     "lease_ingest_definer=w/lease_db_owner"
@@ -791,9 +901,39 @@
    ]
   },
   {
+   "name": "app.ingestion_jobs.city_id",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.ingestion_jobs.claimed_by",
    "acl": [
     "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.content_sha256",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.contract_id",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.document_id",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.kind",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
    ]
   },
   {
@@ -812,6 +952,12 @@
    "name": "app.ingestion_jobs.status",
    "acl": [
     "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.submitted_by",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
    ]
   },
   {
@@ -942,6 +1088,17 @@
   },
   {
    "table": "app.audit_log",
+   "name": "audit_log_fetchfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
+  },
+  {
+   "table": "app.audit_log",
    "name": "audit_log_ingestfn_insert",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -1051,6 +1208,17 @@
    "with_check": null
   },
   {
+   "table": "app.cities",
+   "name": "cities_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text))))",
+   "with_check": null
+  },
+  {
    "table": "app.city_suggestions",
    "name": "city_suggestions_app_select",
    "permissive": "PERMISSIVE",
@@ -1117,6 +1285,17 @@
    "with_check": null
   },
   {
+   "table": "app.city_variants",
+   "name": "city_variants_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text))))",
+   "with_check": null
+  },
+  {
    "table": "app.contract_chunks",
    "name": "contract_chunks_app_select",
    "permissive": "PERMISSIVE",
@@ -1169,6 +1348,28 @@
    ],
    "cmd": "SELECT",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_fetchfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_fetchfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text)",
    "with_check": null
   },
   {
@@ -1294,6 +1495,28 @@
   },
   {
    "table": "app.contracts",
+   "name": "contracts_fetchfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.contracts",
+   "name": "contracts_fetchfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.contracts",
    "name": "contracts_loader_select",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -1356,6 +1579,28 @@
    ],
    "cmd": "SELECT",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_fetchfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_fetchfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text)",
    "with_check": null
   },
   {
@@ -2308,6 +2553,107 @@
    "acl": [
     "lease_app_rw=X/lease_authz_definer",
     "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "ingest._audit(p_action text, p_outcome text, p_job uuid, p_detail jsonb)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest._check_worker(p_worker text, p_lease_seconds integer)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "i",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest._fetch_audit(p_outcome text, p_document uuid, p_detail jsonb)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.claim_job(p_worker text, p_lease_seconds integer)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer",
+    "lease_ingest_rw=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.enqueue_document(p_source_item_id text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_fetch_x=X/lease_ingest_definer",
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.fail_job(p_job uuid, p_worker text, p_error_class text, p_retryable boolean)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer",
+    "lease_ingest_rw=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.finish_job(p_job uuid, p_worker text)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer",
+    "lease_ingest_rw=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.heartbeat_job(p_job uuid, p_worker text, p_lease_seconds integer)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer",
+    "lease_ingest_rw=X/lease_ingest_definer"
    ]
   },
   {

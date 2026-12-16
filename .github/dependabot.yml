@@ -29,6 +29,11 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(docker)"
+    ignore:
+      # ADR-0011 pins Python 3.12. A move to 3.13+ is a deliberate ADR change, not a bot PR.
+      # Digest and patch updates of python:3.12-slim still arrive.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # Python: pip-tools lock files (requirements/*.in -> hashed *.txt). Dependabot recompiles the
   # .txt files with hashes.

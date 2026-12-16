@@ -9,8 +9,8 @@
 - The data is the synthetic development data set (``lease_rag.dev.data``).
 
 The suite needs ``LEASE_DB_HOST``, ``LEASE_DB_APP_PASSWORD``, ``LEASE_DB_MIGRATOR_PASSWORD``,
-``LEASE_DB_MAINT_PASSWORD``, ``LEASE_DB_INGEST_PASSWORD``, ``LEASE_DB_BOOTSTRAP_PASSWORD`` and
-``LEASE_AUTH_HMAC_KEY`` (``.env.dev``). Without a database it
+``LEASE_DB_MAINT_PASSWORD``, ``LEASE_DB_INGEST_PASSWORD``, ``LEASE_DB_BOOTSTRAP_PASSWORD``,
+``LEASE_DB_FETCH_PASSWORD`` and ``LEASE_AUTH_HMAC_KEY`` (``.env.dev``). Without a database it
 is skipped, unless ``LEASE_REQUIRE_DB_TESTS=1`` (CI), where a missing database is a failure.
 """
 
@@ -104,6 +104,14 @@ def ingest_sql(connect: Callable[[str], Sql]) -> Iterator[Sql]:
 def bootstrap_sql(connect: Callable[[str], Sql]) -> Iterator[Sql]:
     """A connection as ``lease_bootstrap``, the first-administrator tool."""
     sql = connect("bootstrap")
+    yield sql
+    sql.close()
+
+
+@pytest.fixture
+def fetch_sql(connect: Callable[[str], Sql]) -> Iterator[Sql]:
+    """A connection as ``lease_fetch``, the fetcher: it can only call enqueue_document."""
+    sql = connect("fetch")
     yield sql
     sql.close()
 

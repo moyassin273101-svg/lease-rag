@@ -126,3 +126,39 @@ Approved by name in P-12; nothing else was added.
   (`pyproject.toml`), and the data layer keeps asyncpg objects behind typed functions.
 - The last consequence above is superseded: `CLAUDE.md` names Phase 3a, and a local development
   database exists ([docs/design/phase3a-plan.md](../design/phase3a-plan.md)).
+
+## Addendum — Phase 4 (P-14, 2026-12-15)
+
+Ingestion and the synthetic contract generator. Approved by name in P-14; licenses read from each
+package's metadata and license file in the locked version. Nothing else was added.
+
+| Item | Version | Where | Use | License |
+|---|---|---|---|---|
+| pypdf | 7.4.0 | `requirements/ingest.txt` | Stage A0: structure checks, page count | BSD-3-Clause |
+| pypdfium2 | 5.15.2 | `requirements/ingest.txt` | Stage A1: page count, rendering pages for OCR (bundles the PDFium binary) | BSD-3-Clause or Apache-2.0; PDFium and its bundled libraries under BSD-style, Apache-2.0, MIT, and similar permissive licenses (listed in the wheel) |
+| pdfminer.six | 20260107 | `requirements/ingest.txt` | Stage A1: text layer | MIT |
+| Tesseract | 5.5.0 with `tessdata_fast` 4.1.0 `ara`, `eng` (Debian 13 packages `tesseract-ocr`, `tesseract-ocr-ara`, `tesseract-ocr-eng`) | `Dockerfile.ingest`, installed at build time | Stage A2: OCR, called as a program | Apache-2.0 |
+| reportlab | 5.1.3 | `requirements/dev.txt` only | Synthetic generator: text-layer PDFs | BSD-3-Clause |
+| arabic-reshaper | 3.1.0 | `requirements/dev.txt` only | Synthetic generator: letter shaping | MIT |
+| Amiri Regular (font file) | 1.001, from Debian's `fonts-hosny-amiri` | `src/lease_rag/dev/fonts/`, with `OFL.txt` | Synthetic generator | SIL Open Font License 1.1 |
+
+Packages these pull in (not chosen by us, locked with hashes):
+
+| Package | Version | Pulled by | In the ingestion image | License |
+|---|---|---|---|---|
+| cryptography | 51.0.1 | pdfminer.six | yes | Apache-2.0 or BSD-3-Clause |
+| cffi | 2.1.1 | cryptography | yes | MIT-0 |
+| pycparser | 3.12 | cffi | yes | BSD-3-Clause |
+| charset-normalizer | 3.5.3 | pdfminer.six | yes | MIT |
+| pillow | 13.0.0 | reportlab | **no** (development and tests only) | MIT-CMU |
+
+- **Two lock files for two images.** `requirements/ingest.txt` is the runtime set plus the three
+  PDF libraries and is installed only in `Dockerfile.ingest`; the API image still installs
+  `requirements/runtime.txt` and contains no PDF parser. `requirements/dev.txt` includes both.
+- **No image library in the sandboxes.** Stage A1 writes the grayscale page image for OCR with the
+  standard library (`zlib`, `struct`); Pillow is used only by the synthetic generator.
+- **No `python-bidi`** (LGPL): reading order is the repository's own repair routine (spike §14).
+- pypdfium2, reportlab, and arabic-reshaper publish no type information; mypy is told so for
+  those packages (`pyproject.toml`).
+- Both Dockerfiles carry the same pinned base image; Dependabot's `docker` entry updates them
+  together and ignores Python minor and major versions (3.12 is this ADR's decision).

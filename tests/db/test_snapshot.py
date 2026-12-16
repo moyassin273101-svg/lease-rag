@@ -13,7 +13,7 @@ from typing import Any
 from dbsupport import ENV, Sql
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "security.json"
-_SCHEMAS = ["app", "authz", "maint", "migrate", "ext", "public"]
+_SCHEMAS = ["app", "authz", "maint", "migrate", "ingest", "ext", "public"]
 
 
 def _rows(sql: Sql, statement: str, *arguments: object) -> list[dict[str, Any]]:
@@ -90,7 +90,8 @@ def collect(sql: Sql) -> dict[str, Any]:
             "  coalesce((SELECT array_agg(a::text ORDER BY a::text) "
             "FROM unnest(p.proacl) AS a), '{}') AS acl "
             "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
-            "WHERE n.nspname IN ('app', 'authz', 'maint', 'migrate', 'public') ORDER BY 1",
+            "WHERE n.nspname IN ('app', 'authz', 'maint', 'migrate', 'ingest', 'public') "
+            "ORDER BY 1",
         ),
         "default_privileges": _rows(
             sql,

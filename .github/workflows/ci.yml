@@ -206,7 +206,7 @@ jobs:
           .
 
   python-quality:
-    name: python-quality (Ruff, mypy, API image + Trivy, pytest with PostgreSQL)
+    name: python-quality (Ruff, mypy, API and ingestion images + Trivy, pytest with PostgreSQL)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -238,7 +238,12 @@ jobs:
         # image instead of building their own. Local only: nothing is pushed, no registry login,
         # no secrets, no build arguments.
         run: docker build --pull --tag lease-rag-api:local .
-      - name: Image runs as a non-root user
+      - name: Build the ingestion image once (Stage A sandboxes and loader)
+        id: ingest_image
+        # Dockerfile.ingest: the same pinned base, requirements/ingest.txt (hash-locked), and
+        # Debian's Tesseract with the ara and eng models, installed at build time. Local only.
+        run: docker build --pull --tag lease-rag-ingest:local --file Dockerfile.ingest .
+      - name: Images run as a non-root user
         run: |
           set -euo pipefail
           # Only the user part decides: "root:root", "root:10001", and "0:10001" are root too.
@@ -255,12 +260,14 @@ jobs:
           for accepted in 10001:10001 10001 app app:app; do
             ! is_root "${accepted}" || { echo "::error::self-test: '${accepted}' was rejected"; exit 1; }
           done
-          user="$(docker image inspect --format '{{.Config.User}}' lease-rag-api:local)"
-          echo "image user: ${user}"
-          if is_root "${user}"; then
-            echo "::error::the image must not run as root"
-            exit 1
-          fi
+          for image in lease-rag-api:local lease-rag-ingest:local; do
+            user="$(docker image inspect --format '{{.Config.User}}' "${image}")"
+            echo "${image} user: ${user}"
+            if is_root "${user}"; then
+              echo "::error::${image} must not run as root"
+              exit 1
+            fi
+          done
       - name: Install Trivy (pinned, checksum-verified)
         run: |
           set -euo pipefail
@@ -277,28 +284,37 @@ jobs:
         # Decision of the project lead (P-11b): the gate is "a fix exists". The Debian base
         # carries HIGH findings for which Debian has published no fix; they cannot be removed
         # by us and are listed by the next step instead of blocking every build.
-        run: >-
-          trivy image
-          --scanners vuln,secret
-          --severity HIGH,CRITICAL
-          --ignore-unfixed
-          --exit-code 1
-          --disable-telemetry
-          --skip-version-check
-          --no-progress
-          lease-rag-api:local
+        # Both images, the same gate. The second is scanned even when the first fails.
+        run: |
+          set -euo pipefail
+          status=0
+          for image in lease-rag-api:local lease-rag-ingest:local; do
+            trivy image \
+              --scanners vuln,secret \
+              --severity HIGH,CRITICAL \
+              --ignore-unfixed \
+              --exit-code 1 \
+              --disable-telemetry \
+              --skip-version-check \
+              --no-progress \
+              "${image}" || status=1
+          done
+          exit "${status}"
       - name: Trivy image report (HIGH and CRITICAL without a fix, not failing)
-        # Also after a failing scan, but only when the image exists.
-        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
-        run: >-
-          trivy image
-          --scanners vuln
-          --severity HIGH,CRITICAL
-          --exit-code 0
-          --disable-telemetry
-          --skip-version-check
-          --no-progress
-          lease-rag-api:local
+        # Also after a failing scan, but only when the images exist.
+        if: ${{ !cancelled() && steps.image.outcome == 'success' && steps.ingest_image.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for image in lease-rag-api:local lease-rag-ingest:local; do
+            trivy image \
+              --scanners vuln \
+              --severity HIGH,CRITICAL \
+              --exit-code 0 \
+              --disable-telemetry \
+              --skip-version-check \
+              --no-progress \
+              "${image}"
+          done
 
       - name: Start PostgreSQL (the image pinned in compose.yaml, generated credentials)
         # The same steps as on a developer machine (README): random development credentials
@@ -333,17 +349,31 @@ jobs:
           docker compose --env-file .env.dev run --rm seed
           docker compose --env-file .env.dev run --rm migrate 2>&1 | tee "$RUNNER_TEMP/migrate-again.log"
           grep -q 'applied now: 0' "$RUNNER_TEMP/migrate-again.log"
+      - name: Install Tesseract for the OCR tests (Ubuntu packages, fast ara and eng models)
+        # The A2 step and the end-to-end test of a scanned synthetic contract call the tesseract
+        # binary. In the ingestion image it comes from Debian; here from the runner's Ubuntu.
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng
+          tesseract --version | head -n 1
       - name: pytest, unit and database tests (coverage threshold in pyproject.toml)
         # Database tests connect as lease_app (the runtime role). LEASE_REQUIRE_DB_TESTS=1
-        # turns a missing database into a failure, so they cannot be skipped silently.
+        # turns a missing database into a failure, so they cannot be skipped silently;
+        # LEASE_REQUIRE_OCR_TESTS=1 does the same for a missing Tesseract.
         run: |
           set -euo pipefail
           set -a
           # shellcheck disable=SC1091  # generated two steps above
           . ./.env.dev
           set +a
-          export LEASE_DB_HOST=127.0.0.1 LEASE_REQUIRE_DB_TESTS=1
+          export LEASE_DB_HOST=127.0.0.1 LEASE_REQUIRE_DB_TESTS=1 LEASE_REQUIRE_OCR_TESTS=1
           pytest -rs
+      - name: Ingestion smoke run (real sandboxes, synthetic fixtures)
+        # The containers of compose.yaml as they are: three Stage A sandboxes without network
+        # or credentials, the loader as lease_ingest, the register tool as lease_fetch. Two
+        # synthetic contracts (one text-layer, one scanned) must end as succeeded jobs.
+        run: sh scripts/ci/ingest_smoke.sh
       - name: PostgreSQL log holds no credential
         if: always()
         run: |
