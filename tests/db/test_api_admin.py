@@ -203,6 +203,21 @@ def test_the_queue_shows_no_suggestion_of_an_inactive_city(
     assert item["number_reading"] is not None
 
 
+def test_a_choice_after_a_suggestion_of_an_inactive_city_is_not_called_a_correction(
+    client: TestClient, owner: Owner
+) -> None:
+    """The queue did not show the suggestion, so the audit row does not refer to it."""
+    owner.run(
+        ("app.cities",), "UPDATE app.cities SET is_active = false WHERE id = $1", city_id("JEDDAH")
+    )
+    login(client, "admin")
+    marker = owner.audit_marker()
+    body = {"city_id": str(city_id("RIYADH")), "contract_number": "SYN-9009"}
+    assert call(client, "POST", CONFIRM, body).status_code == 204
+    (audit,) = actions(owner, marker, "contract.confirm")
+    assert audit["detail"]["suggestion"] == "no_suggestion"
+
+
 def test_the_queue_is_paged_by_an_opaque_cursor(client: TestClient, owner: Owner) -> None:
     added = [add_pending(owner, f"DOC-TEST{n:04d}") for n in range(2)]
     login(client, "admin")
@@ -849,6 +864,32 @@ def test_the_versions_of_a_contract_for_the_administrator(client: TestClient, ow
     assert set(items[0]) == {"version", "received_at", "page_count", "state"}
     assert "secret-path" not in response.text and "dev.invalid" not in response.text
     assert client.get(f"/contracts/{contract_id('SYN-0001')}").json()["newer_version_pending"]
+
+
+def test_the_versions_read_only_through_read_all_are_audited(
+    client: TestClient, owner: Owner
+) -> None:
+    """The administrator holds no city: SYN-0006 is read through contract:read_all."""
+    login(client, "admin")
+    marker = owner.audit_marker()
+    assert client.get(f"/contracts/{contract_id('SYN-0006')}/versions").status_code == 200
+    assert [
+        (row["action"], row["reason_code"], row["target_id"], row["detail"]["operation"])
+        for row in owner.audit_since(marker)
+    ] == [
+        ("contract.read", "read_all", str(contract_id("SYN-0006")), "get"),
+        ("contract.read", "read_all", str(contract_id("SYN-0006")), "versions"),
+    ]
+    # A reader of the contract's city reads them without an audit row.
+    owner.run(
+        ("app.user_cities",),
+        "INSERT INTO app.user_cities (user_id, city_id, granted_by) VALUES ($1, $2, $1)",
+        user_id("admin"),
+        city_id("DAMMAM"),
+    )
+    marker = owner.audit_marker()
+    assert client.get(f"/contracts/{contract_id('SYN-0006')}/versions").status_code == 200
+    assert owner.audit_since(marker) == []
 
 
 def test_the_versions_of_a_contract_out_of_scope_are_one_404(
