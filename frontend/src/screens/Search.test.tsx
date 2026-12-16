@@ -30,6 +30,9 @@ async function openSearch() {
 }
 
 beforeEach(() => {
+  // These tests drive the screen through the development mock; src/api/search.test.tsx covers
+  // the real client over a stubbed fetch.
+  vi.stubEnv('VITE_SEARCH_MOCK', '1')
   window.history.replaceState(null, '', '/search')
   document.title = 'Lease-RAG'
 })
@@ -174,13 +177,15 @@ describe('search screen', () => {
     ).toBeInTheDocument()
   })
 
-  it('says "not available yet" and shows no mock data outside development', async () => {
+  it('uses the real client, never the mock, outside development', async () => {
     vi.stubEnv('DEV', false)
+    const spy = vi.spyOn(MockSearchClient.prototype, 'search')
     stubApi(routesFor(READER))
-    render(<App />)
+    const input = await openSearch()
 
-    expect(await screen.findByText('البحث: غير متاح بعد.')).toBeInTheDocument()
-    expect(screen.getByLabelText('عبارة البحث')).toBeDisabled()
+    expect(screen.queryByText('البحث: غير متاح بعد.')).not.toBeInTheDocument()
+    expect(input).toBeEnabled()
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    expect(spy).not.toHaveBeenCalled()
   })
 })

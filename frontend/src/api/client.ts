@@ -8,7 +8,9 @@ export type ApiResult<T> =
   | { kind: 'ok'; data: T }
   | { kind: 'unauthorized' }
   | { kind: 'limited' }
-  | { kind: 'notFound' }
+  | { kind: 'notFound'; requestId?: string }
+  /** 422: the server rejected the request body. Its details are never shown. */
+  | { kind: 'invalid' }
   | { kind: 'error'; requestId?: string }
 
 export type Parser<T> = (body: unknown) => T | null
@@ -80,12 +82,24 @@ export async function request<T>(
       return { kind: 'limited' }
     }
     if (response.status === 404) {
-      return { kind: 'notFound' }
+      const requestId = await requestIdOf(response)
+      return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
+    }
+    if (response.status === 422) {
+      return { kind: 'invalid' }
     }
     if (!response.ok) {
       return errorOf(await requestIdOf(response))
     }
-    const body: unknown = response.status === 204 ? null : await response.json()
+    let body: unknown = null
+    if (response.status !== 204) {
+      try {
+        body = await response.json()
+      } catch {
+        // A body that is not JSON: an error, but keep the server's request ID for support.
+        return errorOf(await requestIdOf(response))
+      }
+    }
     const data = parse(body)
     return data === null ? errorOf(await requestIdOf(response)) : { kind: 'ok', data }
   } catch {
