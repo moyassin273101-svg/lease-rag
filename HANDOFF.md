@@ -101,6 +101,34 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-17F — Frontend: real search client for POST /api/search — 2026-12-15
+- Branch `feat/frontend-search-real` from `origin/main`. Draft PR, to merge after PR #17 (the
+  endpoint). Changed only `frontend/`, `docs/design/frontend-api-needs.md` §9, and this file. No new
+  dependency. PR #17's `src/lease_rag/api/search.py` was read as the contract, not merged.
+- `frontend/src/api/search.ts`: `RealSearchClient` (POST `/api/search`, same origin, query in the
+  JSON body only) and `parseSearchResponse` (type guards; a missing, mistyped, or unknown field
+  makes the whole answer an error, never rendered). `ApiResult` gained `invalid` for `422`; the
+  screen says «عبارة البحث غير صالحة.» without the query. `429` asks to wait, no retry.
+- Wiring: every build uses the real client; `VITE_SEARCH_MOCK=1` on a development server selects
+  the mock (`frontend/e2e/README.md`). The production bundle still has no mock (`check:bundle`).
+- Highlights: an `end` past the snippet is clamped; negative, inverted, empty, overlapping ranges
+  and edges inside a surrogate pair are dropped. Tested with an emoji before a highlight.
+- E2E scenario 6 now checks the real endpoint (body only, query out of URL/history/title, results
+  only in A's cities) and is skipped on `404`/`405`. Not run: no dev stack with PR #17 (F-99).
+- 2026-12-16, after the PR #17 merge: merged `origin/main`; the e2e suite ran 10/10 against an API
+  built from main (scenario 6 ran, empty results: no ingested chunks, F-99). Started and then
+  removed `lease-rag-api-1` and the Vite dev server; `lease-rag-db-1` was reused, not touched.
+- 2026-12-16, CodeRabbit round 2: a 200 body that is not JSON now keeps the header request ID;
+  scenario 6 asserts the rendered rows. A re-run on the shared `lease-rag-db-1` failed (it had been
+  restarted by another session on a newer branch; `/contracts/{id}` gave 500), so the suite ran on
+  an isolated stack instead: `docker compose -p lease-rag-e2e` with `LEASE_DB_PORT=55432`
+  (db, migrate, seed, api, ingest stages, loader, register), 10/10 passed, then
+  `down -v` for that project only. The shared database was not touched.
+- Verification: lint, tsc (app and e2e), Vitest, build, `check:bundle`, `npm audit
+  --audit-level=high`, `check_docs.py` — all pass.
+- Questions for the Architect: F-99 (§6). F-72's open points are answered by PR #17 (Arabic
+  `city_name`, UTF-16 offsets, 30/min); the row is left for the Architect to close.
+
 ### P-14 fixup — three CodeRabbit threads on #16 and #17 — 2026-12-16
 - Branches `feat/phase4-ingestion` (PR #16) and `feat/phase5a-search` (PR #17, with #16 merged
   in, not rebased). Not merged.
@@ -842,3 +870,4 @@ Newest first. One entry per executed prompt.
 | F-96 | Info | P-14 PR-C: recall@3 is 1.00 and recall@1 is 0.67 on 48 synthetic questions, but every question names its contract and all synthetic contracts share one template; the first hit is often another page of the right contract. With frequency ranking alone recall@10 was 0.58: common words outweighed the contract number, fixed by rarity weights counted over the caller's visible rows. The loader also adds the contract's number, parties, and unit to each chunk's search text (not to the displayed text) | Open — the next evaluation needs questions that do not name the contract and contracts with varied wording; real wording can only be judged after OPEN-7 |
 | F-97 | Medium | P-14 PR-C (CodeRabbit; Architect decision 2026-12-15 in §4): search does not know which extraction run is current. It takes, per contract, the highest **loaded** document version and of it the newest run that **wrote chunks**. So (1) a newer successful run of the same version that wrote no chunk leaves the passages of the run before it searchable, and (2) while a newer version is registered but not loaded, or its extraction failed, the passages of the older version are still returned. Both contradict the decision ("stale answers from an old version are worse than no answer") | **Open — blocks real data (OPEN-7).** Not built in PR #17 on purpose, to avoid a half fix: the decided design needs a migration (current-run reference on the document, its foreign key and index, a column grant for the ingest role only), the loader's success **and** failure paths, the snapshot, and the "needs attention" entry in an administrator queue that does not exist yet (later prompt with OPEN-23/OPEN-24). To decide in that prompt: what search shows while a new version is queued (minutes) and after a retryable failure. No runtime grant was widened |
 | F-98 | Info | P-14 PR-C (CodeRabbit; Architect decision 2026-12-15 in §4): for a holder of `contract:read_all`, chunks visible only through that permission take part in the term weights and so in the order of results without an audit row | Resolved as decided: every contract of which a passage is returned only through `read_all` is audited in the transaction of the read (built before the decision; tests added for exactly one row, for none on a city-scoped result, and for no result when the audit row cannot be written). Ranking influence alone: accepted, documented in rbac-authorization.md |
+| F-99 | Info | P-17F: e2e scenario 6 against the real `POST /api/search` was not run: no development stack with PR #17 was available. It skips on `404`/`405`; run it once PR #17 is merged | Resolved (2026-12-16): scenario 6 ran (not skipped) and passed on an isolated stack built from main (project `lease-rag-e2e`) with the four synthetic PDFs ingested and two assigned to Riyadh through `authz.assign_contract_city`: 10 results for user A, all in A's cities, each rendered. The test now also requires every returned row to render, or the empty state when there are none |

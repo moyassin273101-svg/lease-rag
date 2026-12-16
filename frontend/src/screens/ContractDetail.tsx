@@ -51,6 +51,9 @@ export function ContractDetailScreen({ onSessionEnded }: ContractDetailScreenPro
         case 'limited':
           setDetail({ state: 'limited' })
           break
+        case 'invalid':
+          setDetail({ state: 'error', requestId: null })
+          break
         case 'error':
           setDetail({ state: 'error', requestId: result.requestId ?? null })
           break

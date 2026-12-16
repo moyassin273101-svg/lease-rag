@@ -30,6 +30,15 @@ only, never from a file. A test whose variable is unset is skipped with the vari
 E2E_USER_A=city_a E2E_USER_B=city_b E2E_ADMIN=admin E2E_INACTIVE=inactive npm run test:e2e
 ```
 
+## Search
+
+Scenario 6 checks the real `POST /api/search`. On a development stack without the endpoint
+(main before PR #17) it answers 404 or 405 and the scenario is skipped with that reason.
+
+The Vite dev server uses the real search client too. To work on the search screen without the
+backend endpoint, start it with the mock: `VITE_SEARCH_MOCK=1 npm run dev`. The production build
+never contains the mock (`npm run check:bundle`).
+
 ## Limits
 
 - One worker, no retries. At most **one** failed login in the whole suite (the login rate limit is
