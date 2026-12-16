@@ -73,6 +73,7 @@ export class MockSearchClient implements SearchClient {
     const results: SearchResult[] = ENTRIES.map((entry) => ({
       ...entry,
       highlights: highlightsFor(entry.snippet, terms),
+      newerVersionPending: false,
     }))
       .filter((entry) => entry.highlights.length > 0)
       .slice(0, limit)

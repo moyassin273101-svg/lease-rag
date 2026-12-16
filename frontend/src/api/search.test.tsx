@@ -26,6 +26,7 @@ function result(overrides: Record<string, unknown> = {}) {
     page: 3,
     snippet: '😀 تجديد العقد',
     highlights: [{ start: 3, end: 8 }],
+    newer_version_pending: false,
     ...overrides,
   }
 }
@@ -127,6 +128,7 @@ describe('parseSearchResponse', () => {
           page: 3,
           snippet: '😀 تجديد العقد',
           highlights: [{ start: 3, end: 8 }],
+          newerVersionPending: false,
         },
       ],
     })
@@ -140,6 +142,8 @@ describe('parseSearchResponse', () => {
     ['missing result field', { ...OK, results: [{ ...result(), page: undefined }] }],
     ['bad contract id', { ...OK, results: [result({ contract_id: '../admin' })] }],
     ['page not an integer', { ...OK, results: [result({ page: '3' })] }],
+    ['pending flag not a boolean', { ...OK, results: [result({ newer_version_pending: 'no' })] }],
+    ['pending flag missing', { ...OK, results: [result({ newer_version_pending: undefined })] }],
     ['snippet not a string', { ...OK, results: [result({ snippet: { html: '<b>' } })] }],
     ['bad highlight', { ...OK, results: [result({ highlights: [{ start: 0.5, end: 2 }] })] }],
     [
