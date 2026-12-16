@@ -1,6 +1,7 @@
 """P-15: the administration routes, the derived contract status and the version list, on the
 real database. Each route: no session, no permission, out of scope, unknown fields, audit rows."""
 
+import base64
 import os
 from typing import Any, Final
 from uuid import UUID, uuid4
@@ -206,6 +207,11 @@ def test_the_queue_is_paged_by_an_opaque_cursor(client: TestClient, owner: Owner
     assert (last["page_count"], last["suggestion"], last["number_reading"]) == (0, None, None)
     for bad in ("x", "bm90LWEtY3Vyc29y", "!"):
         assert client.get("/admin/pending", params={"cursor": bad}).status_code == 422
+    # A time that leaves the supported years once it is in UTC is malformed too.
+    for when in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-01:00", "2026-01-01T00:00:00"):
+        cursor = base64.urlsafe_b64encode(f"{when}|{uuid4()}".encode()).decode()
+        for path in ("/admin/pending", "/admin/needs-attention"):
+            assert client.get(path, params={"cursor": cursor}).status_code == 422, when
     assert client.get("/admin/pending", params={"limit": 101}).status_code == 422
 
 
@@ -369,6 +375,28 @@ def test_needs_attention_lists_marked_versions_in_the_callers_scope(
     assert [item["contract_number"] for item in scoped] == ["SYN-0009"]
 
 
+def test_a_failed_version_below_the_current_one_is_not_listed(
+    client: TestClient, owner: Owner
+) -> None:
+    """Version 2 failed, version 3 was loaded since: nothing is left to attend to."""
+    owner.run(
+        ("app.contract_documents",),
+        "UPDATE app.contract_documents SET version = 3 WHERE id = $1",
+        document_id("SYN-0009"),
+    )
+    add_version(owner, "SYN-0009", 2)
+    add_version(owner, "SYN-0009", 4)
+    owner.run(
+        ("app.contract_documents",),
+        "UPDATE app.contract_documents SET attention = 'permanent_error', attention_at = now() "
+        "WHERE contract_id = $1 AND version IN (2, 4)",
+        PENDING,
+    )
+    login(client, "admin")
+    items = client.get("/admin/needs-attention").json()["items"]
+    assert [(item["contract_number"], item["version"]) for item in items] == [("SYN-0009", 4)]
+
+
 # ------------------------------------------------------------------ cities
 def test_the_city_lists(client: TestClient, owner: Owner) -> None:
     owner.run(
@@ -471,6 +499,10 @@ def test_city_changes_are_refused_cleanly(client: TestClient, owner: Owner) -> N
         ("PATCH", taif, {"code": "TAIF2"}),
         ("PATCH", taif, {"is_active": "yes"}),
         ("PATCH", taif, {"name": " "}),
+        # PostgreSQL refuses NUL in text: refused here, not an error there.
+        ("PATCH", taif, {"name": "Ta\x00if"}),
+        ("PATCH", taif, {"add_variants": ["Tay\x00ef"]}),
+        ("POST", "/admin/cities", {"code": "HAIL", "name": "Hail", "name_ar": "x\x00y"}),
         ("PATCH", taif, {"add_variants": ["v"] * 51}),
         ("PATCH", taif, {"remove_variants": ["Tayef"]}),
     ]
@@ -734,6 +766,27 @@ def test_the_renewing_contract_is_named_only_to_a_caller_who_can_read_it(
         "renewed",
         {"contract_id": str(contract_id("SYN-0006")), "contract_number": "SYN-0006"},
     )
+
+
+def test_the_renewing_contract_read_through_read_all_is_audited(
+    client: TestClient, owner: Owner
+) -> None:
+    """The row of SYN-0001 names SYN-0002: for a read-all reader both are read."""
+    login(client, "reader")
+    marker = owner.audit_marker()
+    assert client.get(f"/contracts/{contract_id('SYN-0001')}").status_code == 200
+    assert [
+        (row["action"], row["reason_code"], row["target_id"]) for row in owner.audit_since(marker)
+    ] == [
+        ("contract.read", "read_all", str(contract_id("SYN-0001"))),
+        ("contract.read", "read_all", str(contract_id("SYN-0002"))),
+    ]
+    # A city user reads both through the city: no audit row.
+    client.cookies.clear()
+    login(client, "city_a")
+    marker = owner.audit_marker()
+    assert client.get(f"/contracts/{contract_id('SYN-0001')}").json()["renewed_by"] is not None
+    assert owner.audit_since(marker) == []
 
 
 def test_only_a_confirmed_live_contract_renews(client: TestClient, owner: Owner) -> None:

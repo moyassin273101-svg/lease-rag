@@ -123,6 +123,9 @@ _ATTENTION = (
     "JOIN app.contracts c ON c.id = d.contract_id "
     "JOIN app.cities ci ON ci.id = c.city_id "
     "WHERE d.attention IS NOT NULL "
+    # A marked version below the current one is history: a later version was loaded since.
+    "AND d.version >= COALESCE((SELECT o.version FROM app.contract_documents o "
+    "                           WHERE o.contract_id = d.contract_id AND o.is_current), 0) "
     "AND ($1::timestamptz IS NULL OR (d.attention_at, d.id) > ($1, $2::uuid)) "
     "ORDER BY d.attention_at, d.id LIMIT $3"
 )

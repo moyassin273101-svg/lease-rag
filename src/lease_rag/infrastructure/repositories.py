@@ -51,6 +51,8 @@ class ContractRow:
 class RenewalRow:
     contract_id: UUID
     contract_number: str
+    # False when the caller reads the renewing contract only through contract:read_all.
+    own_access: bool
 
 
 async def load_principal(tx: UserTransaction) -> Principal | None:
@@ -148,6 +150,7 @@ _LIST_CONTRACTS = (
     "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
     "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
     "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
+    "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
     "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $3) "
@@ -155,7 +158,12 @@ _LIST_CONTRACTS = (
     "                          AND $4::boolean))) "
     " OR (c.archived AND $5::boolean)) AS own_access "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
-    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number FROM app.contracts n "
+    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
+    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $3) "
+    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $4::boolean)) AS own_access "
+    "                   FROM app.contracts n "
     "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
     "                     AND NOT n.archived "
     "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
@@ -172,6 +180,7 @@ _GET_CONTRACT = (
     "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
     "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
     "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
+    "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
     "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $2) "
@@ -187,7 +196,12 @@ _GET_CONTRACT = (
     "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
     "  AS newer_version_pending "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
-    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number FROM app.contracts n "
+    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
+    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $2) "
+    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $3::boolean)) AS own_access "
+    "                   FROM app.contracts n "
     "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
     "                     AND NOT n.archived "
     "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
@@ -217,7 +231,9 @@ def _contract(row: Row, page_count: int | None = None, newer: bool = False) -> C
         newer_version_pending=newer,
         renewed_by=None
         if row["renewed_by_id"] is None
-        else RenewalRow(row["renewed_by_id"], row["renewed_by_number"]),
+        else RenewalRow(
+            row["renewed_by_id"], row["renewed_by_number"], bool(row["renewed_by_own"])
+        ),
     )
 
 
@@ -226,6 +242,11 @@ async def _audit_read_all(
 ) -> None:
     """Audit the reads that only contract:read_all allowed, in the request's transaction."""
     ids = [contract.id for contract in contracts if not contract.own_access]
+    # The renewing contract named in a row is read too (its ID and number).
+    for contract in contracts:
+        renewal = contract.renewed_by
+        if renewal is not None and not renewal.own_access and renewal.contract_id not in ids:
+            ids.append(renewal.contract_id)
     if ids:
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, ids, operation)
 

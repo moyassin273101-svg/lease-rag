@@ -49,7 +49,13 @@ _CONFLICTS: Final = frozenset({"duplicate", "number_conflict"})
 
 _Cursor = Annotated[str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")]
 _Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
-_Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+# No control character: PostgreSQL refuses NUL in text, and a name has no use for the others.
+_Name = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$"
+    ),
+]
 _ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY))
 _CITIES = Depends(require_permission(Permission.CITY_MANAGE))
 _USERS = Depends(require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES))
@@ -206,8 +212,10 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime.datetime, UUID] | None:
         parsed = datetime.datetime.fromisoformat(when)
         if parsed.tzinfo is None:
             raise ValueError("no time zone")
-        return parsed, UUID(row_id)
-    except (ValueError, binascii.Error) as error:
+        # In UTC here: a value that leaves the years 1 to 9999 there is malformed, not an error
+        # of the database driver later.
+        return parsed.astimezone(datetime.UTC), UUID(row_id)
+    except (ValueError, OverflowError, binascii.Error) as error:
         raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY) from error
 
 
