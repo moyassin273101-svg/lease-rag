@@ -60,6 +60,46 @@ def test_a_query_in_presentation_forms_or_another_case_meets_the_index() -> None
     assert [cut.text[a:b] for a, b in cut.highlights] == ["عقد"]
 
 
+def test_the_normalization_is_the_function_ingestion_uses() -> None:
+    from lease_rag.ingestion import normalize
+    from lease_rag.search import text as search_text
+
+    assert search_text.normalize_search is normalize.normalize_search
+    for word in ("الإيجارُ", "مبنى", "الوحدة", "\ufecb\ufed8\ufeaa", "١٢٣", "کتاب", "العـــقد"):
+        assert terms(word) == [normalize.normalize_search(word)]
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("\ufecb\ufed8\ufeaa", "عقد"),  # presentation forms
+        ("Cafe\u0301", "Caf\u00e9"),  # a letter and a combining mark compose across characters
+        ("cafe\u0301", "CAF\u00c9"),
+        ("\u0627\u0653\u0645\u0646\u0629", "آمنة"),  # alef + madda above
+        ("\u0627\u0654\u062d\u0645\u062f", "أحمد"),  # alef + hamza above
+        ("\ufefb\u0632\u0645", "لازم"),  # ligature inside a word
+        ("ع\u200cقد", "عقد"),  # zero-width non-joiner
+        ("عَقْد", "عقد"),
+    ],
+)
+def test_a_query_meets_the_text_ingestion_stores(typed: str, stored: str) -> None:
+    from lease_rag.ingestion.normalize import normalize_display
+
+    indexed = index_text(normalize_display(stored)).split()
+    assert query_terms(typed)
+    assert set(query_terms(typed)) <= set(indexed)
+
+
+def test_highlights_stay_on_the_shown_text_when_a_mark_composes() -> None:
+    shown = "Cafe\u0301 عقد"
+    cut = snippet(shown, query_terms("caf\u00e9"))
+    assert [cut.text[a:b] for a, b in cut.highlights] == ["Cafe\u0301"]
+    assert [(t.term, shown[t.start : t.end]) for t in tokens(shown)] == [
+        ("caf\u00e9", "Cafe\u0301"),
+        ("عقد", "عقد"),
+    ]
+
+
 def test_a_term_is_cut_at_the_maximum_length() -> None:
     assert terms("a" * 100) == ["a" * MAX_TERM_LENGTH]
 

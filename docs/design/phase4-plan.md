@@ -212,10 +212,12 @@ the end-to-end load with lineage, and the unit tests of section 8.
 
 ## 13. Results (PR-C) — keyword search, evaluation, provider ports
 
-**Search text.** One normalization for the index and the query, in Python
-(`lease_rag.search.text`): diacritics and tatweel removed; alef forms, alef maqsura and ta
-marbuta folded; Persian letters and all digit forms mapped; Latin in lower case; a term is a run
-of letters and digits. A word with a prefixed article (also after a one-letter prefix, and "لل")
+**Search text.** One normalization for the index and the query: the search form of ingestion
+(`lease_rag.ingestion.normalize.normalize_search`), applied to each word as a whole by
+`lease_rag.search.text`, which has no folding of its own. NFKC (presentation forms, ligatures,
+a letter and its combining mark); diacritics and tatweel removed; alef forms, alef maqsura and ta
+marbuta folded; Persian letters and all digit forms mapped. The module then puts the word in
+lower case; a term is a run of letters and digits. A word with a prefixed article (also after a one-letter prefix, and "لل")
 is stored a second time without it, so "العقد", "بالعقد" and "عقد" meet. No stemmer: PostgreSQL has
 none for Arabic and no library was approved. Question words are dropped from a query; at most 24
 terms are searched.

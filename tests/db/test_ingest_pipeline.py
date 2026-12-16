@@ -753,6 +753,21 @@ def test_search_finds_an_ingested_contract_by_what_its_text_says(
             )
 
 
+def test_a_query_in_presentation_forms_finds_the_ingested_word(
+    pipeline: Pipeline, client: Any
+) -> None:
+    """The query goes through the normalization ingestion uses: the presentation forms of a
+    word, and the word with diacritics, find what the plain word finds."""
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    login(client, "admin")
+    plain = _search(client, "عقد")
+    assert plain != []
+    assert any("عقد" in result["snippet"] for result in plain)
+    assert _search(client, "\ufecb\ufed8\ufeaa") == plain
+    assert _search(client, "عَقْد") == plain
+
+
 def test_t6_ingested_chunks_follow_the_contract_city(
     pipeline: Pipeline, owner: Owner, client: Any, app_sql: Sql
 ) -> None:

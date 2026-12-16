@@ -1,46 +1,30 @@
 """Search terms for Arabic and Latin text: the ONE normalization of index and query.
 
-A term is a run of letters and digits after folding: diacritics and tatweel removed, alef
-variants, alef maqsura and ta marbuta folded, Persian letters and all digits mapped, Latin in
-lower case. For an Arabic word with a prefixed article ("ال", also after one of the one-letter
-prefixes) the word without it is a second term, so "العقد", "بالعقد" and "عقد" meet. There is no
-stemmer (PostgreSQL has none for Arabic; a library was not approved).
+The normalization is ``lease_rag.ingestion.normalize.normalize_search``, the function ingestion
+defines for the search form: NFKC over the whole word (presentation forms, ligatures, composed
+letters), invisible characters and tatweel removed, Persian letters mapped, diacritics removed,
+alef variants, alef maqsura and ta marbuta folded, all digits Western. This module adds no folding
+of its own: it finds the words, puts them in lower case and splits them into terms. A term is a
+run of letters and digits. For an Arabic word with a prefixed article ("ال", also after one of
+the one-letter prefixes) the word without it is a second term, so "العقد", "بالعقد" and "عقد"
+meet. There is no stemmer (PostgreSQL has none for Arabic; a library was not approved).
 
 ``index_text`` is stored with a chunk; ``query_terms`` is applied to the user's question;
 ``snippet`` cuts the display text around the matches and returns highlight offsets.
 """
 
+import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Final
 
-from lease_rag.ingestion.normalize import (
-    ALEF_MAQSURA,
-    ALEF_VARIANTS,
-    ARABIC_INDIC_DIGITS,
-    HA,
-    PERSIAN_DIGITS,
-    PERSIAN_LETTERS,
-    TA_MARBUTA,
-    TATWEEL,
-    WESTERN_DIGITS,
-    YA,
-    is_arabic_letter,
-)
+from lease_rag.ingestion.normalize import normalize_search
 
 MAX_TERM_LENGTH: Final = 40
 MAX_QUERY_TERMS: Final = 24
 SNIPPET_CHARS: Final = 240
 _MIN_STEM: Final = 2
 
-_FOLD: Final = {
-    **ALEF_VARIANTS,
-    **PERSIAN_LETTERS,
-    ALEF_MAQSURA: YA,
-    TA_MARBUTA: HA,
-    **dict(zip(ARABIC_INDIC_DIGITS, WESTERN_DIGITS, strict=True)),
-    **dict(zip(PERSIAN_DIGITS, WESTERN_DIGITS, strict=True)),
-}
 _ARTICLE: Final = "ال"
 # Article after a one-letter prefix (and, with/by, like, so), and "لل" (for + article).
 _ARTICLE_FORMS: Final = ("وال", "بال", "كال", "فال", "لل", _ARTICLE)
@@ -61,50 +45,51 @@ class Token:
     end: int
 
 
-def _fold_one(ch: str) -> str:
-    if ch == TATWEEL or unicodedata.category(ch) in ("Mn", "Cf"):
-        return ""
-    ch = _FOLD.get(ch, ch)
-    if ch.isascii():
-        return ch.lower() if ch.isalnum() else " "
-    if is_arabic_letter(ch):
-        return ch
-    if not ch.isalnum():
-        return " "
-    lower = ch.lower()  # Latin, Greek, Cyrillic: one case for the index and the query
-    return lower if len(lower) == 1 else ch
+_TERM_RE: Final = re.compile(r"[^\W_]+")
 
 
-def _fold_char(ch: str) -> str:
-    """The search form of one character of the source: '' when it is dropped, ' ' when it
-    separates terms, otherwise one or more term characters. Compatibility forms are resolved
-    first (NFKC, as ingestion does for the stored text): a presentation form of an Arabic
-    letter is that letter, and a lam-alef ligature is two letters."""
+def _joins(ch: str) -> bool:
+    """Marks and format characters belong to the word they stand in; they never start one."""
+    return unicodedata.category(ch)[0] == "M" or unicodedata.category(ch) == "Cf"
+
+
+def _in_word(ch: str) -> bool:
     if ch.isascii():
-        return _fold_one(ch)
-    pieces = [_fold_one(part) for part in unicodedata.normalize("NFKC", ch)]
-    letters = "".join(piece for piece in pieces if piece != " ")
-    return letters if letters or not any(pieces) else " "
+        return ch.isalnum()
+    # A compatibility character counts by what it stands for (a ligature, a full-width letter).
+    return ch.isalnum() or any(c.isalnum() for c in unicodedata.normalize("NFKC", ch))
+
+
+def _terms_of(word: str) -> list[str]:
+    """The terms of one word of the source: ingestion's search form, in lower case (Latin, Greek
+    and Cyrillic have one case in the index and the query). Marks that the search form keeps (it
+    removes the Arabic ones) are dropped, so that they do not cut a word in two."""
+    folded = normalize_search(word).lower()
+    if not folded.isascii():
+        folded = "".join(ch for ch in folded if not _joins(ch))
+    return [term[:MAX_TERM_LENGTH] for term in _TERM_RE.findall(folded)]
 
 
 def tokens(text: str) -> list[Token]:
-    """The terms of ``text`` in order, each with its place in ``text``."""
+    """The terms of ``text`` in order, each with its place in ``text``.
+
+    A word is cut out of the source first and normalized as a whole, so a letter followed by a
+    combining mark becomes the composed letter, as in the text ingestion stores."""
     found: list[Token] = []
-    current: list[str] = []
-    start = 0
+    start: int | None = None
+    end = 0
     for index, ch in enumerate(text + " "):
-        folded = _fold_char(ch)
-        if folded == "":
-            continue
-        if folded != " ":
-            if not current:
+        if _in_word(ch):
+            if start is None:
                 start = index
-            current.append(folded)
             end = index + 1
-            continue
-        if current:
-            found.append(Token("".join(current)[:MAX_TERM_LENGTH], start, end))
-            current = []
+        elif _joins(ch):
+            if start is not None:
+                end = index + 1
+        elif start is not None:
+            word = text[start:end]
+            found.extend(Token(term, start, end) for term in _terms_of(word))
+            start = None
     return found
 
 
