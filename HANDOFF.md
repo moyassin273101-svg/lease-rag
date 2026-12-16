@@ -101,6 +101,27 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-14 fixup — three CodeRabbit threads on #16 and #17 — 2026-12-16
+- Branches `feat/phase4-ingestion` (PR #16) and `feat/phase5a-search` (PR #17, with #16 merged
+  in, not rebased). Not merged.
+- #16, `src/lease_rag/ingestion/fields.py` `suggest_city`: the location value is split into words
+  on every punctuation mark and a city counts as whole words (also after the letter waw); two
+  cities followed by a comma no longer give the first one. Tests in
+  `tests/unit/test_ingestion_text.py`.
+- #17, `scripts/ci/ingest_smoke.sh`: the counts use the IDs of the document versions submitted in
+  the run (found by content hash), not file names. The script also registers a changed copy of
+  its first file and checks that this version is loaded but not counted. A second run on the
+  same database passes (all answers `duplicate`).
+- #17, `src/lease_rag/search/text.py`: the folding of its own is removed; terms come from
+  `ingestion.normalize.normalize_search` applied to each whole word, then lower case. Tests:
+  presentation forms, a letter with a combining mark, highlights on the shown text
+  (`tests/unit/test_search_text.py`); a presentation-form query over an ingested contract
+  (`tests/db/test_ingest_pipeline.py`).
+- Verification: 825 tests passed, coverage 90.8%; Ruff, mypy, ShellCheck clean; smoke run OK
+  twice; evaluation unchanged (recall@1/@3/@5/@10 = 0.67 / 1.00 / 1.00 / 1.00, 48 questions).
+- Existing development databases: chunks loaded before this change keep their stored search
+  text. For the synthetic set the terms are the same; recreate the database to be sure.
+
 ### P-14 PR-C — Phase 5a: Arabic keyword search, evaluation, provider ports — 2026-12-15
 - Branch `feat/phase5a-search`, created from `feat/phase4-ingestion` (PR #16, not merged): until
   #16 is merged the pull request against `main` also shows PR-B's commits. Not merged.
