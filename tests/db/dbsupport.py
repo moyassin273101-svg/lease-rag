@@ -290,10 +290,12 @@ class Owner:
                 [city_id(city.code) for city in CITIES],
             )
             # Two steps: names are unique, and a test may have given one seeded city the name of
-            # another, so every seeded city first gets a temporary name of its own.
+            # another, so every seeded city first gets a random temporary name (one that no
+            # stored name can match), then its seeded names.
             for city in CITIES:
                 self._sql.execute(
-                    "UPDATE app.cities SET name = 'reset-' || code, name_ar = 'reset-' || code "
+                    "UPDATE app.cities SET name = 'reset ' || gen_random_uuid(), "
+                    "name_ar = 'reset ' || gen_random_uuid() "
                     "WHERE id = $1 AND (name, name_ar) IS DISTINCT FROM ($2, $3)",
                     city_id(city.code),
                     city.name,
