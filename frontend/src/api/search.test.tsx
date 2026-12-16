@@ -77,6 +77,17 @@ describe('RealSearchClient', () => {
     })
   })
 
+  it('keeps the header request ID when a 200 body is not JSON', async () => {
+    stubApi({
+      [SEARCH]: () =>
+        new Response('not json', { status: 200, headers: { 'X-Request-ID': 'req-bad-json' } }),
+    })
+    expect(await new RealSearchClient().search({ query: 'x' })).toEqual({
+      kind: 'error',
+      requestId: 'req-bad-json',
+    })
+  })
+
   it('maps 401, 404, 422, 429 and 500 to outcomes', async () => {
     const client = new RealSearchClient()
     stubApi({ [SEARCH]: empty(401) })

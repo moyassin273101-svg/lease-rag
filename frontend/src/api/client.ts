@@ -91,7 +91,15 @@ export async function request<T>(
     if (!response.ok) {
       return errorOf(await requestIdOf(response))
     }
-    const body: unknown = response.status === 204 ? null : await response.json()
+    let body: unknown = null
+    if (response.status !== 204) {
+      try {
+        body = await response.json()
+      } catch {
+        // A body that is not JSON: an error, but keep the server's request ID for support.
+        return errorOf(await requestIdOf(response))
+      }
+    }
     const data = parse(body)
     return data === null ? errorOf(await requestIdOf(response)) : { kind: 'ok', data }
   } catch {

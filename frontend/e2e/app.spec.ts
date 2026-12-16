@@ -152,6 +152,14 @@ test('6. search, real endpoint: query only in the body; results only from A\'s c
   }
   const region = page.getByRole('region', { name: 'البحث في العقود' })
   await expect(region.getByRole('status')).toContainText('عدد النتائج')
+  // With results, every row is rendered; without, the empty state is shown (F-99: the dev
+  // database may hold no ingested chunks).
+  if (body.results.length > 0) {
+    const list = region.getByRole('list', { name: 'نتائج البحث' })
+    await expect(list.getByRole('listitem')).toHaveCount(body.results.length)
+  } else {
+    await expect(region.getByText('لا توجد نتائج.')).toBeVisible()
+  }
 
   expect(page.url()).toBe(before.url)
   expect(await page.title()).toBe(before.title)
