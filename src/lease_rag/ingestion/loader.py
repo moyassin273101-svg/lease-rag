@@ -327,11 +327,13 @@ class Loader:
         s = self._settings
         try:
             async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
+                # The lock first, then the contract: an administrator may move the contract
+                # while this load waits, and the city read after the wait is the one that holds.
+                await self._db.execute(_PROMOTION_LOCK, str(job["contract_id"]))
                 contract = await self._db.fetchrow(_CONTRACT, job["contract_id"])
                 if contract is None:
                     raise JobFailure("contract_not_reachable", retryable=True)
                 key = (contract["id"], contract["city_id"], contract["archived"])
-                await self._db.execute(_PROMOTION_LOCK, str(contract["id"]))
                 document = job["document_id"]
                 run = await self._db.fetchval(_RUN, *key, job["id"], document)
                 await self._db.executemany(

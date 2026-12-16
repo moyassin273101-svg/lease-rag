@@ -1051,6 +1051,26 @@ def test_a_late_run_of_an_old_version_does_not_take_the_contract_back(
     assert _pages(client, old) == [] and _pages(client, new) != []
 
 
+# This contract's lock only (class 5022 and the contract's hash, as the loader takes it), in this
+# database; pg_locks also lists other databases of the cluster. $1 contract, $2 backend.
+_HOLDS_LOCK: Final = (
+    "SELECT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND l.classid = 5022 "
+    "AND l.objsubid = 2 AND l.objid::bigint = (hashtext($1::text)::bigint & 4294967295) "
+    "AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
+    "AND l.granted AND l.pid = $2)"
+)
+# Whether backend $2 waits for that lock, and how many transaction IDs it holds (one that has
+# written holds its own; one that has only read holds none).
+_WAITS_FOR_LOCK: Final = (
+    "SELECT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND l.classid = 5022 "
+    "AND l.objsubid = 2 AND l.objid::bigint = (hashtext($1::text)::bigint & 4294967295) "
+    "AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
+    "AND NOT l.granted AND l.pid = $2) AS waits, "
+    "(SELECT count(*) FROM pg_locks x WHERE x.pid = $2 AND x.locktype = 'transactionid' "
+    "AND x.granted) AS written"
+)
+
+
 def test_a_load_waits_for_the_contracts_lock_before_it_writes_anything(
     pipeline: Pipeline, owner: Owner
 ) -> None:
@@ -1058,8 +1078,12 @@ def test_a_load_waits_for_the_contracts_lock_before_it_writes_anything(
     loader that waited with its document row locked could deadlock with the one that retires
     that row (review of #21)."""
     assert pipeline.register(TEXT_1) == ["new_contract"]
-    contract = documents(owner)[0]["contract_id"]
-    waiting_with_writes: list[int] = []
+    contract = str(documents(owner)[0]["contract_id"])
+    loader_pid = pipeline._ingest._connection.get_server_pid()
+    held = threading.Event()
+    failures: list[BaseException] = []
+    # Per poll: (the loader waits for this contract's lock, transaction IDs the loader holds).
+    seen: list[tuple[bool, int]] = []
 
     async def hold_async() -> None:
         connection = await asyncpg.connect(
@@ -1072,38 +1096,28 @@ def test_a_load_waits_for_the_contracts_lock_before_it_writes_anything(
         )
         try:
             async with connection.transaction():
-                await connection.execute(loader_module._PROMOTION_LOCK, str(contract))
+                await connection.execute(loader_module._PROMOTION_LOCK, contract)
+                holder = connection.get_server_pid()
+                assert await connection.fetchval(_HOLDS_LOCK, contract, holder)
+                held.set()
                 for _ in range(400):
-                    # A backend that waits for the lock; one that has written holds its
-                    # transaction ID, one that has only read does not.
-                    rows = await connection.fetch(
-                        "SELECT (SELECT count(*) FROM pg_locks x WHERE x.pid = w.pid "
-                        "AND x.locktype = 'transactionid' AND x.granted) AS written "
-                        "FROM pg_locks w WHERE w.locktype = 'advisory' AND w.classid = 5022 "
-                        "AND NOT w.granted"
-                    )
-                    if rows:
-                        waiting_with_writes.extend(int(row["written"]) for row in rows)
+                    row = await connection.fetchrow(_WAITS_FOR_LOCK, contract, loader_pid)
+                    if row["waits"]:
+                        seen.append((True, int(row["written"])))
                         break
                     await asyncio.sleep(0.05)
+        except BaseException as error:  # reported to the test thread, never swallowed
+            failures.append(error)
         finally:
+            held.set()
             await connection.close()
 
-    held = threading.Event()
     threads: list[threading.Thread] = []
 
     def hold() -> None:
         if threads:  # the hook runs at every poll; one holder is enough
             return
-
-        async def main() -> None:
-            task = asyncio.ensure_future(hold_async())
-            while not task.done() and not await _lock_is_held(contract):
-                await asyncio.sleep(0.02)
-            held.set()
-            await task
-
-        thread = threading.Thread(target=lambda: asyncio.run(main()))
+        thread = threading.Thread(target=lambda: asyncio.run(hold_async()))
         thread.start()
         threads.append(thread)
         assert held.wait(timeout=30)
@@ -1112,27 +1126,10 @@ def test_a_load_waits_for_the_contracts_lock_before_it_writes_anything(
     assert pipeline.run() == ["succeeded"]
     for thread in threads:
         thread.join(timeout=30)
-    assert waiting_with_writes == [0]
-
-
-async def _lock_is_held(contract: UUID) -> bool:
-    connection = await asyncpg.connect(
-        host=ENV["LEASE_DB_HOST"],
-        port=int(ENV.get("LEASE_DB_PORT", "5432")),
-        database=ENV.get("LEASE_DB_NAME", "lease_rag"),
-        user="lease_ingest",
-        password=ENV["LEASE_DB_INGEST_PASSWORD"],
-        ssl="disable",
-    )
-    try:
-        return bool(
-            await connection.fetchval(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
-                "AND classid = 5022 AND granted)"
-            )
-        )
-    finally:
-        await connection.close()
+    if failures:
+        raise failures[0]
+    # The loader of this contract waited for the holder, and had written nothing when it did.
+    assert seen == [(True, 0)]
 
 
 def test_a_newer_version_that_fails_keeps_the_current_one_and_needs_attention(
