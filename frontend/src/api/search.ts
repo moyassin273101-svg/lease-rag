@@ -34,7 +34,15 @@ function parseHighlight(value: unknown): Highlight | null {
   return isOffset(start) && isOffset(end) ? { start, end } : null
 }
 
-const RESULT_KEYS = ['contract_id', 'contract_number', 'city_name', 'page', 'snippet', 'highlights']
+const RESULT_KEYS = [
+  'contract_id',
+  'contract_number',
+  'city_name',
+  'page',
+  'snippet',
+  'highlights',
+  'newer_version_pending',
+]
 
 function parseResult(value: unknown): SearchResult | null {
   if (!isRecord(value) || !hasExactKeys(value, RESULT_KEYS)) {
@@ -46,7 +54,9 @@ function parseResult(value: unknown): SearchResult | null {
   const page = value['page']
   const snippet = value['snippet']
   const rawHighlights = value['highlights']
+  const pending = value['newer_version_pending']
   if (
+    typeof pending !== 'boolean' ||
     !isString(id) ||
     !isContractId(id) ||
     !isString(number) ||
@@ -74,6 +84,7 @@ function parseResult(value: unknown): SearchResult | null {
     page,
     snippet,
     highlights,
+    newerVersionPending: pending,
   }
 }
 

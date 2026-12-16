@@ -68,7 +68,9 @@ docker compose --env-file .env.dev --profile api up -d --build api worker
   It fills missing search text and records each contract's current version; it can be repeated.
   Keep the loader (`--profile ingest`) stopped from before `migrate` until this step has finished:
   a job that finishes in between could make an older version current, and the step then leaves
-  that contract as it is.
+  that contract as it is. Page text source and OCR confidence of a version that had more than
+  one run before 0022 may still describe its first run; re-process that version to rewrite them
+  (docs/design/phase5b-plan.md section 12).
 - `seed` writes the synthetic users, cities, and contracts. It runs only with
   `LEASE_ENVIRONMENT=development` and can be repeated.
 - `api` listens on `127.0.0.1:8000` and connects as `lease_app`, the runtime role. It never

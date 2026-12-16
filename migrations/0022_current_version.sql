@@ -188,6 +188,27 @@ BEGIN
 END
 $$;
 
+-- ingest.finish_job (0016) with one change: the lease is checked against the wall clock. now()
+-- is the start of the load's transaction, so a load that waited for the contract's lock (or ran
+-- long) could finish after its lease ended and still be accepted. A late finish answers false;
+-- the loader then rolls the whole load back ("lease_lost").
+CREATE OR REPLACE FUNCTION ingest.finish_job(p_job uuid, p_worker text) RETURNS boolean
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    PERFORM ingest._check_worker(p_worker, 30);
+    UPDATE app.ingestion_jobs j
+    SET status = 'succeeded', claimed_by = NULL, lease_expires_at = NULL, updated_at = now()
+    WHERE j.id = p_job AND j.status = 'running' AND j.claimed_by = p_worker
+      AND j.lease_expires_at > clock_timestamp();
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+    PERFORM ingest._audit('job.finish', 'ok', p_job, NULL);
+    RETURN true;
+END
+$$;
+
 SET LOCAL ROLE lease_db_owner;
 REVOKE CREATE ON SCHEMA ingest FROM lease_ingest_definer;
 
