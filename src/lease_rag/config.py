@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     # ignored and the socket peer is the source.
     trusted_proxies: tuple[IPv4Network | IPv6Network, ...] = ()
     rate_limit_api_per_minute: int = Field(default=120, ge=1, le=10_000)
+    # Searches per user and minute (Architect decision of 2026-12-15, within ADR-0010).
+    rate_limit_search_per_minute: int = Field(default=30, ge=1, le=1_000)
+    # Language-model and embedding provider. Only the built-in fake exists (development and
+    # tests); a hosted provider needs OPEN-7 and its own approval.
+    llm_provider: Literal["none", "fake"] = "none"
 
     # Automatic city assignment (ADR-0008) is disabled. The capability is not built yet, so the
     # only accepted value is False.
@@ -124,6 +129,10 @@ class Settings(BaseSettings):
         # The development login must be impossible anywhere else: the process does not start.
         if self.dev_auth and self.environment != "development":
             msg = "dev_auth is allowed only when environment is 'development'"
+            raise ValueError(msg)
+        # The fake provider answers without a model: never outside development and tests.
+        if self.llm_provider == "fake" and self.environment not in ("development", "test"):
+            msg = "llm_provider 'fake' is allowed only in development and test"
             raise ValueError(msg)
         if self.dev_auth and not self.database_configured:
             msg = "dev_auth needs a configured database"

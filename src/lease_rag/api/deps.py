@@ -40,6 +40,16 @@ class RequestContext:
     tx: UserTransaction
 
 
+@dataclass(frozen=True)
+class RouteLimit:
+    """A per-user limit of one route, on top of the general one (ADR-0010). ``setting`` names
+    the ``Settings`` field with the allowed requests per minute."""
+
+    name: str
+    setting: str
+    reason_code: str
+
+
 class Requirement:
     """A route's declared access rule, used as a FastAPI dependency.
 
@@ -47,8 +57,9 @@ class Requirement:
     is enough" and is allowed only on the routes listed in the permission-declaration test.
     """
 
-    def __init__(self, permission: Permission | None) -> None:
+    def __init__(self, permission: Permission | None, limit: "RouteLimit | None" = None) -> None:
         self.permission = permission
+        self.limit = limit
 
     async def __call__(self, request: Request) -> AsyncIterator[RequestContext]:
         database: Database = request.app.state.database
@@ -77,6 +88,19 @@ class Requirement:
                 elif self.permission is not None and self.permission not in principal.permissions:
                     await audit(tx, "request.denied", "denied", "permission")
                     refusal = HTTPException(HTTPStatus.FORBIDDEN)
+                elif self.limit is not None and (
+                    wait := await hit_rate_limit(
+                        tx,
+                        self.limit.name,
+                        getattr(settings, self.limit.setting),
+                        _API_WINDOW_SECONDS,
+                    )
+                ):
+                    # The route's own, tighter limit; counted only for callers who may use it.
+                    await audit(tx, "request.rate_limited", "denied", self.limit.reason_code)
+                    refusal = HTTPException(
+                        HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": str(wait)}
+                    )
                 else:
                     yield RequestContext(principal, tx)
                     return
@@ -84,9 +108,9 @@ class Requirement:
         raise refusal
 
 
-def require_permission(permission: Permission) -> Requirement:
-    """Declare the permission a route needs."""
-    return Requirement(permission)
+def require_permission(permission: Permission, limit: "RouteLimit | None" = None) -> Requirement:
+    """Declare the permission a route needs, and optionally its own rate limit."""
+    return Requirement(permission, limit)
 
 
 def require_session() -> Requirement:

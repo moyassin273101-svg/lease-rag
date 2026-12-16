@@ -209,3 +209,74 @@ is why OCR fields are never marked verified.
 **Tests** (`tests/unit/test_ingestion_text.py`, `test_ingestion_stage_a.py`, `test_synthetic.py`,
 `test_compose_sandbox.py`; `tests/db/test_ingest_pipeline.py`): T16, T22, T30, T31, T32, T33, T38,
 the end-to-end load with lineage, and the unit tests of section 8.
+
+## 13. Results (PR-C) — keyword search, evaluation, provider ports
+
+**Search text.** One normalization for the index and the query: the search form of ingestion
+(`lease_rag.ingestion.normalize.normalize_search`), applied to each word as a whole by
+`lease_rag.search.text`, which has no folding of its own. NFKC (presentation forms, ligatures,
+a letter and its combining mark); diacritics and tatweel removed; alef forms, alef maqsura and ta
+marbuta folded; Persian letters and all digit forms mapped. The module then puts the word in
+lower case; a term is a run of letters and digits. A word with a prefixed article (also after a one-letter prefix, and "لل")
+is stored a second time without it, so "العقد", "بالعقد" and "عقد" meet. No stemmer: PostgreSQL has
+none for Arabic and no library was approved. Question words are dropped from a query; at most 24
+terms are searched.
+
+**Storage (migration 0020).** `contract_chunks.search_text` is written by whoever writes the
+chunk (loader, development seed); `search_tsv` is generated from it with the `simple`
+configuration; a GIN index is on `search_tsv`. The loader adds the contract's number, parties and
+unit (as read from its own text) to every chunk's search text, so a question that names the
+contract finds the page that answers it. No new grant, policy or function: the security snapshot
+is unchanged.
+
+**Query.** Inside the caller's transaction as `lease_app` (RLS decides the rows). Any term may
+match; the rank is the sum of `ln(1 + matched chunks / chunks with the term)` over the matched
+terms, then `ts_rank_cd`. Both counts are taken over the rows the caller may read, so the order
+tells nothing about other cities (tested). Archived contracts are left out for everyone; at
+most 20 results. Only the current passages of a contract are searched: the highest document
+version that was loaded (it has a page count), and of it the newest run that wrote chunks. The
+runtime role cannot read `extraction_runs`, so a newer run that wrote no chunk at all is not
+seen (F-97).
+
+**Plan (development database, 118 chunks, `EXPLAIN ANALYZE` as the administrator).** Sequential
+scan of the visible chunks with the policy and the match as filters, 5 ms. The GIN index is
+**not used**, also with sequential scans disabled: the match operator is not leakproof, so under
+row level security it cannot be an index condition. Finding F-93 lists the options. No
+measurement at the target size (about 1,000 contracts) exists yet.
+
+**API.** `POST /search` (the proxy adds `/api`): body `{query, limit}`, unknown fields refused;
+permission `contract:read` (decision recorded in HANDOFF §4; the prompt said `chat:query`); the
+general limit plus an own counter of 30 per minute (migration 0021 allows the limit name);
+results are an allow-list (contract ID and number, Arabic city name, page, plain-text snippet,
+highlight offsets in UTF-16 code units, request ID). The query is not logged and not audited;
+a read allowed only by `contract:read_all` is audited per contract with operation `search`.
+
+**Evaluation** (`python -m lease_rag.dev.evaluation`, development only): 12 synthetic contracts
+(8 with a text layer, 4 scanned), registered into the loader's file store and ingested with
+the real pipeline under a worker label of its own, 48 questions in two families,
+asked as the administrator through the repository query of the API. A question is found at k
+when one of the first k results is the expected contract **and** page.
+
+| Questions | n | recall@1 | recall@3 | recall@5 | recall@10 |
+|---|---|---|---|---|---|
+| all | 48 | 0.67 | 1.00 | 1.00 | 1.00 |
+| lookup | 24 | 0.88 | 1.00 | 1.00 | 1.00 |
+| clause | 24 | 0.46 | 1.00 | 1.00 | 1.00 |
+| text-layer contracts | 32 | 0.69 | 1.00 | 1.00 | 1.00 |
+| scanned contracts (OCR) | 16 | 0.62 | 1.00 | 1.00 | 1.00 |
+
+What the numbers do not show: every question names its contract (by number, or by lessee and
+unit), and the synthetic contracts share one template, so this measures "the right page of a
+named contract", not open questions over varied wording. The first result is often another page
+of the right contract (clause questions). With `ts_rank_cd` alone, before the rarity weights,
+recall@10 was 0.58.
+
+**Provider ports.** `lease_rag.ports.llm` (embedding and answer interfaces) and
+`lease_rag.providers` with one implementation, `FakeProvider` (deterministic, in-process).
+`LEASE_LLM_PROVIDER` is `none` (default) or `fake`; `fake` is refused outside development and
+test. Nothing calls the ports yet; there is no hosted provider and no embeddings table.
+
+**Tests.** `tests/unit/test_search_text.py`, `test_providers.py`, `test_evaluation.py`;
+`tests/db/test_api_search.py` (T6, T10, T51 at the API; validation; limits; archive; no query in
+logs or audit); `tests/db/test_ingest_pipeline.py` (search over ingested contracts, T6 after a
+city assignment, newest run only).

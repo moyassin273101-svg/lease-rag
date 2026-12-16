@@ -29,7 +29,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from dbsupport import ENV, Owner, Sql, city_id, queue_job
+from dbsupport import ENV, ORIGIN, Owner, Sql, city_id, login, queue_job, user_id
 
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
@@ -709,3 +709,146 @@ def test_the_loader_reads_the_city_list_with_its_permission_only(ingest_sql: Sql
     ):
         error = ingest_sql.error(SERVICE_FOLDER_SYNC, statement)
         assert isinstance(error, asyncpg.InsufficientPrivilegeError), statement
+
+
+# --- Phase 5a: search over ingested contracts ---------------------------------------------------
+
+
+def _search(client: Any, query: str, limit: int = 20) -> list[dict[str, Any]]:
+    response = client.post(
+        "/search", json={"query": query, "limit": limit}, headers={"Origin": ORIGIN}
+    )
+    assert response.status_code == 200, response.status_code
+    return list(response.json()["results"])
+
+
+def test_search_finds_an_ingested_contract_by_what_its_text_says(
+    pipeline: Pipeline, owner: Owner, client: Any
+) -> None:
+    files = [TEXT_1, TEXT_2]
+    if steps.ocr_available():
+        files.append(SCANNED)
+    elif ENV.get("LEASE_REQUIRE_OCR_TESTS") == "1":
+        pytest.fail("LEASE_REQUIRE_OCR_TESTS=1 but Tesseract with ara+eng is missing")
+    assert pipeline.register(*files) == ["new_contract"] * len(files)
+    assert pipeline.run() == ["succeeded"] * len(files)
+    numbers = {row["source_item_id"]: row["contract_number"] for row in documents(owner)}
+    login(client, "admin")  # new contracts are unassigned: the administrator sees them
+    for path in files:
+        expected = truth(path)
+        mine = numbers[f"dev:{path.stem}"]
+        # The number printed in the contract finds it, on any page (it is chunk context).
+        for question, page in (
+            (f"ما رقم الوحدة في العقد رقم {expected['contract_number']}؟", 1),
+            (f"كم قيمة الإيجار السنوية في العقد رقم {expected['contract_number']}؟", 2),
+        ):
+            results = _search(client, question, limit=3)
+            assert (mine, page) in [(r["contract_number"], r["page"]) for r in results], path.name
+            assert results[0]["contract_number"] == mine
+        (first, *_) = _search(client, expected["contract_number"], limit=1)
+        assert first["highlights"] != []
+        for mark in first["highlights"]:
+            assert (
+                0 <= mark["start"] < mark["end"] <= len(first["snippet"].encode("utf-16-le")) // 2
+            )
+
+
+def test_a_query_in_presentation_forms_finds_the_ingested_word(
+    pipeline: Pipeline, client: Any
+) -> None:
+    """The query goes through the normalization ingestion uses: the presentation forms of a
+    word, and the word with diacritics, find what the plain word finds."""
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    login(client, "admin")
+    plain = _search(client, "عقد")
+    assert plain != []
+    assert any("عقد" in result["snippet"] for result in plain)
+    assert _search(client, "\ufecb\ufed8\ufeaa") == plain
+    assert _search(client, "عَقْد") == plain
+
+
+def test_t6_ingested_chunks_follow_the_contract_city(
+    pipeline: Pipeline, owner: Owner, client: Any, app_sql: Sql
+) -> None:
+    """Unassigned: only who may assign cities finds it. Assigned to Dammam: its users do, and
+    Riyadh's still do not."""
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    (row,) = documents(owner)
+    number, printed = row["contract_number"], truth(TEXT_1)["contract_number"]
+
+    def found(username: str) -> bool:
+        client.cookies.clear()
+        login(client, username)
+        return number in [r["contract_number"] for r in _search(client, printed)]
+
+    assert [found(user) for user in ("admin", "city_a", "city_b", "nocity")] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+    assigned = app_sql.call(
+        user_id("admin"),
+        "SELECT authz.assign_contract_city($1, $2)",
+        row["contract_id"],
+        city_id("DAMMAM"),
+    )
+    assert assigned == "ok"
+    assert [found(user) for user in ("city_a", "city_b", "nocity")] == [False, True, False]
+
+
+def test_search_uses_the_newest_extraction_run_only(
+    pipeline: Pipeline, owner: Owner, client: Any, app_sql: Sql
+) -> None:
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    (row,) = documents(owner)
+    login(client, "admin")
+    printed = truth(TEXT_1)["contract_number"]
+    before = _search(client, printed)
+    assert before != []
+    reprocess = app_sql.call(
+        user_id("admin"), "SELECT authz.request_reprocess($1, $2)", row["contract_id"], "other"
+    )
+    assert reprocess == "ok"
+    assert pipeline.run() == ["succeeded"]
+    assert counts(owner, row["contract_id"])["runs"] == 2
+    chunks = counts(owner, row["contract_id"])["chunks"]
+    after = _search(client, printed)
+    assert len(after) == len(before) == chunks // 2  # each passage once, not once per run
+    assert [(r["page"], r["snippet"]) for r in after] == [(r["page"], r["snippet"]) for r in before]
+
+
+def test_search_uses_the_latest_loaded_version_whatever_ran_last(
+    pipeline: Pipeline, owner: Owner, client: Any, app_sql: Sql, tmp_path: Path
+) -> None:
+    """Version 2 replaces version 1 in search once it is loaded, a version that is only
+    registered does not hide the loaded one, and a late run of version 1 does not bring it
+    back."""
+    first = tmp_path / "item.pdf"
+    shutil.copyfile(TEXT_1, first)
+    assert pipeline.register(first) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    old, new = truth(TEXT_1)["contract_number"], truth(TEXT_2)["contract_number"]
+    login(client, "admin")
+
+    def pages(printed: str) -> list[int]:
+        return sorted(r["page"] for r in _search(client, printed) if printed in r["snippet"])
+
+    assert pages(old) != [] and pages(new) == []
+    shutil.copyfile(TEXT_2, first)  # the same item with other content
+    assert pipeline.register(first) == ["new_version"]
+    assert pages(old) != [] and pages(new) == []  # registered, not loaded: nothing changes
+    assert pipeline.run() == ["succeeded"]
+    assert pages(old) == [] and pages(new) != []
+    # A run of version 1 that finishes after version 2 (a retry, a re-processing).
+    moved = owner.run(
+        ("app.contract_chunks", "app.contract_documents"),
+        "UPDATE app.contract_chunks SET created_at = now() + interval '1 hour' "
+        "WHERE document_id = (SELECT id FROM app.contract_documents "
+        "                     WHERE source_item_id = 'dev:item' AND version = 1) RETURNING 1",
+    )
+    assert len(moved) > 0  # the chunks of version 1 are now the newest of the contract
+    assert pages(old) == [] and pages(new) != []

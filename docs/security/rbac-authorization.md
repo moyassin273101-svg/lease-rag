@@ -145,7 +145,12 @@ Decided in [ADR-0008](../adr/0008-city-based-access.md).
    (`authz.bootstrap_grant_read_all`); `authz.grant_role` / `revoke_role` refuse a role carrying
    `contract:read_all` or `contract:ingest` (`rejected:reserved_role`), even for an administrator
    who holds it. Every read allowed **only** by this permission (not by the reader's own cities)
-   writes one audit row: user, contract ID, operation, no content.
+   writes one audit row: user, contract ID, operation, no content. For keyword search
+   (operation `search`) this means every contract of which a passage is **returned**, written
+   in the transaction of the read: if the row cannot be written, no result is returned. A
+   chunk that is visible only through this permission and is not returned can still take part
+   in the ranking (the term weights are counted over all rows the caller may read); that
+   influence alone writes no audit row — accepted, informational (Architect, 2026-12-15, F-98).
 10. **Archived contracts** (P-13). Archiving (`authz.archive_contract`, permission
    `contract:archive`, reason code) hides a contract and all its derived rows from city users and
    the assignment queue; holders of `contract:read_all` or `contract:archive` still read them, read

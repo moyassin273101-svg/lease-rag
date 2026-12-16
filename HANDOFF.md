@@ -37,13 +37,13 @@ Rules for editing this file:
 
 | | |
 |---|---|
-| Phase | **4 — Ingestion of synthetic contracts, local development only** (P-14 PR-B, open pull request), on top of **3b** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
+| Phase | **4 — Ingestion of synthetic contracts, local development only** (P-14 PR-B, open pull request) and **5a — keyword search** (P-14 PR-C, open pull request, stacked on PR-B), on top of **3b** (P-13). A local PostgreSQL 17 + pgvector with synthetic data exists; there is no other environment. Real contracts stay out until OPEN-7 |
 | Branch | P-14 in three PRs: `chore/agents-md` (PR-A), then `feat/phase4-ingestion`, `feat/phase5a-search`. Merged: PR #11 (`feat/phase3b-db`, P-13) as `249a0ac`; PR #10 (`feat/phase3a-db-authz`, P-12) as `e41b556`; PR #8 as `b4752b0`; PR #7; PR #6 as `baf19c6`; PR #5 as `436e2c4`; PR #4 as `f6c1e05`; PR #3 as `e5a8164`; PR #1 as `cd1059e`; PR #2 as `94a0069`. Remote branches kept |
 | Remote | `origin` → github.com/moyassin273101-svg/lease-rag (**public** since 2026-12-13, [ADR-0005](docs/adr/0005-public-repository.md)) |
 | Commits | `main` includes the PR #10 merge (P-12). P-13 commits on `feat/phase3b-db`: plan; infrastructure; init-env; migrations 0009–0013; grants and RLS (0014); functions (0015–0018); application; CI snapshot summary script; test adaptations; fixes; tests; CI workflow; docs |
 | CI | `.github/workflows/ci.yml`: since P-13 `python-quality` builds the API image once (tag `lease-rag-api:local`, reused by compose) and runs the non-root check and the Trivy image scans; the `image-scan` job is removed. `docs-check` writes a summary of security-snapshot changes on pull requests. `main` protected: PR + `ci-summary` required. Results for the P-13 PR: see the PR checks |
-| Code / DB / schema | With P-14 PR-B (not merged yet): 94 policies, 45 functions, 19 migrations, `ingest.enqueue_document`, Stage A sandboxes, Stage B loader, synthetic generator and fixtures. On `main`: Local only: 21 tables with RLS enabled and forced, 85 policies, 43 `SECURITY DEFINER` functions (`authz`, `ingest`, `maint`), 18 migrations; derived tables (documents, pages, fields, chunks), ingestion jobs and extraction runs with the job-scoped loader; archiving; re-processing requests; first-administrator bootstrap; login abuse limits; maintenance worker; `read_all` read audit. Details: [docs/design/phase3b-plan.md](docs/design/phase3b-plan.md), [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: embeddings (Phase 5), the sync path `ingest.enqueue_document` and ingestion itself (Phase 4), renewal links, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
-| Last prompt executed | **P-14 in progress** (PR-A merged as PR #12; PR-B `feat/phase4-ingestion` open; PR-C next). Previous: **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
+| Code / DB / schema | With P-14 PR-C (not merged yet, on top of PR-B): migrations 0020 (chunk search text, generated `tsvector`, GIN index) and 0021 (limit name `search`), `POST /search`, search normalization, evaluation command, provider ports with a fake provider; policies, functions and grants unchanged. With P-14 PR-B (not merged yet): 94 policies, 45 functions, 19 migrations, `ingest.enqueue_document`, Stage A sandboxes, Stage B loader, synthetic generator and fixtures. On `main`: Local only: 21 tables with RLS enabled and forced, 85 policies, 43 `SECURITY DEFINER` functions (`authz`, `ingest`, `maint`), 18 migrations; derived tables (documents, pages, fields, chunks), ingestion jobs and extraction runs with the job-scoped loader; archiving; re-processing requests; first-administrator bootstrap; login abuse limits; maintenance worker; `read_all` read audit. Details: [docs/design/phase3b-plan.md](docs/design/phase3b-plan.md), [docs/design/phase3a-plan.md](docs/design/phase3a-plan.md). Not built: embeddings (Phase 5), the sync path `ingest.enqueue_document` and ingestion itself (Phase 4), renewal links, real authentication (ADR-0012), language-model calls. Spike code: `spikes/pdf_extraction/` (throwaway) |
+| Last prompt executed | **P-14 in progress** (PR-A merged as PR #12; PR-B `feat/phase4-ingestion` open as PR #16; PR-C `feat/phase5a-search` open, stacked on PR-B). Previous: **P-13** — Phase 3b: derived tables, job table, archiving, maintenance worker, first-admin bootstrap, login abuse limits, CI snapshot report (2026-12-15) |
 | Next prompt | P-14 — to be written by the Architect after the P-13 report (findings F-63 to F-68) |
 | Blocking decisions | OPEN-7 (blocks any real contract in the system and any hosted processing, ADR-0003; also carries the retention question of OPEN-5 and the move to Microsoft Entra ID, ADR-0012); OPEN-17, OPEN-18, OPEN-19 (block Phase 4); OPEN-12 (hosting: TLS, secrets, proxy). Decided in P-13: OPEN-16; OPEN-13 in part. OPEN-21 does not block v1 |
 
@@ -84,6 +84,8 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-15 | PR size: 52 files in P-14 PR-B accepted (fixtures, font, licence, lock files) | Accepted (Architect, P-14 follow-up) | HANDOFF §5 |
 | 2026-12-15 | OPEN-23: the contract number read from a document is confirmed or corrected by the administrator (permission-based) in the same pending-confirmation queue and the same action as the city, next to the page image; until then the contract keeps `DOC-…` and is not used for renewal or duplicate matching; the confirmation is audited (who, when, old value, new value). Documentation only in P-14 PR-B; implementation in a later prompt | Decided (project lead) | database-security.md OPEN-23 |
 | 2026-12-15 | OPEN-24: three visible statuses, nothing deleted: renewed ("منتهي — تم تجديده بعقد رقم <number>", link to the new contract, ADR-0006); expired ("منتهي", derived from the end date); new version of the same confirmed number (old document "نسخة سابقة", retrieval and answers use the latest version only, the administrator can open previous versions). Documentation only in P-14 PR-B; implementation in a later prompt | Decided (project lead) | database-security.md OPEN-24 |
+| 2026-12-15 | F-98 (search and `contract:read_all`): every search result **returned** that the user sees only through `contract:read_all` writes an audit row in the transaction of the read (required; one row per contract and search). Influence on the ranking alone, with nothing of that chunk returned: accepted, Info | Accepted (Architect, P-14 PR-C); built and tested in PR #17 | rbac-authorization.md §5 item 8 |
+| 2026-12-15 | F-97 (which extraction run is current): `lease_app` is **not** widened to read `extraction_runs`. The source of truth must be readable by the runtime path without new grants: a current-run reference on the document row, set by the ingest worker in the transaction that writes the chunks, or a `SECURITY DEFINER` `authz` function. Search uses only chunks of the current run; a current run without chunks (empty or failed extraction) means no searchable text: nothing from older runs is shown and the document appears in the administrator queue as "needs attention". No half fix | Accepted (Architect, P-14 PR-C); **not built in PR #17**: open, Medium, blocks real data | HANDOFF §6 F-97 |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -98,6 +100,61 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-14 fixup — three CodeRabbit threads on #16 and #17 — 2026-12-16
+- Branches `feat/phase4-ingestion` (PR #16) and `feat/phase5a-search` (PR #17, with #16 merged
+  in, not rebased). Not merged.
+- #16, `src/lease_rag/ingestion/fields.py` `suggest_city`: the location value is split into words
+  on every punctuation mark and a city counts as whole words (also after the letter waw); two
+  cities followed by a comma no longer give the first one. Tests in
+  `tests/unit/test_ingestion_text.py`.
+- #17, `scripts/ci/ingest_smoke.sh`: the counts use the IDs of the document versions submitted in
+  the run (found by content hash), not file names. The script also registers a changed copy of
+  its first file and checks that this version is loaded but not counted. A second run on the
+  same database passes (all answers `duplicate`).
+- #17, `src/lease_rag/search/text.py`: the folding of its own is removed; terms come from
+  `ingestion.normalize.normalize_search` applied to each whole word, then lower case. Tests:
+  presentation forms, a letter with a combining mark, highlights on the shown text
+  (`tests/unit/test_search_text.py`); a presentation-form query over an ingested contract
+  (`tests/db/test_ingest_pipeline.py`).
+- Verification: 825 tests passed, coverage 90.8%; Ruff, mypy, ShellCheck clean; smoke run OK
+  twice; evaluation unchanged (recall@1/@3/@5/@10 = 0.67 / 1.00 / 1.00 / 1.00, 48 questions).
+- Existing development databases: chunks loaded before this change keep their stored search
+  text. For the synthetic set the terms are the same; recreate the database to be sure.
+
+### P-14 PR-C — Phase 5a: Arabic keyword search, evaluation, provider ports — 2026-12-15
+- Branch `feat/phase5a-search`, created from `feat/phase4-ingestion` (PR #16, not merged): until
+  #16 is merged the pull request against `main` also shows PR-B's commits. Not merged.
+- Changed files: `migrations/0020_chunk_search.sql`, `0021_search_rate_limit.destructive.sql`;
+  `src/lease_rag/search/text.py` (terms, query terms, snippets); `infrastructure/repositories.py`
+  (`search_chunks`); `api/search.py`, `api/deps.py` (a route's own limit), `main.py`, `config.py`,
+  `.env.example`; `ingestion/loader.py` and `dev/seed.py` (write `search_text`);
+  `ports/llm.py`, `providers/` (fake provider); `dev/evaluation.py`; tests
+  (`tests/unit/test_search_text.py`, `test_providers.py`, `test_evaluation.py`,
+  `tests/db/test_api_search.py`, additions to `test_ingest_pipeline.py`, route and migration
+  lists); `pyproject.toml` (Ruff ignore for Arabic test data); docs (phase4-plan §13, README,
+  database-security status, ADR-0010 addendum, frontend-api-needs §9 backend note).
+- Security snapshot: no change against PR-B (no new grant, policy, or function).
+- Recall on 12 synthetic contracts, 48 questions (expected contract and page): recall@1 0.67,
+  recall@3, @5 and @10 1.00; lookup 0.88 / 1.00; clause 0.46 / 1.00; text layer 0.69 / 1.00;
+  scanned 0.62 / 1.00. Limits of this measure: phase4-plan §13.
+- Deviations from the prompt: permission `contract:read` instead of `chat:query` (§4 decision);
+  search limit 30 per minute (§4 decision); the embeddings table stays deferred as asked.
+- Verification run (local): see the pull request. Findings F-93 to F-96.
+- Existing development databases: chunks loaded before 0020 have no search text; recreate the
+  database (README). Registering the same files again does not help (`duplicate`).
+- CodeRabbit on PR #17: 17 inline comments (8 major), 5 findings in the review text, 1 note.
+  Fixed in PR-B's branch (its files): 6. Fixed here: current-version selection in search,
+  evaluation (the loader's store, a name per content, own worker label, a note when nothing was
+  ingested), non-ASCII case and NFKC in search terms, the OCR prerequisite of one test, the
+  search limit in the API's compose environment, the wrong backfill instruction. Second
+  review (3 inline, 3 findings): a test whose last step changed nothing (fixed, it now moves
+  the rows and still passes), the evaluation reports no recall unless all its contracts are
+  loaded, the README names the real environment of the evaluation. Architect decisions on
+  F-97 and F-98 recorded in §4: F-98 built and tested; F-97 open, Medium, blocks real data.
+- Questions for the Architect: F-93 (index not usable under RLS: which option), F-94 (approve
+  the destructive-named migration 0021), F-96 (what the next evaluation should measure), F-97,
+  F-98.
 
 ### P-14 PR-B — Phase 4 ingestion on synthetic contracts — 2026-12-15
 - Branch `feat/phase4-ingestion` from `main` (`249a0ac`); `origin/main` merged in (PR #12, #13).
@@ -779,3 +836,9 @@ Newest first. One entry per executed prompt.
 | F-90 | Medium | P-14 PR-B (CodeRabbit): whoever holds the `lease_fetch` credential can register a new version for any existing source item ID, which then inherits that contract's city and archive state; the function checks the caller's group and the argument shapes, not which items the caller owns. The development register tool uses the file name as the item ID, so two different files with one name become versions of one contract | Open — by design the fetcher is the trusted source of item identity (ADR-0007), and a version changes no access rule; the false-version case needs a decision with OPEN-24 before Phase 4b (for example: a new version is not used until an administrator confirms it). README warns about file names. No real data is exposed: synthetic only |
 | F-91 | Info | P-14 PR-B (CodeRabbit): a re-processing request for a contract of the development seed is now claimed by the loader and ends dead with `stored_file_missing`, because the seed has rows and no PDF | Open — information; the refusal is the intended outcome for a missing original (tested). README says so; a seed with stored synthetic PDFs is possible later |
 | F-92 | Info | P-14 PR-B against the decisions on OPEN-23 and OPEN-24 (2026-12-15): no contradiction in what is built, but three gaps for the implementation prompt. (1) There is no confirmation queue for the number: `authz` has no function that replaces `DOC-…`, and `contracts.contract_number` is unique, so a confirmed number that already exists needs a rule. (2) A "new version" is recognized today by the source item ID (ADR-0007), not by "the same confirmed number uploaded again"; the two can differ (a re-upload as a new item). (3) The latest version is the highest version number at registration, before validation (F-88), while OPEN-24 lets retrieval use only the latest version | Open — input for the later prompt (administrator queue API and statuses); nothing changed in this PR |
+| F-93 | Medium | P-14 PR-C: the GIN index on `contract_chunks.search_tsv` (asked for by the prompt) is not used by the search query. The text-match operator is not leakproof, so under row level security PostgreSQL evaluates it only after the policy's conditions and never as an index condition; the query scans the caller's visible chunks and filters them (5 ms on 118 chunks, `EXPLAIN ANALYZE`; no measurement at about 1,000 contracts). The index costs writes and gives nothing today (CLAUDE.md rule 13 asks for a real plan) | Open — options: (1) measure at the target size with synthetic contracts and, if the scan is fast enough, drop the index; (2) a `SECURITY DEFINER` search function that applies the same city rule itself and can use the index (a second copy of the access rule: needs a design and tests); (3) keep as is. Not decided here: the prompt names the index, and option 2 changes the access design |
+| F-94 | Low | P-14 PR-C: the search limit needs a second value in the CHECK constraint on `rate_limit_state.limit_name`. Replacing a CHECK constraint contains `DROP CONSTRAINT`, which the migration runner refuses unless the file is named `*.destructive.sql` and "approved in review". Migration `0021_search_rate_limit.destructive.sql` does only that, deletes nothing, widens the allowed names from `api` to `api`, `search`, and was added to the approved list in `tests/unit/test_migrations.py` by this PR | Open — needs the reviewer's explicit approval, as the three destructive-named migrations of Phase 3b had |
+| F-95 | Low | P-14 PR-C: chunks written before migration 0020 have an empty `search_text` and are not found by search; the normalization lives in Python, so the migration cannot fill it. Only development databases exist | Open — information: recreate the development database (README); registering the same files again answers `duplicate` and loads nothing (corrected after CodeRabbit), a re-processing request does write search text but has no endpoint yet. Before any long-lived environment, a backfill step belongs to the migration plan |
+| F-96 | Info | P-14 PR-C: recall@3 is 1.00 and recall@1 is 0.67 on 48 synthetic questions, but every question names its contract and all synthetic contracts share one template; the first hit is often another page of the right contract. With frequency ranking alone recall@10 was 0.58: common words outweighed the contract number, fixed by rarity weights counted over the caller's visible rows. The loader also adds the contract's number, parties, and unit to each chunk's search text (not to the displayed text) | Open — the next evaluation needs questions that do not name the contract and contracts with varied wording; real wording can only be judged after OPEN-7 |
+| F-97 | Medium | P-14 PR-C (CodeRabbit; Architect decision 2026-12-15 in §4): search does not know which extraction run is current. It takes, per contract, the highest **loaded** document version and of it the newest run that **wrote chunks**. So (1) a newer successful run of the same version that wrote no chunk leaves the passages of the run before it searchable, and (2) while a newer version is registered but not loaded, or its extraction failed, the passages of the older version are still returned. Both contradict the decision ("stale answers from an old version are worse than no answer") | **Open — blocks real data (OPEN-7).** Not built in PR #17 on purpose, to avoid a half fix: the decided design needs a migration (current-run reference on the document, its foreign key and index, a column grant for the ingest role only), the loader's success **and** failure paths, the snapshot, and the "needs attention" entry in an administrator queue that does not exist yet (later prompt with OPEN-23/OPEN-24). To decide in that prompt: what search shows while a new version is queued (minutes) and after a retryable failure. No runtime grant was widened |
+| F-98 | Info | P-14 PR-C (CodeRabbit; Architect decision 2026-12-15 in §4): for a holder of `contract:read_all`, chunks visible only through that permission take part in the term weights and so in the order of results without an audit row | Resolved as decided: every contract of which a passage is returned only through `read_all` is audited in the transaction of the read (built before the decision; tests added for exactly one row, for none on a city-scoped result, and for no result when the audit row cannot be written). Ranking influence alone: accepted, documented in rbac-authorization.md |

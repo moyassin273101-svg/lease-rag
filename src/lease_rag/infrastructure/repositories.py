@@ -230,3 +230,91 @@ async def get_contract(
     contract = _contract(row, int(row["page_count"]))
     await _audit_read_all(tx, [contract], "get")
     return contract
+
+
+@dataclass(frozen=True)
+class ChunkHit:
+    contract_id: UUID
+    contract_number: str
+    city_name_ar: str
+    page: int
+    text: str
+    own_access: bool
+
+
+# Keyword search over chunks. RLS decides which chunks exist for the caller; archived contracts
+# are left out for everyone. $1: search terms (letters and digits only, from
+# lease_rag.search.text.query_terms) joined into one OR query; quote_literal makes each a quoted
+# tsquery word. Only the chunks of a contract's newest extraction run are searched, so a
+# re-processed contract is not listed twice. own_access as in _LIST_CONTRACTS ($3 user, $4
+# assign_city); archived rows never reach it.
+# Ranking: the sum over the matched query terms of ln(1 + matched chunks / chunks with the term),
+# so a rare term (a contract number, a name) outweighs words every contract has; ts_rank_cd
+# (frequency and proximity) breaks ties. The counts are taken over the rows the user may read
+# (RLS), so the order tells nothing about other cities.
+_SEARCH_CHUNKS = (
+    "WITH terms AS (SELECT DISTINCT t.term, to_tsquery('simple'::regconfig, quote_literal(t.term)) "
+    "                 AS q FROM unnest($1::text[]) AS t(term)), "
+    "query AS (SELECT to_tsquery('simple'::regconfig, string_agg(quote_literal(term), ' | ')) "
+    "            AS q FROM terms), "
+    "matched AS (SELECT ch.id, ch.contract_id, ch.chunk_index, ch.page_from, ch.text, "
+    "                   ts_rank_cd(ch.search_tsv, query.q) AS density, ch.search_tsv "
+    "            FROM query, app.contract_chunks ch "
+    # A scalar subquery, so the GIN index takes the query as its condition.
+    "            WHERE ch.search_tsv @@ (SELECT q FROM query) AND NOT ch.archived "
+    # The current passages (phase3b-plan 4.2): the highest document version that was loaded
+    # (it has a page count), and of that version the newest run that wrote chunks.
+    "              AND ch.document_id = ("
+    "                SELECT d.id FROM app.contract_documents d "
+    "                WHERE d.contract_id = ch.contract_id AND d.page_count IS NOT NULL "
+    "                ORDER BY d.version DESC LIMIT 1) "
+    "              AND ch.extraction_run_id = ("
+    "                SELECT n.extraction_run_id FROM app.contract_chunks n "
+    "                WHERE n.document_id = ch.document_id "
+    "                ORDER BY n.created_at DESC, n.extraction_run_id LIMIT 1)), "
+    "pairs AS (SELECT m.id, terms.term FROM matched m JOIN terms ON m.search_tsv @@ terms.q), "
+    "weights AS (SELECT term, ln(1 + (SELECT count(*) FROM matched)::float8 / count(*)) AS weight "
+    "            FROM pairs GROUP BY term), "
+    "scores AS (SELECT pairs.id, sum(weights.weight) AS score "
+    "           FROM pairs JOIN weights USING (term) GROUP BY pairs.id) "
+    "SELECT m.contract_id, c.contract_number, ci.name_ar AS city_name_ar, m.page_from, m.text, "
+    "(c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $3) "
+    " OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $4::boolean)) "
+    "  AS own_access "
+    "FROM matched m JOIN scores USING (id) "
+    "JOIN app.contracts c ON c.id = m.contract_id "
+    "JOIN app.cities ci ON ci.id = c.city_id "
+    "ORDER BY scores.score DESC, m.density DESC, c.contract_number, m.chunk_index "
+    "LIMIT $2"
+)
+
+
+async def search_chunks(
+    tx: UserTransaction, principal: Principal, terms: list[str], limit: int
+) -> list[ChunkHit]:
+    """The best-matching chunks the current user may read. Audits reads that only
+    contract:read_all allowed (OPEN-16), once per contract."""
+    if not terms:
+        return []
+    rows = await tx.fetch(
+        _SEARCH_CHUNKS,
+        terms,
+        limit,
+        tx.user_id,
+        Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
+    )
+    hits = [
+        ChunkHit(
+            row["contract_id"],
+            row["contract_number"],
+            row["city_name_ar"],
+            row["page_from"],
+            row["text"],
+            row["own_access"],
+        )
+        for row in rows
+    ]
+    only_read_all = sorted({hit.contract_id for hit in hits if not hit.own_access})
+    if only_read_all:
+        await tx.execute(_AUDIT_READ_ALL, tx.user_id, only_read_all, "search")
+    return hits

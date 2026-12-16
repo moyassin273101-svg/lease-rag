@@ -51,11 +51,13 @@ from lease_rag.ingestion.stage_a import (
     write_atomic,
 )
 from lease_rag.log import configure_logging
+from lease_rag.search.text import index_text
 
 logger = logging.getLogger(__name__)
 
 UNASSIGNED_CITY: Final = UUID("00000000-0000-0000-0000-000000000001")
 TEXT_FIELD_CONFIDENCE: Final = 0.9
+CONTEXT_FIELDS: Final = frozenset({"contract_number", "lessor_name", "lessee_name", "unit_number"})
 
 _CLAIM: Final = "SELECT ingest.claim_job($1, $2)"
 _HEARTBEAT: Final = "SELECT ingest.heartbeat_job($1, $2, $3)"
@@ -88,8 +90,8 @@ _FIELD: Final = (
 )
 _CHUNK: Final = (
     "INSERT INTO app.contract_chunks (contract_id, city_id, archived, document_id, "
-    "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end) "
-    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"
+    "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end, search_text) "
+    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
 )
 _SUGGESTION: Final = (
     "INSERT INTO app.city_suggestions (contract_id, city_id, archived, suggested_city_id, method, "
@@ -277,6 +279,9 @@ class Loader:
         by_number = {page.number: page for page in pages}
         fields = extract_fields(texts)
         chunks = chunk_document(texts)
+        # Every chunk is also findable by what identifies its contract (the number and the
+        # parties as read), because a clause on page 3 does not repeat them.
+        context = index_text(" ".join(f.value for f in fields if f.name in CONTEXT_FIELDS))
         s = self._settings
         try:
             async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
@@ -331,6 +336,7 @@ class Loader:
                             c.page_to,
                             c.char_start,
                             c.char_end,
+                            f"{index_text(c.text)} {context}".strip(),
                         )
                         for c in chunks
                     ],

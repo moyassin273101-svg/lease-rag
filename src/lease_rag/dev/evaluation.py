@@ -1,0 +1,353 @@
+"""Retrieval evaluation on synthetic contracts (development only): recall@k of keyword search.
+
+    python -m lease_rag.dev.evaluation [--count 12] [--seed 7] [--scanned-every 3]
+
+Needs the development database (migrated and seeded), the ingestion credentials of ``.env.dev``,
+the development requirements, Tesseract, and a file store (``LEASE_STORE_DIR``) that is the one
+any other loader of this database uses: the evaluation takes jobs from the one ingestion queue, so
+it must be able to serve any job it claims (without ``--shared-store`` it refuses a database that
+holds other registered documents), and the originals it registers must stay where a later
+re-processing finds them. It runs the Stage A steps as local processes, WITHOUT the container
+isolation of the compose sandboxes, for whatever job is queued: synthetic data and a development
+database only, and stop the compose loader first. It generates a synthetic set, registers and
+ingests it with the real Stage A steps and loader, asks the questions below as the development
+administrator through the same repository query the API uses (RLS applies), and prints a recall@k
+table. Nothing is sent anywhere; the questions and contracts are synthetic.
+
+Two question families, each with a known contract and page:
+
+- ``lookup``: a value of one contract named by its number (the unit on page 1, the rent on
+  page 2).
+- ``clause``: what a clause says in one contract, named by its number or by its lessee and unit
+  (maintenance on page 2, vacating on page 3).
+
+A question counts as found at k when one of the first k results is the expected contract AND the
+expected page.
+"""
+
+import argparse
+import asyncio
+import hashlib
+import sys
+import tempfile
+from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from lease_rag.dev.synthetic import (
+    NotDevelopment,
+    SyntheticContract,
+    build_set,
+    require_development,
+    scanned_pdf,
+    text_layer_pdf,
+)
+
+KS: Final = (1, 3, 5, 10)
+Search = Callable[[str, int], Awaitable[list[tuple[str, int]]]]  # -> (contract number, page)
+
+
+@dataclass(frozen=True)
+class Question:
+    family: str  # lookup | clause
+    kind: str  # text | scanned
+    text: str
+    contract_key: str
+    page: int
+
+
+def _field(contract: SyntheticContract, name: str) -> str:
+    return next(f.value for f in contract.fields if f.name == name)
+
+
+def build_questions(contracts: Sequence[SyntheticContract], scanned_every: int) -> list[Question]:
+    """Four questions per contract: two of each family."""
+    questions: list[Question] = []
+    # A renewal has the lessee and unit of the contract it renews: such a pair names two
+    # contracts, so its question names the contract by number instead.
+    pairs = Counter((_field(c, "lessee_name"), _field(c, "unit_number")) for c in contracts)
+    for position, contract in enumerate(contracts, start=1):
+        kind = "scanned" if scanned_every > 0 and position % scanned_every == 0 else "text"
+        number = contract.contract_number
+        lessee = _field(contract, "lessee_name")
+        unit = _field(contract, "unit_number")
+        named = (
+            f"عقد المستأجر {lessee} للوحدة {unit}"
+            if pairs[lessee, unit] == 1
+            else f"العقد رقم {number}"
+        )
+        for family, text, page in (
+            ("lookup", f"ما رقم الوحدة في العقد رقم {number}؟", 1),
+            ("lookup", f"كم قيمة الإيجار السنوية في العقد رقم {number}؟", 2),
+            ("clause", f"من يتحمل الصيانة في {named}؟", 2),
+            ("clause", f"ما شروط إخلاء الوحدة في العقد رقم {number}؟", 3),
+        ):
+            questions.append(Question(family, kind, text, contract.key, page))
+    return questions
+
+
+@dataclass(frozen=True)
+class Report:
+    rows: list[tuple[str, int, dict[int, float]]]  # (group, questions, recall by k)
+
+    def markdown(self) -> str:
+        ks = sorted(self.rows[0][2]) if self.rows else list(KS)
+        lines = [
+            "| Questions | n | " + " | ".join(f"recall@{k}" for k in ks) + " |",
+            "|---|---|" + "---|" * len(ks),
+        ]
+        for group, count, recall in self.rows:
+            cells = " | ".join(f"{recall[k]:.2f}" for k in ks)
+            lines.append(f"| {group} | {count} | {cells} |")
+        return "\n".join(lines)
+
+    def recall(self, group: str, k: int) -> float:
+        return next(recall[k] for name, _, recall in self.rows if name == group)
+
+
+async def evaluate(
+    search: Search,
+    questions: Sequence[Question],
+    numbers: dict[str, str],
+    ks: Sequence[int] = KS,
+    show_misses: bool = False,
+) -> Report:
+    """``numbers``: synthetic key -> the contract number the search returns for it."""
+    ranks: list[tuple[Question, int | None]] = []
+    for question in questions:
+        results = await search(question.text, max(ks))
+        wanted = (numbers[question.contract_key], question.page)
+        rank = next((i for i, result in enumerate(results, start=1) if result == wanted), None)
+        ranks.append((question, rank))
+        if show_misses and rank is None:
+            sys.stdout.write(f"miss: {question.kind} page {question.page}: {question.text}\n")
+    groups: list[tuple[str, Callable[[Question], bool]]] = [
+        ("all", lambda q: True),
+        ("lookup", lambda q: q.family == "lookup"),
+        ("clause", lambda q: q.family == "clause"),
+        ("text-layer contracts", lambda q: q.kind == "text"),
+        ("scanned contracts (OCR)", lambda q: q.kind == "scanned"),
+    ]
+    rows = []
+    for name, belongs in groups:
+        chosen = [rank for question, rank in ranks if belongs(question)]
+        if chosen:
+            found = {k: sum(1 for r in chosen if r is not None and r <= k) for k in ks}
+            rows.append((name, len(chosen), {k: found[k] / len(chosen) for k in ks}))
+    return Report(rows)
+
+
+def write_contracts(
+    out: Path, contracts: Sequence[SyntheticContract], seed: int, scanned_every: int
+) -> dict[str, Path]:
+    """The PDFs of the set; returns key -> path."""
+    paths: dict[str, Path] = {}
+    for position, contract in enumerate(contracts, start=1):
+        data = text_layer_pdf(contract)
+        if scanned_every > 0 and position % scanned_every == 0:
+            data = scanned_pdf(data, seed * 1000 + position)
+        # The source item is the file name: seed and kind are part of it, so a name always
+        # carries the same bytes and a second run is a duplicate, never a new version.
+        kind = "scanned" if scanned_every > 0 and position % scanned_every == 0 else "text"
+        paths[contract.key] = out / f"{contract.key}-s{seed}-{kind}.pdf"
+        paths[contract.key].write_bytes(data)
+    return paths
+
+
+# The evaluation's contracts that have a loaded document (read as the administrator, under RLS).
+_LOADED: Final = (
+    "SELECT DISTINCT c.contract_number FROM app.contracts c "
+    "JOIN app.contract_documents d ON d.contract_id = c.id "
+    "WHERE c.contract_number = ANY($1::text[]) AND d.page_count IS NOT NULL"
+)
+_LOADED_POLLS: Final = 30
+_LOADED_POLL_SECONDS: Final = 2.0
+
+
+class NotLoaded(RuntimeError):
+    def __init__(self, missing: int, total: int) -> None:
+        super().__init__(
+            f"{missing} of {total} evaluation contracts are not loaded (a job failed, or "
+            "another loader holds it): no recall is reported"
+        )
+
+
+# Registered contracts (provisional numbers) that are not this evaluation's, as the administrator.
+# Contracts, not document versions: a foreign file registered under an evaluation file's name
+# is a version of an evaluation contract and passes this check (README: evaluation-only database).
+_FOREIGN: Final = (
+    "SELECT count(*) FROM app.contracts c "
+    "WHERE c.contract_number LIKE 'DOC-%' AND c.contract_number <> ALL($1::text[])"
+)
+
+
+async def _foreign_documents(own: list[str]) -> int:
+    from lease_rag.config import Settings
+    from lease_rag.dev.data import dev_id
+    from lease_rag.infrastructure.db import Database
+
+    database = await Database.connect(Settings())
+    try:
+        async with database.user_transaction(dev_id("user", "admin")) as tx:
+            return int(await tx.fetchval(_FOREIGN, own))
+    finally:
+        await database.close()
+
+
+class ForeignDocuments(RuntimeError):
+    def __init__(self, count: int) -> None:
+        super().__init__(
+            f"the database holds {count} registered document(s) that are not this "
+            "evaluation's. Their jobs share the queue: run on a database used for the "
+            "evaluation only, or pass --shared-store when LEASE_STORE_DIR is the very store "
+            "of every loader of this database"
+        )
+
+
+class StoreMissing(RuntimeError):
+    def __init__(self, store: Path) -> None:
+        super().__init__(
+            f"the file store {store} does not exist: set LEASE_STORE_DIR to the store the "
+            "loader uses"
+        )
+
+
+def provisional_number(pdf: Path) -> str:
+    """The number ``ingest.enqueue_document`` gives a new contract (migration 0019)."""
+    return "DOC-" + hashlib.sha256(pdf.read_bytes()).hexdigest()[:16].upper()
+
+
+async def _run(
+    count: int, seed: int, scanned_every: int, show_misses: bool, shared_store: bool
+) -> Report:
+    # Imported here: the functions above are used by tests that bring their own wiring.
+    from lease_rag.config import Settings
+    from lease_rag.dev.data import dev_id
+    from lease_rag.infrastructure.db import Database
+    from lease_rag.infrastructure.pg import FetchSettings, IngestSettings, connect
+    from lease_rag.infrastructure.repositories import load_principal, search_chunks
+    from lease_rag.ingestion import sandbox
+    from lease_rag.ingestion.loader import Loader, unique_worker
+    from lease_rag.ingestion.register import register
+    from lease_rag.search.text import query_terms
+
+    contracts = build_set(count, seed)
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        for name in ("pdf", "scratch"):
+            (root / name).mkdir()
+        paths = write_contracts(root / "pdf", contracts, seed, scanned_every)
+        fetch = FetchSettings()
+        if not fetch.store_dir.is_dir():
+            raise StoreMissing(fetch.store_dir)
+        configured = IngestSettings(scratch_dir=root / "scratch", ingest_poll_seconds=0.05)
+        # A label of its own, like every loader process (the job functions compare labels).
+        ingest = configured.model_copy(
+            update={"ingest_worker": unique_worker(configured.ingest_worker)}
+        )
+        numbers = {key: provisional_number(path) for key, path in paths.items()}
+        if not shared_store:
+            # The queue is the database's one queue. With a store of its own the evaluation
+            # could not serve another document's job (and would fail it for good), so it runs
+            # only where no other registered document exists.
+            others = await _foreign_documents(sorted(numbers.values()))
+            if others:
+                raise ForeignDocuments(others)
+        codes = await register(fetch, list(paths.values()))
+        sys.stdout.write(f"registered: {len(codes)} ({', '.join(sorted(set(codes)))})\n")
+        if not set(codes) <= {"new_contract", "duplicate"}:
+            # The expected contract number is derived from the file; that holds only for a
+            # contract created from exactly this file.
+            raise RuntimeError("a file was registered as a new version: recreate the database")
+
+        def stage_a() -> None:
+            for step in ("a0", "a1", "a2"):
+                sandbox.poll_once(ingest.scratch_dir, step)
+
+        connection = await connect(
+            ingest,
+            user=ingest.db_ingest_user,
+            password=ingest.db_ingest_password,
+            application_name="lease-evaluation",
+        )
+        try:
+            loader = Loader(connection, ingest, between_polls=stage_a)
+            outcomes: list[str] = []
+            while (outcome := await loader.run_once()) is not None:
+                outcomes.append(outcome)
+        finally:
+            await connection.close()
+        sys.stdout.write(f"jobs: {len(outcomes)}, succeeded: {outcomes.count('succeeded')}\n")
+        if "duplicate" in codes:
+            sys.stdout.write(
+                "note: some contracts were registered before; their results come from that "
+                "earlier ingestion, not from this run\n"
+            )
+
+    database = await Database.connect(Settings())
+    administrator = dev_id("user", "admin")
+    try:
+
+        async def search(query: str, limit: int) -> list[tuple[str, int]]:
+            async with database.user_transaction(administrator) as tx:
+                principal = await load_principal(tx)
+                if principal is None:
+                    raise RuntimeError("the development administrator is missing: run the seed")
+                hits = await search_chunks(tx, principal, query_terms(query), limit)
+                return [(hit.contract_number, hit.page) for hit in hits]
+
+        questions = build_questions(contracts, scanned_every)
+        # Score only when every contract of THIS evaluation is loaded: "nothing to claim" is
+        # not that (another loader may hold a job, a retry may be waiting).
+        wanted = sorted(numbers.values())
+        for _ in range(_LOADED_POLLS):
+            async with database.user_transaction(administrator) as tx:
+                loaded = {row["contract_number"] for row in await tx.fetch(_LOADED, wanted)}
+            if loaded == set(wanted):
+                break
+            await asyncio.sleep(_LOADED_POLL_SECONDS)
+        else:
+            raise NotLoaded(len(wanted) - len(loaded), len(wanted))
+        return await evaluate(search, questions, numbers, show_misses=show_misses)
+    finally:
+        await database.close()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m lease_rag.dev.evaluation")
+    parser.add_argument("--count", type=int, default=12)
+    parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--scanned-every", type=int, default=3)
+    parser.add_argument("--misses", action="store_true", help="print the questions not found")
+    parser.add_argument(
+        "--shared-store",
+        action="store_true",
+        help="LEASE_STORE_DIR is the store of every loader of this database",
+    )
+    arguments = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        require_development()
+    except NotDevelopment as error:
+        sys.stderr.write(f"{error}\n")
+        return 2
+    try:
+        report = asyncio.run(
+            _run(
+                arguments.count,
+                arguments.seed,
+                arguments.scanned_every,
+                arguments.misses,
+                arguments.shared_store,
+            )
+        )
+    except (StoreMissing, RuntimeError) as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
+    sys.stdout.write(report.markdown() + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

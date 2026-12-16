@@ -186,3 +186,8 @@ free numbers once it is merged.
     `X-Forwarded-For` client only when the peer is a configured trusted proxy), and a global
     circuit: more than 50 failed logins in 5 minutes answers `429` to failing logins for the rest
     of that window and the next. Known users still log in while the circuit is open.
+- 2026-12-15 (P-14 PR-C; Architect decision recorded in HANDOFF §4). **Search limit:** keyword
+  search (`POST /api/search`) has its own per-user counter of 30 requests per minute
+  (`LEASE_RATE_LIMIT_SEARCH_PER_MINUTE`), in the same table and fixed window as the general
+  limit and counted after it; a refusal is `429` with `Retry-After` and an audit row with the
+  reason `search_rate_limit`. A request refused for a missing permission is not counted.
