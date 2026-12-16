@@ -25,7 +25,7 @@ from typing import Any, Final
 
 from lease_rag.infrastructure.pg import MigratorSettings, connect
 from lease_rag.log import configure_logging
-from lease_rag.search.text import CONTEXT_FIELDS, chunk_search_text
+from lease_rag.search.text import CONTEXT_FIELDS, chunk_search_text, index_text
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +97,9 @@ async def backfill(connection: Any) -> tuple[int, int, int]:
                 break
             after = rows[-1]["id"]
             runs = sorted({row["extraction_run_id"] for row in rows})
+            # Indexed once per run of the batch, not once per chunk.
             context = {
-                row["extraction_run_id"]: row["context_values"]
+                row["extraction_run_id"]: index_text(row["context_values"])
                 for row in await connection.fetch(_CONTEXT, runs, sorted(CONTEXT_FIELDS))
             }
             updates = [
