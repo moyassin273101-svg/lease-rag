@@ -154,7 +154,7 @@ Newest first. One entry per executed prompt.
   - F-93: measured, decision proposal in the plan. F-76: done. New: F-107 to F-109.
   - CodeRabbit reviewed #21 only (13 threads and 3 points in the review body, covering PR-1
     and PR-2 code); #20 and #22 got "review limit reached". 13 points fixed (commits `848ce8a`
-    on PR-1's branch, `4fc8740` and `89ffca6` on PR-2's), 3 answered without a change (F-110).
+    and `ec290ef` on PR-1's branch, `4fc8740` and `89ffca6` on PR-2's), 3 answered without a change (F-110).
     Every thread is answered and resolved. Among the fixes: two loaders that finish two versions
     of one contract together are serialized by an advisory lock (it was possible for the lower
     version to stay current); `renewed_by` under read-all is audited (F-103).
