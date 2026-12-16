@@ -118,7 +118,7 @@ Two paths in the database (migration 0023), both for the fetch login only:
   caller that only guesses an item ID does not.
 
 A known content hash stays `duplicate` on both paths. The development tool takes the item ID
-from `--item` (required for every file) and the predecessor from `--replaces`; it no longer
+from `--item` (required for every file) and the predecessor from `--replaces-etag`; it no longer
 uses the file name.
 
 Not changed: one fetch login. "Owns" is therefore proof of knowledge of the item's state, not a

@@ -92,6 +92,12 @@ _CURRENT_RUN: Final = (
     "UPDATE app.contract_documents SET current_run_id = $2, attention = NULL, "
     "attention_at = NULL WHERE id = $1"
 )
+# One promotion per contract at a time: without it two loaders that finish two versions of one
+# contract together could both look before either commits, and the lower version would stay
+# current. A transaction-scoped advisory lock (class 5022, the contract's hash), not a row lock:
+# each loader already holds its own document row, so locking the other's row could deadlock.
+# Under READ COMMITTED the statements after the lock see what the loader before it committed.
+_PROMOTION_LOCK: Final = "SELECT pg_advisory_xact_lock(5022, hashtext($1::text))"
 # $1 contract, $2 document: lower versions stop being current; this one becomes current unless
 # a higher version is (a late re-processing of an old version does not take the contract back).
 _RETIRE_LOWER: Final = (
@@ -380,6 +386,7 @@ class Loader:
                     await self._suggest(key, texts, by_number)
                 await self._db.execute(_RUN_DONE, run)
                 if searchable:
+                    await self._db.execute(_PROMOTION_LOCK, str(contract["id"]))
                     await self._db.execute(_CURRENT_RUN, document, run)
                     await self._db.execute(_RETIRE_LOWER, contract["id"], document)
                     await self._db.execute(_CURRENT_VERSION, contract["id"], document)
