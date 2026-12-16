@@ -184,6 +184,11 @@ async def list_contract_versions(
                 page_count=version.page_count,
                 state=version.state,
             )
-            for version in await list_versions(context.tx, parsed)
+            for version in await list_versions(
+                context.tx,
+                parsed,
+                assign_city=Permission.CONTRACT_ASSIGN_CITY in context.principal.permissions,
+                archive=Permission.CONTRACT_ARCHIVE in context.principal.permissions,
+            )
         ]
     )

@@ -140,17 +140,31 @@ _AUDIT_ATTENTION = (
     "       jsonb_build_object('operation', 'needs_attention') "
     "FROM unnest($2::uuid[]) AS t(id)"
 )
+_AUDIT_VERSIONS = (
+    "INSERT INTO app.audit_log "
+    "  (actor_user_id, action, outcome, reason_code, target_type, target_id, detail) "
+    "VALUES ($1, 'contract.read', 'ok', 'read_all', 'contract', $2::text, "
+    "        jsonb_build_object('operation', 'versions'))"
+)
 # The versions of one contract, newest first. Under RLS: none for a contract the caller cannot
-# read. No source path, no "modified by" value, no hash.
+# read. No source path, no "modified by" value, no hash. own_access as above ($2: user, $3:
+# assign_city, $4: archive), in the statement that reads the versions: a city taken away from
+# the caller after the contract was read is seen here, and the read is audited.
 _VERSIONS = (
     "SELECT d.version, d.created_at, d.page_count, "
+    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $2) "
+    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $3::boolean))) "
+    " OR (c.archived AND $4::boolean)) AS own_access, "
     "CASE WHEN d.is_current THEN 'current' "
     "     WHEN d.attention IS NOT NULL THEN 'needs_attention' "
     "     WHEN d.version > COALESCE((SELECT o.version FROM app.contract_documents o "
     "                                WHERE o.contract_id = d.contract_id AND o.is_current), 0) "
     "       THEN 'pending' "
     "     ELSE 'previous' END AS state "
-    "FROM app.contract_documents d WHERE d.contract_id = $1 ORDER BY d.version DESC"
+    "FROM app.contract_documents d JOIN app.contracts c ON c.id = d.contract_id "
+    "WHERE d.contract_id = $1 ORDER BY d.version DESC"
 )
 
 
@@ -227,8 +241,13 @@ async def audit_attention(tx: UserTransaction, rows: list[AttentionRow]) -> None
         await tx.execute(_AUDIT_ATTENTION, tx.user_id, ids)
 
 
-async def list_versions(tx: UserTransaction, contract_id: UUID) -> list[VersionRow]:
-    rows = await tx.fetch(_VERSIONS, contract_id)
+async def list_versions(
+    tx: UserTransaction, contract_id: UUID, *, assign_city: bool, archive: bool
+) -> list[VersionRow]:
+    """The versions of one contract; read only through contract:read_all, the read is audited."""
+    rows = await tx.fetch(_VERSIONS, contract_id, tx.user_id, assign_city, archive)
+    if any(not row["own_access"] for row in rows):
+        await tx.execute(_AUDIT_VERSIONS, tx.user_id, str(contract_id))
     return [
         VersionRow(
             int(row["version"]),
