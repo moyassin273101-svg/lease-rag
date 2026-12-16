@@ -25,10 +25,19 @@ PUBLIC = {"/health/live", "/health/ready"}
 DEV_PUBLIC = {"/auth/dev-users", "/auth/dev-login"}
 # A valid session, no particular permission.
 SESSION_ONLY = {"/me", "/auth/logout"}
-EXPECTED = {
+EXPECTED: dict[str, Permission | tuple[Permission, ...]] = {
     "/contracts": Permission.CONTRACT_READ,
     "/contracts/{contract_id}": Permission.CONTRACT_READ,
     "/search": Permission.CONTRACT_READ,
+    "/contracts/{contract_id}/versions": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/pending": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/pending/{contract_id}/confirm": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/needs-attention": Permission.CONTRACT_ASSIGN_CITY,
+    "/cities": (Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE),
+    "/admin/cities": Permission.CITY_MANAGE,
+    "/admin/cities/{city_id}": Permission.CITY_MANAGE,
+    "/admin/users": (Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES),
+    "/admin/users/{user_id}": (Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES),
 }
 
 
@@ -49,8 +58,8 @@ def paths(app: FastAPI) -> set[str]:
     return {route.path for route in api_routes(app.routes)}
 
 
-def declared(app: FastAPI) -> dict[str, list[Permission | None]]:
-    rules: dict[str, list[Permission | None]] = {}
+def declared(app: FastAPI) -> dict[str, list[Permission | tuple[Permission, ...] | None]]:
+    rules: dict[str, list[Permission | tuple[Permission, ...] | None]] = {}
     for route in api_routes(app.routes):
         pending, found = [route.dependant], []
         while pending:

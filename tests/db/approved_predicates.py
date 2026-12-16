@@ -85,6 +85,9 @@ OWN_ROWS: Final = "(user_id = (NULLIF(current_setting('app.user_id'::text, true)
 VIA_AUTHZ_NOT_SYSTEM: Final = (
     "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_system))"
 )
+VIA_AUTHZ_NOT_SERVICE: Final = (
+    "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_service))"
+)
 VIA_MAINT_NO_ACTOR: Final = (
     "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
 )
@@ -126,6 +129,7 @@ APPROVED: Final = {
     "OWN_ROLE_PERMISSIONS": OWN_ROLE_PERMISSIONS,
     "OWN_ROWS": OWN_ROWS,
     "VIA_AUTHZ_NOT_SYSTEM": VIA_AUTHZ_NOT_SYSTEM,
+    "VIA_AUTHZ_NOT_SERVICE": VIA_AUTHZ_NOT_SERVICE,
     "VIA_MAINT_NO_ACTOR": VIA_MAINT_NO_ACTOR,
     "VIA_MAINT_EXPIRED_SESSION": VIA_MAINT_EXPIRED_SESSION,
     "VIA_MAINT_OLDER_THAN_15_MINUTES": VIA_MAINT_OLDER_THAN_15_MINUTES,

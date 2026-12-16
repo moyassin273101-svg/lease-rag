@@ -84,6 +84,14 @@ POLICIES: Final = (
         "VIA_AUTHZ_NOT_SYSTEM",
     ),
     ("app.cities", "cities_authz_select", "SELECT", "lease_authz_definer", "VIA_AUTHZ", None),
+    (
+        "app.cities",
+        "cities_authz_update",
+        "UPDATE",
+        "lease_authz_definer",
+        "VIA_AUTHZ_NOT_SYSTEM",
+        "VIA_AUTHZ_NOT_SYSTEM",
+    ),
     ("app.cities", "cities_loader_select", "SELECT", "lease_ingest_rw", "HOLDS_INGEST", None),
     (
         "app.city_suggestions",
@@ -623,6 +631,14 @@ POLICIES: Final = (
     ("app.user_roles", "user_roles_loader_select", "SELECT", "lease_ingest_rw", "OWN_ROWS", None),
     ("app.users", "users_app_select", "SELECT", "lease_app_rw", "OWN_USER", None),
     ("app.users", "users_authz_select", "SELECT", "lease_authz_definer", "VIA_AUTHZ", None),
+    (
+        "app.users",
+        "users_authz_update",
+        "UPDATE",
+        "lease_authz_definer",
+        "VIA_AUTHZ_NOT_SERVICE",
+        "VIA_AUTHZ_NOT_SERVICE",
+    ),
     (
         "app.users",
         "users_bootstrap_insert",

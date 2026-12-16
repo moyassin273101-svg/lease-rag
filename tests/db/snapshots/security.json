@@ -630,6 +630,12 @@
    ]
   },
   {
+   "name": "app.cities.is_active",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.cities.is_system",
    "acl": [
     "lease_app_rw=r/lease_db_owner",
@@ -639,13 +645,15 @@
   {
    "name": "app.cities.name",
    "acl": [
-    "lease_app_rw=r/lease_db_owner"
+    "lease_app_rw=r/lease_db_owner",
+    "lease_authz_definer=w/lease_db_owner"
    ]
   },
   {
    "name": "app.cities.name_ar",
    "acl": [
     "lease_app_rw=r/lease_db_owner",
+    "lease_authz_definer=w/lease_db_owner",
     "lease_ingest_rw=r/lease_db_owner"
    ]
   },
@@ -892,6 +900,7 @@
   {
    "name": "app.contracts.contract_number",
    "acl": [
+    "lease_authz_definer=w/lease_db_owner",
     "lease_ingest_definer=a/lease_db_owner"
    ]
   },
@@ -900,6 +909,18 @@
    "acl": [
     "lease_ingest_definer=r/lease_db_owner",
     "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.number_confirmed_at",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.number_confirmed_by",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
    ]
   },
   {
@@ -1048,6 +1069,7 @@
    "name": "app.users.display_name",
    "acl": [
     "lease_app_rw=r/lease_db_owner",
+    "lease_authz_definer=r/lease_db_owner",
     "lease_bootstrap_definer=a/lease_db_owner"
    ]
   },
@@ -1077,7 +1099,7 @@
    "name": "app.users.is_active",
    "acl": [
     "lease_app_rw=r/lease_db_owner",
-    "lease_authz_definer=r/lease_db_owner",
+    "lease_authz_definer=rw/lease_db_owner",
     "lease_bootstrap_definer=rw/lease_db_owner",
     "lease_ingest_rw=r/lease_db_owner"
    ]
@@ -1244,6 +1266,17 @@
    "cmd": "SELECT",
    "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
    "with_check": null
+  },
+  {
+   "table": "app.cities",
+   "name": "cities_authz_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_system))",
+   "with_check": "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_system))"
   },
   {
    "table": "app.cities",
@@ -2094,6 +2127,17 @@
   },
   {
    "table": "app.users",
+   "name": "users_authz_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_service))",
+   "with_check": "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_service))"
+  },
+  {
+   "table": "app.users",
    "name": "users_bootstrap_insert",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -2458,6 +2502,19 @@
    ]
   },
   {
+   "name": "authz.confirm_contract(p_contract_id uuid, p_city_id uuid, p_contract_number text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.create_session(p_user_id uuid, p_token_hash bytea, p_absolute_seconds integer, p_idle_seconds integer)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -2501,6 +2558,45 @@
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.is_renewed(p_contract_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.list_cities()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.list_users()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],
@@ -2627,6 +2723,32 @@
   },
   {
    "name": "authz.unarchive_contract(p_contract_id uuid, p_reason text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.update_city(p_city_id uuid, p_name text, p_name_ar text, p_is_active boolean, p_add_variants text[])",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.update_user(p_user_id uuid, p_is_active boolean, p_city_ids uuid[])",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
