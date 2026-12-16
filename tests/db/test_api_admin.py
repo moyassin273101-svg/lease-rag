@@ -21,7 +21,7 @@ from dbsupport import (
 )
 from fastapi.testclient import TestClient
 
-from lease_rag.dev.data import UNASSIGNED_CITY_ID
+from lease_rag.dev.data import UNASSIGNED_CITY_ID, USERS
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
 
 HEAD: Final = {"Origin": ORIGIN}
@@ -493,7 +493,8 @@ def test_the_user_list_shows_people_without_credentials(client: TestClient) -> N
     login(client, "admin")
     response = client.get("/admin/users")
     items = response.json()["items"]
-    assert len(items) == 6
+    # The six seeded people; users that other tests created stay listed, switched off.
+    assert {str(user_id(user.username)) for user in USERS} <= {item["id"] for item in items}
     assert all(
         set(item) == {"id", "display_name", "is_active", "cities", "roles"} for item in items
     )
@@ -646,7 +647,7 @@ def test_the_list_functions_give_nothing_without_the_permission(app_sql: Sql) ->
     for user in (user_id("city_a"), user_id("inactive"), None):
         assert app_sql.call(user, "SELECT count(*) FROM authz.list_users()") == 0
         assert app_sql.call(user, "SELECT count(*) FROM authz.list_cities()") == 0
-    assert app_sql.call(user_id("admin"), "SELECT count(*) FROM authz.list_users()") == 6
+    assert app_sql.call(user_id("admin"), "SELECT count(*) FROM authz.list_users()") >= 6
     assert app_sql.call(user_id("admin"), "SELECT count(*) FROM authz.list_cities()") == 11
 
 
