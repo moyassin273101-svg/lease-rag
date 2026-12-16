@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
 import { isContractId } from '../api/contracts'
@@ -19,6 +19,7 @@ type SearchState =
   | { readonly state: 'searching' }
   | { readonly state: 'ready'; readonly results: readonly SearchResult[] }
   | { readonly state: 'limited' }
+  | { readonly state: 'invalid' }
   | { readonly state: 'error'; readonly requestId: string | null }
 
 interface SearchScreenProps {
@@ -35,6 +36,13 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
   const counterId = useId()
   const client = usePort(loadSearchClient)
   const inFlight = useRef(false)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(
+    () => () => {
+      pending.current?.abort()
+    },
+    [],
+  )
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState<SearchState>({ state: 'idle' })
 
@@ -48,12 +56,18 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
       return
     }
     inFlight.current = true
+    const controller = new AbortController()
+    pending.current = controller
     setSearch({ state: 'searching' })
     try {
-      const outcome = await client.port.search({
-        query: trimmed.slice(0, SEARCH_MAX_QUERY_LENGTH),
-        limit: SEARCH_DEFAULT_LIMIT,
-      })
+      const outcome = await client.port.search(
+        { query: trimmed.slice(0, SEARCH_MAX_QUERY_LENGTH), limit: SEARCH_DEFAULT_LIMIT },
+        controller.signal,
+      )
+      // The screen was left while the search ran: nothing to show, and no session change.
+      if (controller.signal.aborted) {
+        return
+      }
       switch (outcome.kind) {
         case 'ok':
           setSearch({ state: 'ready', results: outcome.data.results })
@@ -64,14 +78,20 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
         case 'limited':
           setSearch({ state: 'limited' })
           break
+        case 'invalid':
+          setSearch({ state: 'invalid' })
+          break
         case 'error':
           setSearch({ state: 'error', requestId: outcome.requestId ?? null })
           break
       }
     } catch {
-      setSearch({ state: 'error', requestId: null })
+      if (!controller.signal.aborted) {
+        setSearch({ state: 'error', requestId: null })
+      }
     } finally {
       inFlight.current = false
+      pending.current = null
     }
   }
 
@@ -81,7 +101,7 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
         <h2 id="search-title" className="panel__title">
           البحث في العقود
         </h2>
-        {ready && <MockBadge label="نتائج البحث" />}
+        {client.state === 'ready' && client.port.mock && <MockBadge label="نتائج البحث" />}
       </div>
       {client.state === 'unavailable' && <NotAvailable what="البحث" />}
 
@@ -122,6 +142,11 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
       {search.state === 'limited' && (
         <p className="problem" role="alert">
           حاولت كثيرًا، انتظر قليلًا
+        </p>
+      )}
+      {search.state === 'invalid' && (
+        <p className="problem" role="alert">
+          عبارة البحث غير صالحة.
         </p>
       )}
       {search.state === 'error' && (

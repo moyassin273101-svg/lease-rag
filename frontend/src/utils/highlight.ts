@@ -7,20 +7,22 @@ export interface Segment {
 
 /**
  * Splits `text` into plain and highlighted pieces at the server's offsets (UTF-16, `end`
- * exclusive). Out-of-range, empty, and overlapping ranges are dropped rather than guessed at.
+ * exclusive). Offsets past the end are clamped to the text; negative, inverted, empty, and
+ * overlapping ranges are dropped rather than guessed at. A range edge that would split a
+ * surrogate pair (an emoji, for instance) is dropped too, so no half character is rendered.
  * The pieces are rendered as React text nodes: nothing here is ever interpreted as markup.
  */
 export function splitHighlights(text: string, highlights: readonly Highlight[]): Segment[] {
   const ranges = highlights
+    .filter((range) => Number.isInteger(range.start) && Number.isInteger(range.end))
+    .map((range) => ({ start: range.start, end: Math.min(range.end, text.length) }))
     .filter(
       (range) =>
-        Number.isInteger(range.start) &&
-        Number.isInteger(range.end) &&
         range.start >= 0 &&
-        range.end <= text.length &&
-        range.start < range.end,
+        range.start < range.end &&
+        !splitsPair(text, range.start) &&
+        !splitsPair(text, range.end),
     )
-    .slice()
     .sort((a, b) => a.start - b.start)
 
   const segments: Segment[] = []
@@ -39,4 +41,14 @@ export function splitHighlights(text: string, highlights: readonly Highlight[]):
     segments.push({ text: text.slice(cursor), marked: false })
   }
   return segments
+}
+
+/** True when `index` falls between the two halves of a surrogate pair. */
+function splitsPair(text: string, index: number): boolean {
+  if (index <= 0 || index >= text.length) {
+    return false
+  }
+  const before = text.charCodeAt(index - 1)
+  const after = text.charCodeAt(index)
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
 }

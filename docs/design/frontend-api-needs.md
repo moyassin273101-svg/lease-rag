@@ -206,10 +206,14 @@ All mock values are synthetic: contract numbers start with `SYN-`, users are lab
   any other error shows a generic message with the `request_id` (from `X-Request-ID` or the
   error body) and nothing else from the response.
 
-## 9. POST /api/search (proposed for P-14 PR-C)
+## 9. POST /api/search
 
-**Status: proposed — the backend may adjust; the frontend follows the backend.** Built against
-`frontend/src/mocks/search.ts` through the `SearchClient` port (`frontend/src/ports/search.ts`).
+**Status: implemented by PR #17** (`src/lease_rag/api/search.py`). The frontend calls it through
+`frontend/src/api/search.ts` (`RealSearchClient`, the `SearchClient` port in
+`frontend/src/ports/search.ts`) in every build; a development server started with
+`VITE_SEARCH_MOCK=1` uses `frontend/src/mocks/search.ts` instead. The response is checked field by
+field: a missing, mistyped, or unknown field makes the whole answer an error. Highlight offsets
+must be integers; a range outside the snippet is dropped, not treated as an error.
 
 **`POST /api/search`** — permission `contract:read` or `contract:read_all` (the frontend shows the
 menu item for either; the server decides). Results only from contracts the caller may see, under
@@ -221,7 +225,7 @@ Request body (JSON; the query is never in the URL):
 { "query": "string, 1–500 characters after trimming", "limit": 10 }
 ```
 
-`limit` is optional, an integer from 1 to 20.
+`limit` is optional, an integer from 1 to 20 (default 10). Unknown fields are rejected with `422`.
 
 Response:
 
@@ -244,12 +248,14 @@ Response:
 - `snippet` is plain text. The frontend renders it as text only and never as HTML; markup in a
   snippet is shown literally.
 - `highlights` are offsets into `snippet` in UTF-16 code units (JavaScript string indexes),
-  `start` inclusive, `end` exclusive. Out-of-range, empty, and overlapping ranges are ignored.
+  `start` inclusive, `end` exclusive. An `end` past the snippet is clamped to its length; negative,
+  inverted, empty, overlapping ranges, and edges that would split a surrogate pair are ignored.
 - No score is returned or shown. No total is returned.
-- Errors use the existing error body. `401`, `429`, and other errors are handled as on the detail
-  screen; error messages never repeat the query.
-- Open for the backend: whether `city_name` is the Arabic name (the mock assumes it is), and the
-  rate limit for search (ADR-0010 sets 10 per minute for chat).
+- Errors use the existing error body. `401` returns to sign-in; `429` asks to wait, with no automatic
+  retry; `422` says the query is not valid; other errors show the request ID. Error messages never
+  repeat the query.
+- `city_name` is the Arabic name. The rate limit is 30 searches per user and minute (Architect
+  decision, HANDOFF §4).
 - **Backend (P-14 PR-C):** built as written above. `city_name` is the Arabic name. Search has
   its own limit of 30 per minute and user (`429` with `Retry-After`), next to the general one.
   The permission checked is `contract:read`. A body with unknown fields is refused (`422`).
