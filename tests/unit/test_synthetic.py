@@ -25,9 +25,36 @@ def test_generator_refuses_outside_development(
 
 
 def test_register_refuses_outside_development(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert register.main(["file.pdf"]) == 2
+    assert register.main(["--item", "dev:a", "file.pdf"]) == 2
     monkeypatch.setenv("LEASE_ENVIRONMENT", "development")
     assert register.main([]) == 2  # no file named
+    assert register.main(["file.pdf"]) == 2  # F-90: no item ID, and none is taken from the name
+
+
+def test_register_arguments_name_an_item_for_every_file() -> None:
+    parse = register.parse_arguments
+    assert parse(["--item", "dev:a", "a.pdf", "--item", "dev:b", "b.pdf"]) == [
+        register.Submission("dev:a", Path("a.pdf")),
+        register.Submission("dev:b", Path("b.pdf")),
+    ]
+    assert parse(["--item", "dev:a", "--replaces-etag", "abc", "a2.pdf"]) == [
+        register.Submission("dev:a", Path("a2.pdf"), "abc")
+    ]
+    for bad in (
+        [],
+        ["a.pdf"],
+        ["--item", "dev:a"],
+        ["--item", "dev:a", "a.pdf", "b.pdf"],  # the second file has no item
+        ["--item", "dev:a", "--item", "dev:b", "a.pdf"],
+        ["--item", "", "a.pdf"],
+        ["--item", "has space", "a.pdf"],
+        ["--item", "dev:a", "--replaces-etag", "", "a.pdf"],
+        ["--replaces-etag", "abc", "a.pdf"],
+        ["--item", "dev:a", "a.pdf", "--item", "dev:a", "b.pdf"],  # one item twice
+        ["--item", "dev:a", "--unknown", "a.pdf"],
+        ["--item"],
+    ):
+        assert parse(bad) is None, bad
 
 
 def test_hijri_dates_of_known_days() -> None:
@@ -74,7 +101,11 @@ def test_source_values_are_synthetic(tmp_path: Path) -> None:
     digest = register.store(path, tmp_path)
     assert (tmp_path / f"{digest.hex()}.pdf").read_bytes() == b"synthetic"
     assert register.store(path, tmp_path) == digest  # stored once
-    item, etag, source_path, _, modified_by, sha = register.source_values(path, digest)
-    assert (item, source_path) == ("dev:syn-001-text", "/dev/synthetic/syn-001-text.pdf")
+    item, etag, source_path, _, modified_by, sha = register.source_values(
+        "dev:item-7", path, digest
+    )
+    # The item ID is the caller's; the file name appears only in the synthetic path.
+    assert (item, source_path) == ("dev:item-7", "/dev/synthetic/syn-001-text.pdf")
     assert (etag, sha) == (digest.hex()[:32], digest)
+    assert etag == register.etag_of(digest)
     assert modified_by.endswith(".invalid")
