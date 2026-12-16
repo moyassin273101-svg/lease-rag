@@ -201,3 +201,27 @@ separate database of the local container. `POST /search` is measured as a city u
 3. `cities.is_active = false`: built as "not offered and not accepted for a new assignment or a
    new user grant; existing contracts and grants are untouched". Confirm.
 4. City variants can be added, not removed (no delete path exists for reference data).
+
+## 12. Results (PR-1)
+
+Built as planned in sections 3 to 5, with these differences:
+
+- **Existing rows are not set by migration 0022.** A test of the repository refuses a migration
+  that lifts forced row level security, and reading chunks as the owner needs that. The
+  backfill job sets the current run and version of rows that existed before (section 5); a new
+  database needs nothing.
+- **The loader writes the contract's identifying values in a fixed order** (field name, page,
+  offset) so that the backfill job produces the same search text. Recall is unchanged.
+- **Tests.** `tests/db/test_ingest_pipeline.py`:
+  `test_a_version_becomes_current_only_when_it_is_loaded_with_text`,
+  `test_a_late_run_of_an_old_version_does_not_take_the_contract_back`,
+  `test_a_newer_version_that_fails_keeps_the_current_one_and_needs_attention`,
+  `test_a_run_without_searchable_text_is_not_current_and_needs_attention`,
+  `test_a_first_version_without_text_leaves_the_contract_without_a_current_version`,
+  `test_a_job_that_ends_dead_marks_its_version`,
+  `test_reprocessing_replaces_the_current_run_and_the_pages_follow_it`,
+  `test_f95_the_backfill_fills_search_text_and_records_the_current_run`, and the four
+  `test_f90_…` tests. `tests/unit/test_synthetic.py`:
+  `test_register_arguments_name_an_item_for_every_file`.
+- **Numbers.** 840 tests, coverage 90.9%. 97 policies (three added), three functions added,
+  23 migrations. Evaluation: recall@1/@3/@5/@10 = 0.67 / 1.00 / 1.00 / 1.00.

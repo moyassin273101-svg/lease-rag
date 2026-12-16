@@ -140,7 +140,8 @@ committed under `tests/fixtures/synthetic/` (synthetic only, rule 15); larger se
 
 ## 7. Development registration and worker
 
-- `python -m lease_rag.ingestion.register FILE...` (compose tool `register`, as `lease_fetch`):
+- `python -m lease_rag.ingestion.register FILE...` (since P-15: `--item ID FILE`, see
+  [phase5b-plan.md](phase5b-plan.md) section 4) (compose tool `register`, as `lease_fetch`):
   hashes the file, copies it into the store, calls `ingest.enqueue_document` with synthetic
   provenance (`dev:<file name>` as item id, `uploader@dev.invalid` as modifier). Refuses outside
   development.

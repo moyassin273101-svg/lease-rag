@@ -255,3 +255,8 @@ Response:
   The permission checked is `contract:read`. A body with unknown fields is refused (`422`).
   Results come from the newest extraction of each contract; archived contracts are never
   returned. A query of question words only returns an empty list.
+- **Backend (P-15 PR-1):** every result carries `newer_version_pending` (boolean). It is `true`
+  when the contract has a newer document version that is not the current one (queued, failed,
+  or without text); the passage then comes from the version before it. The frontend shows
+  "توجد نسخة أحدث لم تُعالج بعد". `GET /api/contracts/{id}` carries the same field, and its
+  `page_count` is the current version's (0 while no version has been processed).
