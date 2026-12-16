@@ -5,14 +5,18 @@ A contract the user may not see does not exist for this code: a forbidden ID, an
 unassigned contract, and a malformed ID all give the same ``404`` (CLAUDE.md rule 4).
 
 Response fields are an allow-list. ``renews_contract_id`` is not among them: it could name a
-contract the user may not see.
+contract the user may not see. ``status`` is derived (OPEN-24); ``renewed_by`` names the renewing
+contract only when the caller can read it as well.
+
+``GET /contracts/{id}/versions`` lists the document versions for holders of
+``contract:assign_city``: numbers, dates and states, no source path and no person.
 """
 
 import base64
 import binascii
 import datetime
 from http import HTTPStatus
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,6 +25,7 @@ from pydantic import BaseModel
 from lease_rag.api.deps import RequestContext, require_permission
 from lease_rag.api.me import CityOut
 from lease_rag.domain.permissions import Permission
+from lease_rag.infrastructure.admin_repository import list_versions
 from lease_rag.infrastructure.repositories import (
     ContractRow,
     audit_listed,
@@ -35,10 +40,18 @@ DEFAULT_PAGE_SIZE: Final = 20
 _MAX_CURSOR_LENGTH: Final = 128
 
 
+class RenewedByOut(BaseModel):
+    contract_id: UUID
+    contract_number: str
+
+
 class ContractOut(BaseModel):
     id: UUID
     contract_number: str
-    status: str
+    # Derived (OPEN-24): "active", "expired" or "renewed". Never set by hand.
+    status: Literal["active", "expired", "renewed"]
+    # The contract that renews this one; null also when the caller cannot read that contract.
+    renewed_by: RenewedByOut | None
     effective_from: datetime.date | None
     effective_to: datetime.date | None
     city: CityOut
@@ -51,6 +64,20 @@ class ContractDetailOut(ContractOut):
     page_count: int
     # A newer version is registered and is not the current one (not processed yet, or failed).
     newer_version_pending: bool
+
+
+class VersionOut(BaseModel):
+    version: int
+    received_at: datetime.datetime
+    # Null until the version has been processed.
+    page_count: int | None
+    # "current": the one answers and search use. "previous": an earlier one. "pending": newer
+    # than the current one and not processed yet. "needs_attention": its processing failed.
+    state: Literal["current", "previous", "pending", "needs_attention"]
+
+
+class VersionListOut(BaseModel):
+    items: list[VersionOut]
 
 
 class ContractListOut(BaseModel):
@@ -80,6 +107,12 @@ def _contract(row: ContractRow) -> ContractOut:
         id=row.id,
         contract_number=row.contract_number,
         status=row.status,
+        renewed_by=None
+        if row.renewed_by is None
+        else RenewedByOut(
+            contract_id=row.renewed_by.contract_id,
+            contract_number=row.renewed_by.contract_number,
+        ),
         effective_from=row.effective_from,
         effective_to=row.effective_to,
         city=_city(row),
@@ -124,4 +157,33 @@ async def get_visible_contract(
         **_contract(row).model_dump(),
         page_count=row.page_count,
         newer_version_pending=row.newer_version_pending,
+    )
+
+
+@router.get("/{contract_id}/versions")
+async def list_contract_versions(
+    contract_id: str,
+    context: Annotated[
+        RequestContext, Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY))
+    ],
+) -> VersionListOut:
+    """The document versions of one contract, newest first, for the administrator. A contract
+    the caller cannot read gives the same ``404`` as an unknown one."""
+    try:
+        parsed = UUID(contract_id)
+    except ValueError:
+        parsed = None
+    row = None if parsed is None else await get_contract(context.tx, context.principal, parsed)
+    if row is None or parsed is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    return VersionListOut(
+        items=[
+            VersionOut(
+                version=version.version,
+                received_at=version.received_at,
+                page_count=version.page_count,
+                state=version.state,
+            )
+            for version in await list_versions(context.tx, parsed)
+        ]
     )

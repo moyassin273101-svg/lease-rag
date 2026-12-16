@@ -101,11 +101,11 @@ USERS: Final = (
 
 CONTRACTS: Final = (
     DevContract("SYN-0001", "RIYADH", "renewed", "2023-01-01", "2023-12-31", 3),
-    DevContract("SYN-0002", "RIYADH", "active", "2024-01-01", "2024-12-31", 3, renews="SYN-0001"),
+    DevContract("SYN-0002", "RIYADH", "active", "2024-01-01", "2034-12-31", 3, renews="SYN-0001"),
     DevContract("SYN-0003", "RIYADH", "active", "2024-03-01", "2026-02-28", 2, ocr_pages=(2,)),
     DevContract("SYN-0004", "JEDDAH", "active", "2024-06-01", "2025-05-31", 2),
     DevContract("SYN-0005", "JEDDAH", "expired", "2022-06-01", "2023-05-31", 2),
-    DevContract("SYN-0006", "DAMMAM", "active", "2024-02-01", "2025-01-31", 3),
+    DevContract("SYN-0006", "DAMMAM", "active", "2024-02-01", "2035-01-31", 3),
     DevContract("SYN-0007", "DAMMAM", "active", "2024-09-01", "2025-08-31", 2, ocr_pages=(1, 2)),
     DevContract("SYN-0008", "MAKKAH", "active", "2024-04-01", "2025-03-31", 2),
     DevContract("SYN-0009", None, "active", "2024-10-01", "2025-09-30", 2, suggested_city="JEDDAH"),
