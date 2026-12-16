@@ -219,7 +219,8 @@ Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
   run of that version becomes current.
 - **Registration** (migration 0023, F-90). `ingest.enqueue_document` registers a new source item
   and refuses an item ID that exists. `ingest.enqueue_version` registers the next version and
-  needs the eTag of the item's latest registered version. Both answer
+  needs the eTag of the item's latest registered version. Content that is already registered
+  answers `duplicate` first, before the item ID or the eTag is looked at; otherwise both answer
   `rejected:item_conflict` for every mismatch. The fetch login can execute these two functions
   and nothing else.
 - **Backfill** (F-95). `python -m lease_rag.infrastructure.backfill_search_text` runs with the

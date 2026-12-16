@@ -132,8 +132,8 @@ per-login namespace; separate logins per source are a question for Phase 4b.
 - **F-95.** `python -m lease_rag.infrastructure.backfill_search_text`: a deployment step run
   with the migration login, idempotent. It fills the search text of chunks that have none and
   then sets the current run and version where the rules of §3.1 hold. The normalization lives in
-  Python, so this cannot be a SQL migration. Migration 0022 itself sets the current run and
-  version for rows that already have search text.
+  Python, so this cannot be a SQL migration. Migration 0022 sets nothing for rows that exist:
+  they are found by search again only after this step (section 12).
 
 ## 6. C — admin API (PR-2)
 
@@ -210,6 +210,13 @@ Built as planned in sections 3 to 5, with these differences:
   that lifts forced row level security, and reading chunks as the owner needs that. The
   backfill job sets the current run and version of rows that existed before (section 5); a new
   database needs nothing.
+- **Page metadata of upgraded rows.** Before 0022 the loader kept the page row of the first
+  run of a version (text source, OCR confidence). When the backfill makes a later run of that
+  version current, the page row is not rewritten (the old run's page values are not stored
+  anywhere), so text source and confidence can describe the earlier run. Only versions that had
+  more than one successful run before 0022 are affected; a re-processing request for such a
+  version rewrites its pages when the new run becomes current (F-89). Development databases
+  hold synthetic data only; recreating them is the simpler fix.
 - **The loader writes the contract's identifying values in a fixed order** (field name, page,
   offset) so that the backfill job produces the same search text. Recall is unchanged.
 - **Tests.** `tests/db/test_ingest_pipeline.py`:
