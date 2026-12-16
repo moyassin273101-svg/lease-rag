@@ -39,7 +39,7 @@ from lease_rag.dev.synthetic_words import (
     UNIT_KINDS,
 )
 from lease_rag.infrastructure.pg import MigratorSettings, connect
-from lease_rag.search.text import chunk_search_text
+from lease_rag.search.text import chunk_search_text, index_text
 
 PREFIX: Final = "PERF-"
 PAGES: Final = 10
@@ -114,7 +114,7 @@ async def _write(connection: Any, index: int, chunks: int, seed: int) -> None:
     document_id = await _seed_document_and_pages(connection, contract)
     await _seed_extraction(connection, contract, document_id)  # the run, and chunk 0
     rng = random.Random(f"{seed}:{index}")  # noqa: S311 (synthetic data, not security)
-    context = f"{contract.number} {lessee_of(index)}"
+    context = index_text(f"{contract.number} {lessee_of(index)}")
     texts = [chunk_text(rng, index, chunk) for chunk in range(1, chunks)]
     await connection.execute(
         "INSERT INTO app.contract_chunks (id, contract_id, city_id, archived, document_id, "
