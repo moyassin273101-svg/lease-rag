@@ -262,3 +262,108 @@ destructive), with these points:
   `test_only_a_confirmed_live_contract_renews`;
   `test_is_renewed_answers_only_for_a_readable_contract`; the two version tests.
 - **Numbers.** 894 tests, coverage 91.7%. 99 policies, 53 definer functions, 24 migrations.
+
+## 14. Results (PR-3)
+
+### 14.1 Measurement (F-93)
+
+Data: a separate database instance (a second compose project, removed afterwards), migrated and
+seeded, then `python -m lease_rag.dev.loadgen`: 1,000 synthetic contracts over ten cities,
+50,000 passages of about 110 words. Tool: `python -m lease_rag.dev.measure_search --runs 20`
+(20 measured requests per row after two warm-up requests), on a developer laptop, API and
+database on one machine. The city user holds two of the ten cities (10,000 passages); the
+read-all user reads all 50,000. Queries: `rare` is a contract number alone; `number` and `name`
+add ordinary words; `clause` and `common` are ordinary words only.
+
+**Before** (the statement as merged by P-14, one run each): city user 8.1 to 9.4 s for every
+query; read-all user 301 s with the index allowed and 298 s with bitmap scans off. The runtime
+role's statement timeout is 5 s, so `POST /search` failed at this size. Cause: the ranking
+joined the matched passages to their scores with a nested loop over two CTE scans — quadratic in
+the number of matched passages — and an ordinary word matches almost every passage.
+
+**Change** (`infrastructure/repositories.py`, its own commit): the ranking is one pass; a
+term's weight comes from a window over its pairs, and the passage text is read for the returned
+rows only. Same ranking formula and the same order. All search tests pass; recall@1/@3/@5/@10 is
+unchanged at 0.67 / 1.00 / 1.00 / 1.00.
+
+**After** — `POST /search`, wall time in ms:
+
+| user | query | p50 | p95 | results | failed |
+|---|---|---|---|---|---|
+| city user | rare | 233.6 | 311.0 | 10.0 | 0 |
+| city user | number | 344.8 | 417.1 | 10.0 | 0 |
+| city user | name | 360.4 | 434.6 | 10.0 | 0 |
+| city user | clause | 395.4 | 479.3 | 10.0 | 0 |
+| city user | common | 491.9 | 593.3 | 10.0 | 0 |
+| read_all | rare | 924.3 | 1094.7 | 10.0 | 0 |
+| read_all | number | 1454.7 | 1663.7 | 10.0 | 0 |
+| read_all | name | 1507.4 | 1746.3 | 10.0 | 0 |
+| read_all | clause | 1630.9 | 2082.4 | 10.0 | 0 |
+| read_all | common | 2224.3 | 2443.4 | 10.0 | 0 |
+
+**After** — the statement alone, `EXPLAIN (ANALYZE, BUFFERS)` execution time in ms (`hit` and
+`read` are shared buffers of the whole statement):
+
+| user | query | mode | p50 | p95 | GIN used | seq scan | hit | read |
+|---|---|---|---|---|---|---|---|---|
+| city user | rare | index allowed | 297.6 | 660.8 | no | yes | 151556 | 6067 |
+| city user | rare | bitmap scans off | 197.5 | 292.1 | no | yes | 152282 | 5341 |
+| city user | number | index allowed | 328.6 | 429.5 | no | yes | 211803 | 4630 |
+| city user | number | bitmap scans off | 348.9 | 563.5 | no | yes | 212516 | 3917 |
+| city user | name | index allowed | 332.1 | 567.1 | no | yes | 212648 | 3185 |
+| city user | name | bitmap scans off | 373.1 | 488.7 | no | yes | 213382 | 2451 |
+| city user | clause | index allowed | 407.8 | 517.1 | no | yes | 243327 | 1743 |
+| city user | clause | bitmap scans off | 436.5 | 538.4 | no | yes | 244031 | 1039 |
+| city user | common | index allowed | 604.7 | 817.2 | no | yes | 274308 | 335 |
+| city user | common | bitmap scans off | 466.2 | 635.4 | no | yes | 274643 | 0 |
+| read_all | rare | index allowed | 1014.3 | 1291.0 | no | yes | 742088 | 6043 |
+| read_all | rare | bitmap scans off | 942.0 | 1161.3 | no | yes | 742145 | 5986 |
+| read_all | number | index allowed | 1453.2 | 1778.7 | no | yes | 1036171 | 5996 |
+| read_all | number | bitmap scans off | 1469.7 | 1786.9 | no | yes | 1036178 | 5989 |
+| read_all | name | index allowed | 1563.2 | 1982.4 | no | yes | 1033166 | 6001 |
+| read_all | name | bitmap scans off | 1524.1 | 1898.2 | no | yes | 1033170 | 5997 |
+| read_all | clause | index allowed | 1702.0 | 2039.5 | no | yes | 1179304 | 5978 |
+| read_all | clause | bitmap scans off | 1734.8 | 1908.8 | no | yes | 1179303 | 5979 |
+| read_all | common | index allowed | 2198.5 | 2568.5 | no | yes | 1327222 | 5981 |
+| read_all | common | bitmap scans off | 2345.8 | 2566.0 | no | yes | 1327226 | 5977 |
+
+[exited with code 0]
+
+What the numbers say:
+
+- **The GIN index is never used**, as F-93 expected: every plan scans `contract_chunks`
+  sequentially, with bitmap scans allowed or not, and the two modes do not differ beyond noise.
+- **p95 is above 300 ms in both modes** (one row at 292 ms). By the rule of the prompt the
+  index is therefore **not** proposed for dropping on these numbers: without the index the
+  target is not met either. The index gives nothing and costs writes; it is the statement that
+  must get faster first.
+- **The cost is now linear in the passages the caller can read**: about 30 to 50 microseconds
+  per passage, most of it reading each stored `tsvector` several times (the match, the density,
+  one test per query term). A read-all search takes 1 to 2.5 s.
+
+Proposal for the Architect (nothing of it is built):
+
+1. Keep the index until the statement meets the target without it; then drop it in a
+   `*.destructive.sql` migration.
+2. To reach 300 ms: rank only candidate passages chosen by the rarest query terms (ordinary
+   words then only add to the score of those), or keep per-term statistics so that words that
+   occur in most passages are left out of the match. Both change what is returned for a query
+   of ordinary words only, so they need a decision and a recall check.
+3. No `SECURITY DEFINER` search function was written or is proposed.
+
+### 14.2 CI and review (F-76)
+
+- `.github/workflows/ci.yml`: job `e2e` starts the compose development stack (credentials
+  generated on the runner), the Vite dev server, and runs the Playwright suite with the seeded
+  user names. It is not in `ci-summary`. Actions are pinned by SHA (the two the workflow already
+  used); no secret. actionlint and zizmor report nothing.
+- `.coderabbit.yaml`: language `ar` (supported by the schema), automatic review of every pull
+  request to `main` with no pause after several pushes, path filters, path instructions. The
+  schema has no setting for the size of a pull request.
+
+### 14.3 Tests and numbers
+
+`tests/db/test_loadgen.py` (3), `tests/unit/test_measure_search.py` (6). 903 tests,
+coverage 89.7% (the measurement tool itself needs the generated database and is covered in
+part).
+
