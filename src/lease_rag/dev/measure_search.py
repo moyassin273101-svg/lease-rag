@@ -20,6 +20,7 @@ It prints percentiles and plan facts only. The queries are made of the generator
 import argparse
 import asyncio
 import json
+import math
 import statistics
 import sys
 import time
@@ -58,9 +59,11 @@ def query(kind: str, step: int, contracts: int) -> str:
 
 
 def percentile(values: Sequence[float], share: float) -> float:
-    """The value below which ``share`` of the measurements lie (nearest rank)."""
+    """The value below which ``share`` of the measurements lie (nearest rank: the rank is
+    ``ceil(share * n)``; the small margin keeps 0.95 * 20 from rounding up to 20)."""
     ordered = sorted(values)
-    return ordered[min(len(ordered) - 1, max(0, round(share * len(ordered)) - 1))]
+    rank = math.ceil(share * len(ordered) - 1e-9)
+    return ordered[min(len(ordered) - 1, max(0, rank - 1))]
 
 
 def _nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:

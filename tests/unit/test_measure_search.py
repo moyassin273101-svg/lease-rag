@@ -12,6 +12,10 @@ def test_percentile_is_the_nearest_rank() -> None:
     assert measure_search.percentile(values, 0.5) == 10.0
     assert measure_search.percentile(values, 0.95) == 19.0
     assert measure_search.percentile([7.0], 0.95) == 7.0
+    # 30 values: rank ceil(28.5) = 29, not round(28.5) = 28 (review of #22).
+    thirty = [float(n) for n in range(1, 31)]
+    assert measure_search.percentile(thirty, 0.95) == 29.0
+    assert measure_search.percentile([float(n) for n in range(1, 41)], 0.95) == 38.0
 
 
 def test_queries_name_generated_values() -> None:
