@@ -4,6 +4,7 @@ Only ``lease_ingest`` executes these functions; they change job state and read n
 Every transition is audited without an actor (the service acts, not a person).
 """
 
+import time
 from typing import Final
 from uuid import UUID
 
@@ -34,6 +35,29 @@ def job_row(owner: Owner, job: UUID) -> dict[str, object]:
 
 def call(sql: Sql, statement: str, *arguments: object) -> object:
     return sql.call(SERVICE_FOLDER_SYNC, statement, *arguments)
+
+
+def test_a_finish_after_the_lease_ended_is_refused_inside_a_long_transaction(
+    ingest_sql: Sql, owner: Owner
+) -> None:
+    """The lease is checked against the wall clock, not the start of the load's transaction: a
+    load that waited (for the contract's lock) past its lease is not accepted (review of #20)."""
+    job = queue_job(owner, "SYN-0001")
+    assert call(ingest_sql, CLAIM, WORKER, 300) == job
+    with ingest_sql.transaction(SERVICE_FOLDER_SYNC):
+        started = ingest_sql.fetchval("SELECT now()")
+        # The lease ends one second after the transaction started (shorter than any lease a
+        # worker can ask for), and the finish comes after that.
+        owner.run(
+            ("app.ingestion_jobs",),
+            "UPDATE app.ingestion_jobs SET lease_expires_at = clock_timestamp() + interval '1 s' "
+            "WHERE id = $1 RETURNING id",
+            job,
+        )
+        time.sleep(1.5)
+        assert ingest_sql.fetchval("SELECT now()") == started  # still the same transaction
+        assert ingest_sql.fetchval(FINISH, job, WORKER) is False
+    assert job_row(owner, job)["status"] == "running"
 
 
 def test_claim_heartbeat_finish(ingest_sql: Sql, owner: Owner) -> None:
