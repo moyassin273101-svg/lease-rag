@@ -53,13 +53,24 @@ class RouteLimit:
 class Requirement:
     """A route's declared access rule, used as a FastAPI dependency.
 
-    ``permission`` is the permission code the caller must hold; ``None`` means "a valid session
-    is enough" and is allowed only on the routes listed in the permission-declaration test.
+    ``permission`` is the permission code the caller must hold; a tuple means "any one of
+    these"; ``None`` means "a valid session is enough" and is allowed only on the routes listed
+    in the permission-declaration test.
     """
 
-    def __init__(self, permission: Permission | None, limit: "RouteLimit | None" = None) -> None:
+    def __init__(
+        self,
+        permission: Permission | tuple[Permission, ...] | None,
+        limit: "RouteLimit | None" = None,
+    ) -> None:
         self.permission = permission
         self.limit = limit
+
+    def _refuses(self, principal: Principal) -> bool:
+        if self.permission is None:
+            return False
+        needed = self.permission if isinstance(self.permission, tuple) else (self.permission,)
+        return not any(permission in principal.permissions for permission in needed)
 
     async def __call__(self, request: Request) -> AsyncIterator[RequestContext]:
         database: Database = request.app.state.database
@@ -85,7 +96,7 @@ class Requirement:
                     refusal = HTTPException(
                         HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": str(wait)}
                     )
-                elif self.permission is not None and self.permission not in principal.permissions:
+                elif self._refuses(principal):
                     await audit(tx, "request.denied", "denied", "permission")
                     refusal = HTTPException(HTTPStatus.FORBIDDEN)
                 elif self.limit is not None and (
@@ -111,6 +122,13 @@ class Requirement:
 def require_permission(permission: Permission, limit: "RouteLimit | None" = None) -> Requirement:
     """Declare the permission a route needs, and optionally its own rate limit."""
     return Requirement(permission, limit)
+
+
+def require_any_permission(*permissions: Permission) -> Requirement:
+    """Declare that a route needs at least one of the given permissions."""
+    if len(permissions) < 2:
+        raise ValueError("name at least two permissions, or use require_permission")
+    return Requirement(tuple(permissions))
 
 
 def require_session() -> Requirement:
