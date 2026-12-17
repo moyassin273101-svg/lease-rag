@@ -124,6 +124,7 @@ describe('search screen', () => {
               { start: 6, end: 9 }, // overlaps the first: dropped
               { start: 40, end: 99 }, // out of range: dropped
             ],
+            newerVersionPending: false,
           },
         ],
       },

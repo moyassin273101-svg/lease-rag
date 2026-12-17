@@ -156,11 +156,12 @@ def write_contracts(
     return paths
 
 
-# The evaluation's contracts that have a loaded document (read as the administrator, under RLS).
+# The evaluation's contracts that have a current document version (read as the administrator,
+# under RLS).
 _LOADED: Final = (
     "SELECT DISTINCT c.contract_number FROM app.contracts c "
     "JOIN app.contract_documents d ON d.contract_id = c.id "
-    "WHERE c.contract_number = ANY($1::text[]) AND d.page_count IS NOT NULL"
+    "WHERE c.contract_number = ANY($1::text[]) AND d.is_current"
 )
 _LOADED_POLLS: Final = 30
 _LOADED_POLL_SECONDS: Final = 2.0
@@ -230,7 +231,7 @@ async def _run(
     from lease_rag.infrastructure.repositories import load_principal, search_chunks
     from lease_rag.ingestion import sandbox
     from lease_rag.ingestion.loader import Loader, unique_worker
-    from lease_rag.ingestion.register import register
+    from lease_rag.ingestion.register import Submission, register
     from lease_rag.search.text import query_terms
 
     contracts = build_set(count, seed)
@@ -255,12 +256,16 @@ async def _run(
             others = await _foreign_documents(sorted(numbers.values()))
             if others:
                 raise ForeignDocuments(others)
-        codes = await register(fetch, list(paths.values()))
+        # The item ID is the file name, which carries the key, the seed and the kind.
+        codes = await register(
+            fetch, [Submission(f"dev:{path.stem}", path) for path in paths.values()]
+        )
         sys.stdout.write(f"registered: {len(codes)} ({', '.join(sorted(set(codes)))})\n")
         if not set(codes) <= {"new_contract", "duplicate"}:
             # The expected contract number is derived from the file; that holds only for a
-            # contract created from exactly this file.
-            raise RuntimeError("a file was registered as a new version: recreate the database")
+            # contract created from exactly this file. "rejected:item_conflict": the item
+            # exists with other content.
+            raise RuntimeError("a file was not registered as its own item: recreate the database")
 
         def stage_a() -> None:
             for step in ("a0", "a1", "a2"):

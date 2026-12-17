@@ -208,6 +208,14 @@ class Owner:
                 "DELETE FROM app.rate_limit_state WHERE true",
                 "DELETE FROM app.city_variants WHERE true",
                 "DELETE FROM app.user_cities WHERE true",
+                # The guard refuses to remove a current run; only this reset needs to, before
+                # it deletes the runs (the foreign key of the current run RESTRICTs).
+                "ALTER TABLE app.contract_documents "
+                "DISABLE TRIGGER contract_documents_guard_current",
+                "UPDATE app.contract_documents SET is_current = false, current_run_id = NULL "
+                "WHERE true",
+                "ALTER TABLE app.contract_documents "
+                "ENABLE TRIGGER contract_documents_guard_current",
                 "DELETE FROM app.contract_chunks WHERE true",
                 "DELETE FROM app.contract_fields WHERE true",
                 "DELETE FROM app.extraction_runs WHERE true",

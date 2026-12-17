@@ -1,20 +1,25 @@
-"""Register local synthetic files for ingestion (development only, P-14):
+"""Register local synthetic files for ingestion (development only, P-14; item IDs P-15):
 
-    python -m lease_rag.ingestion.register FILE...
+    python -m lease_rag.ingestion.register --item ID FILE [--item ID FILE ...]
+    python -m lease_rag.ingestion.register --item ID --replaces-etag ETAG FILE
 
 Stands in for the Graph fetcher (Phase 4b, blocked by OPEN-17 and OPEN-18) and uses the same
-database path: ``ingest.enqueue_document`` as ``lease_fetch``, which can do nothing else (T38).
-Each file is hashed, copied into the store as ``<sha256>.pdf`` (OPEN-8: development volume), and
-registered with synthetic provenance. Refuses outside ``LEASE_ENVIRONMENT=development``. Prints
-one result code per file, never the file's content.
+database path as ``lease_fetch``, which can do nothing else (T38): ``ingest.enqueue_document``
+for a new source item, ``ingest.enqueue_version`` for a new version of an item. The item ID is
+stated by the caller and is never taken from the file name (F-90). Each file is hashed, copied
+into the store as ``<sha256>.pdf`` (OPEN-8: development volume), and registered with synthetic
+provenance. Refuses outside ``LEASE_ENVIRONMENT=development``. Prints one result code per file,
+never the file's content.
 """
 
 import asyncio
 import hashlib
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -24,13 +29,34 @@ from lease_rag.ingestion.stage_a import MAX_FILE_BYTES
 
 MODIFIED_BY: Final = "uploader@dev.invalid"
 _ENQUEUE: Final = "SELECT ingest.enqueue_document($1, $2, $3, $4, $5, $6)"
+_ENQUEUE_VERSION: Final = "SELECT ingest.enqueue_version($1, $2, $3, $4, $5, $6, $7)"
+_ITEM_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
 
 
-def source_values(path: Path, digest: bytes) -> tuple[str, str, str, datetime, str, bytes]:
-    """Synthetic provenance: the item is the file name, the eTag the content hash."""
+@dataclass(frozen=True)
+class Submission:
+    """One file to register. ``item`` is the stable ID of the source item and is stated by the
+    caller, never taken from the file name (F-90). ``replaces_etag`` is the eTag of the item's
+    latest registered version when the file is a new version of that item; ``None`` registers a
+    new item."""
+
+    item: str
+    path: Path
+    replaces_etag: str | None = None
+
+
+def etag_of(digest: bytes) -> str:
+    """The synthetic eTag of a development file: the start of its content hash."""
+    return digest.hex()[:32]
+
+
+def source_values(
+    item: str, path: Path, digest: bytes
+) -> tuple[str, str, str, datetime, str, bytes]:
+    """Synthetic provenance: the eTag is derived from the content hash."""
     return (
-        f"dev:{path.stem}",
-        digest.hex()[:32],
+        item,
+        etag_of(digest),
         f"/dev/synthetic/{path.name}",
         datetime.fromtimestamp(path.stat().st_mtime, tz=UTC),
         MODIFIED_BY,
@@ -62,7 +88,7 @@ def store(path: Path, store_dir: Path) -> bytes:
     return digest
 
 
-async def register(settings: FetchSettings, paths: Sequence[Path]) -> list[str]:
+async def register(settings: FetchSettings, submissions: Sequence[Submission]) -> list[str]:
     connection = await connect(
         settings,
         user=settings.db_fetch_user,
@@ -71,19 +97,69 @@ async def register(settings: FetchSettings, paths: Sequence[Path]) -> list[str]:
     )
     results: list[str] = []
     try:
-        for path in paths:
+        for submission in submissions:
             try:
-                digest = store(path, settings.store_dir)
+                digest = store(submission.path, settings.store_dir)
             except TooLarge:
                 results.append("rejected:too_large")
                 continue
+            item, *values = source_values(submission.item, submission.path, digest)
             async with connection.transaction():
-                results.append(
-                    str(await connection.fetchval(_ENQUEUE, *source_values(path, digest)))
-                )
+                if submission.replaces_etag is None:
+                    code = await connection.fetchval(_ENQUEUE, item, *values)
+                else:
+                    code = await connection.fetchval(
+                        _ENQUEUE_VERSION, item, submission.replaces_etag, *values
+                    )
+            results.append(str(code))
     finally:
         await connection.close()
     return results
+
+
+USAGE: Final = (
+    "usage: python -m lease_rag.ingestion.register "
+    "--item ID [--replaces-etag ETAG] FILE [--item ID ... FILE ...]\n"
+    "  --item ID             the stable ID of the source item (required for every file)\n"
+    "  --replaces-etag ETAG  FILE is a new version of the item; ETAG is the eTag of the\n"
+    "                        version registered last (development: the first 32 hex digits\n"
+    "                        of that file's SHA-256)\n"
+)
+
+
+def parse_arguments(args: Sequence[str]) -> list[Submission] | None:
+    """The submissions of a command line, or ``None`` when it is not valid. Every file needs an
+    ``--item`` of its own before it."""
+    submissions: list[Submission] = []
+    item: str | None = None
+    replaces: str | None = None
+    position = 0
+    while position < len(args):
+        arg = args[position]
+        if arg in ("--item", "--replaces-etag"):
+            if position + 1 >= len(args):
+                return None
+            value = args[position + 1]
+            if arg == "--item":
+                if item is not None or _ITEM_RE.fullmatch(value) is None:
+                    return None
+                item = value
+            else:
+                if replaces is not None or not value:
+                    return None
+                replaces = value
+            position += 2
+            continue
+        if arg.startswith("-") or item is None:
+            return None
+        submissions.append(Submission(item, Path(arg), replaces))
+        item = replaces = None
+        position += 1
+    if item is not None or replaces is not None or not submissions:
+        return None
+    if len({submission.item for submission in submissions}) != len(submissions):
+        return None  # one item twice in one call: versions are registered one call at a time
+    return submissions
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -91,13 +167,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if os.environ.get("LEASE_ENVIRONMENT") != "development":
         sys.stderr.write("register runs only with LEASE_ENVIRONMENT=development\n")
         return 2
-    if not args:
-        sys.stderr.write("usage: python -m lease_rag.ingestion.register FILE...\n")
+    submissions = parse_arguments(args)
+    if submissions is None:
+        sys.stderr.write(USAGE)
         return 2
-    paths = [Path(arg) for arg in args]
-    results = asyncio.run(register(FetchSettings(), paths))
-    for path, result in zip(paths, results, strict=True):
-        sys.stdout.write(f"{path.name}: {result}\n")
+    results = asyncio.run(register(FetchSettings(), submissions))
+    for submission, result in zip(submissions, results, strict=True):
+        sys.stdout.write(f"{submission.path.name}: {result}\n")
     return 0 if all(not r.startswith("rejected") for r in results) else 1
 
 

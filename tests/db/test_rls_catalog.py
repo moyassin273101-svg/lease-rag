@@ -199,6 +199,22 @@ POLICIES: Final = (
     ),
     (
         "app.contract_documents",
+        "contract_documents_ingestfn_select",
+        "SELECT",
+        "lease_ingest_definer",
+        "VIA_INGEST",
+        None,
+    ),
+    (
+        "app.contract_documents",
+        "contract_documents_ingestfn_update",
+        "UPDATE",
+        "lease_ingest_definer",
+        "VIA_INGEST",
+        "VIA_INGEST",
+    ),
+    (
+        "app.contract_documents",
         "contract_documents_loader_select",
         "SELECT",
         "lease_ingest_rw",
@@ -260,6 +276,14 @@ POLICIES: Final = (
         "lease_ingest_rw",
         "JOB_SCOPED_PAGES",
         None,
+    ),
+    (
+        "app.contract_pages",
+        "contract_pages_loader_update",
+        "UPDATE",
+        "lease_ingest_rw",
+        "JOB_SCOPED_PAGES",
+        "JOB_SCOPED_PAGES",
     ),
     (
         "app.contracts",

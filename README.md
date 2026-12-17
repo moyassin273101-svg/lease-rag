@@ -62,6 +62,15 @@ docker compose --env-file .env.dev --profile api up -d --build api worker
 - `db` is PostgreSQL 17 with pgvector, reachable on `127.0.0.1:5432` only. On its first start it
   creates the roles; the passwords of `.env.dev` are stored in the database at that moment.
 - `migrate` applies `migrations/` as `lease_migrator`. Run it again after pulling new migrations.
+- A database that held ingested contracts **before** migration 0022 needs one more step after
+  `migrate` (a new database does not):
+  `docker compose --env-file .env.dev run --rm migrate python -m lease_rag.infrastructure.backfill_search_text`.
+  It fills missing search text and records each contract's current version; it can be repeated.
+  Keep the loader (`--profile ingest`) stopped from before `migrate` until this step has finished:
+  a job that finishes in between could make an older version current, and the step then leaves
+  that contract as it is. Page text source and OCR confidence of a version that had more than
+  one run before 0022 may still describe its first run; re-process that version to rewrite them
+  (docs/design/phase5b-plan.md section 12).
 - `seed` writes the synthetic users, cities, and contracts. It runs only with
   `LEASE_ENVIRONMENT=development` and can be repeated.
 - `api` listens on `127.0.0.1:8000` and connects as `lease_app`, the runtime role. It never
@@ -107,7 +116,7 @@ reaches a contract only while it holds that contract's job.
 
 ```sh
 docker compose --env-file .env.dev --profile ingest up -d --build stage-a0 stage-a1 stage-a2 loader
-docker compose --env-file .env.dev run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf
+docker compose --env-file .env.dev run --rm register --item dev:first /input/syn-001-text.pdf --item dev:second /input/syn-003-scanned.pdf
 docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs and result codes only
 ```
 
@@ -117,10 +126,18 @@ docker compose --env-file .env.dev --profile ingest logs -f loader     # job IDs
   The PDFs there are generated, not committed (`.gitignore` refuses every PDF): running the
   tests writes them, and so does the generator command below with
   `--out tests/fixtures/synthetic --count 4 --seed 7 --scanned-every 3`.
-  It prints `new_contract`, `new_version`, or `duplicate` per file (`rejected:too_large` for a
-  file over 20 MiB, which is not stored). The source item of a file
-  is its name without the extension, whatever the folder: a different file with the same name is
-  registered as a **new version of the same contract**. Keep names unique across input folders.
+  Every file needs `--item ID` before it: the stable ID of its source item. The tool takes no
+  identity from a file name. A file under a new item ID becomes a new contract. A new version
+  of an existing item is registered with
+  `--item ID --replaces-etag ETAG FILE`, where `ETAG` is the eTag of the version registered
+  last (in development the first 32 hex digits of that file's SHA-256:
+  `sha256sum FILE | cut -c1-32`).
+  It prints `new_contract`, `new_version`, or `duplicate` per file; `rejected:item_conflict`
+  when the item ID exists and no matching `--replaces-etag` was given (or the item is unknown),
+  and `rejected:too_large` for a file over 20 MiB. A refused file is not registered.
+- A new version becomes the contract's **current** version only when it was loaded and has
+  searchable text. Until then, and when its job fails, search and the contract page keep using
+  the version before it and say that a newer version is pending.
 - The loader and `register` are on a compose network without a route out (`ingest-db`,
   `internal: true`): they reach the database and nothing else (ADR-0007).
 - The contracts of the development seed (`SYN-…`) have no stored PDF. A re-processing request

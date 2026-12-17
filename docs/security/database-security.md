@@ -196,6 +196,40 @@ Details and the test map are in [docs/design/phase4-plan.md](../design/phase4-pl
 - The GIN index is not used under row level security (F-93); the sequential scan is correct and
   fast at development size, unmeasured at the target size.
 
+## Implementation status (Phase 5b)
+
+Built by P-15 (PR-1) for the **local development database** and **synthetic contracts** only.
+Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
+
+- **Current version and run** (migration 0022, F-97, F-88). `contract_documents` records which
+  run of a version counts (`current_run_id`) and which version of a contract counts
+  (`is_current`, at most one per contract). The loader sets both in the transaction that writes
+  the chunks, and only for a run that succeeded and wrote searchable text; a trigger refuses
+  anything else, whoever writes. Search and the contract detail read these columns. Chunks of
+  other versions and runs stay stored and are not returned; nothing is deleted.
+- **No new grant for the runtime role.** `lease_app_rw` reads the new columns through its
+  existing `SELECT` on `contract_documents` under the city policy. It still cannot read
+  `extraction_runs` or `ingestion_jobs`.
+- **New privileges, ingestion side only.** `lease_ingest_rw`: `UPDATE` on four columns of
+  `contract_documents` and two of `contract_pages` (job-scoped policies). `lease_ingest_definer`:
+  `UPDATE (attention, attention_at)` on `contract_documents`, reachable only from the loader
+  login, and `SELECT (source_etag)` for the version check.
+- **Needs attention.** `ingest.fail_job` and `ingest.claim_job` mark a document version when its
+  job ends for good; the loader marks a run without searchable text. The mark is cleared when a
+  run of that version becomes current.
+- **Registration** (migration 0023, F-90). `ingest.enqueue_document` registers a new source item
+  and refuses an item ID that exists. `ingest.enqueue_version` registers the next version and
+  needs the eTag of the item's latest registered version. Content that is already registered
+  answers `duplicate` first, before the item ID or the eTag is looked at; otherwise both answer
+  `rejected:item_conflict` for every mismatch. The fetch login can execute these two functions
+  and nothing else.
+- **Backfill** (F-95). `python -m lease_rag.infrastructure.backfill_search_text` runs with the
+  migration login as the owner role, in one transaction in which row level security of four
+  tables is not forced for the owner. It is a deployment step, not part of the runtime.
+
+Not verified, because no such environment exists: anything outside the local development
+database.
+
 ## 1. Data classification
 
 Everything derived from a contract carries the classification of the contract.

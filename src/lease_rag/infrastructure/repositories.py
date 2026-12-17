@@ -42,6 +42,7 @@ class ContractRow:
     # False when the caller sees this contract only through contract:read_all (OPEN-16).
     own_access: bool
     page_count: int | None = None
+    newer_version_pending: bool = False
 
 
 async def load_principal(tx: UserTransaction) -> Principal | None:
@@ -140,8 +141,11 @@ _LIST_CONTRACTS = (
     "WHERE ($1::text IS NULL OR c.contract_number > $1) "
     "ORDER BY c.contract_number LIMIT $2"
 )
+# newer_version_pending: a version with a higher number than the contract's current one exists
+# (or any version, while none is current). Read under RLS: the documents of a contract follow
+# the contract's policy. Written out in both statements (c is the contract).
 # Same own_access rule ($2: user, $3: assign_city, $4: archive). Pages belong to a document
-# version; the count is the latest version's.
+# version; the count is the current version's (F-88), zero while no version is current.
 _GET_CONTRACT = (
     "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, c.archived, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
@@ -152,8 +156,12 @@ _GET_CONTRACT = (
     " OR (c.archived AND $4::boolean)) AS own_access, "
     "(SELECT count(*) FROM app.contract_pages p "
     " WHERE p.contract_id = c.id AND p.document_id = "
-    "   (SELECT d.id FROM app.contract_documents d WHERE d.contract_id = c.id "
-    "    ORDER BY d.version DESC LIMIT 1)) AS page_count "
+    "   (SELECT d.id FROM app.contract_documents d "
+    "    WHERE d.contract_id = c.id AND d.is_current)) AS page_count, "
+    "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = c.id "
+    "        AND n.version > COALESCE((SELECT o.version FROM app.contract_documents o "
+    "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
+    "  AS newer_version_pending "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     "WHERE c.id = $1"
 )
@@ -167,7 +175,7 @@ _AUDIT_READ_ALL = (
 )
 
 
-def _contract(row: Row, page_count: int | None = None) -> ContractRow:
+def _contract(row: Row, page_count: int | None = None, newer: bool = False) -> ContractRow:
     return ContractRow(
         id=row["id"],
         contract_number=row["contract_number"],
@@ -178,6 +186,7 @@ def _contract(row: Row, page_count: int | None = None) -> ContractRow:
         archived=row["archived"],
         own_access=row["own_access"],
         page_count=page_count,
+        newer_version_pending=newer,
     )
 
 
@@ -227,7 +236,7 @@ async def get_contract(
     )
     if row is None:
         return None
-    contract = _contract(row, int(row["page_count"]))
+    contract = _contract(row, int(row["page_count"]), bool(row["newer_version_pending"]))
     await _audit_read_all(tx, [contract], "get")
     return contract
 
@@ -240,14 +249,16 @@ class ChunkHit:
     page: int
     text: str
     own_access: bool
+    newer_version_pending: bool
 
 
 # Keyword search over chunks. RLS decides which chunks exist for the caller; archived contracts
 # are left out for everyone. $1: search terms (letters and digits only, from
 # lease_rag.search.text.query_terms) joined into one OR query; quote_literal makes each a quoted
-# tsquery word. Only the chunks of a contract's newest extraction run are searched, so a
+# tsquery word. Only the chunks of a contract's current version and run are searched, so a
 # re-processed contract is not listed twice. own_access as in _LIST_CONTRACTS ($3 user, $4
-# assign_city); archived rows never reach it.
+# assign_city); archived rows never reach it. newer_version_pending: a version with a higher
+# number than the current one is registered (queued, failed, or without text).
 # Ranking: the sum over the matched query terms of ln(1 + matched chunks / chunks with the term),
 # so a rare term (a contract number, a name) outweighs words every contract has; ts_rank_cd
 # (frequency and proximity) breaks ties. The counts are taken over the rows the user may read
@@ -262,16 +273,13 @@ _SEARCH_CHUNKS = (
     "            FROM query, app.contract_chunks ch "
     # A scalar subquery, so the GIN index takes the query as its condition.
     "            WHERE ch.search_tsv @@ (SELECT q FROM query) AND NOT ch.archived "
-    # The current passages (phase3b-plan 4.2): the highest document version that was loaded
-    # (it has a page count), and of that version the newest run that wrote chunks.
-    "              AND ch.document_id = ("
-    "                SELECT d.id FROM app.contract_documents d "
-    "                WHERE d.contract_id = ch.contract_id AND d.page_count IS NOT NULL "
-    "                ORDER BY d.version DESC LIMIT 1) "
-    "              AND ch.extraction_run_id = ("
-    "                SELECT n.extraction_run_id FROM app.contract_chunks n "
-    "                WHERE n.document_id = ch.document_id "
-    "                ORDER BY n.created_at DESC, n.extraction_run_id LIMIT 1)), "
+    # The current passages (phase5b-plan 3): the chunks of the current run of the contract's
+    # current document version, as the loader recorded them. Chunks of other versions and runs
+    # stay stored and are never returned.
+    "              AND EXISTS ("
+    "                SELECT 1 FROM app.contract_documents d "
+    "                WHERE d.id = ch.document_id AND d.is_current "
+    "                  AND d.current_run_id = ch.extraction_run_id)), "
     "pairs AS (SELECT m.id, terms.term FROM matched m JOIN terms ON m.search_tsv @@ terms.q), "
     "weights AS (SELECT term, ln(1 + (SELECT count(*) FROM matched)::float8 / count(*)) AS weight "
     "            FROM pairs GROUP BY term), "
@@ -280,7 +288,11 @@ _SEARCH_CHUNKS = (
     "SELECT m.contract_id, c.contract_number, ci.name_ar AS city_name_ar, m.page_from, m.text, "
     "(c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $3) "
     " OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $4::boolean)) "
-    "  AS own_access "
+    "  AS own_access, "
+    "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = c.id "
+    "        AND n.version > COALESCE((SELECT o.version FROM app.contract_documents o "
+    "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
+    "  AS newer_version_pending "
     "FROM matched m JOIN scores USING (id) "
     "JOIN app.contracts c ON c.id = m.contract_id "
     "JOIN app.cities ci ON ci.id = c.city_id "
@@ -311,6 +323,7 @@ async def search_chunks(
             row["page_from"],
             row["text"],
             row["own_access"],
+            row["newer_version_pending"],
         )
         for row in rows
     ]

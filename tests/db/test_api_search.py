@@ -91,6 +91,7 @@ def test_result_fields_are_an_allow_list(client: TestClient) -> None:
             {"start": 19, "end": 22},
             {"start": 23, "end": 27},
         ],
+        "newer_version_pending": False,
     }
     assert [text[h["start"] : h["end"]] for h in result["highlights"]] == ["chunk", "SYN", "0006"]
     assert any("؀" <= ch <= "ۿ" for ch in result["city_name"])  # the Arabic name

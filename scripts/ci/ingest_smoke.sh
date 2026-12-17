@@ -46,14 +46,18 @@ document_id() {
   echo "SELECT id FROM app.contract_documents WHERE content_sha256 = decode('${digest}', 'hex')" | sql
 }
 
-registered="$(compose run --rm register /input/syn-001-text.pdf /input/syn-003-scanned.pdf)"
+# Each file is registered under an item ID stated here; the tool takes none from a file name.
+registered="$(compose run --rm register \
+  --item smoke:text /input/syn-001-text.pdf --item smoke:scanned /input/syn-003-scanned.pdf)"
 echo "${registered}"
-if echo "${registered}" | grep -Ev ': (new_contract|new_version|duplicate)$' | grep -q .; then
+if echo "${registered}" | grep -Ev ': (new_contract|duplicate)$' | grep -q .; then
   fail "a smoke file was not registered"
 fi
 
-# A changed file under the name of the first one: another version of the same source item. It is
-# loaded too, and the checks below must not count it.
+# A changed file as the next version of the first item, named with the eTag of the version it
+# replaces (development: the first 32 hex digits of that file's SHA-256). It is loaded too, the
+# checks below must not count it, and it ends as the item's current version.
+TEXT_ETAG="$(sha256sum tests/fixtures/synthetic/syn-001-text.pdf | cut -c1-32)"
 CHANGED_DIR="tests/fixtures/synthetic/.smoke-changed"
 rm -rf "${CHANGED_DIR}"
 mkdir -p "${CHANGED_DIR}"
@@ -62,7 +66,8 @@ trap 'rm -rf "${CHANGED_DIR}"' EXIT
   cat tests/fixtures/synthetic/syn-001-text.pdf
   printf '\n%%%% changed copy of the smoke run\n'
 } > "${CHANGED_DIR}/syn-001-text.pdf"
-changed="$(LEASE_REGISTER_INPUT="./${CHANGED_DIR}" compose run --rm register /input/syn-001-text.pdf)"
+changed="$(LEASE_REGISTER_INPUT="./${CHANGED_DIR}" compose run --rm register \
+  --item smoke:text --replaces-etag "${TEXT_ETAG}" /input/syn-001-text.pdf)"
 echo "changed copy, ${changed}"
 if echo "${changed}" | grep -Ev ': (new_version|duplicate)$' | grep -q .; then
   fail "the changed copy was not registered as a version of the same source item"
@@ -116,12 +121,22 @@ set -- $loaded
 [ "$4" = "0" ] || fail "a machine-read field is marked verified"
 
 # The count by ID leaves the other version out: the same source items hold more pages than the
-# 6 counted above (the changed copy is loaded), so a count by file name would have been wrong.
-by_name="$(echo "SELECT count(*) FROM app.contract_pages p JOIN app.contract_documents d
+# 6 counted above (the changed copy is loaded), so a count by item would have been wrong.
+by_item="$(echo "SELECT count(*) FROM app.contract_pages p JOIN app.contract_documents d
                    ON d.id = p.document_id
-                 WHERE d.source_item_id IN ('dev:syn-001-text', 'dev:syn-003-scanned')" | sql)"
-echo "pages of every version under the two names: ${by_name}"
-[ "${by_name}" -gt 6 ] || fail "the changed copy was not loaded as a version of its own"
+                 WHERE d.source_item_id IN ('smoke:text', 'smoke:scanned')" | sql)"
+echo "pages of every version of the two items: ${by_item}"
+[ "${by_item}" -gt 6 ] || fail "the changed copy was not loaded as a version of its own"
+
+# Current versions: the changed copy replaced the first file; the scanned file is its item's
+# only version. Each current version has a current run.
+current="$(echo "SELECT string_agg(CASE WHEN is_current AND current_run_id IS NOT NULL
+                                        THEN 'current' ELSE 'previous' END, ' ' ORDER BY ord)
+                 FROM unnest(ARRAY['${TEXT_ID}', '${SCANNED_ID}', '${CHANGED_ID}']::uuid[])
+                        WITH ORDINALITY AS wanted(id, ord)
+                 JOIN app.contract_documents d USING (id)" | sql)"
+echo "first file, scanned file, changed copy: ${current}"
+[ "${current}" = "previous current current" ] || fail "the current versions are not as expected"
 
 for service in $SANDBOXES; do
   container="$(compose --profile ingest ps --quiet "${service}")"

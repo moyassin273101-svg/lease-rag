@@ -51,6 +51,9 @@ class SearchResultOut(BaseModel):
     page: int
     snippet: str  # plain text; never markup
     highlights: list[HighlightOut]
+    # The contract has a newer document version that is not the current one (not processed yet,
+    # or failed): the passage is from the version before it.
+    newer_version_pending: bool
 
 
 class SearchOut(BaseModel):
@@ -79,6 +82,7 @@ async def search(
                 page=hit.page,
                 snippet=cut.text,
                 highlights=[HighlightOut(start=a, end=b) for a, b in cut.highlights],
+                newer_version_pending=hit.newer_version_pending,
             )
         )
     return SearchOut(results=results, request_id=request_id_var.get())

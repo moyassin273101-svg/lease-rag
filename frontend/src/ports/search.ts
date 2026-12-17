@@ -25,6 +25,8 @@ export interface SearchResult {
   readonly page: number
   readonly snippet: string
   readonly highlights: readonly Highlight[]
+  /** A newer version of this contract is registered and not yet loaded (P-15). Not shown yet. */
+  readonly newerVersionPending: boolean
 }
 
 export interface SearchResponse {
