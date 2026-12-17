@@ -3,9 +3,12 @@ real database. Each route: no session, no permission, out of scope, unknown fiel
 
 import base64
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Final
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 from dbsupport import (
     ORIGIN,
@@ -423,6 +426,59 @@ def test_a_failed_version_below_the_current_one_is_not_listed(
     login(client, "admin")
     items = client.get("/admin/needs-attention").json()["items"]
     assert [(item["contract_number"], item["version"]) for item in items] == [("SYN-0009", 4)]
+
+
+# ------------------------------------------------------------------ commit before the response
+def _failing_commits(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request transaction fails at its end, after the handler: as a failed commit."""
+    database = client.app.state.database  # type: ignore[attr-defined]
+    original = type(database).user_transaction
+
+    @asynccontextmanager
+    async def failing(self: Any, user_id: UUID) -> AsyncIterator[Any]:
+        async with original(self, user_id) as tx:
+            yield tx
+            raise asyncpg.exceptions.SerializationError("commit failed (test)")
+
+    monkeypatch.setattr(type(database), "user_transaction", failing)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/admin/cities", {"code": "HAIL", "name": "Hail", "name_ar": "Hail (ar)"}),
+        ("POST", CONFIRM, {"city_id": "JEDDAH", "contract_number": "SYN-9009"}),
+        ("PATCH", "/admin/users/city_b", {"is_active": False}),
+    ],
+)
+def test_a_failed_commit_is_an_error_and_changes_nothing(
+    client: TestClient,
+    owner: Owner,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    body: dict[str, Any],
+) -> None:
+    """The transaction ends before the response is sent: a commit that fails is a 5xx, never a
+    2xx for a change or an audit row that did not persist."""
+    if "city_id" in body:
+        body = {**body, "city_id": str(city_id(body["city_id"]))}
+    path = path.replace("/city_b", f"/{user_id('city_b')}")
+    login(client, "admin")
+    marker = owner.audit_marker()
+    _failing_commits(client, monkeypatch)
+    response = call(client, method, path, body)
+    assert response.status_code == 500
+    assert owner.audit_since(marker) == []
+    (state,) = owner.run(
+        ("app.cities", "app.contracts", "app.users"),
+        "SELECT (SELECT count(*) FROM app.cities WHERE code = 'HAIL') AS cities, "
+        "(SELECT contract_number FROM app.contracts WHERE id = $1) AS number, "
+        "(SELECT is_active FROM app.users WHERE id = $2) AS active",
+        PENDING,
+        user_id("city_b"),
+    )
+    assert (state["cities"], state["number"], state["active"]) == (0, "SYN-0009", True)
 
 
 # ------------------------------------------------------------------ cities

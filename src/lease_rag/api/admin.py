@@ -56,11 +56,14 @@ _Name = Annotated[
         strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$"
     ),
 ]
-_ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY))
-_CITIES = Depends(require_permission(Permission.CITY_MANAGE))
-_USERS = Depends(require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES))
+_ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function")
+_CITIES = Depends(require_permission(Permission.CITY_MANAGE), scope="function")
+_USERS = Depends(
+    require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES), scope="function"
+)
 _CITY_LIST = Depends(
-    require_any_permission(Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE)
+    require_any_permission(Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE),
+    scope="function",
 )
 
 
