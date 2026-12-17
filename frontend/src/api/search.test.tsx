@@ -134,6 +134,20 @@ describe('parseSearchResponse', () => {
     })
   })
 
+  it.each([
+    ['missing', {}],
+    ['a string', { newer_version_pending: 'true' }],
+    ['a number', { newer_version_pending: 1 }],
+    ['null', { newer_version_pending: null }],
+  ])('treats a pending flag that is %s as absent, keeping the result', (_name, flag) => {
+    const raw: Record<string, unknown> = { ...result(), ...flag }
+    if (!('newer_version_pending' in flag)) {
+      delete raw['newer_version_pending']
+    }
+    const body = { ...OK, results: [raw] }
+    expect(parseSearchResponse(body)?.results[0]?.newerVersionPending).toBe(false)
+  })
+
   it('carries a pending newer version through to the result', () => {
     const body = { ...OK, results: [result({ newer_version_pending: true })] }
     expect(parseSearchResponse(body)?.results[0]?.newerVersionPending).toBe(true)
@@ -147,8 +161,6 @@ describe('parseSearchResponse', () => {
     ['missing result field', { ...OK, results: [{ ...result(), page: undefined }] }],
     ['bad contract id', { ...OK, results: [result({ contract_id: '../admin' })] }],
     ['page not an integer', { ...OK, results: [result({ page: '3' })] }],
-    ['pending flag not a boolean', { ...OK, results: [result({ newer_version_pending: 'no' })] }],
-    ['pending flag missing', { ...OK, results: [result({ newer_version_pending: undefined })] }],
     ['snippet not a string', { ...OK, results: [result({ snippet: { html: '<b>' } })] }],
     ['bad highlight', { ...OK, results: [result({ highlights: [{ start: 0.5, end: 2 }] })] }],
     [
@@ -164,6 +176,20 @@ describe('parseSearchResponse', () => {
 })
 
 describe('search screen over the real client', () => {
+  it('shows the newer-version notice next to a result that has one, and only there', async () => {
+    const second = result({ contract_number: 'SYN-5002', newer_version_pending: true })
+    stubApi({ ...BASE, [SEARCH]: json({ ...OK, results: [result(), second] }) })
+    await searchFor('تجديد')
+
+    const items = within(await screen.findByRole('list', { name: 'نتائج البحث' })).getAllByRole(
+      'listitem',
+    )
+    expect(within(items[0] as HTMLElement).queryByRole('note')).not.toBeInTheDocument()
+    expect(within(items[1] as HTMLElement).getByRole('note')).toHaveTextContent(
+      'توجد نسخة أحدث لم تُعالج بعد',
+    )
+  })
+
   it('renders results with a link to the detail screen and the page number', async () => {
     const fetchMock = stubApi({ ...BASE, [SEARCH]: json(OK) })
     await searchFor('تجديد')

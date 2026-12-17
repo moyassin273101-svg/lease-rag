@@ -15,9 +15,15 @@ import { isContractId } from './contracts'
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
 
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const own = Object.keys(value)
-  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key))
+function hasExactKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+  optional: readonly string[] = [],
+): boolean {
+  return (
+    keys.every((key) => Object.hasOwn(value, key)) &&
+    Object.keys(value).every((key) => keys.includes(key) || optional.includes(key))
+  )
 }
 
 // Any integer is accepted here: a range outside the snippet (negative, inverted, too long) is
@@ -41,11 +47,13 @@ const RESULT_KEYS = [
   'page',
   'snippet',
   'highlights',
-  'newer_version_pending',
 ]
+// A notice flag, not data: when it is missing or not a boolean the result is still shown, without
+// the notice (F-113).
+const RESULT_OPTIONAL_KEYS = ['newer_version_pending']
 
 function parseResult(value: unknown): SearchResult | null {
-  if (!isRecord(value) || !hasExactKeys(value, RESULT_KEYS)) {
+  if (!isRecord(value) || !hasExactKeys(value, RESULT_KEYS, RESULT_OPTIONAL_KEYS)) {
     return null
   }
   const id = value['contract_id']
@@ -54,9 +62,8 @@ function parseResult(value: unknown): SearchResult | null {
   const page = value['page']
   const snippet = value['snippet']
   const rawHighlights = value['highlights']
-  const pending = value['newer_version_pending']
+  const pending = value['newer_version_pending'] === true
   if (
-    typeof pending !== 'boolean' ||
     !isString(id) ||
     !isContractId(id) ||
     !isString(number) ||
