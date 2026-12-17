@@ -485,6 +485,8 @@ $$;
 -- an administrator can move them to another city. authz.confirm_contract and authz.update_user
 -- (below and above) follow the rule already; these three older functions (0015) are restated
 -- with one change each: the target city must be active. The answer stays `invalid_city`.
+-- authz.assign_contract_city also refuses a contract whose number is not confirmed
+-- (`number_not_confirmed`): that contract goes through authz.confirm_contract.
 CREATE OR REPLACE FUNCTION authz.grant_city(p_user_id uuid, p_city_id uuid) RETURNS text
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -532,6 +534,7 @@ DECLARE
     v_actor uuid;
     v_current uuid;
     v_archived boolean;
+    v_confirmed timestamptz;
     v_suggested uuid;
     v_denied text := authz._authorize(c_action, 'contract:assign_city', 'contract', p_contract_id::text);
 BEGIN
@@ -542,7 +545,7 @@ BEGIN
     IF p_contract_id IS NULL OR p_city_id IS NULL THEN
         RETURN authz._reject(c_action, 'invalid_argument', 'contract', NULL);
     END IF;
-    SELECT c.city_id, c.archived INTO v_current, v_archived
+    SELECT c.city_id, c.archived, c.number_confirmed_at INTO v_current, v_archived, v_confirmed
     FROM app.contracts c WHERE c.id = p_contract_id FOR UPDATE;
     -- An unknown contract and one that already has a city get the same answer.
     IF v_current IS DISTINCT FROM c_unassigned THEN
@@ -557,6 +560,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM app.cities c
                    WHERE c.id = p_city_id AND NOT c.is_system AND c.is_active) THEN
         RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
+    END IF;
+    -- A contract whose number is not confirmed leaves the confirmation queue only through
+    -- authz.confirm_contract, which sets the city and the number together (review of #21).
+    IF v_confirmed IS NULL THEN
+        RETURN authz._reject(c_action, 'number_not_confirmed', 'contract', p_contract_id::text);
     END IF;
     SELECT s.suggested_city_id INTO v_suggested
     FROM app.city_suggestions s

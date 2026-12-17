@@ -931,12 +931,12 @@ def test_t6_ingested_chunks_follow_the_contract_city(
     assert pipeline.register(TEXT_1) == ["new_contract"]
     assert pipeline.run() == ["succeeded"]
     (row,) = documents(owner)
-    number, printed = row["contract_number"], truth(TEXT_1)["contract_number"]
+    contract, printed = str(row["contract_id"]), truth(TEXT_1)["contract_number"]
 
     def found(username: str) -> bool:
         client.cookies.clear()
         login(client, username)
-        return number in [r["contract_number"] for r in _search(client, printed)]
+        return contract in [r["contract_id"] for r in _search(client, printed)]
 
     assert [found(user) for user in ("admin", "city_a", "city_b", "nocity")] == [
         True,
@@ -944,11 +944,13 @@ def test_t6_ingested_chunks_follow_the_contract_city(
         False,
         False,
     ]
+    # The city comes with the confirmed number (authz.confirm_contract), as from the queue.
     assigned = app_sql.call(
         user_id("admin"),
-        "SELECT authz.assign_contract_city($1, $2)",
+        "SELECT authz.confirm_contract($1, $2, $3)",
         row["contract_id"],
         city_id("DAMMAM"),
+        printed,
     )
     assert assigned == "ok"
     assert [found(user) for user in ("city_a", "city_b", "nocity")] == [False, True, False]
