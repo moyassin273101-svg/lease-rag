@@ -218,7 +218,8 @@ Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
   `authz.is_renewed` answers only for a contract the caller can read. `lease_app_rw` got
   `EXECUTE` on these functions and no table privilege; `lease_authz_definer` got column-level
   `UPDATE` on `contracts` (number and its confirmation), `cities` (names, active flag) and
-  `users` (active flag), with policies that exclude the reserved city and service principals.
+  `users` (active flag), plus column-level `SELECT (display_name)` on `users` for the user list,
+  with policies that exclude the reserved city and service principals.
 - **No new grant for the runtime role.** `lease_app_rw` reads the new columns through its
   existing `SELECT` on `contract_documents` under the city policy. It still cannot read
   `extraction_runs` or `ingestion_jobs`.
@@ -407,8 +408,8 @@ Rules:
     `WITH CHECK` blocks writing a row into another city. **No path returns a contract to the
     reserved `UNASSIGNED` city** (confirmed P-10): a wrong assignment is corrected by moving the
     contract to the right city with this function.
-  - `authz.assign_contract_city(contract_id, city_id)`: the **only** way to give an unassigned
-    contract its city (`UNASSIGNED` → city, an ordinary move through the cascade). Checks
+  - `authz.assign_contract_city(contract_id, city_id)`: one of the two ways (with
+    `authz.confirm_contract` below) to give an unassigned contract its city (`UNASSIGNED` → city, an ordinary move through the cascade). Checks
     `contract:assign_city`, rejects inactive actors, unknown cities, inactive cities (F-104),
     system cities as the target,
     a contract that is not in the reserved city, and a contract whose number is not yet confirmed
