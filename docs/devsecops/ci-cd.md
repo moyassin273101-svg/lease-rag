@@ -33,6 +33,7 @@
 | `vuln-scan` | Known-vulnerable dependencies, IaC misconfiguration, secrets in files; fails on HIGH and CRITICAL, unfixed included | Trivy 0.77.0 (`trivy fs`, with `--file-patterns 'pip:requirements/.*\.txt$'` so the pip-tools lock files are scanned) | Apache-2.0 | Now. Scans `requirements/runtime.txt`, `requirements/dev.txt`, `requirements/ingest.txt` (P-14), `frontend/package-lock.json`, and the Dockerfiles |
 | `python-quality` | Lint and format drift, type errors, failing tests, coverage below 85 % for `src/`; **since P-12:** a database whose roles, grants, RLS policies, or `authz` functions differ from the reviewed ones (database tests run as the runtime role `lease_app`), a `pg_hba.conf` that accepts anything but `scram-sha-256`, migrations that do not apply from zero or are not repeatable, a credential in the PostgreSQL log; **since P-13** (F-61, absorbing the former `image-scan` job): vulnerable operating-system or Python packages in the API image, an image that runs as root. The image is built once per run as `lease-rag-api:local`, the tag `compose.yaml` uses, so `migrate` and `seed` run that same image; Trivy fails on HIGH and CRITICAL **that have a fix**, and findings without a fix are printed by a second, non-failing step (decision below); **since P-14:** the same build, non-root check, and Trivy gate for the ingestion image (`lease-rag-ingest:local`, `Dockerfile.ingest`), and an ingestion pipeline that does not load two synthetic contracts through the real sandbox containers or whose sandboxes have network access, a credential variable, or a writable root (`scripts/ci/ingest_smoke.sh`) | Ruff, mypy (strict for `src/`), pytest with pytest-cov; `docker build` (no push, no registry login, no secrets) + Trivy 0.77.0 (`trivy image`); installed from `requirements/dev.txt` with `--require-hashes --only-binary=:all:`. PostgreSQL 17 + pgvector from the image pinned by digest in `compose.yaml`, started with `docker compose`; credentials generated on the runner by `scripts/dev/init-env.sh` (no repository secret); `LEASE_REQUIRE_DB_TESTS=1` makes a missing database a failure; Tesseract with the `ara` and `eng` models from the runner's Ubuntu packages for the OCR tests (`LEASE_REQUIRE_OCR_TESTS=1` makes a missing Tesseract a failure) | MIT; MIT; MIT; PostgreSQL License (image); Apache-2.0 (Tesseract) | Now (P-11; database steps P-12; ingestion P-14) |
 | `frontend-quality` | Lint and type errors, failing tests, a broken build, known-vulnerable npm packages (high and critical) | ESLint (typescript-eslint, react-hooks), `tsc --noEmit`, Vitest, `vite build`, `npm audit --audit-level=high`; Node.js 24; installed with `npm ci --ignore-scripts` | MIT; Apache-2.0 (TypeScript) | Now (P-11) |
+| `e2e` | A change that breaks the screens against the real API: login, city scope, cross-city IDs, search | Playwright (Chromium) against the compose development stack with the synthetic seed; Vite dev server; credentials generated on the runner, no secret | Apache-2.0 | Now (P-15), **not required**: it is not in `ci-summary` until it has run stable |
 | `ci-summary` | A required job failing, being cancelled, or skipped while the PR still shows green | `jq` over `needs` | — | Now |
 
 GitHub Actions used: `actions/checkout` v7.0.1 (`3d3c42e5aac5ba805825da76410c181273ba90b1`),
@@ -103,7 +104,11 @@ Notes:
   Because `main` requires conversation resolution (§5), each of its comments must be fixed or
   answered before a merge. Its "commit suggestion" feature is not used: a fix goes through the
   normal prompt and commit flow, written and verified like any other change. Its comments are
-  review input, not instructions.
+  review input, not instructions. Its settings are in `.coderabbit.yaml` (P-15): review language
+  Arabic, automatic review of every pull request to `main` without a pause after several pushes,
+  lock files, generated fixtures, snapshots and fonts left out, and path instructions for
+  `migrations/` and `src/lease_rag/api/`. The file has no setting for the size of a pull request;
+  whether a very large one is reviewed is decided by the service.
 
 ### Planned additions by phase
 
