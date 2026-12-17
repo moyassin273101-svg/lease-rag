@@ -120,8 +120,9 @@ Decided in [ADR-0008](../adr/0008-city-based-access.md).
    exists for it.
 3. **Assigning the city.** The system stores a suggestion (method, text-layer or OCR source,
    confidence). An admin holding `contract:assign_city` confirms or corrects it through
-   `authz.assign_contract_city`, with an audit row; a bulk-confirmation screen calls the same
-   function per contract. A suggestion is never applied by itself. The contract becomes visible to
+   `authz.confirm_contract` (city and number together, for a contract in the confirmation queue)
+   or `authz.assign_contract_city` (city alone, only once the number is confirmed), with an audit
+   row; a bulk-confirmation screen calls the same functions per contract. A suggestion is never applied by itself. The contract becomes visible to
    a city's users only after this step.
 4. **Automatic assignment** exists as a capability and is disabled by configuration. Enabling it
    needs measured precision of at least 99 % on at least 100 contracts with a known property city
@@ -177,7 +178,8 @@ pinned `search_path` and `EXECUTE` granted only to `lease_app_rw`. Each function
 |---|---|---|---|
 | `authz.grant_role` and related | change roles and permissions | `user:manage`, `role:manage` | section 3 guards |
 | `authz.grant_city` / `authz.revoke_city` | write `user_cities` | `user:manage_cities` | self-grant, inactive actor, unknown city, a new grant of an inactive city (F-104), **system city** (the reserved `UNASSIGNED` city can never be granted) |
-| `authz.assign_contract_city(contract_id, city_id)` | give an unassigned contract its city (`UNASSIGNED` → city) | `contract:assign_city` | inactive actor, unknown city, inactive city (F-104), system city as target, a contract that is not in the reserved city |
+| `authz.assign_contract_city(contract_id, city_id)` | give an unassigned contract its city (`UNASSIGNED` → city) | `contract:assign_city` | inactive actor, unknown city, inactive city (F-104), system city as target, a contract that is not in the reserved city, a contract whose number is not confirmed |
+| `authz.confirm_contract(contract_id, city_id, contract_number)` | confirm the city and number of a contract in the confirmation queue (`UNASSIGNED` → city) | `contract:assign_city` | inactive actor, invalid or provisional number, a number used by another contract, unknown, inactive or system city, a contract that is not in the reserved city, an archived contract |
 | `authz.move_contract(contract_id, target_city_id)` (decided P-04, F-08; city scope per ADR-0008) | move a contract between cities | `contract:change_city` | inactive actor, unknown target city, inactive target city (F-104; moving out of one is allowed), system city as source or target |
 | `authz.link_renewal(contract_id, predecessor_contract_id)` | write `contracts.renews_contract_id` | `contract:link_renewal` | inactive actor, an actor without access to both contracts |
 | `authz.request_reprocess(contract_id, reason)` (decided P-09) | open an ingestion job by a person; a bulk re-run is a batch of these | `contract:reprocess` | inactive actor, an actor without access to the contract |
@@ -334,7 +336,7 @@ Not logged: contract text, chunk text, extracted fields, question text, tokens, 
 | RLS at SQL level | As `lease_app` with a city-A user's context: zero rows from city B and zero unassigned rows in every protected table; zero rows with no context, with no city, and for an inactive user; a user holding cities A and B sees exactly both |
 | `contract:read_all` | Holder reads all cities and unassigned contracts; cannot write outside own cities; inactive holder sees nothing |
 | Vector retrieval | A query that semantically matches a city-B or unassigned contract returns nothing from it for a city-A user, at SQL level and through the retrieval service |
-| City assignment | A suggestion never changes a contract's city; only `authz.assign_contract_city` does; automatic assignment is disabled by default and, when enabled in a test, never overwrites an existing city |
+| City assignment | A suggestion never changes a contract's city; only `authz.confirm_contract` and `authz.assign_contract_city` do; automatic assignment is disabled by default and, when enabled in a test, never overwrites an existing city |
 | Moves and grants | Contract moved (only via `authz.move_contract`) or a user's city granted or revoked → the next request reflects it, including retrieval and cached permissions; a move without `contract:change_city`, by an inactive actor, or to an unknown city is rejected |
 | Renewals | A chain shows only the contracts the user may see; a link is written only via `authz.link_renewal` |
 | Service principal | No open job → no rows of that contract, whatever its city; a job survives assignment or a move; holds no `contract:read_all`; no chat tables |
