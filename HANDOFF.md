@@ -105,6 +105,16 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-15 review of #21 (8 CodeRabbit findings after "Update branch") — 2026-12-17
+- Branch `feat/phase5b-admin-api`, merged into `feat/phase5b-measurement-ci` (#22).
+- 30316d4: every route binds its dependency with `scope="function"`, so the commit happens before
+  the response (admin routes and the other routes that write audit or rate-limit rows).
+- 65f3f85: one advisory lock serializes deactivations and role removals; `last_manager` → 409.
+- 6cb9ec3: `authz.assign_contract_city` refuses a contract without a confirmed number.
+- 87a946f: deactivation deletes the user's sessions. 41eeb83: city PATCH with no effect → 422;
+  a readback with no row → 404. bcf6293: docs name `authz.confirm_contract`.
+- Verification: full suite on `lease-rag-p15`, 914 passed; ruff, mypy and check_docs clean.
+
 ### P-15 — current versions, registration, admin API, statuses, measurement — 2026-12-16
 - Three stacked pull requests; none merged. Plan: `docs/design/phase5b-plan.md`.
 - **PR-1, branch `feat/phase5b-current-version`** (A, B, G):
