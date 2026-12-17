@@ -1,0 +1,135 @@
+# Phase 6 plan (P-16) — local embeddings, hybrid search, renewal links, concurrency harness
+
+Status: plan, written before the implementation (P-16). Development environment only: the local
+compose stack with **synthetic** contracts. Results and deviations are added per pull request at
+the end.
+
+Builds on [phase5b-plan.md](phase5b-plan.md) (current versions, measurement),
+[phase4-plan.md](phase4-plan.md) (ingestion, keyword search) and
+[ADR-0003](../adr/0003-hosted-models-with-conditions.md),
+[ADR-0006](../adr/0006-contract-lifecycle-renewals.md),
+[ADR-0009](../adr/0009-text-extraction-and-ocr-pipeline.md),
+[ADR-0010](../adr/0010-right-sized-scalability.md),
+[ADR-0011](../adr/0011-v1-technology-stack-and-repository-layout.md).
+Project lead decisions of 2026-12-17: a local open-source embedding model is approved (PyTorch
+and sentence-transformers, for the embedder only); no hosted model call (OPEN-7 stays open).
+
+## 1. What exists (inspection)
+
+- **Search.** `repositories._SEARCH_CHUNKS`: one statement in the user's transaction under RLS.
+  OR query of the normalized terms over `contract_chunks.search_tsv`, current version and run
+  only, score = sum over matched terms of `ln(1 + matched / chunks with the term)`, ties by
+  `ts_rank_cd`. Reads that only `contract:read_all` allowed are audited once per contract (T51).
+- **Cost (F-108).** Every chunk that matches any term is ranked: about 30–50 µs per visible
+  chunk; p95 up to 0.6 s (city user, 10,000 chunks) and 2.4 s (read-all, 50,000).
+- **GIN index (F-93).** `contract_chunks_search_tsv_idx` is never used: `@@` is not leakproof, so
+  under RLS it runs after the policy and cannot be an index condition.
+- **Chunks.** `app.contract_chunks` carries `contract_id`, `city_id`, `archived`, `document_id`,
+  `extraction_run_id`; FK `(contract_id, city_id, archived)` → `contracts` with `ON UPDATE
+  CASCADE` (city moves and archiving follow). `lease_app_rw`: `SELECT` only, policy
+  `contract_chunks_app_select`. `lease_ingest_rw`: `SELECT, INSERT` under the job-scoped policy.
+  No row is updated or deleted; non-current versions stay stored and are filtered by
+  `contract_documents.is_current` and `current_run_id`.
+- **Ports.** `ports/llm.py`: `EmbeddingProvider` (`name`, `dimension`, `embed(texts)`) and
+  `AnswerProvider`; `providers/fake.py` implements both. No vector column exists; no migration
+  uses `vector` yet (the pgvector image is in place).
+- **Loader.** `ingestion/loader.py`: one transaction per load writes run, pages, fields, chunks,
+  sets `current_run_id` and promotes `is_current` under the contract lock (P-15). Failures go
+  through `ingest.fail_job` (retry, `failed`, `dead`).
+- **Compose.** Services `db`, `migrate`, `seed`, `purge`, `bootstrap`, `worker`, `loader`,
+  `register`, `api`. Network `ingest-db` is `internal: true` (loader and register only reach the
+  database). Images: `pgvector/pgvector:pg17@sha256:5b07…`, `python:3.12-slim@sha256:5b5f…`
+  (API and ingestion images).
+- **CI.** `python-quality` builds the API and ingestion images once, checks non-root, runs Trivy
+  on both images; `vuln-scan` runs Trivy fs. Dependabot covers actions, docker (`/`), pip
+  (`/requirements`), npm.
+- **Seed.** `lease_rag.dev` seeds 10 contracts; `dev/measure_search.py` builds 1,000 contracts /
+  50,000 chunks for the measurement.
+
+## 2. Model spike (PR-1, item A)
+
+- Candidates: `BAAI/bge-m3` (1024 dims) and `intfloat/multilingual-e5-base` (768), with
+  `intfloat/multilingual-e5-small` (384) if CPU time is too high. License of each read from the
+  model card and repository at the pinned revision; recorded in an ADR-0011 addendum.
+- Weights fetched once from Hugging Face at a pinned commit revision, SHA-256 of every file
+  recorded. The spike runs in a throwaway container with no repository mount for the weights;
+  nothing of the weights is committed.
+- Evaluation: the existing 48 questions plus 20 new paraphrase questions (no contract number, no
+  exact clause words; F-96), on synthetic data only. Recall@1/3/5/10 for keyword, vector and
+  hybrid per candidate; CPU throughput (chunks/s, batch 32) and query-embedding p50/p95.
+- Choice rule (prompt): best hybrid recall with query p95 ≤ 150 ms and a full re-embed of 50,000
+  chunks in ≤ 2 h on this machine (≥ 7 chunks/s). Recorded as a new ADR, number 0013.
+
+## 3. Embedder service (PR-1, item B)
+
+- `Dockerfile.embedder`, same pinned `python:3.12-slim` base (no new base image). Build stage
+  installs CPU-only `torch` and `sentence-transformers` from hash-locked requirements
+  (`requirements/embedder.txt`), downloads the model at the pinned revision and verifies each
+  file's SHA-256 against a committed manifest; the build fails on any mismatch. Final stage:
+  uid 10001, read-only root, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`.
+- Compose: service `embedder` only on a new `internal: true` network `embed` shared with `api`
+  and `loader`; no published port, no default network, so no route out (smoke test: an outbound
+  connection from the container fails).
+- API: `POST /embed` `{texts: [...]}`, at most 64 texts, each 1–2,000 characters, extra fields
+  forbidden → `{vectors: [[...]], model, dimension}`. Header `X-Embedder-Key` compared in
+  constant time with `LEASE_EMBEDDER_KEY` from the environment; never logged. Logs carry counts
+  and durations only, never text.
+- `providers/local_embedder.py`: `LocalEmbedder` implements `EmbeddingProvider` over HTTP
+  with the standard library (`httpx` is only a development dependency, so no runtime dependency
+  is added without approval). The API and loader
+  never import torch; a unit test asserts that.
+
+## 4. Storage (PR-1, item C)
+
+- New table `app.chunk_embeddings` rather than a column on `contract_chunks`: chunks are
+  insert-only for every role, and a model change or backfill must not need `UPDATE` on chunks.
+  Columns: `chunk_id` (PK, FK → chunks), `contract_id`, `city_id`, `archived`, `document_id`,
+  `extraction_run_id`, `model`, `embedding vector(N)` (N from the model decision). FK `(contract_id,
+  city_id, archived)` → `contracts ON UPDATE CASCADE`, so city moves and archiving follow
+  exactly as for chunks. Same `contract_chunks_app_select` predicate text for `lease_app_rw`,
+  same job-scoped insert policy for `lease_ingest_rw`; `ENABLE` and `FORCE`. Indexes on every FK
+  and RLS column, plus HNSW `vector_cosine_ops`.
+- Retirement: embeddings follow the chunk's run; search joins the current version and run as
+  today, so non-current embeddings are never returned. Deletion follows chunk deletion (purge).
+- Under RLS the HNSW scan returns nearest rows first and the policy filters after; a city user
+  sees about a tenth of the rows. pgvector's iterative scan (`hnsw.iterative_scan`, ≥ 0.8; the
+  image's version is checked first) is set transaction-local so enough rows survive the filter.
+- Loader: after the chunks are written and before the promotion, the loader embeds the run's
+  chunks; the version becomes current only if chunks **and** embeddings are written. Embedder
+  unreachable → the job fails through `ingest.fail_job` (retried), the old version stays
+  current.
+- Backfill: `maint`-style job (batched, idempotent: only chunks of current runs without a row;
+  resumable after a stop).
+
+## 5. Hybrid search (PR-2, item D)
+
+- Keyword candidates by rarest terms (F-108): term frequencies over the visible current chunks,
+  then only chunks containing the rarest terms are ranked, capped at `search_keyword_k`.
+- Vector candidates: top `search_vector_k` by cosine distance under RLS.
+- Merge with Reciprocal Rank Fusion `Σ w / (k + rank)`; `k`, weights and candidate counts in
+  settings. Same request and response; read_all audit unchanged (T51). No `SECURITY DEFINER`
+  search function. If the query embedding fails, search answers from keyword candidates alone
+  (documented, logged as a count, never the query).
+- Measured with `dev/measure_search.py` at 1,000 contracts / 50,000 chunks: p50/p95 per query
+  kind, keyword vs hybrid, query embedding included. If the GIN index stays unused, its drop is
+  proposed as `*.destructive.sql` for approval.
+- Deterministic seed (item F): at least three processed, city-assigned synthetic contracts with
+  documented phrases (`e2e/README`).
+
+## 6. Renewal links and concurrency harness (PR-3, items E and G)
+
+- `authz.link_renewal(new_contract_id, old_contract_id)`: definer pattern, `contract:assign_city`,
+  both numbers confirmed, caller reads both, no cycle, one renewal per old contract (unique
+  index), audited; refusals ok / denied / rejected as the existing functions. Confirmation body
+  gains optional `renews_contract_id`: unreadable → 404, conflicts → neutral 409.
+- `tests/db/concurrency.py`: two connections with barriers (advisory locks) and a helper that
+  proves a second statement waited. Covers `link_renewal` twice on one old contract, confirm vs
+  assign, and the promotion race.
+
+## 7. Open points to settle while building
+
+- The image's pgvector version (iterative scan).
+- CI cost: the embedder image bakes in the model (≈ 0.5–2.3 GB by candidate); the build is cached
+  per revision, otherwise every CI run downloads it.
+- New dependencies, by name, only within the approval: `torch` (CPU), `sentence-transformers`
+  and what they pull in, in the embedder image only.
