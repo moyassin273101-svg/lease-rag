@@ -119,6 +119,12 @@ class Requirement:
         raise refusal
 
 
+# Every route binds its Requirement with Depends(..., scope="function"): the transaction then
+# commits before the response is sent, so a failed commit is an error response and never a 2xx
+# for a change or an audit row that did not persist. tests/unit/test_access_declarations.py
+# refuses a route that binds it otherwise.
+
+
 def require_permission(permission: Permission, limit: "RouteLimit | None" = None) -> Requirement:
     """Declare the permission a route needs, and optionally its own rate limit."""
     return Requirement(permission, limit)

@@ -71,6 +71,8 @@ def declared(app: FastAPI) -> dict[str, list[Declared]]:
             dependant = pending.pop()
             if isinstance(dependant.call, Requirement):
                 found.append(dependant.call.permission)
+                # The transaction commits before the response is sent (see deps.py).
+                assert dependant.scope == "function", f"{route.path}: bind with scope='function'"
             pending.extend(dependant.dependencies)
         rules.setdefault(route.path, []).append(found)
     return rules

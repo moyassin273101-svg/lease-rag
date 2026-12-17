@@ -122,7 +122,9 @@ def _contract(row: ContractRow) -> ContractOut:
 
 @router.get("")
 async def list_visible_contracts(
-    context: Annotated[RequestContext, Depends(require_permission(Permission.CONTRACT_READ))],
+    context: Annotated[
+        RequestContext, Depends(require_permission(Permission.CONTRACT_READ), scope="function")
+    ],
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     cursor: Annotated[
         str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")
@@ -143,7 +145,9 @@ async def list_visible_contracts(
 @router.get("/{contract_id}")
 async def get_visible_contract(
     contract_id: str,
-    context: Annotated[RequestContext, Depends(require_permission(Permission.CONTRACT_READ))],
+    context: Annotated[
+        RequestContext, Depends(require_permission(Permission.CONTRACT_READ), scope="function")
+    ],
 ) -> ContractDetailOut:
     """One contract. Missing, forbidden, and malformed IDs are the same ``404``."""
     try:
@@ -164,7 +168,8 @@ async def get_visible_contract(
 async def list_contract_versions(
     contract_id: str,
     context: Annotated[
-        RequestContext, Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY))
+        RequestContext,
+        Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function"),
     ],
 ) -> VersionListOut:
     """The document versions of one contract, newest first, for the administrator. A contract

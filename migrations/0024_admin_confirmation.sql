@@ -311,6 +311,63 @@ $$;
 -- person. NULL leaves a value as it is. Everything is checked before anything changes; the
 -- cities change through grant_city and revoke_city, which write their own audit rows. No user
 -- is created here.
+-- authz.revoke_role (0015) with one change: it takes the manager lock (class 5024) before its
+-- last-manager check, as authz.update_user does for a deactivation, so two managers cannot
+-- remove each other's access in overlapping transactions (review of #21).
+CREATE OR REPLACE FUNCTION authz.revoke_role(p_user_id uuid, p_role_id uuid) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'role.revoke';
+    v_actor uuid;
+    v_denied text := authz._authorize(c_action, 'user:manage', 'user', p_user_id::text);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_user_id IS NULL OR p_role_id IS NULL THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'user', NULL);
+    END IF;
+    IF p_user_id = v_actor THEN
+        RETURN authz._reject(c_action, 'self', 'user', p_user_id::text);
+    END IF;
+    IF NOT authz._is_person(p_user_id) THEN
+        RETURN authz._reject(c_action, 'unknown_user', 'user', p_user_id::text);
+    END IF;
+    IF authz._is_reserved_role(p_role_id) THEN
+        RETURN authz._reject(c_action, 'reserved_role', 'user', p_user_id::text);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM app.user_roles ur WHERE ur.user_id = p_user_id AND ur.role_id = p_role_id) THEN
+        RETURN authz._reject(c_action, 'no_change', 'user', p_user_id::text);
+    END IF;
+    -- Every change that can take user management away from someone runs under one lock, taken
+    -- before any row lock (one order, no deadlock). Under it the actor is checked again (another
+    -- manager may have deactivated them meanwhile) and the count below sees committed changes.
+    PERFORM pg_advisory_xact_lock(5024, 1);
+    v_denied := authz._authorize(c_action, 'user:manage', 'user', p_user_id::text);
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    -- At least one active person must still be able to manage users afterwards.
+    IF NOT EXISTS (
+        SELECT 1
+        FROM app.users u
+        JOIN app.user_roles ur       ON ur.user_id = u.id
+        JOIN app.role_permissions rp ON rp.role_id = ur.role_id
+        JOIN app.permissions p       ON p.id = rp.permission_id
+        WHERE u.is_active AND NOT u.is_service AND p.code = 'user:manage'
+          AND NOT (ur.user_id = p_user_id AND ur.role_id = p_role_id)
+    ) THEN
+        RETURN authz._reject(c_action, 'last_manager', 'user', p_user_id::text);
+    END IF;
+    DELETE FROM app.user_roles ur WHERE ur.user_id = p_user_id AND ur.role_id = p_role_id;
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'user', p_user_id::text,
+                         jsonb_build_object('role_id', p_role_id));
+    RETURN 'ok';
+END
+$$;
+
 CREATE FUNCTION authz.update_user(
     p_user_id uuid, p_is_active boolean, p_city_ids uuid[]
 ) RETURNS text
@@ -352,6 +409,27 @@ BEGIN
     IF NOT authz._is_person(p_user_id) THEN
         RETURN authz._reject(c_action, 'unknown_user', 'user', p_user_id::text);
     END IF;
+    -- A deactivation can take user management away: it runs under the manager lock (as
+    -- authz.revoke_role), taken before any row lock. Under it the actor is checked again, and at
+    -- least one other active person must still be able to manage users afterwards.
+    IF p_is_active IS FALSE THEN
+        PERFORM pg_advisory_xact_lock(5024, 1);
+        v_denied := authz._authorize(c_action, 'user:manage', 'user', p_user_id::text);
+        IF v_denied IS NOT NULL THEN
+            RETURN v_denied;
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1
+            FROM app.users u
+            JOIN app.user_roles ur       ON ur.user_id = u.id
+            JOIN app.role_permissions rp ON rp.role_id = ur.role_id
+            JOIN app.permissions p       ON p.id = rp.permission_id
+            WHERE u.is_active AND NOT u.is_service AND p.code = 'user:manage'
+              AND u.id <> p_user_id
+        ) THEN
+            RETURN authz._reject(c_action, 'last_manager', 'user', p_user_id::text);
+        END IF;
+    END IF;
     -- NO KEY: two administrators who change each other must not deadlock on the foreign key
     -- check of their audit rows; changes of one user are still serialized.
     SELECT u.is_active INTO v_was_active
@@ -373,6 +451,11 @@ BEGIN
     END IF;
     IF p_is_active IS NOT NULL AND p_is_active <> v_was_active THEN
         UPDATE app.users u SET is_active = p_is_active WHERE u.id = p_user_id;
+        -- Deactivation ends every session of the user in this transaction, so a cookie issued
+        -- before it stays invalid even after a later reactivation.
+        IF p_is_active IS FALSE THEN
+            DELETE FROM app.sessions s WHERE s.user_id = p_user_id;
+        END IF;
         PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'user', p_user_id::text,
             jsonb_build_object('from_is_active', v_was_active, 'to_is_active', p_is_active));
     END IF;
@@ -407,6 +490,8 @@ $$;
 -- an administrator can move them to another city. authz.confirm_contract and authz.update_user
 -- (below and above) follow the rule already; these three older functions (0015) are restated
 -- with one change each: the target city must be active. The answer stays `invalid_city`.
+-- authz.assign_contract_city also refuses a contract whose number is not confirmed
+-- (`number_not_confirmed`): that contract goes through authz.confirm_contract.
 CREATE OR REPLACE FUNCTION authz.grant_city(p_user_id uuid, p_city_id uuid) RETURNS text
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -454,6 +539,7 @@ DECLARE
     v_actor uuid;
     v_current uuid;
     v_archived boolean;
+    v_confirmed timestamptz;
     v_suggested uuid;
     v_denied text := authz._authorize(c_action, 'contract:assign_city', 'contract', p_contract_id::text);
 BEGIN
@@ -464,7 +550,7 @@ BEGIN
     IF p_contract_id IS NULL OR p_city_id IS NULL THEN
         RETURN authz._reject(c_action, 'invalid_argument', 'contract', NULL);
     END IF;
-    SELECT c.city_id, c.archived INTO v_current, v_archived
+    SELECT c.city_id, c.archived, c.number_confirmed_at INTO v_current, v_archived, v_confirmed
     FROM app.contracts c WHERE c.id = p_contract_id FOR UPDATE;
     -- An unknown contract and one that already has a city get the same answer.
     IF v_current IS DISTINCT FROM c_unassigned THEN
@@ -479,6 +565,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM app.cities c
                    WHERE c.id = p_city_id AND NOT c.is_system AND c.is_active) THEN
         RETURN authz._reject(c_action, 'invalid_city', 'contract', p_contract_id::text);
+    END IF;
+    -- A contract whose number is not confirmed leaves the confirmation queue only through
+    -- authz.confirm_contract, which sets the city and the number together (review of #21).
+    IF v_confirmed IS NULL THEN
+        RETURN authz._reject(c_action, 'number_not_confirmed', 'contract', p_contract_id::text);
     END IF;
     SELECT s.suggested_city_id INTO v_suggested
     FROM app.city_suggestions s

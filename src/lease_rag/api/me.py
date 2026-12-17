@@ -27,7 +27,9 @@ class MeOut(BaseModel):
 
 
 @router.get("/me")
-async def me(context: Annotated[RequestContext, Depends(require_session())]) -> MeOut:
+async def me(
+    context: Annotated[RequestContext, Depends(require_session(), scope="function")],
+) -> MeOut:
     cities = await list_user_cities(context.tx)
     return MeOut(
         id=context.principal.user_id,

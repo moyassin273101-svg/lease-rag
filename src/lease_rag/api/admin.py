@@ -45,7 +45,8 @@ DEFAULT_PAGE_SIZE: Final = 20
 MAX_VARIANTS: Final = 50
 MAX_USER_CITIES: Final = 200
 _MAX_CURSOR_LENGTH: Final = 128
-_CONFLICTS: Final = frozenset({"duplicate", "number_conflict"})
+# last_manager: the change would leave no active person who can manage users.
+_CONFLICTS: Final = frozenset({"duplicate", "number_conflict", "last_manager"})
 
 _Cursor = Annotated[str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")]
 _Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
@@ -56,11 +57,14 @@ _Name = Annotated[
         strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$"
     ),
 ]
-_ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY))
-_CITIES = Depends(require_permission(Permission.CITY_MANAGE))
-_USERS = Depends(require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES))
+_ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function")
+_CITIES = Depends(require_permission(Permission.CITY_MANAGE), scope="function")
+_USERS = Depends(
+    require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES), scope="function"
+)
 _CITY_LIST = Depends(
-    require_any_permission(Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE)
+    require_any_permission(Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE),
+    scope="function",
 )
 
 
@@ -164,7 +168,13 @@ class CityPatchIn(BaseModel):
 
     @model_validator(mode="after")
     def _changes_something(self) -> "CityPatchIn":
-        if not self.model_fields_set:
+        # {"name": null} or {"add_variants": []} changes nothing: refused like an empty body.
+        if (
+            self.name is None
+            and self.name_ar is None
+            and self.is_active is None
+            and not self.add_variants
+        ):
             raise ValueError("no field given")
         return self
 
@@ -361,6 +371,14 @@ async def list_assignable_cities(context: Annotated[RequestContext, _CITY_LIST])
     )
 
 
+def _only[T](rows: list[T]) -> T:
+    """The row a write just changed. If the readback does not see it, the answer is the same 404
+    as for a missing object (and the request transaction rolls back), never an IndexError."""
+    if len(rows) != 1:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    return rows[0]
+
+
 @router.get("/admin/cities")
 async def list_cities(context: Annotated[RequestContext, _CITIES]) -> AdminCityListOut:
     """Every city with its spelling variants. The reserved city is listed and read-only."""
@@ -373,7 +391,7 @@ async def create_city(body: CityCreateIn, context: Annotated[RequestContext, _CI
     if refused is not None:
         return refused
     created = [row for row in await store.list_cities(context.tx) if row.city.code == body.code]
-    return _admin_city(created[0])
+    return _admin_city(_only(created))
 
 
 @router.patch("/admin/cities/{city_id}", response_model=AdminCityOut)
@@ -392,7 +410,7 @@ async def update_city(
     if refused is not None:
         return refused
     updated = [row for row in await store.list_cities(context.tx) if row.city.id == parsed]
-    return _admin_city(updated[0])
+    return _admin_city(_only(updated))
 
 
 # ---------------------------------------------------------------------------- users
@@ -419,4 +437,4 @@ async def update_user(
         return refused
     cities = await store.city_catalogue(context.tx)
     updated = [row for row in await store.list_users(context.tx) if row.id == parsed]
-    return _admin_user(updated[0], cities)
+    return _admin_user(_only(updated), cities)

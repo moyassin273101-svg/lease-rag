@@ -65,7 +65,8 @@ class SearchOut(BaseModel):
 async def search(
     body: SearchIn,
     context: Annotated[
-        RequestContext, Depends(require_permission(Permission.CONTRACT_READ, SEARCH_LIMIT))
+        RequestContext,
+        Depends(require_permission(Permission.CONTRACT_READ, SEARCH_LIMIT), scope="function"),
     ],
 ) -> SearchOut:
     """The best-matching passages of the caller's contracts for a question or keywords."""

@@ -178,11 +178,32 @@ def test_t26_a_suggestion_changes_nothing(app_sql: Sql, owner: Owner) -> None:
     assert "SYN-0009" not in visible(app_sql, "city_a")
 
 
+def _confirm_number(owner: Owner, contract: object) -> None:
+    owner.run(
+        ("app.contracts",),
+        "UPDATE app.contracts SET number_confirmed_at = now() WHERE id = $1 RETURNING id",
+        contract,
+    )
+
+
+def test_a_contract_without_a_confirmed_number_is_not_assigned_a_city_alone(
+    app_sql: Sql, owner: Owner
+) -> None:
+    """It stays in the confirmation queue until authz.confirm_contract sets city and number
+    together (review of #21)."""
+    marker = owner.audit_marker()
+    assert app_sql.call(ADMIN, ASSIGN, SYN9, JEDDAH) == "rejected:number_not_confirmed"
+    assert derived_cities(owner, SYN9) == {UNASSIGNED_CITY_ID}
+    (row,) = owner.audit_since(marker)
+    assert (row["action"], row["reason_code"]) == ("contract.assign_city", "number_not_confirmed")
+
+
 @pytest.mark.parametrize(("target", "verdict"), [(JEDDAH, "confirmed"), (RIYADH, "corrected")])
 def test_t26_assignment_by_a_permitted_user(
     app_sql: Sql, owner: Owner, target: object, verdict: str
 ) -> None:
     owner.drop_read_all("admin")  # so that only the assignment-queue branch shows SYN-0009
+    _confirm_number(owner, SYN9)  # only a contract with a confirmed number is assigned here
     marker = owner.audit_marker()
     assert app_sql.call(ADMIN, ASSIGN, SYN9, target) == "ok"
 

@@ -3,9 +3,12 @@ real database. Each route: no session, no permission, out of scope, unknown fiel
 
 import base64
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Final
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 from dbsupport import (
     ORIGIN,
@@ -425,6 +428,100 @@ def test_a_failed_version_below_the_current_one_is_not_listed(
     assert [(item["contract_number"], item["version"]) for item in items] == [("SYN-0009", 4)]
 
 
+# ------------------------------------------------------------------ commit before the response
+def _failing_commits(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request transaction fails at its end, after the handler: as a failed commit."""
+    database = client.app.state.database  # type: ignore[attr-defined]
+    original = type(database).user_transaction
+
+    @asynccontextmanager
+    async def failing(self: Any, user_id: UUID) -> AsyncIterator[Any]:
+        async with original(self, user_id) as tx:
+            yield tx
+            raise asyncpg.exceptions.SerializationError("commit failed (test)")
+
+    monkeypatch.setattr(type(database), "user_transaction", failing)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/admin/cities", {"code": "HAIL", "name": "Hail", "name_ar": "Hail (ar)"}),
+        ("POST", CONFIRM, {"city_id": "JEDDAH", "contract_number": "SYN-9009"}),
+        ("PATCH", "/admin/users/city_b", {"is_active": False}),
+    ],
+)
+def test_a_failed_commit_is_an_error_and_changes_nothing(
+    client: TestClient,
+    owner: Owner,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    body: dict[str, Any],
+) -> None:
+    """The transaction ends before the response is sent: a commit that fails is a 5xx, never a
+    2xx for a change or an audit row that did not persist."""
+    if "city_id" in body:
+        body = {**body, "city_id": str(city_id(body["city_id"]))}
+    path = path.replace("/city_b", f"/{user_id('city_b')}")
+    login(client, "admin")
+    marker = owner.audit_marker()
+    _failing_commits(client, monkeypatch)
+    response = call(client, method, path, body)
+    assert response.status_code == 500
+    assert owner.audit_since(marker) == []
+    (state,) = owner.run(
+        ("app.cities", "app.contracts", "app.users"),
+        "SELECT (SELECT count(*) FROM app.cities WHERE code = 'HAIL') AS cities, "
+        "(SELECT contract_number FROM app.contracts WHERE id = $1) AS number, "
+        "(SELECT is_active FROM app.users WHERE id = $2) AS active",
+        PENDING,
+        user_id("city_b"),
+    )
+    assert (state["cities"], state["number"], state["active"]) == (0, "SYN-0009", True)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "lister"),
+    [
+        ("POST", "/admin/cities", {"code": "HAIL", "name": "Hail", "name_ar": "x"}, "list_cities"),
+        ("PATCH", "/admin/cities/TAIF", {"name": "Taif2"}, "list_cities"),
+        ("PATCH", "/admin/users/city_b", {"is_active": False}, "list_users"),
+    ],
+)
+def test_a_write_whose_readback_sees_no_row_is_a_404_and_changes_nothing(
+    client: TestClient,
+    owner: Owner,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    body: dict[str, Any],
+    lister: str,
+) -> None:
+    """A readback after a write that does not see the row answers 404, never an IndexError."""
+    from lease_rag.api import admin
+
+    async def nothing(*_: Any) -> list[Any]:
+        return []
+
+    path = path.replace("/TAIF", f"/{city_id('TAIF')}").replace("/city_b", f"/{user_id('city_b')}")
+    login(client, "admin")
+    marker = owner.audit_marker()
+    monkeypatch.setattr(admin.store, lister, nothing)
+    response = call(client, method, path, body)
+    assert (response.status_code, error(response)) == (404, NOT_FOUND)
+    assert owner.audit_since(marker) == []
+    (state,) = owner.run(
+        ("app.cities", "app.users"),
+        "SELECT (SELECT count(*) FROM app.cities WHERE code = 'HAIL') AS cities, "
+        "(SELECT name FROM app.cities WHERE id = $1) AS taif, "
+        "(SELECT is_active FROM app.users WHERE id = $2) AS active",
+        city_id("TAIF"),
+        user_id("city_b"),
+    )
+    assert (state["cities"], state["taif"] != "Taif2", state["active"]) == (0, True, True)
+
+
 # ------------------------------------------------------------------ cities
 def test_the_city_lists(client: TestClient, owner: Owner) -> None:
     owner.run(
@@ -523,6 +620,9 @@ def test_city_changes_are_refused_cleanly(client: TestClient, owner: Owner) -> N
         ("POST", "/admin/cities", {"code": "HAIL", "name": "Hail", "name_ar": "x", "id": "1"}),
         ("POST", "/admin/cities", {"code": "HAIL", "name": "Hail", "name_ar": "x", "is_system": 1}),
         ("PATCH", taif, {}),
+        ("PATCH", taif, {"name": None}),
+        ("PATCH", taif, {"add_variants": []}),
+        ("PATCH", taif, {"name": None, "name_ar": None, "is_active": None}),
         ("PATCH", taif, {"is_system": True}),
         ("PATCH", taif, {"code": "TAIF2"}),
         ("PATCH", taif, {"is_active": "yes"}),
@@ -588,6 +688,15 @@ def test_a_user_is_switched_off_and_on_with_an_audit_row(client: TestClient, own
     use_session(client, mine)
     assert call(client, "PATCH", path, {"is_active": False}).status_code == 200
     assert call(client, "PATCH", path, {"is_active": True}).json()["is_active"] is True
+    # Deactivation deleted the session: the old cookie stays invalid after reactivation.
+    use_session(client, theirs)
+    assert client.get("/contracts").status_code == 401
+    (sessions,) = owner.run(
+        ("app.sessions",),
+        "SELECT count(*) AS n FROM app.sessions WHERE user_id = $1",
+        user_id("city_b"),
+    )
+    assert sessions["n"] == 0
     client.cookies.clear()
     login(client, "city_b")
     rows = actions(owner, marker, "user.update")
