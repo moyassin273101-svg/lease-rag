@@ -20,7 +20,7 @@ import os
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,6 +45,7 @@ from dbsupport import (
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
 from lease_rag.dev.seed import seed
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
+from lease_rag.infrastructure.backfill_embeddings import backfill as embedding_backfill
 from lease_rag.infrastructure.backfill_search_text import backfill
 from lease_rag.infrastructure.pg import FetchSettings, IngestSettings
 from lease_rag.ingestion import loader as loader_module
@@ -52,6 +53,10 @@ from lease_rag.ingestion import register, sandbox, steps
 from lease_rag.ingestion.loader import Loader
 from lease_rag.ingestion.register import Submission
 from lease_rag.ingestion.stage_a import A1Result, read_result, result_path, write_atomic
+from lease_rag.ports.llm import EmbeddingProvider
+from lease_rag.providers.embedding import EMBEDDING_DIMENSION
+from lease_rag.providers.fake import FakeProvider
+from lease_rag.providers.local_embedder import EmbedderUnavailable
 
 FIXTURES: Final = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic"
 TEXT_1: Final = FIXTURES / "syn-001-text.pdf"
@@ -359,6 +364,8 @@ class Pipeline:
         self.scratch.mkdir()
         self._loop = loop
         self._ingest = ingest
+        # The dimension of the database column; tests may swap in a failing embedder.
+        self.embedder: EmbeddingProvider = FakeProvider(EMBEDDING_DIMENSION)
         target = {
             "db_host": ENV["LEASE_DB_HOST"],
             "db_port": int(ENV.get("LEASE_DB_PORT", "5432")),
@@ -409,6 +416,7 @@ class Pipeline:
         loader = Loader(
             self._ingest._connection,
             self.ingest_settings,
+            embedder=self.embedder,
             between_polls=self._stage_a,
             sleep=no_sleep,
         )
@@ -1404,3 +1412,125 @@ def test_a_repeated_seed_does_not_take_the_current_version_back(owner: Owner) ->
         contract_id(number),
     )
     assert [tuple(row) for row in rows] == [(1, False), (2, True)]
+
+
+# ------------------------------------------------------------------ embeddings (P-16, 0025)
+class _DownEmbedder:
+    """An embedder that does not answer (the service is down)."""
+
+    name = "fake"
+    dimension = EMBEDDING_DIMENSION
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        raise EmbedderUnavailable("ConnectionRefusedError")
+
+    async def embed_query(self, text: str) -> list[float]:
+        raise EmbedderUnavailable("ConnectionRefusedError")
+
+
+def test_every_loaded_chunk_has_one_embedding_with_its_lineage(
+    pipeline: Pipeline, owner: Owner
+) -> None:
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    rows = owner.run(
+        ("app.contract_chunks", "app.chunk_embeddings"),
+        "SELECT ch.id, e.chunk_id, e.contract_id = ch.contract_id AS same_contract, "
+        "e.city_id = ch.city_id AS same_city, e.archived = ch.archived AS same_archived, "
+        "e.document_id = ch.document_id AS same_document, "
+        "e.extraction_run_id = ch.extraction_run_id AS same_run, e.model, "
+        "ext.vector_dims(e.embedding) AS dims "
+        "FROM app.contract_chunks ch LEFT JOIN app.chunk_embeddings e ON e.chunk_id = ch.id "
+        "WHERE ch.document_id = $1",
+        documents(owner)[0]["id"],
+    )
+    assert rows
+    for row in rows:
+        assert row["chunk_id"] == row["id"]
+        assert all(row[f"same_{c}"] for c in ("contract", "city", "archived", "document", "run"))
+        assert (row["model"], row["dims"]) == ("fake", EMBEDDING_DIMENSION)
+
+
+def test_without_the_embedder_a_new_version_waits_and_the_old_one_stays_current(
+    pipeline: Pipeline, owner: Owner, tmp_path: Path
+) -> None:
+    first, second = _two_versions(pipeline, tmp_path)
+    pipeline.embedder = _DownEmbedder()
+    assert pipeline.register_version(second, item=ITEM, replaces=first) == "new_version"
+    owner.run(  # one attempt, so the run ends here
+        ("app.ingestion_jobs",),
+        "UPDATE app.ingestion_jobs SET max_attempts = 1 WHERE status = 'queued' RETURNING id",
+    )
+    (outcome,) = pipeline.run()
+    assert outcome.endswith(":embedder_unavailable")
+    assert [v[:3] for v in _versions(owner)] == [(1, True, True), (2, False, False)]
+    version_2 = next(r["id"] for r in documents(owner) if r["version"] == 2)
+    (written,) = owner.run(
+        ("app.contract_chunks", "app.chunk_embeddings"),
+        "SELECT (SELECT count(*) FROM app.contract_chunks WHERE document_id = $1) AS chunks, "
+        "(SELECT count(*) FROM app.chunk_embeddings WHERE document_id = $1) AS embeddings",
+        version_2,
+    )
+    assert (written["chunks"], written["embeddings"]) == (0, 0)
+
+
+class _FailingAfter:
+    """The fake embedder that stops answering after ``calls`` batches (a stopped run)."""
+
+    name = "fake"
+    dimension = EMBEDDING_DIMENSION
+
+    def __init__(self, calls: int) -> None:
+        self._inner = FakeProvider(EMBEDDING_DIMENSION)
+        self._left = calls
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        if self._left == 0:
+            raise EmbedderUnavailable("ConnectionRefusedError")
+        self._left -= 1
+        return await self._inner.embed(texts)
+
+    async def embed_query(self, text: str) -> list[float]:
+        return await self._inner.embed_query(text)
+
+
+def test_the_embedding_backfill_writes_what_the_loader_writes_resumes_and_repeats(
+    pipeline: Pipeline, owner: Owner, loop: asyncio.AbstractEventLoop
+) -> None:
+    assert pipeline.submit(Submission(ITEM, TEXT_1)) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    tables = ("app.chunk_embeddings", "app.contract_chunks", "app.contract_documents")
+    vectors = (
+        "SELECT e.chunk_id, e.embedding::text AS v FROM app.chunk_embeddings e ORDER BY e.chunk_id"
+    )
+    loaded = owner.run(tables, vectors)
+    owner.run(tables, "DELETE FROM app.chunk_embeddings WHERE true RETURNING chunk_id")
+    (missing,) = owner.run(
+        tables,
+        "SELECT count(*) AS n FROM app.contract_chunks ch JOIN app.contract_documents d "
+        "ON d.id = ch.document_id WHERE d.is_current AND d.current_run_id = ch.extraction_run_id",
+    )
+    assert missing["n"] > 2 * 2
+
+    connection = owner._sql._connection
+    # Stopped after two batches of two: complete batches stay, nothing half-written.
+    with pytest.raises(EmbedderUnavailable):
+        loop.run_until_complete(embedding_backfill(connection, _FailingAfter(2), batch=2))
+    assert len(owner.run(tables, vectors)) == 4
+    written = loop.run_until_complete(
+        embedding_backfill(connection, FakeProvider(EMBEDDING_DIMENSION), batch=2)
+    )
+    assert written == missing["n"] - 4
+    assert (
+        loop.run_until_complete(embedding_backfill(connection, FakeProvider(EMBEDDING_DIMENSION)))
+        == 0
+    )  # idempotent
+    after = {row["chunk_id"]: row["v"] for row in owner.run(tables, vectors)}
+    # The loaded contract's vectors come back identical: the backfill embeds the same text.
+    assert {row["chunk_id"]: row["v"] for row in loaded}.items() <= after.items()
+    forced = owner.run(
+        (),
+        "SELECT count(*) AS n FROM pg_class WHERE relnamespace = 'app'::regnamespace "
+        "AND relkind = 'r' AND NOT relforcerowsecurity",
+    )
+    assert forced[0]["n"] == 0

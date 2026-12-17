@@ -50,6 +50,7 @@ _LIFT_FORCE: Final = {
     "app.extraction_runs": "ALTER TABLE app.extraction_runs NO FORCE ROW LEVEL SECURITY",
     "app.contract_fields": "ALTER TABLE app.contract_fields NO FORCE ROW LEVEL SECURITY",
     "app.contract_chunks": "ALTER TABLE app.contract_chunks NO FORCE ROW LEVEL SECURITY",
+    "app.chunk_embeddings": "ALTER TABLE app.chunk_embeddings NO FORCE ROW LEVEL SECURITY",
 }
 _SET_FORCE: Final = {
     table: statement.replace(" NO FORCE ", " FORCE ") for table, statement in _LIFT_FORCE.items()
@@ -218,6 +219,7 @@ class Owner:
                 "WHERE true",
                 "ALTER TABLE app.contract_documents "
                 "ENABLE TRIGGER contract_documents_guard_current",
+                "DELETE FROM app.chunk_embeddings WHERE true",
                 "DELETE FROM app.contract_chunks WHERE true",
                 "DELETE FROM app.contract_fields WHERE true",
                 "DELETE FROM app.extraction_runs WHERE true",

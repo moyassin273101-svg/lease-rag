@@ -2,9 +2,10 @@
 
 Application code depends on these interfaces only. Which implementation runs is chosen by
 configuration (``LEASE_LLM_PROVIDER``); today that is the fake provider for development and
-tests, or none. A hosted provider is a later, separately approved adapter (OPEN-7): contract text
-may reach it only through these calls, and it never receives database access or credentials
-(CLAUDE.md rule 10).
+tests, or none. Embeddings come from the local embedder service (P-16,
+``providers.local_embedder``), chosen by ``LEASE_EMBEDDING_PROVIDER``. A hosted provider is
+a later, separately approved adapter (OPEN-7): contract text may reach it only through these
+calls, and it never receives database access or credentials (CLAUDE.md rule 10).
 """
 
 from collections.abc import Sequence
@@ -37,12 +38,15 @@ class Answer:
 
 @runtime_checkable
 class EmbeddingProvider(Protocol):
-    """Turns texts into vectors of one fixed dimension."""
+    """Turns texts into normalized vectors of one fixed dimension. Passages (stored chunks) and
+    queries are embedded separately: some models mark the two kinds differently."""
 
     name: str
     dimension: int
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+    async def embed_query(self, text: str) -> list[float]: ...
 
 
 @runtime_checkable

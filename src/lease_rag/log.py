@@ -16,7 +16,16 @@ from typing import Final
 NO_REQUEST: Final = "-"
 request_id_var: ContextVar[str] = ContextVar("request_id", default=NO_REQUEST)
 
-_EXTRA_FIELDS: Final = ("method", "path", "status", "duration_ms", "error_type", "stack")
+_EXTRA_FIELDS: Final = (
+    "method",
+    "path",
+    "status",
+    "duration_ms",
+    "error_type",
+    "stack",
+    "kind",
+    "count",
+)
 _HANDLER_MARK: Final = "_lease_rag_handler"
 # Loggers the server writes to. Its messages can quote a request target (for example when a
 # WebSocket upgrade is rejected), so every record from them passes through QueryStringFilter.
