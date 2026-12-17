@@ -41,6 +41,11 @@ _READ_TABLES: Final = (
     "app.chunk_embeddings",
 )
 _WRITE_TABLES: Final = ("app.chunk_embeddings", "app.contract_chunks")
+# Fixed statements built once from the constant table names above (no input reaches them).
+_LIFT_READ: Final = tuple(f"ALTER TABLE {t} NO FORCE ROW LEVEL SECURITY" for t in _READ_TABLES)
+_FORCE_READ: Final = tuple(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY" for t in _READ_TABLES)
+_LIFT_WRITE: Final = tuple(f"ALTER TABLE {t} NO FORCE ROW LEVEL SECURITY" for t in _WRITE_TABLES)
+_FORCE_WRITE: Final = tuple(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY" for t in _WRITE_TABLES)
 BATCH: Final = 64
 
 # Current chunks without an embedding, with the values that identify their contract (the same
@@ -70,15 +75,15 @@ _INSERT: Final = (
 )
 
 
-async def _as_owner(connection: Any, tables: tuple[str, ...]) -> None:
+async def _as_owner(connection: Any, lift: tuple[str, ...]) -> None:
     await connection.execute("SET LOCAL ROLE lease_db_owner")
-    for table in tables:
-        await connection.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+    for statement in lift:
+        await connection.execute(statement)
 
 
-async def _force(connection: Any, tables: tuple[str, ...]) -> None:
-    for table in tables:
-        await connection.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+async def _force(connection: Any, force: tuple[str, ...]) -> None:
+    for statement in force:
+        await connection.execute(statement)
 
 
 async def backfill(connection: Any, embedder: EmbeddingProvider, batch: int = BATCH) -> int:
@@ -89,9 +94,9 @@ async def backfill(connection: Any, embedder: EmbeddingProvider, batch: int = BA
     try:
         while True:
             async with connection.transaction():
-                await _as_owner(connection, _READ_TABLES)
+                await _as_owner(connection, _LIFT_READ)
                 rows = await connection.fetch(_MISSING, after, batch, sorted(CONTEXT_FIELDS))
-                await _force(connection, _READ_TABLES)
+                await _force(connection, _FORCE_READ)
             if not rows:
                 return written
             after = rows[-1]["id"]
@@ -100,14 +105,14 @@ async def backfill(connection: Any, embedder: EmbeddingProvider, batch: int = BA
                 msg = "the embedder returned a different number of vectors"
                 raise RuntimeError(msg)
             async with connection.transaction():
-                await _as_owner(connection, _WRITE_TABLES)
+                await _as_owner(connection, _LIFT_WRITE)
                 status = await connection.execute(
                     _INSERT,
                     [row["id"] for row in rows],
                     [vector_literal(vector) for vector in vectors],
                     embedder.name,
                 )
-                await _force(connection, _WRITE_TABLES)
+                await _force(connection, _FORCE_WRITE)
             written += int(status.rsplit(" ", 1)[-1])
             logger.info("embedding backfill: batch written, total=%d", written)
     finally:

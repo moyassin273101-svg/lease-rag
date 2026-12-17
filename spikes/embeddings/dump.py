@@ -10,15 +10,13 @@ in the throwaway model container. Nothing here touches the sample folder.
 
 import asyncio
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
 
-import asyncpg
-
 from lease_rag.dev.evaluation import build_questions, provisional_number, write_contracts
 from lease_rag.dev.synthetic import SyntheticContract, build_set
+from lease_rag.infrastructure.pg import MigratorSettings, connect
 
 COUNT, SEED, SCANNED_EVERY = 12, 7, 3
 LIMIT = 50
@@ -61,6 +59,9 @@ def paraphrase_questions(contracts: list[SyntheticContract]) -> list[dict[str, o
     return out
 
 
+_TABLES = ("app.contract_chunks", "app.contracts", "app.contract_documents", "app.contract_fields")
+_LIFT = tuple(f"ALTER TABLE {t} NO FORCE ROW LEVEL SECURITY" for t in _TABLES)
+_FORCE = tuple(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY" for t in _TABLES)
 _CHUNKS = (
     "SELECT ch.id::text AS id, c.contract_number, ch.page_from, ch.text, "
     "  (SELECT string_agg(f.value_text, ' ' ORDER BY f.field_name, f.page_number, f.char_start) "
@@ -106,13 +107,21 @@ async def main(out: Path) -> None:
     finally:
         await database.close()
 
-    owner = await asyncpg.connect(
-        host=os.environ["LEASE_DB_HOST"], port=int(os.environ["LEASE_DB_PORT"]),
-        user="postgres", password=os.environ["LEASE_DB_SUPERUSER_PASSWORD"],
-        database=os.environ["LEASE_DB_NAME"], ssl=False,
+    # The migration login through the connect helper; the owner role reads the four tables with
+    # forced row level security lifted inside one transaction (as the backfill jobs do).
+    settings = MigratorSettings()
+    owner = await connect(
+        settings, user=settings.db_migrator_user, password=settings.db_migrator_password,
+        application_name="lease-spike-dump",
     )
     try:
-        chunks = [dict(row) for row in await owner.fetch(_CHUNKS)]
+        async with owner.transaction():
+            await owner.execute("SET LOCAL ROLE lease_db_owner")
+            for statement in _LIFT:
+                await owner.execute(statement)
+            chunks = [dict(row) for row in await owner.fetch(_CHUNKS)]
+            for statement in _FORCE:
+                await owner.execute(statement)
     finally:
         await owner.close()
     out.write_text(
