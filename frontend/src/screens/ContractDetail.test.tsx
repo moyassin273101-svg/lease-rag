@@ -32,6 +32,7 @@ const CONTRACT = {
 }
 const NOT_FOUND_BODY = { error: { code: 'not_found', message: 'Not Found', request_id: 'r1' } }
 const NOT_FOUND_TEXT = 'العقد غير موجود أو لا تملك صلاحية الوصول إليه'
+const NEWER = 'توجد نسخة أحدث لم تُعالج بعد'
 
 function base(extra: Routes): Routes {
   return { [LIVE]: json({ status: 'ok' }), [ME]: json(READER), ...extra }
@@ -47,6 +48,29 @@ afterEach(() => {
 })
 
 describe('contract detail', () => {
+  it('shows the newer-version notice at the top when the API says one is pending', async () => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, newer_version_pending: true }) }))
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    expect(screen.getByRole('note')).toHaveTextContent(NEWER)
+  })
+
+  it.each([
+    ['false', false],
+    ['absent', undefined],
+    ['a string', 'true'],
+    ['a number', 1],
+    ['null', null],
+  ])('shows no notice and still the contract when the flag is %s', async (_name, flag) => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, newer_version_pending: flag }) }))
+    open(`/contracts/${ID}`)
+
+    expect(await screen.findByRole('heading', { name: /SYN-3001/ })).toBeInTheDocument()
+    expect(screen.getByText('١٤')).toBeInTheDocument()
+    expect(screen.queryByText(NEWER)).not.toBeInTheDocument()
+  })
+
   it('shows exactly the fields the API returns, with Arabic digits and dates', async () => {
     stubApi(base({ [DETAIL]: json(CONTRACT) }))
     open(`/contracts/${ID}`)
