@@ -451,6 +451,11 @@ BEGIN
     END IF;
     IF p_is_active IS NOT NULL AND p_is_active <> v_was_active THEN
         UPDATE app.users u SET is_active = p_is_active WHERE u.id = p_user_id;
+        -- Deactivation ends every session of the user in this transaction, so a cookie issued
+        -- before it stays invalid even after a later reactivation.
+        IF p_is_active IS FALSE THEN
+            DELETE FROM app.sessions s WHERE s.user_id = p_user_id;
+        END IF;
         PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'user', p_user_id::text,
             jsonb_build_object('from_is_active', v_was_active, 'to_is_active', p_is_active));
     END IF;
