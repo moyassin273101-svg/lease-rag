@@ -20,7 +20,7 @@ from sentence_transformers import SentenceTransformer
 KS = (1, 3, 5, 10)
 RRF_K = 60
 THROUGHPUT_CHUNKS = 512
-LATENCY_QUERIES = 100
+LATENCY_QUERIES = 300
 
 
 def prefixes(model_dir: str) -> tuple[str, str]:
@@ -38,11 +38,16 @@ def dedup(keys: list[tuple[str, int]]) -> list[tuple[str, int]]:
     return out
 
 
-def rrf(*rankings: list[tuple[str, int]]) -> list[tuple[str, int]]:
+WEIGHTS = ((1.0, 1.0), (1.0, 0.7), (1.0, 0.5))  # (keyword, vector)
+
+
+def rrf(
+    keyword: list[tuple[str, int]], vector: list[tuple[str, int]], weights=(1.0, 1.0)
+) -> list[tuple[str, int]]:
     score: dict[tuple[str, int], float] = defaultdict(float)
-    for ranking in rankings:
+    for weight, ranking in zip(weights, (keyword, vector)):
         for rank, key in enumerate(ranking, start=1):
-            score[key] += 1.0 / (RRF_K + rank)
+            score[key] += weight / (RRF_K + rank)
     return sorted(score, key=lambda key: -score[key])
 
 
@@ -110,7 +115,7 @@ def main(data_path: str, model_dirs: list[str]) -> None:
               f"throughput={throughput:.1f} chunks/s (mean {chars:.0f} chars) "
               f"50k chunks={50000 / throughput / 3600:.2f} h "
               f"query p50={p50:.0f} ms p95={p95:.0f} ms")
-        for label in ("vector", "hybrid"):
+        for label in ["vector"] + [f"hybrid {w}" for w in WEIGHTS]:
             print(f"\n### {label}")
             for name, belongs in groups.items():
                 ranks = []
@@ -119,7 +124,10 @@ def main(data_path: str, model_dirs: list[str]) -> None:
                         continue
                     order = np.argsort(-scores[i])
                     vector = dedup([chunk_keys[j] for j in order[:50]])
-                    ranking = vector if label == "vector" else rrf(keyword[i], vector)
+                    ranking = (
+                        vector if label == "vector"
+                        else rrf(keyword[i], vector, WEIGHTS[[f"hybrid {w}" for w in WEIGHTS].index(label)])
+                    )
                     ranks.append(rank_of(ranking, (q["number"], q["page"])))
                 r = recall(ranks)
                 print(f"| {name} | {len(ranks)} | "

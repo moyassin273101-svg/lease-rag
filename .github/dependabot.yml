@@ -19,7 +19,8 @@ updates:
     commit-message:
       prefix: "chore(ci)"
 
-  # Base image of the API (Dockerfile at the root): digest updates arrive as pull requests.
+  # Base images of Dockerfile, Dockerfile.ingest and Dockerfile.embedder (P-16) at the root: one
+  # entry covers every Dockerfile in the directory; digest updates arrive as pull requests.
   - package-ecosystem: docker
     directory: /
     schedule:

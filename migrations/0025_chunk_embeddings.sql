@@ -10,7 +10,7 @@
 -- contract_documents.is_current and current_run_id, as for chunks), so rows of other versions
 -- are retired from search without being changed.
 --
--- vector(768): intfloat/multilingual-e5-base (ADR-0013). Distances are cosine (normalized vectors).
+-- vector(384): intfloat/multilingual-e5-small (ADR-0013). Distances are cosine (normalized vectors).
 
 CREATE TABLE app.chunk_embeddings (
     chunk_id          uuid        PRIMARY KEY,
@@ -20,7 +20,7 @@ CREATE TABLE app.chunk_embeddings (
     document_id       uuid        NOT NULL,
     extraction_run_id uuid        NOT NULL,
     model             text        NOT NULL CHECK (char_length(model) BETWEEN 1 AND 200),
-    embedding         ext.vector(768) NOT NULL,
+    embedding         ext.vector(384) NOT NULL,
     created_at        timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT chunk_embeddings_chunk_fkey FOREIGN KEY (chunk_id)
         REFERENCES app.contract_chunks (id) ON DELETE CASCADE,

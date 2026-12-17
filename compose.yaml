@@ -24,6 +24,14 @@ x-ingest-image: &ingest-image
     context: .
     dockerfile: Dockerfile.ingest
 
+# The local embedding model (P-16, ADR-0013): its own image, the model baked in and verified at
+# build time. The settings the loader and the API use to reach it.
+x-embedding-client: &embedding-client
+  LEASE_EMBEDDING_PROVIDER: local
+  LEASE_EMBEDDER_URL: http://embedder:8090
+  LEASE_EMBEDDER_KEY: ${LEASE_EMBEDDER_KEY:?run scripts/dev/init-env again (see README, "Upgrading")}
+  LEASE_EMBEDDER_MODEL_NAME: intfloat/multilingual-e5-small
+
 # A Stage A sandbox (ADR-0004, T16): no network at all, no database variable, read-only root,
 # only the scratch volume. Each job runs in a fresh process with a time limit.
 x-sandbox: &sandbox
@@ -176,11 +184,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      embedder:
+        condition: service_healthy
     restart: unless-stopped
     # ADR-0007: the loader holds the ingestion credential and extracted text; it reaches the
-    # database and nothing else.
-    networks: ["ingest-db"]
+    # database and the embedder, and nothing else (both networks are internal).
+    networks: ["ingest-db", "embed"]
     environment:
+      <<: *embedding-client
       LEASE_DB_HOST: db
       LEASE_DB_NAME: ${LEASE_DB_NAME:?}
       LEASE_DB_SSLMODE: disable
@@ -215,13 +226,41 @@ services:
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
 
+  # P-16 (ADR-0013): texts in, vectors out, on the internal network "embed" only. No published
+  # port, no route out: the model is in the image and nothing is fetched at run time.
+  embedder:
+    image: lease-rag-embedder:local
+    build:
+      context: .
+      dockerfile: Dockerfile.embedder
+    profiles: ["api", "ingest"]
+    restart: unless-stopped
+    networks: ["embed"]
+    environment:
+      LEASE_EMBEDDER_KEY: ${LEASE_EMBEDDER_KEY:?run scripts/dev/init-env again (see README, "Upgrading")}
+      LEASE_EMBEDDER_MODEL_NAME: intfloat/multilingual-e5-small
+      LEASE_EMBEDDER_QUERY_PREFIX: "query: "
+      LEASE_EMBEDDER_PASSAGE_PREFIX: "passage: "
+      LEASE_EMBEDDER_THREADS: "4"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 2g
+    pids_limit: 128
+
   api:
     <<: *image
     profiles: ["api"]
     depends_on:
       db:
         condition: service_healthy
+      embedder:
+        condition: service_healthy
+    # The default network for the published port and the database; "embed" for the embedder.
+    networks: ["default", "embed"]
     environment:
+      <<: *embedding-client
       LEASE_ENVIRONMENT: development
       LEASE_DEV_AUTH: "true"
       LEASE_SESSION_COOKIE_SECURE: "false"
@@ -242,6 +281,9 @@ networks:
   default: {}
   # No route out and none in: the database, the loader and the registrar only.
   ingest-db:
+    internal: true
+  # No route out (P-16): the embedder, the loader and the API only.
+  embed:
     internal: true
 
 volumes:

@@ -21,6 +21,7 @@ class EmbedderSettings(BaseSettings):
     passage_prefix: str = ""
     host: str = "0.0.0.0"  # noqa: S104 (the container's internal network only, no published port)
     port: int = Field(default=8090, ge=1, le=65535)
+    threads: int = Field(default=4, ge=1, le=64)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
 
@@ -30,7 +31,11 @@ def main() -> None:
     settings = EmbedderSettings()
     configure_logging(settings.log_level)
     encoder = SentenceTransformerEncoder(
-        settings.model_dir, settings.model_name, settings.query_prefix, settings.passage_prefix
+        settings.model_dir,
+        settings.model_name,
+        settings.query_prefix,
+        settings.passage_prefix,
+        settings.threads,
     )
     app = create_app(encoder, settings.key.get_secret_value())
     uvicorn.run(app, host=settings.host, port=settings.port, access_log=False, ws="none", workers=1)

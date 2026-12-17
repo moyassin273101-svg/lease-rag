@@ -22,7 +22,7 @@ from lease_rag.providers.fake import FakeProvider
 from lease_rag.providers.local_embedder import LocalEmbedder
 
 # The column of app.chunk_embeddings (migration 0025, ADR-0013).
-EMBEDDING_DIMENSION: Final = 768
+EMBEDDING_DIMENSION: Final = 384
 
 
 class EmbeddingSettings(BaseSettings):

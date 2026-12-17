@@ -162,3 +162,61 @@ Packages these pull in (not chosen by us, locked with hashes):
   those packages (`pyproject.toml`).
 - Both Dockerfiles carry the same pinned base image; Dependabot's `docker` entry updates them
   together and ignores Python minor and major versions (3.12 is this ADR's decision).
+
+
+## Addendum — Phase 6 embedder (P-16, 2026-12-17)
+
+The local embedding model ([ADR-0013](0013-local-embedding-model.md)). Approved by the project
+lead on 2026-12-17: PyTorch and sentence-transformers, for the embedder only. Installed only in
+`Dockerfile.embedder` from `requirements/embedder.txt` (hash-locked with uv for linux x86-64 and
+Python 3.12; the PyTorch CPU index is named in the lock file). The API and ingestion images
+install neither (`tests/unit/test_embedder_isolation.py`). Licenses read from each package's
+metadata.
+
+| Item | Version | Use | License |
+|---|---|---|---|
+| intfloat/multilingual-e5-small (model files) | revision `614241f622f53c4eeff9890bdc4f31cfecc418b3` | embeddings, fetched and verified at build time (`embedder/model.lock`) | MIT |
+| torch (CPU build) | 2.16.0+cpu | runs the model | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib (the wheel's license expression) |
+| sentence-transformers | 6.3.0 | loads the model, pooling, normalization | Apache-2.0 |
+
+Packages these pull in (not chosen by us, locked with hashes, embedder image only):
+
+| Package | Version | License |
+|---|---|---|
+| cloudpickle | 3.1.3 | BSD-3-Clause |
+| filelock | 4.6.1 | MIT |
+| fsspec | 2026.9.0 | BSD-3-Clause |
+| hf-xet | 1.8.2 | Apache-2.0 |
+| httpcore2 | 2.18.1 | BSD-3-Clause |
+| httpx2 | 2.18.1 | BSD-3-Clause |
+| huggingface-hub | 2.8.0 | Apache-2.0 |
+| jinja2 | 3.1.6 | BSD-3-Clause |
+| joblib | 1.6.0 | BSD-3-Clause |
+| kernels | 0.19.3 | Apache-2.0 |
+| markdown-it-py | 4.4.0 | MIT |
+| markupsafe | 3.0.4 | BSD-3-Clause |
+| mdurl | 0.1.2 | MIT |
+| mpmath | 1.3.0 | BSD-3-Clause |
+| narwhals | 2.31.0 | MIT |
+| networkx | 3.7 | BSD-3-Clause |
+| numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
+| packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
+| pygments | 2.21.0 | BSD-2-Clause |
+| regex | 2026.12.10 | Apache-2.0 AND CNRI-Python |
+| rich | 15.0.0 | MIT |
+| safetensors | 0.8.0 | Apache-2.0 |
+| scikit-learn | 1.10.0 | BSD-3-Clause |
+| scipy | 1.18.1 | BSD-3-Clause |
+| setuptools | 84.2.1 | MIT |
+| shellingham | 1.5.4 | ISC |
+| sympy | 1.14.0 | BSD-3-Clause |
+| threadpoolctl | 3.8.0 | BSD-3-Clause |
+| tokenizers | 0.23.3 | Apache-2.0 |
+| tomlkit | 0.15.3 | MIT |
+| tqdm | 4.70.2 | MPL-2.0 AND MIT |
+| transformers | 5.27.1 | Apache-2.0 |
+| truststore | 0.10.5 | MIT |
+| typer | 0.29.4 | MIT |
+
+- **tqdm** is MPL-2.0 AND MIT: a file-level copyleft; it is used unmodified, as a library.
+- No package with a GPL or LGPL license is in the lock file.

@@ -11,8 +11,14 @@ from lease_rag.embedder.app import Kind
 
 
 class SentenceTransformerEncoder:
-    def __init__(self, model_dir: Path, name: str, query_prefix: str, passage_prefix: str) -> None:
+    def __init__(
+        self, model_dir: Path, name: str, query_prefix: str, passage_prefix: str, threads: int
+    ) -> None:
+        import torch
         from sentence_transformers import SentenceTransformer
+
+        # A fixed thread count: with the default, query latency had long tails (ADR-0013).
+        torch.set_num_threads(threads)
 
         self._model = SentenceTransformer(str(model_dir), device="cpu", local_files_only=True)
         self._prefix = {"query": query_prefix, "passage": passage_prefix}
@@ -30,5 +36,6 @@ class SentenceTransformerEncoder:
             batch_size=32,
             normalize_embeddings=True,
             convert_to_numpy=True,
+            show_progress_bar=False,
         )
         return [[float(value) for value in vector] for vector in vectors]

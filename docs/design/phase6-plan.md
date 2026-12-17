@@ -133,3 +133,27 @@ and sentence-transformers, for the embedder only); no hosted model call (OPEN-7 
   per revision, otherwise every CI run downloads it.
 - New dependencies, by name, only within the approval: `torch` (CPU), `sentence-transformers`
   and what they pull in, in the embedder image only.
+
+## 8. Results (PR-1) — spike, ADR-0013, embedder, storage, loader, backfill
+
+- **Model:** `intfloat/multilingual-e5-small` (MIT, 384 dimensions), chosen by the prompt's rule;
+  full comparison table and method in [ADR-0013](../adr/0013-local-embedding-model.md). Hybrid
+  recall@1 on 68 synthetic questions 0.96 (keyword only 0.56); paraphrase recall@5 1.00 (keyword
+  0.95, recall@1 0.85 vs 0.30). Query p95 31 ms at 4 threads; 52 chunks/s, 50,000 chunks in
+  0.27 h. bge-m3 missed both limits (p95 449 ms, 2.24 h).
+- **Embedder:** `Dockerfile.embedder` (2.95 GB: PyTorch CPU, scipy and scikit-learn pulled in by
+  sentence-transformers, the model). Model files fetched at build time at the pinned revision,
+  nine files verified against `embedder/model.lock`. Local smoke run: healthy, 384-dimension
+  vectors, wrong key 401, 65 texts 422, no route out (`https://huggingface.co` unreachable from
+  inside), no text in the log, uid 10001. The CI job `embedder-image` repeats this and runs Trivy.
+- **Deviation:** the lock is made with `uv pip compile` (hashes from the index metadata) instead of
+  pip-compile, which downloaded every PyTorch wheel to hash it; it targets linux x86-64 and
+  Python 3.12 only (README, "Changing dependencies").
+- **Storage:** migration 0025 as planned, plus `GRANT USAGE ON SCHEMA ext` to `lease_app_rw` and
+  `lease_ingest_rw` (the vector type and operators live in `ext`; the schema holds no table).
+  Policies: three, with the chunk predicates (T3 catalog and snapshot updated).
+- **Loader:** embeds before its transaction; `embedder_unavailable` is retried and the previous
+  version stays current (test). The loader refuses to start without an embedding provider.
+- **Backfill:** `backfill_embeddings` (batch 64, two short transactions per batch, the embedder
+  call between them; resumable and idempotent, tested with a provider that stops mid-run).
+- **Port change:** `EmbeddingProvider.embed_query` (E5 marks queries and passages differently).

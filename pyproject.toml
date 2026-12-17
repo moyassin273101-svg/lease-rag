@@ -54,6 +54,11 @@ ignore_missing_imports = true
 module = ["pypdfium2", "pypdfium2.*", "reportlab", "reportlab.*", "arabic_reshaper"]
 ignore_missing_imports = true
 
+# Installed only in the embedder image (P-16, ADR-0013); never in the API or ingestion images.
+[[tool.mypy.overrides]]
+module = ["torch", "torch.*", "sentence_transformers", "sentence_transformers.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/db"]
 pythonpath = ["src"]

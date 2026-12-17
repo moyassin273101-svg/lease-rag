@@ -24,8 +24,11 @@ _CHUNK = 1 << 20
 def parse(manifest: str) -> tuple[str, str, list[tuple[str, str]]]:
     lines = [line for line in manifest.splitlines() if line and not line.startswith("#")]
     head = lines[0].split()
-    if len(head) != 3 or head[0] != "repo" or not _REPO.match(head[1]) or not _REVISION.match(
-        head[2]
+    if (
+        len(head) != 3
+        or head[0] != "repo"
+        or not _REPO.match(head[1])
+        or not _REVISION.match(head[2])
     ):
         msg = "first line must be: repo <owner/name> <40-hex revision>"
         raise ValueError(msg)
@@ -48,7 +51,7 @@ def fetch(repo: str, revision: str, entries: list[tuple[str, str]], dest: Path) 
         target.parent.mkdir(parents=True, exist_ok=True)
         url = f"https://huggingface.co/{repo}/resolve/{revision}/{path}"
         sha = hashlib.sha256()
-        with urllib.request.urlopen(url, timeout=120) as response, target.open("wb") as out:  # noqa: S310 (fixed https host)
+        with urllib.request.urlopen(url, timeout=120) as response, target.open("wb") as out:
             while block := response.read(_CHUNK):
                 sha.update(block)
                 out.write(block)
