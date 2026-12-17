@@ -101,6 +101,19 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-18F — Frontend: newer-version notice (F-113, frontend part) — 2026-12-17
+- Branch `feat/frontend-newer-version` from `origin/main` after PR #20. Changed only `frontend/`
+  and this entry. No new dependency.
+- `newer_version_pending: true` on a search result or on `GET /api/contracts/{id}` shows
+  «توجد نسخة أحدث لم تُعالج بعد» as text with `role="note"` (`NewerVersionNotice`): next to the
+  result, and at the top of the detail under the heading. `false`, missing, or any non-boolean
+  value shows nothing. The search parser now treats the field as optional (a malformed value no
+  longer rejects the whole answer); the detail parser reads it the same way.
+- Verification: ESLint, tsc (app and e2e), Vitest 95/95, build, `check:bundle`, `npm audit
+  --audit-level=high` (0). No dev stack started; the e2e suite was not run (no e2e scenario changed).
+- Note: F-113 has no row in §6 on main (highest is F-111); not added here, as the prompt limits
+  this change to the entry.
+
 ### P-15 — current versions, registration, admin API, statuses, measurement — 2026-12-16
 - Three stacked pull requests; none merged. Plan: `docs/design/phase5b-plan.md`.
 - **PR-1, branch `feat/phase5b-current-version`** (A, B, G):
