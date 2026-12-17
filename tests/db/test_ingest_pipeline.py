@@ -537,6 +537,23 @@ def test_end_to_end_text_contracts_with_lineage(pipeline: Pipeline, owner: Owner
     ]
 
 
+def test_f104_an_inactive_city_is_not_suggested(pipeline: Pipeline, owner: Owner) -> None:
+    """Neither by its name nor by one of its spellings; the load itself is as before."""
+    city = city_id(truth(TEXT_1)["city_code"])
+    owner.run(("app.cities",), "UPDATE app.cities SET is_active = false WHERE id = $1", city)
+    owner.run(
+        ("app.city_variants", "app.cities"),
+        "INSERT INTO app.city_variants (city_id, variant, normalized) "
+        "SELECT id, name_ar, 'f104-test' FROM app.cities WHERE id = $1",
+        city,
+    )
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["succeeded"]
+    found = counts(owner, documents(owner)[0]["contract_id"])
+    assert found["suggestions"] == 0
+    assert found["chunks"] > 0
+
+
 def test_t32_ocr_values_are_unverified_and_carry_confidence(
     pipeline: Pipeline, owner: Owner
 ) -> None:
@@ -914,12 +931,12 @@ def test_t6_ingested_chunks_follow_the_contract_city(
     assert pipeline.register(TEXT_1) == ["new_contract"]
     assert pipeline.run() == ["succeeded"]
     (row,) = documents(owner)
-    number, printed = row["contract_number"], truth(TEXT_1)["contract_number"]
+    contract, printed = str(row["contract_id"]), truth(TEXT_1)["contract_number"]
 
     def found(username: str) -> bool:
         client.cookies.clear()
         login(client, username)
-        return number in [r["contract_number"] for r in _search(client, printed)]
+        return contract in [r["contract_id"] for r in _search(client, printed)]
 
     assert [found(user) for user in ("admin", "city_a", "city_b", "nocity")] == [
         True,
@@ -927,11 +944,13 @@ def test_t6_ingested_chunks_follow_the_contract_city(
         False,
         False,
     ]
+    # The city comes with the confirmed number (authz.confirm_contract), as from the queue.
     assigned = app_sql.call(
         user_id("admin"),
-        "SELECT authz.assign_contract_city($1, $2)",
+        "SELECT authz.confirm_contract($1, $2, $3)",
         row["contract_id"],
         city_id("DAMMAM"),
+        printed,
     )
     assert assigned == "ok"
     assert [found(user) for user in ("city_a", "city_b", "nocity")] == [False, True, False]

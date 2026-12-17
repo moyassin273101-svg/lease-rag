@@ -43,6 +43,16 @@ class ContractRow:
     own_access: bool
     page_count: int | None = None
     newer_version_pending: bool = False
+    # The contract that renews this one, when the caller can read it too.
+    renewed_by: "RenewalRow | None" = None
+
+
+@dataclass(frozen=True)
+class RenewalRow:
+    contract_id: UUID
+    contract_number: str
+    # False when the caller reads the renewing contract only through contract:read_all.
+    own_access: bool
 
 
 async def load_principal(tx: UserTransaction) -> Principal | None:
@@ -125,12 +135,22 @@ async def audit(
     )
 
 
+# status is derived, never stored (OPEN-24): renewed when a contract with a confirmed number
+# renews this one (authz.is_renewed answers that also when the caller cannot read the renewing
+# contract), else expired when the end date has passed, else active. The stored column
+# contracts.status is not read.
+# renewed_by_*: the renewing contract, read here under RLS, so it is NULL for a caller who
+# cannot read it. Written out in both statements (c is the contract).
 # own_access: whether the caller could read the contract without contract:read_all, i.e. the
 # other branches of the ARCHIVE_AWARE_SELECT policy (0014) over the caller's own rows ($3: user,
 # $4: holds contract:assign_city, $5: holds contract:archive, from the loaded principal). RLS
 # already decided that the row is visible; this column only decides whether the read is audited.
 _LIST_CONTRACTS = (
-    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, c.archived, "
+    "SELECT c.id, c.contract_number, c.effective_from, c.effective_to, c.archived, "
+    "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
+    "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
     "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $3) "
@@ -138,6 +158,15 @@ _LIST_CONTRACTS = (
     "                          AND $4::boolean))) "
     " OR (c.archived AND $5::boolean)) AS own_access "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
+    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $3) "
+    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $4::boolean)) AS own_access "
+    "                   FROM app.contracts n "
+    "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
+    "                     AND NOT n.archived "
+    "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
     "WHERE ($1::text IS NULL OR c.contract_number > $1) "
     "ORDER BY c.contract_number LIMIT $2"
 )
@@ -147,7 +176,11 @@ _LIST_CONTRACTS = (
 # Same own_access rule ($2: user, $3: assign_city, $4: archive). Pages belong to a document
 # version; the count is the current version's (F-88), zero while no version is current.
 _GET_CONTRACT = (
-    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, c.archived, "
+    "SELECT c.id, c.contract_number, c.effective_from, c.effective_to, c.archived, "
+    "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
+    "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
     "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $2) "
@@ -163,6 +196,15 @@ _GET_CONTRACT = (
     "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
     "  AS newer_version_pending "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
+    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $2) "
+    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $3::boolean)) AS own_access "
+    "                   FROM app.contracts n "
+    "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
+    "                     AND NOT n.archived "
+    "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
     "WHERE c.id = $1"
 )
 # One row per contract read only through contract:read_all: identifiers only, no content.
@@ -187,6 +229,11 @@ def _contract(row: Row, page_count: int | None = None, newer: bool = False) -> C
         own_access=row["own_access"],
         page_count=page_count,
         newer_version_pending=newer,
+        renewed_by=None
+        if row["renewed_by_id"] is None
+        else RenewalRow(
+            row["renewed_by_id"], row["renewed_by_number"], bool(row["renewed_by_own"])
+        ),
     )
 
 
@@ -195,6 +242,11 @@ async def _audit_read_all(
 ) -> None:
     """Audit the reads that only contract:read_all allowed, in the request's transaction."""
     ids = [contract.id for contract in contracts if not contract.own_access]
+    # The renewing contract named in a row is read too (its ID and number).
+    for contract in contracts:
+        renewal = contract.renewed_by
+        if renewal is not None and not renewal.own_access and renewal.contract_id not in ids:
+            ids.append(renewal.contract_id)
     if ids:
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, ids, operation)
 
@@ -268,7 +320,7 @@ _SEARCH_CHUNKS = (
     "                 AS q FROM unnest($1::text[]) AS t(term)), "
     "query AS (SELECT to_tsquery('simple'::regconfig, string_agg(quote_literal(term), ' | ')) "
     "            AS q FROM terms), "
-    "matched AS (SELECT ch.id, ch.contract_id, ch.chunk_index, ch.page_from, ch.text, "
+    "matched AS (SELECT ch.id, ch.contract_id, ch.chunk_index, "
     "                   ts_rank_cd(ch.search_tsv, query.q) AS density, ch.search_tsv "
     "            FROM query, app.contract_chunks ch "
     # A scalar subquery, so the GIN index takes the query as its condition.
@@ -280,24 +332,35 @@ _SEARCH_CHUNKS = (
     "                SELECT 1 FROM app.contract_documents d "
     "                WHERE d.id = ch.document_id AND d.is_current "
     "                  AND d.current_run_id = ch.extraction_run_id)), "
-    "pairs AS (SELECT m.id, terms.term FROM matched m JOIN terms ON m.search_tsv @@ terms.q), "
-    "weights AS (SELECT term, ln(1 + (SELECT count(*) FROM matched)::float8 / count(*)) AS weight "
-    "            FROM pairs GROUP BY term), "
-    "scores AS (SELECT pairs.id, sum(weights.weight) AS score "
-    "           FROM pairs JOIN weights USING (term) GROUP BY pairs.id) "
-    "SELECT m.contract_id, c.contract_number, ci.name_ar AS city_name_ar, m.page_from, m.text, "
-    "(c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $3) "
-    " OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $4::boolean)) "
+    # One pass over the matched chunks (F-93): each (chunk, term) pair carries what the ranking
+    # needs, the weight of a term comes from a window over its pairs, and the passage text is
+    # read for the returned rows only. Joining the matched chunks to their scores made the
+    # statement quadratic in the number of matched chunks.
+    "pairs AS (SELECT m.id, m.contract_id, m.chunk_index, m.density, terms.term "
+    "          FROM matched m JOIN terms ON m.search_tsv @@ terms.q), "
+    "weighted AS (SELECT p.id, p.contract_id, p.chunk_index, p.density, "
+    "                    ln(1 + (SELECT count(*) FROM matched)::float8 "
+    "                           / count(*) OVER (PARTITION BY p.term)) AS weight "
+    "             FROM pairs p), "
+    "scores AS (SELECT w.id, w.contract_id, w.chunk_index, w.density, sum(w.weight) AS score "
+    "           FROM weighted w GROUP BY w.id, w.contract_id, w.chunk_index, w.density), "
+    "best AS (SELECT s.id, s.contract_id, s.chunk_index, s.density, s.score, "
+    "                c.contract_number, c.city_id "
+    "         FROM scores s JOIN app.contracts c ON c.id = s.contract_id "
+    "         ORDER BY s.score DESC, s.density DESC, c.contract_number, s.chunk_index "
+    "         LIMIT $2) "
+    "SELECT b.contract_id, b.contract_number, ci.name_ar AS city_name_ar, ch.page_from, ch.text, "
+    "(b.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $3) "
+    " OR (b.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $4::boolean)) "
     "  AS own_access, "
-    "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = c.id "
+    "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = b.contract_id "
     "        AND n.version > COALESCE((SELECT o.version FROM app.contract_documents o "
-    "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
+    "                                  WHERE o.contract_id = b.contract_id AND o.is_current), 0)) "
     "  AS newer_version_pending "
-    "FROM matched m JOIN scores USING (id) "
-    "JOIN app.contracts c ON c.id = m.contract_id "
-    "JOIN app.cities ci ON ci.id = c.city_id "
-    "ORDER BY scores.score DESC, m.density DESC, c.contract_number, m.chunk_index "
-    "LIMIT $2"
+    "FROM best b "
+    "JOIN app.contract_chunks ch ON ch.id = b.id "
+    "JOIN app.cities ci ON ci.id = b.city_id "
+    "ORDER BY b.score DESC, b.density DESC, b.contract_number, b.chunk_index"
 )
 
 

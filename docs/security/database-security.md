@@ -198,7 +198,7 @@ Details and the test map are in [docs/design/phase4-plan.md](../design/phase4-pl
 
 ## Implementation status (Phase 5b)
 
-Built by P-15 (PR-1) for the **local development database** and **synthetic contracts** only.
+Built by P-15 (PR-1, PR-2) for the **local development database** and **synthetic contracts** only.
 Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
 
 - **Current version and run** (migration 0022, F-97, F-88). `contract_documents` records which
@@ -207,6 +207,19 @@ Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
   the chunks, and only for a run that succeeded and wrote searchable text; a trigger refuses
   anything else, whoever writes. Search and the contract detail read these columns. Chunks of
   other versions and runs stay stored and are not returned; nothing is deleted.
+- **Administration (PR-2, migration 0024).** City and number of a waiting contract are confirmed
+  by `authz.confirm_contract` in one transaction, with an audit row that holds the old and the
+  new value of both. Cities and users change through `authz.update_city` and
+  `authz.update_user`. A deactivation deletes the user's sessions in the same transaction, and it
+  and `authz.revoke_role` take one transaction-level advisory lock before refusing a change that
+  would leave no active user with `user:manage` (`last_manager`), so two concurrent changes cannot
+  both pass that check. The lists that RLS does not open to the runtime role
+  (`authz.list_users`, `authz.list_cities`) return nothing to a caller without the permission.
+  `authz.is_renewed` answers only for a contract the caller can read. `lease_app_rw` got
+  `EXECUTE` on these functions and no table privilege; `lease_authz_definer` got column-level
+  `UPDATE` on `contracts` (number and its confirmation), `cities` (names, active flag) and
+  `users` (active flag), plus column-level `SELECT (display_name)` on `users` for the user list,
+  with policies that exclude the reserved city and service principals.
 - **No new grant for the runtime role.** `lease_app_rw` reads the new columns through its
   existing `SELECT` on `contract_documents` under the city policy. It still cannot read
   `extraction_runs` or `ingestion_jobs`.
@@ -292,7 +305,8 @@ never be granted to a user: `authz.grant_city` rejects system cities. Its contra
 only to holders of `contract:read_all`, to admins holding `contract:assign_city` (`SELECT` only),
 and to the service principal while an open ingestion job exists for the contract (§5.4). The
 system stores a city **suggestion** (method, text-layer or OCR source, confidence); it is applied
-only when an admin confirms or corrects it through `authz.assign_contract_city` (§4). Automatic
+only when an admin confirms or corrects it through `authz.confirm_contract` (city and number
+together) or `authz.assign_contract_city` (city alone, number already confirmed) (§4). Automatic
 assignment exists as a capability and is disabled by configuration; the conditions for enabling it
 are in ADR-0008 (**[OPEN-21]**). If ever enabled it may only move `UNASSIGNED` → city, never
 city → city.
@@ -387,22 +401,32 @@ Rules:
     ([ADR-0012](../adr/0012-authentication.md)).
   - `authz.move_contract(contract_id, target_city_id)`: the **only** way to move a contract from
     one city to another. Checks `contract:change_city` for the actor, rejects inactive actors and
-    unknown cities, and system cities as source or target, performs the move (derived rows follow
+    unknown cities, an inactive target city (F-104; a move out of one is allowed), and system
+    cities as source or target, performs the move (derived rows follow
     via the composite FK cascade, §3).
     `lease_app` has no `UPDATE` privilege on `contracts.city_id`, and the `UPDATE` policy's
     `WITH CHECK` blocks writing a row into another city. **No path returns a contract to the
     reserved `UNASSIGNED` city** (confirmed P-10): a wrong assignment is corrected by moving the
     contract to the right city with this function.
-  - `authz.assign_contract_city(contract_id, city_id)`: the **only** way to give an unassigned
-    contract its city (`UNASSIGNED` → city, an ordinary move through the cascade). Checks
-    `contract:assign_city`, rejects inactive actors, unknown cities, system cities as the target,
-    and a contract that is not in the reserved city; records whether the admin confirmed or
-    corrected the suggestion. Bulk confirmation calls it per contract. Automatic assignment, when
+  - `authz.assign_contract_city(contract_id, city_id)`: one of the two ways (with
+    `authz.confirm_contract` below) to give an unassigned contract its city (`UNASSIGNED` → city, an ordinary move through the cascade). Checks
+    `contract:assign_city`, rejects inactive actors, unknown cities, inactive cities (F-104),
+    system cities as the target,
+    a contract that is not in the reserved city, and a contract whose number is not yet confirmed
+    (`number_not_confirmed`: a contract in the confirmation queue leaves it only through
+    `authz.confirm_contract`); records whether the admin confirmed or corrected the suggestion. Bulk confirmation calls it per contract. Automatic assignment, when
     enabled under the ADR-0008 conditions, uses the same path and the same restriction.
+  - `authz.confirm_contract(contract_id, city_id, contract_number)` (PR-2, migration 0024): the
+    second city-assignment path, for a contract in the confirmation queue. Gives it its city
+    (`UNASSIGNED` → city, through the same cascade) and confirms its number in one transaction.
+    Checks `contract:assign_city`, rejects inactive actors, an invalid or provisional number,
+    a contract that is not in the reserved city, an archived contract, unknown, inactive or
+    system cities, and a number already used by another contract; one audit row with the old and
+    the new city and number.
   - `authz.grant_city(user_id, city_id)` / `authz.revoke_city(user_id, city_id)`: the **only**
     writers of `user_cities`. Check a permission (for example `user:manage_cities`), reject
-    self-grants, inactive actors, and **system cities** (the reserved `UNASSIGNED` city can never
-    be granted).
+    self-grants, inactive actors, a new grant of an inactive city (F-104; revoking stays
+    possible), and **system cities** (the reserved `UNASSIGNED` city can never be granted).
   - `authz.request_reprocess(contract_id, reason)`: the **only** way a person opens an ingestion
     job (decided P-09, D-24). Checks a permission (for example `contract:reprocess`) and that the
     actor may access the contract; audited. Bulk re-processing after a model change is an
@@ -540,7 +564,8 @@ CREATE POLICY contract_chunks_select ON app.contract_chunks
 - `INSERT`, `UPDATE`, and `DELETE` policies for `lease_app_rw` use **branch 1 only**:
   `contract:read_all` and `contract:assign_city` never allow writes. `UPDATE` policies use
   `WITH CHECK` so a row cannot be moved into a city the user does not hold. A contract gets or
-  changes its city only through `authz.assign_contract_city` and `authz.move_contract` (§4).
+  changes its city only through `authz.confirm_contract`, `authz.assign_contract_city` and
+  `authz.move_contract` (§4).
 - **Job-scoped ingestion branch** ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md);
   decided P-09, D-24). Policies for `lease_ingest_rw` use one predicate, with the same text in
   `WITH CHECK`:
@@ -885,7 +910,7 @@ Required automated tests, run against a real PostgreSQL instance once one exists
 | T23 | `authz.resolve_login` returns `NULL` for unknown and inactive subjects and does not reveal which (same result, no distinguishing error or audit detail returned to the caller); `PUBLIC` cannot execute it | SQL |
 | T24 | A user holding cities A and B sees the contracts of both and of no other city (multi-city union); revoking one city removes its contracts on the next query | SQL + API |
 | T25 | A contract in the reserved `UNASSIGNED` city and its derived rows are invisible to a normal user, whatever cities they hold; visible (`SELECT` only) to a holder of `contract:read_all` and to a holder of `contract:assign_city`; `contracts.city_id` is `NOT NULL` and the composite foreign key is enforced for unassigned contracts too | SQL + API |
-| T26 | A stored city suggestion never changes `contracts.city_id`; only `authz.assign_contract_city` does, it rejects an actor without `contract:assign_city`, an inactive actor, an unknown city, a system city as target, and a contract that is not in the reserved city, moves the derived rows through the cascade in the same transaction, and writes one audit row | SQL + API |
+| T26 | A stored city suggestion never changes `contracts.city_id`; only `authz.confirm_contract` and `authz.assign_contract_city` do, they reject an actor without `contract:assign_city`, an inactive actor, an unknown city, a system city as target, and a contract that is not in the reserved city (`assign_contract_city` also a contract whose number is not confirmed), moves the derived rows through the cascade in the same transaction, and writes one audit row | SQL + API |
 | T27 | Automatic city assignment is disabled by default; when enabled in a test configuration it assigns only under the three-signal rule, only `UNASSIGNED` → city, and never city → city; a re-extraction that finds a different city only flags the contract | Integration |
 | T28 | A renewal chain respects per-contract RLS: a user sees only the contracts of the chain in their cities, with no count or hint of the rest; `renews_contract_id` changes only through `authz.link_renewal`, which rejects an actor without the permission or without access to both contracts; a suggested link is never applied by itself | SQL + API |
 | T29 | A file deleted in the sync source deletes no row: the contract is flagged `source_missing` and stays readable to authorized users; the sync has no code path and no privilege to delete contract data | SQL + integration |

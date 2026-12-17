@@ -95,7 +95,7 @@ async def dev_login(body: DevLoginRequest, request: Request, response: Response)
 async def logout(
     request: Request,
     response: Response,
-    _context: Annotated[RequestContext, Depends(require_session())],
+    _context: Annotated[RequestContext, Depends(require_session(), scope="function")],
 ) -> None:
     """End the current session and clear its cookie."""
     sessions: SessionService = request.app.state.sessions

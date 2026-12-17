@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit configuration (P-15, F-76). The review is advisory: a human reviews and merges,
+# and "Commit suggestion" is not used in this repository (HANDOFF.md, protocol).
+# This file holds no secret and names no person. The repository is public: review comments must
+# not quote contract text or personal data (there is none in the repository; tests are synthetic).
+language: "ar"
+
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  poem: false
+  auto_review:
+    # Every pull request to the default branch (main) is reviewed, on every push.
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    # 0: do not pause after a number of reviewed pushes (long-running and large pull requests).
+    auto_pause_after_reviewed_commits: 0
+  path_filters:
+    # Lock files, generated fixtures and snapshots, fonts, build output.
+    - "!**/package-lock.json"
+    - "!**/uv.lock"
+    - "!tests/fixtures/synthetic/**"
+    - "!tests/db/snapshots/**"
+    - "!src/lease_rag/dev/fonts/**"
+    - "!**/*.ttf"
+    - "!**/*.otf"
+    - "!**/*.woff"
+    - "!**/*.woff2"
+    - "!frontend/dist/**"
+  path_instructions:
+    - path: "migrations/**"
+      instructions: |
+        Plain SQL migrations for PostgreSQL 17, applied once and checksum-locked. Check:
+        - Every new table with contract-derived data has ENABLE and FORCE ROW LEVEL SECURITY and
+          explicit policies; no policy uses USING (true); no NO FORCE except in a file that the
+          repository test lists as approved.
+        - Grants are least privilege and column-level where possible. The runtime role
+          lease_app_rw must not gain table privileges to make something work; changes go through
+          SECURITY DEFINER functions owned by a dedicated definer role.
+        - Every foreign key and every column used in an RLS predicate has an index.
+        - Destructive statements (DROP, TRUNCATE, DELETE, a column or constraint removal) appear
+          only in a file named *.destructive.sql; contract data is archived, never deleted.
+        - Context is transaction-local: set_config(..., true), never a session-level SET.
+    - path: "migrations/*authz*"
+      instructions: |
+        Functions of the authz schema. Check that each one is SECURITY DEFINER with
+        SET search_path = pg_catalog, pg_temp; is owned by lease_authz_definer; has EXECUTE
+        revoked from PUBLIC and granted only to the role that needs it; checks the caller's
+        permission itself (not a role name); validates every argument; gives the same answer for
+        an unknown object and one outside the caller's scope; and writes an audit row with
+        identifiers and codes, not free text.
+    - path: "migrations/*admin*"
+      instructions: |
+        Contains authz functions: apply the instructions for authz functions (SECURITY DEFINER,
+        search_path, owner, least-privilege EXECUTE, permission check inside the function,
+        argument validation, same answer for missing and out-of-scope, audit row).
+    - path: "src/lease_rag/api/**"
+      instructions: |
+        FastAPI routes. Check:
+        - IDOR / BOLA: an ID in the path or body is never proof of access. Every lookup runs in
+          the caller's transaction under RLS, and a missing, malformed, or forbidden object gives
+          the same 404 with the same body.
+        - Identity, role, permission, organization, and city scope come only from the verified
+          server-side session; nothing of that is read from the request. Request bodies forbid
+          unknown fields.
+        - Every route declares its permission (require_permission / require_any_permission);
+          decisions use permission codes, never role names.
+        - Responses are allow-lists; errors carry no internal detail; nothing logs contract text,
+          personal data, tokens, or connection strings.
+    - path: "src/lease_rag/infrastructure/**"
+      instructions: |
+        Database access with asyncpg, no ORM. Every statement is a constant string with bind
+        parameters; no SQL is built from request data or model output. Application tables are
+        read only inside a user transaction (RLS context); the runtime connects as lease_app.

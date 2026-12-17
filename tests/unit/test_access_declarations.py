@@ -25,10 +25,19 @@ PUBLIC = {"/health/live", "/health/ready"}
 DEV_PUBLIC = {"/auth/dev-users", "/auth/dev-login"}
 # A valid session, no particular permission.
 SESSION_ONLY = {"/me", "/auth/logout"}
-EXPECTED = {
+EXPECTED: dict[str, Permission | tuple[Permission, ...]] = {
     "/contracts": Permission.CONTRACT_READ,
     "/contracts/{contract_id}": Permission.CONTRACT_READ,
     "/search": Permission.CONTRACT_READ,
+    "/contracts/{contract_id}/versions": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/pending": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/pending/{contract_id}/confirm": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/needs-attention": Permission.CONTRACT_ASSIGN_CITY,
+    "/cities": (Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE),
+    "/admin/cities": Permission.CITY_MANAGE,
+    "/admin/cities/{city_id}": Permission.CITY_MANAGE,
+    "/admin/users": (Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES),
+    "/admin/users/{user_id}": (Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES),
 }
 
 
@@ -49,16 +58,23 @@ def paths(app: FastAPI) -> set[str]:
     return {route.path for route in api_routes(app.routes)}
 
 
-def declared(app: FastAPI) -> dict[str, list[Permission | None]]:
-    rules: dict[str, list[Permission | None]] = {}
+Declared = list[Permission | tuple[Permission, ...] | None]
+
+
+def declared(app: FastAPI) -> dict[str, list[Declared]]:
+    """For every path, the declarations of EACH of its routes (one per method set): a path
+    served by GET and POST is two routes, and both are checked."""
+    rules: dict[str, list[Declared]] = {}
     for route in api_routes(app.routes):
         pending, found = [route.dependant], []
         while pending:
             dependant = pending.pop()
             if isinstance(dependant.call, Requirement):
                 found.append(dependant.call.permission)
+                # The transaction commits before the response is sent (see deps.py).
+                assert dependant.scope == "function", f"{route.path}: bind with scope='function'"
             pending.extend(dependant.dependencies)
-        rules[route.path] = found
+        rules.setdefault(route.path, []).append(found)
     return rules
 
 
@@ -70,13 +86,16 @@ def test_every_route_declares_a_permission_or_is_on_the_public_list() -> None:
     # The schema is a second, independent list of what the application serves.
     assert sorted(app.openapi()["paths"]) == sorted(rules)
     assert set(rules) == PUBLIC | DEV_PUBLIC | SESSION_ONLY | set(EXPECTED)
-    for path, found in rules.items():
-        if path in PUBLIC | DEV_PUBLIC:
-            assert found == [], path
-        elif path in SESSION_ONLY:
-            assert found == [None], path
-        else:
-            assert found == [EXPECTED[path]], path
+    for path, routes in rules.items():
+        for found in routes:
+            if path in PUBLIC | DEV_PUBLIC:
+                assert found == [], path
+            elif path in SESSION_ONLY:
+                assert found == [None], path
+            else:
+                assert found == [EXPECTED[path]], path
+    # Two methods on one path are two routes.
+    assert len(rules["/admin/cities"]) == 2
 
 
 def test_production_has_no_development_login_route() -> None:

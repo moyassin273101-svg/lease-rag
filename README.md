@@ -109,6 +109,21 @@ docker compose --env-file .env.dev --profile api down   # stop; the data stays i
 docker compose --env-file .env.dev --profile api down -v   # stop and delete the database
 ```
 
+**Administration (Phase 5b).** The rent manager confirms the city and the contract number of a
+waiting contract in one step (`GET /admin/pending`, `POST /admin/pending/{id}/confirm`), sees the
+document versions whose processing needs attention (`GET /admin/needs-attention`), and manages
+cities (`/admin/cities`) and the cities and active flag of existing users (`/admin/users`; no user
+is created here). Every change is checked and audited by a database function. A contract's
+`status` (`active`, `expired`, `renewed`) is derived, never set by hand. Shapes:
+[docs/design/frontend-api-needs.md](docs/design/frontend-api-needs.md).
+
+**Search at target size (development only).** `python -m lease_rag.dev.loadgen` fills a
+**separate, disposable** development database (migrated and seeded) with 1,000 synthetic contracts
+and 50,000 passages; `python -m lease_rag.dev.measure_search` prints p50/p95 of `POST /search` and
+of the search statement for a city user and a read-all user. Both refuse to run outside
+`LEASE_ENVIRONMENT=development`. Results: [docs/design/phase5b-plan.md](docs/design/phase5b-plan.md)
+section 14.
+
 **Ingestion (Phase 4, synthetic contracts only).** Three sandbox containers read the PDF (A0:
 structure checks; A1: text layer; A2: OCR with Tesseract) without network access, credentials, or
 a writable root file system; the loader writes pages, fields, and chunks as `lease_ingest`, which

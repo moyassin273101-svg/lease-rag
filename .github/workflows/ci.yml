@@ -422,6 +422,67 @@ jobs:
       - name: npm audit (high and critical fail)
         run: npm audit --audit-level=high
 
+  e2e:
+    # Browser checks of the frontend against the compose development stack with the synthetic
+    # seed (frontend/e2e/README.md). NOT part of ci-summary yet: it informs, it does not block
+    # (F-76). No repository secret: the credentials are generated on the runner, and the
+    # development login takes a user name of the seed and no password.
+    name: e2e (Playwright against the compose dev stack, not required)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          # No dependency cache: a shared cache is a way for one run to influence another.
+          package-manager-cache: false
+      - name: Start the development stack (db, migrate, seed, api)
+        run: |
+          set -euo pipefail
+          sh scripts/dev/init-env.sh
+          docker build --quiet --tag lease-rag-api:local .
+          docker compose --env-file .env.dev up --detach --wait db
+          docker compose --env-file .env.dev run --rm migrate
+          docker compose --env-file .env.dev run --rm seed
+          docker compose --env-file .env.dev --profile api up --detach --wait api
+      - name: Install locked frontend dependencies
+        working-directory: frontend
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Install Chromium for the locked Playwright version
+        working-directory: frontend
+        # The browser build is the one the locked @playwright/test version names.
+        run: npx playwright install --with-deps chromium
+      - name: Start the Vite dev server
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          nohup npm run dev > "$RUNNER_TEMP/vite.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS --max-time 2 -o /dev/null http://127.0.0.1:5173/; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::the Vite dev server did not start"
+          tail -n 50 "$RUNNER_TEMP/vite.log"
+          exit 1
+      - name: Playwright
+        working-directory: frontend
+        env:
+          # User names of the synthetic development seed (no passwords exist).
+          E2E_USER_A: city_a
+          E2E_USER_B: city_b
+          E2E_ADMIN: admin
+          E2E_INACTIVE: inactive
+        run: npm run test:e2e
+      - name: API log on failure (request lines only; the API logs no content)
+        if: failure()
+        run: docker compose --env-file .env.dev --profile api logs --no-color --tail 80 api
+      - name: Stop the stack
+        if: always()
+        run: docker compose --env-file .env.dev --profile api down --volumes
+
   ci-summary:
     # The single check to require in branch protection.
     name: ci-summary

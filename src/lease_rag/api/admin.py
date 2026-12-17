@@ -1,0 +1,440 @@
+"""Administration: the confirmation queue, versions that need attention, cities and users.
+
+Every route declares its permission; the ``authz`` function behind a change checks it again,
+validates, and writes the audit row (who, when, old and new values). Nothing in a request names
+the acting user, a role, or a permission, and bodies refuse unknown fields.
+
+An object the caller cannot act on gives one ``404``: unknown, malformed, out of the caller's
+scope, already handled, reserved. A refusal that an ``authz`` function already audited is
+returned, not raised, so that its audit row is committed with the request's transaction.
+
+Users are provisioned elsewhere (ADR-0012): no route creates one, and access is decided by
+permissions, never by a role name (role names in the user list are display data).
+"""
+
+import base64
+import binascii
+import datetime
+from http import HTTPStatus
+from typing import Annotated, Any, Final
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+from lease_rag.api.deps import RequestContext, require_any_permission, require_permission
+from lease_rag.api.errors import error_response
+from lease_rag.api.me import CityOut
+from lease_rag.domain.permissions import Permission
+from lease_rag.infrastructure import admin_repository as store
+from lease_rag.infrastructure.repositories import CityRow
+
+router = APIRouter(tags=["admin"])
+
+MAX_PAGE_SIZE: Final = 100
+DEFAULT_PAGE_SIZE: Final = 20
+MAX_VARIANTS: Final = 50
+MAX_USER_CITIES: Final = 200
+_MAX_CURSOR_LENGTH: Final = 128
+# last_manager: the change would leave no active person who can manage users.
+_CONFLICTS: Final = frozenset({"duplicate", "number_conflict", "last_manager"})
+
+_Cursor = Annotated[str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")]
+_Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
+# No control character: PostgreSQL refuses NUL in text, and a name has no use for the others.
+_Name = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$"
+    ),
+]
+_ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function")
+_CITIES = Depends(require_permission(Permission.CITY_MANAGE), scope="function")
+_USERS = Depends(
+    require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES), scope="function"
+)
+_CITY_LIST = Depends(
+    require_any_permission(Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE),
+    scope="function",
+)
+
+
+# ---------------------------------------------------------------------------- shapes
+class SuggestionOut(BaseModel):
+    city: CityOut
+    confidence: float
+    method: str
+
+
+class NumberReadingOut(BaseModel):
+    # The contract number as read from the document, for the administrator to confirm or fix.
+    value: str
+    page: int
+    confidence: float
+
+
+class PendingOut(BaseModel):
+    id: UUID
+    # The provisional number until the confirmation replaces it.
+    contract_number: str
+    page_count: int
+    received_at: datetime.date
+    suggestion: SuggestionOut | None
+    number_reading: NumberReadingOut | None
+
+
+class PendingListOut(BaseModel):
+    items: list[PendingOut]
+    next_cursor: str | None
+
+
+class ConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    city_id: UUID
+    # "DOC-" starts provisional numbers and is refused; no control characters.
+    contract_number: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=64,
+            pattern=r"^[^\x00-\x1f\x7f]+$",
+        ),
+    ]
+
+    @field_validator("contract_number")
+    @classmethod
+    def _not_provisional(cls, value: str) -> str:
+        if value.startswith("DOC-"):
+            raise ValueError("a provisional number")
+        return value
+
+
+class AttentionOut(BaseModel):
+    contract_id: UUID
+    contract_number: str
+    city: CityOut
+    version: int
+    # A code: the error class of the last attempt, or "no_searchable_text".
+    reason: str
+    since: datetime.datetime
+
+
+class AttentionListOut(BaseModel):
+    items: list[AttentionOut]
+    next_cursor: str | None
+
+
+class CityListOut(BaseModel):
+    items: list[CityOut]
+
+
+class AdminCityOut(CityOut):
+    is_system: bool
+    is_active: bool
+    variants: list[str]
+
+
+class AdminCityListOut(BaseModel):
+    items: list[AdminCityOut]
+
+
+class CityCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,31}$")]
+    name: _Name
+    name_ar: _Name
+
+
+class CityPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: _Name | None = None
+    name_ar: _Name | None = None
+    is_active: StrictBool | None = None
+    # Spelling variants are only added; none is removed (OPEN-5).
+    add_variants: list[_Name] = Field(default_factory=list, max_length=MAX_VARIANTS)
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> "CityPatchIn":
+        # {"name": null} or {"add_variants": []} changes nothing: refused like an empty body.
+        if (
+            self.name is None
+            and self.name_ar is None
+            and self.is_active is None
+            and not self.add_variants
+        ):
+            raise ValueError("no field given")
+        return self
+
+
+class AdminUserOut(BaseModel):
+    id: UUID
+    display_name: str
+    is_active: bool
+    cities: list[CityOut]
+    # Display data. Access is decided by permissions.
+    roles: list[str]
+
+
+class AdminUserListOut(BaseModel):
+    items: list[AdminUserOut]
+
+
+class UserPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_active: StrictBool | None = None
+    # The full set of the user's cities after the change.
+    city_ids: list[UUID] | None = Field(default=None, max_length=MAX_USER_CITIES)
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> "UserPatchIn":
+        if self.is_active is None and self.city_ids is None:
+            raise ValueError("no field given")
+        return self
+
+
+# ---------------------------------------------------------------------------- helpers
+def _encode_cursor(when: datetime.datetime, row_id: UUID) -> str:
+    return base64.urlsafe_b64encode(f"{when.isoformat()}|{row_id}".encode("ascii")).decode("ascii")
+
+
+def _decode_cursor(cursor: str | None) -> tuple[datetime.datetime, UUID] | None:
+    """The position to continue after. Anything malformed is a validation error."""
+    if cursor is None:
+        return None
+    try:
+        when, _, row_id = (
+            base64.urlsafe_b64decode(cursor.encode("ascii")).decode("ascii").partition("|")
+        )
+        parsed = datetime.datetime.fromisoformat(when)
+        if parsed.tzinfo is None:
+            raise ValueError("no time zone")
+        # In UTC here: a value that leaves the years 1 to 9999 there is malformed, not an error
+        # of the database driver later.
+        return parsed.astimezone(datetime.UTC), UUID(row_id)
+    except (ValueError, OverflowError, binascii.Error) as error:
+        raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY) from error
+
+
+def _uuid(value: str) -> UUID | None:
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _refusal(result: str) -> JSONResponse | None:
+    """The response for an ``authz`` answer other than ``ok``. The reason itself is not sent."""
+    if result == "ok":
+        return None
+    kind, _, reason = result.partition(":")
+    if kind == "denied" or reason == "self":
+        return error_response(HTTPStatus.FORBIDDEN)
+    if reason == "invalid_argument":
+        return error_response(HTTPStatus.UNPROCESSABLE_ENTITY)
+    if reason in _CONFLICTS:
+        # Neutral: nothing about the other contract or city, readable by the caller or not.
+        return error_response(HTTPStatus.CONFLICT)
+    return error_response(HTTPStatus.NOT_FOUND)
+
+
+def _city(row: CityRow) -> CityOut:
+    return CityOut(id=row.id, code=row.code, name=row.name, name_ar=row.name_ar)
+
+
+def _admin_city(row: store.AdminCityRow) -> AdminCityOut:
+    return AdminCityOut(
+        **_city(row.city).model_dump(),
+        is_system=row.is_system,
+        is_active=row.is_active,
+        variants=list(row.variants),
+    )
+
+
+def _admin_user(row: store.AdminUserRow, cities: dict[UUID, CityRow]) -> AdminUserOut:
+    held = sorted((cities[city] for city in row.city_ids if city in cities), key=lambda c: c.code)
+    return AdminUserOut(
+        id=row.id,
+        display_name=row.display_name,
+        is_active=row.is_active,
+        cities=[_city(city) for city in held],
+        roles=list(row.roles),
+    )
+
+
+# ---------------------------------------------------------------------------- confirmation queue
+@router.get("/admin/pending")
+async def list_pending_contracts(
+    context: Annotated[RequestContext, _ASSIGN],
+    limit: _Limit = DEFAULT_PAGE_SIZE,
+    cursor: _Cursor = None,
+) -> PendingListOut:
+    """Contracts that wait for their city and number, oldest first. No total is returned."""
+    rows = await store.list_pending(context.tx, _decode_cursor(cursor), limit + 1)
+    page = rows[:limit]
+    return PendingListOut(
+        items=[
+            PendingOut(
+                id=row.id,
+                contract_number=row.contract_number,
+                page_count=row.page_count,
+                received_at=row.received_at.date(),
+                suggestion=None
+                if row.suggestion is None
+                else SuggestionOut(
+                    city=_city(row.suggestion.city),
+                    confidence=row.suggestion.confidence,
+                    method=row.suggestion.method,
+                ),
+                number_reading=None
+                if row.number_reading is None
+                else NumberReadingOut(
+                    value=row.number_reading.value,
+                    page=row.number_reading.page,
+                    confidence=row.number_reading.confidence,
+                ),
+            )
+            for row in page
+        ],
+        next_cursor=_encode_cursor(page[-1].received_at, page[-1].id)
+        if len(rows) > limit
+        else None,
+    )
+
+
+@router.post(
+    "/admin/pending/{contract_id}/confirm",
+    status_code=HTTPStatus.NO_CONTENT,
+    response_model=None,
+)
+async def confirm_pending_contract(
+    contract_id: str, body: ConfirmIn, context: Annotated[RequestContext, _ASSIGN]
+) -> Response:
+    """Confirm or correct the city and the number of a waiting contract, in one transaction."""
+    parsed = _uuid(contract_id)
+    if parsed is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    result = await store.confirm_contract(context.tx, parsed, body.city_id, body.contract_number)
+    return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
+
+
+@router.get("/admin/needs-attention")
+async def list_versions_needing_attention(
+    context: Annotated[RequestContext, _ASSIGN],
+    limit: _Limit = DEFAULT_PAGE_SIZE,
+    cursor: _Cursor = None,
+) -> AttentionListOut:
+    """Document versions whose processing failed for good or produced no searchable text."""
+    rows = await store.list_attention(
+        context.tx, context.principal, _decode_cursor(cursor), limit + 1
+    )
+    page = rows[:limit]
+    await store.audit_attention(context.tx, page)
+    return AttentionListOut(
+        items=[
+            AttentionOut(
+                contract_id=row.contract_id,
+                contract_number=row.contract_number,
+                city=_city(row.city),
+                version=row.version,
+                reason=row.reason,
+                since=row.since,
+            )
+            for row in page
+        ],
+        next_cursor=_encode_cursor(page[-1].since, page[-1].document_id)
+        if len(rows) > limit
+        else None,
+    )
+
+
+# ---------------------------------------------------------------------------- cities
+@router.get("/cities")
+async def list_assignable_cities(context: Annotated[RequestContext, _CITY_LIST]) -> CityListOut:
+    """The cities a contract can be confirmed into: active ones, without the reserved city."""
+    rows = await store.list_cities(context.tx)
+    return CityListOut(
+        items=[_city(row.city) for row in rows if row.is_active and not row.is_system]
+    )
+
+
+def _only[T](rows: list[T]) -> T:
+    """The row a write just changed. If the readback does not see it, the answer is the same 404
+    as for a missing object (and the request transaction rolls back), never an IndexError."""
+    if len(rows) != 1:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    return rows[0]
+
+
+@router.get("/admin/cities")
+async def list_cities(context: Annotated[RequestContext, _CITIES]) -> AdminCityListOut:
+    """Every city with its spelling variants. The reserved city is listed and read-only."""
+    return AdminCityListOut(items=[_admin_city(row) for row in await store.list_cities(context.tx)])
+
+
+@router.post("/admin/cities", status_code=HTTPStatus.CREATED, response_model=AdminCityOut)
+async def create_city(body: CityCreateIn, context: Annotated[RequestContext, _CITIES]) -> Any:
+    refused = _refusal(await store.add_city(context.tx, body.code, body.name, body.name_ar))
+    if refused is not None:
+        return refused
+    created = [row for row in await store.list_cities(context.tx) if row.city.code == body.code]
+    return _admin_city(_only(created))
+
+
+@router.patch("/admin/cities/{city_id}", response_model=AdminCityOut)
+async def update_city(
+    city_id: str, body: CityPatchIn, context: Annotated[RequestContext, _CITIES]
+) -> Any:
+    """Change names or the active flag, or add spelling variants. Not for the reserved city."""
+    parsed = _uuid(city_id)
+    if parsed is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    refused = _refusal(
+        await store.update_city(
+            context.tx, parsed, body.name, body.name_ar, body.is_active, body.add_variants
+        )
+    )
+    if refused is not None:
+        return refused
+    updated = [row for row in await store.list_cities(context.tx) if row.city.id == parsed]
+    return _admin_city(_only(updated))
+
+
+# ---------------------------------------------------------------------------- users
+@router.get("/admin/users")
+async def list_users(context: Annotated[RequestContext, _USERS]) -> AdminUserListOut:
+    """The people who can sign in, with their cities. No address and no login subject."""
+    cities = await store.city_catalogue(context.tx)
+    return AdminUserListOut(
+        items=[_admin_user(row, cities) for row in await store.list_users(context.tx)]
+    )
+
+
+@router.patch("/admin/users/{user_id}", response_model=AdminUserOut)
+async def update_user(
+    user_id: str, body: UserPatchIn, context: Annotated[RequestContext, _USERS]
+) -> Any:
+    """Switch another person on or off (``user:manage``) or set their cities
+    (``user:manage_cities``). The function checks the permission of each given field."""
+    parsed = _uuid(user_id)
+    if parsed is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    refused = _refusal(await store.update_user(context.tx, parsed, body.is_active, body.city_ids))
+    if refused is not None:
+        return refused
+    cities = await store.city_catalogue(context.tx)
+    updated = [row for row in await store.list_users(context.tx) if row.id == parsed]
+    return _admin_user(_only(updated), cities)

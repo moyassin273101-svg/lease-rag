@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from lease_rag import __version__
-from lease_rag.api import auth, contracts, health, me, search
+from lease_rag.api import admin, auth, contracts, health, me, search
 from lease_rag.api.errors import register_exception_handlers
 from lease_rag.api.middleware import (
     REQUEST_ID_HEADER,
@@ -81,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(me.router)
         app.include_router(contracts.router)
         app.include_router(search.router)
+        app.include_router(admin.router)
         if settings.dev_auth:
             # Development login (ADR-0012). The settings accept dev_auth only when the
             # environment is "development"; anywhere else the process does not start.
