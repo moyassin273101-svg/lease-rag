@@ -311,6 +311,63 @@ $$;
 -- person. NULL leaves a value as it is. Everything is checked before anything changes; the
 -- cities change through grant_city and revoke_city, which write their own audit rows. No user
 -- is created here.
+-- authz.revoke_role (0015) with one change: it takes the manager lock (class 5024) before its
+-- last-manager check, as authz.update_user does for a deactivation, so two managers cannot
+-- remove each other's access in overlapping transactions (review of #21).
+CREATE OR REPLACE FUNCTION authz.revoke_role(p_user_id uuid, p_role_id uuid) RETURNS text
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    c_action CONSTANT text := 'role.revoke';
+    v_actor uuid;
+    v_denied text := authz._authorize(c_action, 'user:manage', 'user', p_user_id::text);
+BEGIN
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    v_actor := authz._actor();
+    IF p_user_id IS NULL OR p_role_id IS NULL THEN
+        RETURN authz._reject(c_action, 'invalid_argument', 'user', NULL);
+    END IF;
+    IF p_user_id = v_actor THEN
+        RETURN authz._reject(c_action, 'self', 'user', p_user_id::text);
+    END IF;
+    IF NOT authz._is_person(p_user_id) THEN
+        RETURN authz._reject(c_action, 'unknown_user', 'user', p_user_id::text);
+    END IF;
+    IF authz._is_reserved_role(p_role_id) THEN
+        RETURN authz._reject(c_action, 'reserved_role', 'user', p_user_id::text);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM app.user_roles ur WHERE ur.user_id = p_user_id AND ur.role_id = p_role_id) THEN
+        RETURN authz._reject(c_action, 'no_change', 'user', p_user_id::text);
+    END IF;
+    -- Every change that can take user management away from someone runs under one lock, taken
+    -- before any row lock (one order, no deadlock). Under it the actor is checked again (another
+    -- manager may have deactivated them meanwhile) and the count below sees committed changes.
+    PERFORM pg_advisory_xact_lock(5024, 1);
+    v_denied := authz._authorize(c_action, 'user:manage', 'user', p_user_id::text);
+    IF v_denied IS NOT NULL THEN
+        RETURN v_denied;
+    END IF;
+    -- At least one active person must still be able to manage users afterwards.
+    IF NOT EXISTS (
+        SELECT 1
+        FROM app.users u
+        JOIN app.user_roles ur       ON ur.user_id = u.id
+        JOIN app.role_permissions rp ON rp.role_id = ur.role_id
+        JOIN app.permissions p       ON p.id = rp.permission_id
+        WHERE u.is_active AND NOT u.is_service AND p.code = 'user:manage'
+          AND NOT (ur.user_id = p_user_id AND ur.role_id = p_role_id)
+    ) THEN
+        RETURN authz._reject(c_action, 'last_manager', 'user', p_user_id::text);
+    END IF;
+    DELETE FROM app.user_roles ur WHERE ur.user_id = p_user_id AND ur.role_id = p_role_id;
+    PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'user', p_user_id::text,
+                         jsonb_build_object('role_id', p_role_id));
+    RETURN 'ok';
+END
+$$;
+
 CREATE FUNCTION authz.update_user(
     p_user_id uuid, p_is_active boolean, p_city_ids uuid[]
 ) RETURNS text
@@ -351,6 +408,27 @@ BEGIN
     -- An unknown user and a service principal get the same answer.
     IF NOT authz._is_person(p_user_id) THEN
         RETURN authz._reject(c_action, 'unknown_user', 'user', p_user_id::text);
+    END IF;
+    -- A deactivation can take user management away: it runs under the manager lock (as
+    -- authz.revoke_role), taken before any row lock. Under it the actor is checked again, and at
+    -- least one other active person must still be able to manage users afterwards.
+    IF p_is_active IS FALSE THEN
+        PERFORM pg_advisory_xact_lock(5024, 1);
+        v_denied := authz._authorize(c_action, 'user:manage', 'user', p_user_id::text);
+        IF v_denied IS NOT NULL THEN
+            RETURN v_denied;
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1
+            FROM app.users u
+            JOIN app.user_roles ur       ON ur.user_id = u.id
+            JOIN app.role_permissions rp ON rp.role_id = ur.role_id
+            JOIN app.permissions p       ON p.id = rp.permission_id
+            WHERE u.is_active AND NOT u.is_service AND p.code = 'user:manage'
+              AND u.id <> p_user_id
+        ) THEN
+            RETURN authz._reject(c_action, 'last_manager', 'user', p_user_id::text);
+        END IF;
     END IF;
     -- NO KEY: two administrators who change each other must not deadlock on the foreign key
     -- check of their audit rows; changes of one user are still serialized.

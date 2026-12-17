@@ -45,7 +45,8 @@ DEFAULT_PAGE_SIZE: Final = 20
 MAX_VARIANTS: Final = 50
 MAX_USER_CITIES: Final = 200
 _MAX_CURSOR_LENGTH: Final = 128
-_CONFLICTS: Final = frozenset({"duplicate", "number_conflict"})
+# last_manager: the change would leave no active person who can manage users.
+_CONFLICTS: Final = frozenset({"duplicate", "number_conflict", "last_manager"})
 
 _Cursor = Annotated[str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")]
 _Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
