@@ -178,11 +178,32 @@ def test_t26_a_suggestion_changes_nothing(app_sql: Sql, owner: Owner) -> None:
     assert "SYN-0009" not in visible(app_sql, "city_a")
 
 
+def _confirm_number(owner: Owner, contract: object) -> None:
+    owner.run(
+        ("app.contracts",),
+        "UPDATE app.contracts SET number_confirmed_at = now() WHERE id = $1 RETURNING id",
+        contract,
+    )
+
+
+def test_a_contract_without_a_confirmed_number_is_not_assigned_a_city_alone(
+    app_sql: Sql, owner: Owner
+) -> None:
+    """It stays in the confirmation queue until authz.confirm_contract sets city and number
+    together (review of #21)."""
+    marker = owner.audit_marker()
+    assert app_sql.call(ADMIN, ASSIGN, SYN9, JEDDAH) == "rejected:number_not_confirmed"
+    assert derived_cities(owner, SYN9) == {UNASSIGNED_CITY_ID}
+    (row,) = owner.audit_since(marker)
+    assert (row["action"], row["reason_code"]) == ("contract.assign_city", "number_not_confirmed")
+
+
 @pytest.mark.parametrize(("target", "verdict"), [(JEDDAH, "confirmed"), (RIYADH, "corrected")])
 def test_t26_assignment_by_a_permitted_user(
     app_sql: Sql, owner: Owner, target: object, verdict: str
 ) -> None:
     owner.drop_read_all("admin")  # so that only the assignment-queue branch shows SYN-0009
+    _confirm_number(owner, SYN9)  # only a contract with a confirmed number is assigned here
     marker = owner.audit_marker()
     assert app_sql.call(ADMIN, ASSIGN, SYN9, target) == "ok"
 
@@ -245,4 +266,51 @@ def test_t27_nothing_can_write_a_suggestion_or_apply_one(
     code path; the setting that would enable it is refused (tests/unit/test_config.py)."""
     assert not app_sql.fetchval(
         "SELECT pg_catalog.has_table_privilege($1, 'app.city_suggestions', $2)", role, privilege
+    )
+
+
+# ------------------------------------------------------------------ inactive cities (F-104)
+def _switch_off(owner: Owner, city: object) -> None:
+    owner.run(("app.cities",), "UPDATE app.cities SET is_active = false WHERE id = $1", city)
+
+
+def test_f104_an_inactive_city_takes_no_new_contract_and_no_new_grant(
+    app_sql: Sql, owner: Owner
+) -> None:
+    _switch_off(owner, JEDDAH)
+    marker = owner.audit_marker()
+    grant = "SELECT authz.grant_city($1, $2)"
+    assert app_sql.call(ADMIN, ASSIGN, SYN9, JEDDAH) == "rejected:invalid_city"
+    assert app_sql.call(ADMIN, MOVE, SYN6, JEDDAH) == "rejected:invalid_city"
+    assert app_sql.call(ADMIN, grant, user_id("nocity"), JEDDAH) == "rejected:invalid_city"
+    assert derived_cities(owner, SYN9) == {UNASSIGNED_CITY_ID}
+    assert derived_cities(owner, SYN6) == {DAMMAM}
+    assert visible(app_sql, "nocity") == []
+    assert [
+        (row["action"], row["outcome"], row["reason_code"]) for row in owner.audit_since(marker)
+    ] == [
+        ("contract.assign_city", "rejected", "invalid_city"),
+        ("contract.move", "rejected", "invalid_city"),
+        ("city.grant", "rejected", "invalid_city"),
+    ]
+
+
+def test_f104_contracts_of_an_inactive_city_stay_readable_and_can_be_moved(
+    app_sql: Sql, owner: Owner
+) -> None:
+    before = visible(app_sql, "city_b")
+    assert "SYN-0006" in before
+    _switch_off(owner, DAMMAM)
+    # The users who hold the city read its contracts as before.
+    assert visible(app_sql, "city_b") == before
+    marker = owner.audit_marker()
+    assert app_sql.call(ADMIN, MOVE, SYN6, RIYADH) == "ok"
+    assert derived_cities(owner, SYN6) == {RIYADH}
+    assert "SYN-0006" in visible(app_sql, "city_a")
+    (row,) = owner.audit_since(marker)
+    assert (row["action"], row["outcome"]) == ("contract.move", "ok")
+    assert row["detail"] == {"from_city_id": str(DAMMAM), "to_city_id": str(RIYADH)}
+    # A grant that exists can still be taken away.
+    assert (
+        app_sql.call(ADMIN, "SELECT authz.revoke_city($1, $2)", user_id("city_b"), DAMMAM) == "ok"
     )

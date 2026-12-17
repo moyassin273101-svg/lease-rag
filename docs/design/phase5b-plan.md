@@ -194,12 +194,18 @@ separate database of the local container. `POST /search` is measured as a city u
 
 ## 11. Questions for the Architect
 
+(Question 3 is decided, see below. Question 2 is decided for P-16: `authz.link_renewal`.)
+
 1. Re-processing target (§3.4).
 2. Nothing sets `renews_contract_id`: `authz.link_renewal` (ADR-0006) is not built and the
    confirmation body has no such field. The status `renewed` is derived and tested, but no route
    can produce it yet.
 3. `cities.is_active = false`: built as "not offered and not accepted for a new assignment or a
-   new user grant; existing contracts and grants are untouched". Confirm.
+   new user grant; existing contracts and grants are untouched". **Decided 2026-12-16 (F-104,
+   HANDOFF §4):** confirmed, and extended to every path: `authz.assign_contract_city`,
+   `authz.move_contract` (into the city) and `authz.grant_city` refuse it, the loader does not
+   suggest it, and the confirmation queue does not show a stored suggestion of it. Contracts of
+   the city stay readable for its users and can be moved out by the administrator (audited).
 4. City variants can be added, not removed (no delete path exists for reference data).
 
 ## 12. Results (PR-1)
@@ -232,3 +238,38 @@ Built as planned in sections 3 to 5, with these differences:
   `test_register_arguments_name_an_item_for_every_file`.
 - **Numbers.** 840 tests, coverage 90.9%. 97 policies (three added), three functions added,
   23 migrations. Evaluation: recall@1/@3/@5/@10 = 0.67 / 1.00 / 1.00 / 1.00.
+
+## 13. Results (PR-2)
+
+Built as planned in sections 6 and 7 (migration `0024_admin_confirmation.sql`, not
+destructive), with these points:
+
+- **Reads stay under RLS.** The queue, the versions that need attention and the version list
+  are plain statements of the runtime role. Only what RLS does not open to it goes through a
+  function: `authz.list_users`, `authz.list_cities` (spelling variants), `authz.is_renewed`.
+- **Changes are one function call each**, so that a refusal changes nothing:
+  `authz.confirm_contract`, `authz.update_city`, `authz.update_user`. A new city uses the
+  existing `authz.add_city`. `update_user` changes cities through the existing `grant_city`
+  and `revoke_city` (no new `DELETE` path), after it checked everything.
+- **No new grant for the runtime role** except `EXECUTE` on the six functions. The definer role
+  got `UPDATE` on three columns of `contracts`, three of `cities`, one of `users`, and
+  `SELECT (display_name)` on `users`; two policies were added (99 in all).
+- **A refusal that a function audited is returned, not raised** (`api/errors.error_response`),
+  so the audit row is committed with the request.
+- **Routes may name several permissions** (`require_any_permission`): the user routes and
+  `GET /cities`.
+- **`GET /cities`** was added for the queue's city select (frontend-api-needs.md §2).
+- **Seed.** A seeded contract with a city counts as confirmed. Two seeded end dates moved into
+  the future (`SYN-0002`, `SYN-0006`) so that the data set holds all three statuses.
+- **Existing rows** keep `number_confirmed_at` empty (the migration cannot know who confirmed
+  them): F-106.
+- **Tests.** `tests/db/test_api_admin.py` (54 cases): session and permission on every route;
+  the queue and its cursor; `test_a_confirmation_sets_city_and_number_in_one_step_and_is_audited`;
+  `test_a_confirmation_of_anything_out_of_reach_is_one_404`; `test_a_number_in_use_is_a_neutral_409`;
+  `test_needs_attention_lists_marked_versions_in_the_callers_scope`; the city and user tests
+  (`…_refused_cleanly`, `test_each_field_of_a_user_change_needs_its_own_permission`);
+  `test_the_status_is_derived_from_the_renewal_and_the_end_date`;
+  `test_the_renewing_contract_is_named_only_to_a_caller_who_can_read_it`;
+  `test_only_a_confirmed_live_contract_renews`;
+  `test_is_renewed_answers_only_for_a_readable_contract`; the two version tests.
+- **Numbers.** 894 tests, coverage 91.7%. 99 policies, 53 definer functions, 24 migrations.

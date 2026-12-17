@@ -63,6 +63,9 @@ VIA_FETCH_NO_ACTOR: Final = (
 )
 # The loader's read of the city list (reference data for the city suggestion, M5).
 HOLDS_INGEST: Final = _holds("contract:ingest")
+# The same for the cities themselves, active ones only: an inactive city is never suggested
+# (F-104).
+HOLDS_INGEST_ACTIVE_CITY: Final = f"(is_active AND {HOLDS_INGEST})"
 VIA_BOOTSTRAP: Final = "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)"
 VIA_BOOTSTRAP_NO_ACTOR: Final = (
     "(pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text) AND (actor_user_id IS "
@@ -84,6 +87,9 @@ OWN_ROLE_PERMISSIONS: Final = (
 OWN_ROWS: Final = "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
 VIA_AUTHZ_NOT_SYSTEM: Final = (
     "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_system))"
+)
+VIA_AUTHZ_NOT_SERVICE: Final = (
+    "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (NOT is_service))"
 )
 VIA_MAINT_NO_ACTOR: Final = (
     "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
@@ -117,6 +123,7 @@ APPROVED: Final = {
     "VIA_FETCH": VIA_FETCH,
     "VIA_FETCH_NO_ACTOR": VIA_FETCH_NO_ACTOR,
     "HOLDS_INGEST": HOLDS_INGEST,
+    "HOLDS_INGEST_ACTIVE_CITY": HOLDS_INGEST_ACTIVE_CITY,
     "VIA_BOOTSTRAP": VIA_BOOTSTRAP,
     "VIA_BOOTSTRAP_NO_ACTOR": VIA_BOOTSTRAP_NO_ACTOR,
     "ACTIVE": ACTIVE,
@@ -126,6 +133,7 @@ APPROVED: Final = {
     "OWN_ROLE_PERMISSIONS": OWN_ROLE_PERMISSIONS,
     "OWN_ROWS": OWN_ROWS,
     "VIA_AUTHZ_NOT_SYSTEM": VIA_AUTHZ_NOT_SYSTEM,
+    "VIA_AUTHZ_NOT_SERVICE": VIA_AUTHZ_NOT_SERVICE,
     "VIA_MAINT_NO_ACTOR": VIA_MAINT_NO_ACTOR,
     "VIA_MAINT_EXPIRED_SESSION": VIA_MAINT_EXPIRED_SESSION,
     "VIA_MAINT_OLDER_THAN_15_MINUTES": VIA_MAINT_OLDER_THAN_15_MINUTES,

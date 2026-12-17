@@ -3,6 +3,7 @@
 The client never receives a stack trace, an exception message, SQL, or an internal detail string.
 """
 
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
@@ -36,12 +37,21 @@ def _status_code_name(status_code: int) -> tuple[str, str]:
     return status.name.lower(), status.phrase
 
 
+def error_response(status_code: int, headers: Mapping[str, str] | None = None) -> JSONResponse:
+    """The response of an HTTP error: the standard phrase of the status and nothing else.
+
+    A handler returns it (instead of raising) when the refusal was already written to the audit
+    log in the request's transaction: a raised error rolls that transaction back.
+    """
+    code, phrase = _status_code_name(status_code)
+    return JSONResponse(error_body(code, phrase), status_code=status_code, headers=headers)
+
+
 async def _http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, StarletteHTTPException):
         return internal_error_response()
-    code, phrase = _status_code_name(exc.status_code)
     # exc.detail is not sent: it may be an internal message. The standard phrase is enough.
-    return JSONResponse(error_body(code, phrase), status_code=exc.status_code, headers=exc.headers)
+    return error_response(exc.status_code, exc.headers)
 
 
 async def _validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:

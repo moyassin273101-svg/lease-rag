@@ -122,8 +122,10 @@ async def _seed_contract_row(
     city_id = UNASSIGNED_CITY_ID if contract.city is None else city_ids[contract.city]
     await connection.execute(
         "INSERT INTO app.contracts (id, contract_number, city_id, status, renews_contract_id, "
-        "effective_from, effective_to, archived, archived_at, archived_by) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING",
+        "effective_from, effective_to, archived, archived_at, archived_by, number_confirmed_at) "
+        # A seeded contract with a city stands for one whose number a person confirmed.
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $11 THEN now() END) "
+        "ON CONFLICT DO NOTHING",
         contract_id,
         contract.number,
         city_id,
@@ -134,6 +136,7 @@ async def _seed_contract_row(
         contract.archived,
         _ARCHIVED_AT if contract.archived else None,
         dev_id("user", _ARCHIVED_BY) if contract.archived else None,
+        contract.city is not None,
     )
     return contract_id
 

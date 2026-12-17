@@ -43,6 +43,16 @@ class ContractRow:
     own_access: bool
     page_count: int | None = None
     newer_version_pending: bool = False
+    # The contract that renews this one, when the caller can read it too.
+    renewed_by: "RenewalRow | None" = None
+
+
+@dataclass(frozen=True)
+class RenewalRow:
+    contract_id: UUID
+    contract_number: str
+    # False when the caller reads the renewing contract only through contract:read_all.
+    own_access: bool
 
 
 async def load_principal(tx: UserTransaction) -> Principal | None:
@@ -125,12 +135,22 @@ async def audit(
     )
 
 
+# status is derived, never stored (OPEN-24): renewed when a contract with a confirmed number
+# renews this one (authz.is_renewed answers that also when the caller cannot read the renewing
+# contract), else expired when the end date has passed, else active. The stored column
+# contracts.status is not read.
+# renewed_by_*: the renewing contract, read here under RLS, so it is NULL for a caller who
+# cannot read it. Written out in both statements (c is the contract).
 # own_access: whether the caller could read the contract without contract:read_all, i.e. the
 # other branches of the ARCHIVE_AWARE_SELECT policy (0014) over the caller's own rows ($3: user,
 # $4: holds contract:assign_city, $5: holds contract:archive, from the loaded principal). RLS
 # already decided that the row is visible; this column only decides whether the read is audited.
 _LIST_CONTRACTS = (
-    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, c.archived, "
+    "SELECT c.id, c.contract_number, c.effective_from, c.effective_to, c.archived, "
+    "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
+    "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
     "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $3) "
@@ -138,6 +158,15 @@ _LIST_CONTRACTS = (
     "                          AND $4::boolean))) "
     " OR (c.archived AND $5::boolean)) AS own_access "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
+    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $3) "
+    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $4::boolean)) AS own_access "
+    "                   FROM app.contracts n "
+    "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
+    "                     AND NOT n.archived "
+    "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
     "WHERE ($1::text IS NULL OR c.contract_number > $1) "
     "ORDER BY c.contract_number LIMIT $2"
 )
@@ -147,7 +176,11 @@ _LIST_CONTRACTS = (
 # Same own_access rule ($2: user, $3: assign_city, $4: archive). Pages belong to a document
 # version; the count is the current version's (F-88), zero while no version is current.
 _GET_CONTRACT = (
-    "SELECT c.id, c.contract_number, c.status, c.effective_from, c.effective_to, c.archived, "
+    "SELECT c.id, c.contract_number, c.effective_from, c.effective_to, c.archived, "
+    "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
+    "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
     "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $2) "
@@ -163,6 +196,15 @@ _GET_CONTRACT = (
     "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
     "  AS newer_version_pending "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
+    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $2) "
+    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $3::boolean)) AS own_access "
+    "                   FROM app.contracts n "
+    "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
+    "                     AND NOT n.archived "
+    "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
     "WHERE c.id = $1"
 )
 # One row per contract read only through contract:read_all: identifiers only, no content.
@@ -187,6 +229,11 @@ def _contract(row: Row, page_count: int | None = None, newer: bool = False) -> C
         own_access=row["own_access"],
         page_count=page_count,
         newer_version_pending=newer,
+        renewed_by=None
+        if row["renewed_by_id"] is None
+        else RenewalRow(
+            row["renewed_by_id"], row["renewed_by_number"], bool(row["renewed_by_own"])
+        ),
     )
 
 
@@ -195,6 +242,11 @@ async def _audit_read_all(
 ) -> None:
     """Audit the reads that only contract:read_all allowed, in the request's transaction."""
     ids = [contract.id for contract in contracts if not contract.own_access]
+    # The renewing contract named in a row is read too (its ID and number).
+    for contract in contracts:
+        renewal = contract.renewed_by
+        if renewal is not None and not renewal.own_access and renewal.contract_id not in ids:
+            ids.append(renewal.contract_id)
     if ids:
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, ids, operation)
 

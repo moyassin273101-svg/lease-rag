@@ -1,6 +1,7 @@
 """Helpers of the database tests. The fixtures and the rules are in ``conftest.py``."""
 
 import asyncio
+import datetime
 import json
 import os
 from collections.abc import Iterator
@@ -196,6 +197,7 @@ class Owner:
             )
             for contract in CONTRACTS
         ]
+        seeded = {contract_id(contract.number): contract for contract in CONTRACTS}
         with self._sql.transaction(commit=True):
             self._sql.execute("SET LOCAL ROLE lease_db_owner")
             for lift in _LIFT_FORCE.values():
@@ -249,12 +251,23 @@ class Owner:
                 self._sql.execute(
                     "UPDATE app.contracts SET city_id = $2, archived = $3, "
                     "archived_at = CASE WHEN $3 THEN coalesce(archived_at, now()) END, "
-                    "archived_by = CASE WHEN $3 THEN coalesce(archived_by, $4) END "
-                    "WHERE id = $1",
+                    "archived_by = CASE WHEN $3 THEN coalesce(archived_by, $4) END, "
+                    # A confirmation (P-15) changes the number and marks it confirmed; a test
+                    # may also change what a contract renews and when it ends.
+                    "contract_number = $5, renews_contract_id = $6, effective_to = $8, "
+                    "number_confirmed_by = NULL, "
+                    "number_confirmed_at = CASE WHEN $7 THEN coalesce(number_confirmed_at, now()) "
+                    "END WHERE id = $1",
                     contract,
                     city,
                     archived,
                     user_id("admin"),
+                    seeded[contract].number,
+                    None
+                    if seeded[contract].renews is None
+                    else contract_id(str(seeded[contract].renews)),
+                    seeded[contract].city is not None,
+                    datetime.date.fromisoformat(seeded[contract].effective_to),
                 )
             self._sql.execute(
                 "ALTER TABLE app.contracts ENABLE TRIGGER contracts_never_back_to_unassigned"
@@ -276,6 +289,26 @@ class Owner:
                 "DELETE FROM app.cities WHERE NOT is_system AND id <> ALL($1::uuid[])",
                 [city_id(city.code) for city in CITIES],
             )
+            # Two steps: names are unique, and a test may have given one seeded city the name of
+            # another, so every seeded city first gets a random temporary name (one that no
+            # stored name can match), then its seeded names.
+            for city in CITIES:
+                self._sql.execute(
+                    "UPDATE app.cities SET name = 'reset ' || gen_random_uuid(), "
+                    "name_ar = 'reset ' || gen_random_uuid() "
+                    "WHERE id = $1 AND (name, name_ar) IS DISTINCT FROM ($2, $3)",
+                    city_id(city.code),
+                    city.name,
+                    city.name_ar,
+                )
+            for city in CITIES:
+                self._sql.execute(
+                    "UPDATE app.cities SET name = $2, name_ar = $3, is_active = true "
+                    "WHERE id = $1 AND (name, name_ar, is_active) IS DISTINCT FROM ($2, $3, true)",
+                    city_id(city.code),
+                    city.name,
+                    city.name_ar,
+                )
             for force in _SET_FORCE.values():
                 self._sql.execute(force)
         self._sql._run(seed(self._sql._connection))
