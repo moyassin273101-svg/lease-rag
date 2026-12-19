@@ -11,6 +11,7 @@ from uuid import UUID
 
 from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure.db import Row, UserTransaction
+from lease_rag.search.fusion import Ranking, fuse
 
 
 @dataclass(frozen=True)
@@ -304,80 +305,195 @@ class ChunkHit:
     newer_version_pending: bool
 
 
-# Keyword search over chunks. RLS decides which chunks exist for the caller; archived contracts
+@dataclass(frozen=True)
+class SearchTuning:
+    """How many candidates each arm brings and how they are fused (settings, phase6-plan 5)."""
+
+    keyword_candidates: int  # chunks ranked by the tsvector after the cheap scan (F-108)
+    depth: int  # length of each ranked list given to the fusion
+    rrf_k: int
+    keyword_weight: float
+    vector_weight: float
+    ef_search: int
+
+
+# Keyword candidates (F-108). RLS decides which chunks exist for the caller; archived contracts
 # are left out for everyone. $1: search terms (letters and digits only, from
-# lease_rag.search.text.query_terms) joined into one OR query; quote_literal makes each a quoted
-# tsquery word. Only the chunks of a contract's current version and run are searched, so a
-# re-processed contract is not listed twice. own_access as in _LIST_CONTRACTS ($3 user, $4
-# assign_city); archived rows never reach it. newer_version_pending: a version with a higher
-# number than the current one is registered (queued, failed, or without text).
-# Ranking: the sum over the matched query terms of ln(1 + matched chunks / chunks with the term),
-# so a rare term (a contract number, a name) outweighs words every contract has; ts_rank_cd
-# (frequency and proximity) breaks ties. The counts are taken over the rows the user may read
-# (RLS), so the order tells nothing about other cities.
-_SEARCH_CHUNKS = (
-    "WITH terms AS (SELECT DISTINCT t.term, to_tsquery('simple'::regconfig, quote_literal(t.term)) "
-    "                 AS q FROM unnest($1::text[]) AS t(term)), "
+# lease_rag.search.text.query_terms); quote_literal makes each a quoted tsquery word. Only the
+# chunks of a contract's current version and run are searched (phase5b-plan 3), so a re-processed
+# contract is not listed twice.
+#
+# Why two steps: under RLS the text-match operator is not leakproof, so its GIN index is never
+# used (F-93) and every visible row is read. search_tsv is stored out of line (TOAST), and
+# reading it for 50,000 rows alone costs about 250 ms. search_keys (migration 0026) is the
+# chunk's lexemes as 32-bit hashes, small and stored in the row. Step 1 scans it once: for each
+# visible current chunk, a bit mask of the query terms it holds. A chunk's score depends only on
+# its mask, and a query has few distinct masks, so the term frequencies, the weights and the
+# scores are computed per mask, not per (chunk, term) pair (at 50,000 chunks and six common words
+# those pairs alone cost more than the target). Step 2 reads search_tsv for the best $3
+# candidates only: it confirms the match (a hash can collide) and adds ts_rank_cd as the
+# tie-break. At most 16 distinct terms count, in the order given: the mask is written out as
+# one CASE per term slot, each slot's hashes an uncorrelated subquery computed once. That costs
+# a few array tests per row; a per-row subquery over the terms cost about 3 microseconds a row.
+#
+# Ranking (unchanged from P-15): the sum over the matched query terms of
+# ln(1 + matched chunks / chunks with the term), so a rare term (a contract number, a name)
+# outweighs words every contract has; the rarest terms decide which chunks become candidates.
+# The counts are taken over the rows the user may read (RLS), so the order tells nothing about
+# other cities. Returns chunk IDs, best first, at most $2.
+_KEYWORD_CANDIDATES = (
+    "WITH given AS (SELECT t.term, min(t.ord) AS ord "
+    "               FROM unnest($1::text[]) WITH ORDINALITY AS t(term, ord) GROUP BY t.term), "
+    "hashed AS (SELECT g.term, g.ord, "
+    "                  ARRAY(SELECT hashtext(l) FROM unnest(tsvector_to_array("
+    "                          to_tsvector('simple'::regconfig, g.term))) AS l) AS keys "
+    "           FROM given g), "
+    "numbered AS (SELECT h.term, h.keys, (row_number() OVER (ORDER BY h.ord) - 1)::integer AS slot "
+    "             FROM hashed h WHERE cardinality(h.keys) > 0), "
+    "usable AS (SELECT term, keys, slot, (1::bigint << slot) AS bit "
+    "           FROM numbered WHERE slot < 16), "
     "query AS (SELECT to_tsquery('simple'::regconfig, string_agg(quote_literal(term), ' | ')) "
-    "            AS q FROM terms), "
-    "matched AS (SELECT ch.id, ch.contract_id, ch.chunk_index, "
-    "                   ts_rank_cd(ch.search_tsv, query.q) AS density, ch.search_tsv "
-    "            FROM query, app.contract_chunks ch "
-    # A scalar subquery, so the GIN index takes the query as its condition.
-    "            WHERE ch.search_tsv @@ (SELECT q FROM query) AND NOT ch.archived "
-    # The current passages (phase5b-plan 3): the chunks of the current run of the contract's
-    # current document version, as the loader recorded them. Chunks of other versions and runs
-    # stay stored and are never returned.
-    "              AND EXISTS ("
-    "                SELECT 1 FROM app.contract_documents d "
-    "                WHERE d.id = ch.document_id AND d.is_current "
-    "                  AND d.current_run_id = ch.extraction_run_id)), "
-    # One pass over the matched chunks (F-93): each (chunk, term) pair carries what the ranking
-    # needs, the weight of a term comes from a window over its pairs, and the passage text is
-    # read for the returned rows only. Joining the matched chunks to their scores made the
-    # statement quadratic in the number of matched chunks.
-    "pairs AS (SELECT m.id, m.contract_id, m.chunk_index, m.density, terms.term "
-    "          FROM matched m JOIN terms ON m.search_tsv @@ terms.q), "
-    "weighted AS (SELECT p.id, p.contract_id, p.chunk_index, p.density, "
-    "                    ln(1 + (SELECT count(*) FROM matched)::float8 "
-    "                           / count(*) OVER (PARTITION BY p.term)) AS weight "
-    "             FROM pairs p), "
-    "scores AS (SELECT w.id, w.contract_id, w.chunk_index, w.density, sum(w.weight) AS score "
-    "           FROM weighted w GROUP BY w.id, w.contract_id, w.chunk_index, w.density), "
-    "best AS (SELECT s.id, s.contract_id, s.chunk_index, s.density, s.score, "
-    "                c.contract_number, c.city_id "
-    "         FROM scores s JOIN app.contracts c ON c.id = s.contract_id "
-    "         ORDER BY s.score DESC, s.density DESC, c.contract_number, s.chunk_index "
-    "         LIMIT $2) "
-    "SELECT b.contract_id, b.contract_number, ci.name_ar AS city_name_ar, ch.page_from, ch.text, "
-    "(b.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $3) "
-    " OR (b.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $4::boolean)) "
+    "                   AS q, "
+    "                 (SELECT array_agg(DISTINCT k) FROM usable, unnest(usable.keys) AS k) AS keys "
+    "          FROM usable), "
+    # The current runs are one uncorrelated subquery: with "IS TRUE" around it the planner keeps
+    # it as a hashed set built once, instead of a probe of contract_documents per chunk (that
+    # probe cost more than the scan) or a join whose row estimate under RLS is far too low (it
+    # chose a nested loop that ran past the statement timeout).
+    "marked AS MATERIALIZED ("
+    "  SELECT ch.id, NULLIF("
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 0) "
+    "      THEN 1 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 1) "
+    "      THEN 2 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 2) "
+    "      THEN 4 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 3) "
+    "      THEN 8 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 4) "
+    "      THEN 16 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 5) "
+    "      THEN 32 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 6) "
+    "      THEN 64 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 7) "
+    "      THEN 128 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 8) "
+    "      THEN 256 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 9) "
+    "      THEN 512 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 10) "
+    "      THEN 1024 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 11) "
+    "      THEN 2048 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 12) "
+    "      THEN 4096 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 13) "
+    "      THEN 8192 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 14) "
+    "      THEN 16384 ELSE 0 END | "
+    "    CASE WHEN ch.search_keys @> (SELECT keys FROM usable WHERE slot = 15) "
+    "      THEN 32768 ELSE 0 END "
+    "  , 0) AS mask "
+    "  FROM app.contract_chunks ch "
+    "  WHERE ch.search_keys && (SELECT keys FROM query) AND NOT ch.archived "
+    "    AND ((ch.document_id, ch.extraction_run_id) IN ("
+    "           SELECT d.id, d.current_run_id FROM app.contract_documents d "
+    "           WHERE d.is_current)) IS TRUE), "
+    "masks AS (SELECT mask, count(*) AS n FROM marked WHERE mask IS NOT NULL GROUP BY mask), "
+    "weights AS (SELECT u.bit, "
+    "                   ln(1 + (SELECT sum(n) FROM masks)::float8 / sum(m.n)) AS weight "
+    "            FROM usable u JOIN masks m ON m.mask & u.bit <> 0 GROUP BY u.bit), "
+    "scores AS (SELECT m.mask, sum(w.weight) AS score "
+    "           FROM masks m JOIN weights w ON m.mask & w.bit <> 0 GROUP BY m.mask), "
+    "candidates AS (SELECT k.id, s.score FROM marked k JOIN scores s ON s.mask = k.mask "
+    "               ORDER BY s.score DESC, k.id LIMIT $3) "
+    "SELECT c.id "
+    "FROM candidates c "
+    "JOIN app.contract_chunks ch ON ch.id = c.id "
+    "JOIN app.contracts co ON co.id = ch.contract_id "
+    "CROSS JOIN query "
+    "WHERE ch.search_tsv @@ query.q "
+    "ORDER BY c.score DESC, ts_rank_cd(ch.search_tsv, query.q) DESC, co.contract_number, "
+    "         ch.chunk_index "
+    "LIMIT $2"
+)
+
+# Vector candidates: the nearest current chunks by cosine distance, under the same RLS policy as
+# the chunks (migration 0025). The HNSW index yields rows in distance order and the policy
+# filters them; hnsw.iterative_scan (set for this transaction only) keeps scanning until $2 rows
+# have passed. $1: the query vector as a pgvector literal (lease_rag.infrastructure.vectors).
+_VECTOR_CANDIDATES = (
+    "SELECT e.chunk_id "
+    "FROM app.chunk_embeddings e "
+    "WHERE NOT e.archived "
+    "  AND EXISTS (SELECT 1 FROM app.contract_documents d "
+    "              WHERE d.id = e.document_id AND d.is_current "
+    "                AND d.current_run_id = e.extraction_run_id) "
+    "ORDER BY e.embedding OPERATOR(ext.<=>) $1::ext.vector "
+    "LIMIT $2"
+)
+# Transaction-local (third argument true): the next transaction on the pooled connection starts
+# from the server defaults again.
+_VECTOR_SCAN_SETTINGS = (
+    "SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), "
+    "       set_config('hnsw.ef_search', $1::text, true)"
+)
+
+# What the response shows for the chosen chunks, read again under RLS. own_access as in
+# _LIST_CONTRACTS ($2 user, $3 assign_city); archived rows never reach it.
+# newer_version_pending: a version with a higher number than the current one is registered
+# (queued, failed, or without text).
+_CHUNK_DETAILS = (
+    "SELECT ch.id, ch.contract_id, c.contract_number, ci.name_ar AS city_name_ar, ch.page_from, "
+    "       ch.text, "
+    "(c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $2) "
+    " OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $3::boolean)) "
     "  AS own_access, "
-    "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = b.contract_id "
+    "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = ch.contract_id "
     "        AND n.version > COALESCE((SELECT o.version FROM app.contract_documents o "
-    "                                  WHERE o.contract_id = b.contract_id AND o.is_current), 0)) "
+    "                                  WHERE o.contract_id = ch.contract_id AND o.is_current), 0)) "
     "  AS newer_version_pending "
-    "FROM best b "
-    "JOIN app.contract_chunks ch ON ch.id = b.id "
-    "JOIN app.cities ci ON ci.id = b.city_id "
-    "ORDER BY b.score DESC, b.density DESC, b.contract_number, b.chunk_index"
+    "FROM app.contract_chunks ch "
+    "JOIN app.contracts c ON c.id = ch.contract_id "
+    "JOIN app.cities ci ON ci.id = c.city_id "
+    "WHERE ch.id = ANY($1::uuid[]) AND NOT ch.archived"
 )
 
 
-async def search_chunks(
-    tx: UserTransaction, principal: Principal, terms: list[str], limit: int
-) -> list[ChunkHit]:
-    """The best-matching chunks the current user may read. Audits reads that only
-    contract:read_all allowed (OPEN-16), once per contract."""
+async def keyword_candidates(
+    tx: UserTransaction, terms: list[str], depth: int, candidates: int
+) -> list[UUID]:
+    """The best keyword matches the current user may read, best first."""
     if not terms:
         return []
+    rows = await tx.fetch(_KEYWORD_CANDIDATES, terms, depth, max(depth, candidates))
+    return [row["id"] for row in rows]
+
+
+async def vector_candidates(
+    tx: UserTransaction, vector_literal: str, depth: int, ef_search: int
+) -> list[UUID]:
+    """The nearest chunks the current user may read, nearest first."""
+    await tx.execute(_VECTOR_SCAN_SETTINGS, str(max(ef_search, depth)))
+    rows = await tx.fetch(_VECTOR_CANDIDATES, vector_literal, depth)
+    return [row["chunk_id"] for row in rows]
+
+
+async def chunk_hits(
+    tx: UserTransaction, principal: Principal, chunk_ids: list[UUID]
+) -> list[ChunkHit]:
+    """The chunks in the given order, as far as the current user may read them. Audits reads
+    that only contract:read_all allowed (OPEN-16), once per contract."""
+    if not chunk_ids:
+        return []
     rows = await tx.fetch(
-        _SEARCH_CHUNKS,
-        terms,
-        limit,
+        _CHUNK_DETAILS,
+        chunk_ids,
         tx.user_id,
         Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
     )
+    by_id = {row["id"]: row for row in rows}
     hits = [
         ChunkHit(
             row["contract_id"],
@@ -388,9 +504,33 @@ async def search_chunks(
             row["own_access"],
             row["newer_version_pending"],
         )
-        for row in rows
+        for row in (by_id[chunk_id] for chunk_id in chunk_ids if chunk_id in by_id)
     ]
     only_read_all = sorted({hit.contract_id for hit in hits if not hit.own_access})
     if only_read_all:
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, only_read_all, "search")
     return hits
+
+
+async def search_chunks(
+    tx: UserTransaction,
+    principal: Principal,
+    terms: list[str],
+    limit: int,
+    tuning: SearchTuning,
+    vector_literal: str | None = None,
+) -> list[ChunkHit]:
+    """The best-matching chunks the current user may read: keyword candidates alone, or fused
+    with vector candidates when a query vector is given (Reciprocal Rank Fusion)."""
+    keyword = await keyword_candidates(
+        tx, terms, max(limit, tuning.depth), tuning.keyword_candidates
+    )
+    if vector_literal is None:
+        return await chunk_hits(tx, principal, keyword[:limit])
+    vector = await vector_candidates(tx, vector_literal, max(limit, tuning.depth), tuning.ef_search)
+    chosen = fuse(
+        [Ranking(keyword, tuning.keyword_weight), Ranking(vector, tuning.vector_weight)],
+        tuning.rrf_k,
+        limit,
+    )
+    return await chunk_hits(tx, principal, chosen)

@@ -10,6 +10,7 @@ from lease_rag.dev.evaluation import (
     Question,
     build_questions,
     evaluate,
+    paraphrase_questions,
     provisional_number,
     write_contracts,
 )
@@ -27,6 +28,26 @@ def test_the_default_set_has_more_than_forty_questions_of_both_families() -> Non
     assert {q.page for q in questions} == {1, 2, 3}
     assert len({q.text for q in questions}) == 48
     assert build_questions(contracts, 0)[0].kind == "text"
+
+
+def test_the_paraphrase_set_names_no_number_and_one_contract_per_question() -> None:
+    contracts = build_set(12, 7)
+    questions = paraphrase_questions(contracts, 3)
+    assert len(questions) == 20
+    assert {q.family for q in questions} == {"paraphrase"}
+    assert {q.page for q in questions} == {2, 3}
+    assert len({q.text for q in questions}) == 20
+    lessees = [next(f.value for f in c.fields if f.name == "lessee_name") for c in contracts]
+    for q in questions:
+        contract = next(c for c in contracts if c.key == q.contract_key)
+        assert contract.contract_number not in q.text
+        lessee = next(f.value for f in contract.fields if f.name == "lessee_name")
+        assert lessee in q.text
+        assert lessees.count(lessee) == 1  # the lessee names exactly one contract
+    # The same rule for scanned contracts as the other families.
+    scanned = {q.contract_key for q in build_questions(contracts, 3) if q.kind == "scanned"}
+    assert all((q.kind == "scanned") == (q.contract_key in scanned) for q in questions)
+    assert paraphrase_questions(contracts[:0], 3) == []
 
 
 def question(key: str, page: int, family: str = "lookup", kind: str = "text") -> Question:

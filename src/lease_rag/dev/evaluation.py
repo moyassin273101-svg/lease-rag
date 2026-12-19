@@ -1,4 +1,5 @@
-"""Retrieval evaluation on synthetic contracts (development only): recall@k of keyword search.
+"""Retrieval evaluation on synthetic contracts (development only): recall@k of keyword, vector
+and hybrid search.
 
     python -m lease_rag.dev.evaluation [--count 12] [--seed 7] [--scanned-every 3]
 
@@ -11,15 +12,20 @@ re-processing finds them. It runs the Stage A steps as local processes, WITHOUT 
 isolation of the compose sandboxes, for whatever job is queued: synthetic data and a development
 database only, and stop the compose loader first. It generates a synthetic set, registers and
 ingests it with the real Stage A steps and loader, asks the questions below as the development
-administrator through the same repository query the API uses (RLS applies), and prints a recall@k
-table. Nothing is sent anywhere; the questions and contracts are synthetic.
+administrator through the same repository queries the API uses (RLS applies), and prints a
+recall@k table per search mode: keyword candidates alone, vector candidates alone, and both fused
+(the API's hybrid search). The vector rows need the embedder (``LEASE_EMBEDDING_PROVIDER=local``);
+with the fake provider they are printed with a warning and mean nothing. Nothing is sent outside
+the internal network; the questions and contracts are synthetic.
 
-Two question families, each with a known contract and page:
+Three question families, each with a known contract and page:
 
 - ``lookup``: a value of one contract named by its number (the unit on page 1, the rent on
   page 2).
 - ``clause``: what a clause says in one contract, named by its number or by its lessee and unit
   (maintenance on page 2, vacating on page 3).
+- ``paraphrase`` (F-96, P-16): 20 questions without the contract number and without the clause's
+  own words; the contract is named by its lessee only.
 
 A question counts as found at k when one of the first k results is the expected contract AND the
 expected page.
@@ -49,9 +55,22 @@ KS: Final = (1, 3, 5, 10)
 Search = Callable[[str, int], Awaitable[list[tuple[str, int]]]]  # -> (contract number, page)
 
 
+# (question template, page of the clause). No contract number and none of the clause's words.
+PARAPHRASES: Final = (
+    ("هل يسترد {lessee} المبلغ الذي دفعه ضمانا عند المغادرة؟", 2),
+    ("من يدفع تكاليف إصلاح الأعطال في المكان الذي استأجره {lessee}؟", 2),
+    ("على كم قسط يسدد {lessee} الأجرة كل سنة؟", 2),
+    ("كيف يمدد {lessee} اتفاقه مع المالك لسنة أخرى؟", 3),
+    ("أين ينظر الخلاف إذا اختلف {lessee} مع المالك؟", 3),
+    ("ماذا يجب على {lessee} عند مغادرة العقار نهائيا؟", 3),
+    ("هل يحق لـ{lessee} أن يحول المكان إلى نشاط مختلف؟", 3),
+)
+PARAPHRASE_COUNT: Final = 20
+
+
 @dataclass(frozen=True)
 class Question:
-    family: str  # lookup | clause
+    family: str  # lookup | clause | paraphrase
     kind: str  # text | scanned
     text: str
     contract_key: str
@@ -85,6 +104,27 @@ def build_questions(contracts: Sequence[SyntheticContract], scanned_every: int) 
             ("clause", f"ما شروط إخلاء الوحدة في العقد رقم {number}؟", 3),
         ):
             questions.append(Question(family, kind, text, contract.key, page))
+    return questions
+
+
+def paraphrase_questions(
+    contracts: Sequence[SyntheticContract], scanned_every: int, count: int = PARAPHRASE_COUNT
+) -> list[Question]:
+    """``count`` paraphrase questions over the contracts whose lessee names one contract (a
+    renewal shares the lessee of the contract it renews)."""
+    lessees = Counter(_field(c, "lessee_name") for c in contracts)
+    unique = [
+        (position, c)
+        for position, c in enumerate(contracts, start=1)
+        if lessees[_field(c, "lessee_name")] == 1
+    ]
+    questions: list[Question] = []
+    for index in range(count if unique else 0):
+        position, contract = unique[index % len(unique)]
+        template, page = PARAPHRASES[index % len(PARAPHRASES)]
+        kind = "scanned" if scanned_every > 0 and position % scanned_every == 0 else "text"
+        text = template.format(lessee=_field(contract, "lessee_name"))
+        questions.append(Question("paraphrase", kind, text, contract.key, page))
     return questions
 
 
@@ -127,6 +167,7 @@ async def evaluate(
         ("all", lambda q: True),
         ("lookup", lambda q: q.family == "lookup"),
         ("clause", lambda q: q.family == "clause"),
+        ("paraphrase", lambda q: q.family == "paraphrase"),
         ("text-layer contracts", lambda q: q.kind == "text"),
         ("scanned contracts (OCR)", lambda q: q.kind == "scanned"),
     ]
@@ -220,15 +261,25 @@ def provisional_number(pdf: Path) -> str:
     return "DOC-" + hashlib.sha256(pdf.read_bytes()).hexdigest()[:16].upper()
 
 
+MODES: Final = ("keyword", "vector", "hybrid")
+
+
 async def _run(
     count: int, seed: int, scanned_every: int, show_misses: bool, shared_store: bool
-) -> Report:
+) -> dict[str, Report]:
     # Imported here: the functions above are used by tests that bring their own wiring.
+    from lease_rag.api.search import tuning
     from lease_rag.config import Settings
     from lease_rag.dev.data import dev_id
     from lease_rag.infrastructure.db import Database
     from lease_rag.infrastructure.pg import FetchSettings, IngestSettings, connect
-    from lease_rag.infrastructure.repositories import load_principal, search_chunks
+    from lease_rag.infrastructure.repositories import (
+        chunk_hits,
+        load_principal,
+        search_chunks,
+        vector_candidates,
+    )
+    from lease_rag.infrastructure.vectors import vector_literal
     from lease_rag.ingestion import sandbox
     from lease_rag.ingestion.loader import Loader, unique_worker
     from lease_rag.ingestion.register import Submission, register
@@ -285,7 +336,10 @@ async def _run(
         )
         try:
             # The configured provider (the local embedder), or the fake one in development.
-            embedder = build_embedder(EmbeddingSettings()) or FakeProvider(EMBEDDING_DIMENSION)
+            configured_embedder = build_embedder(EmbeddingSettings())
+            if configured_embedder is None:
+                sys.stdout.write("warning: no embedder configured; vector rows mean nothing\n")
+            embedder = configured_embedder or FakeProvider(EMBEDDING_DIMENSION)
             loader = Loader(connection, ingest, embedder=embedder, between_polls=stage_a)
             outcomes: list[str] = []
             while (outcome := await loader.run_once()) is not None:
@@ -299,19 +353,37 @@ async def _run(
                 "earlier ingestion, not from this run\n"
             )
 
-    database = await Database.connect(Settings())
+    settings = Settings()
+    database = await Database.connect(settings)
     administrator = dev_id("user", "admin")
+    search_tuning = tuning(settings)
     try:
 
-        async def search(query: str, limit: int) -> list[tuple[str, int]]:
-            async with database.user_transaction(administrator) as tx:
-                principal = await load_principal(tx)
-                if principal is None:
-                    raise RuntimeError("the development administrator is missing: run the seed")
-                hits = await search_chunks(tx, principal, query_terms(query), limit)
-                return [(hit.contract_number, hit.page) for hit in hits]
+        def searcher(mode: str) -> Search:
+            async def search(query: str, limit: int) -> list[tuple[str, int]]:
+                vector = None
+                if mode != "keyword":
+                    vector = vector_literal(await embedder.embed_query(query))
+                async with database.user_transaction(administrator) as tx:
+                    principal = await load_principal(tx)
+                    if principal is None:
+                        raise RuntimeError("the development administrator is missing: run seed")
+                    if mode == "vector" and vector is not None:
+                        nearest = await vector_candidates(
+                            tx, vector, limit, search_tuning.ef_search
+                        )
+                        hits = await chunk_hits(tx, principal, nearest)
+                    else:
+                        hits = await search_chunks(
+                            tx, principal, query_terms(query), limit, search_tuning, vector
+                        )
+                    return [(hit.contract_number, hit.page) for hit in hits]
 
-        questions = build_questions(contracts, scanned_every)
+            return search
+
+        questions = build_questions(contracts, scanned_every) + paraphrase_questions(
+            contracts, scanned_every
+        )
         # Score only when every contract of THIS evaluation is loaded: "nothing to claim" is
         # not that (another loader may hold a job, a retry may be waiting).
         wanted = sorted(numbers.values())
@@ -323,7 +395,10 @@ async def _run(
             await asyncio.sleep(_LOADED_POLL_SECONDS)
         else:
             raise NotLoaded(len(wanted) - len(loaded), len(wanted))
-        return await evaluate(search, questions, numbers, show_misses=show_misses)
+        return {
+            mode: await evaluate(searcher(mode), questions, numbers, show_misses=show_misses)
+            for mode in MODES
+        }
     finally:
         await database.close()
 
@@ -346,7 +421,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"{error}\n")
         return 2
     try:
-        report = asyncio.run(
+        reports = asyncio.run(
             _run(
                 arguments.count,
                 arguments.seed,
@@ -358,7 +433,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (StoreMissing, RuntimeError) as error:
         sys.stderr.write(f"{error}\n")
         return 1
-    sys.stdout.write(report.markdown() + "\n")
+    for mode, report in reports.items():
+        sys.stdout.write(f"\n{mode}\n\n{report.markdown()}\n")
     return 0
 
 

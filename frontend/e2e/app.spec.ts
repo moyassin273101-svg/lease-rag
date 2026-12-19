@@ -168,6 +168,32 @@ test('6. search, real endpoint: query only in the body; results only from A\'s c
   expect(history).not.toContain('عقد')
   expect(await page.locator('.search__snippet script').count()).toBe(0)
 
+  // Known phrases of the seed (P-16 item F; e2e/README.md, "Search"): one in a city of A, one in
+  // a city A cannot read. The first must be found, first; the second must never appear.
+  const known = 'صيانة المصاعد الكهربائية'
+  await input.fill(known)
+  const knownSent = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/search',
+  )
+  await page.getByRole('button', { name: 'بحث', exact: true }).click()
+  const knownBody = (await (await knownSent).json()) as {
+    results: { contract_number: string }[]
+  }
+  expect(knownBody.results[0]?.contract_number).toBe('SYN-0002')
+  await expect(
+    region.getByRole('list', { name: 'نتائج البحث' }).getByRole('listitem').first(),
+  ).toContainText('SYN-0002')
+  const foreign = await page.evaluate(async () => {
+    const response = await fetch('/api/search', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ query: 'تأمين المبنى ضد الحريق', limit: 20 }),
+    })
+    return (await response.json()) as { results: { contract_number: string }[] }
+  })
+  expect(foreign.results.map((result) => result.contract_number)).not.toContain('SYN-0006')
+
   await input.fill('ب'.repeat(600))
   expect((await input.inputValue()).length).toBe(500)
 })

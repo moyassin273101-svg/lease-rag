@@ -94,6 +94,16 @@ class Settings(BaseSettings):
     rate_limit_api_per_minute: int = Field(default=120, ge=1, le=10_000)
     # Searches per user and minute (Architect decision of 2026-12-15, within ADR-0010).
     rate_limit_search_per_minute: int = Field(default=30, ge=1, le=1_000)
+    # Hybrid search (P-16, ADR-0013, phase6-plan.md 5). Chosen on the spike's questions: keyword
+    # weight 1.0, vector weight 0.7, k = 60. The keyword arm ranks at most
+    # search_keyword_candidates chunks by their text (F-108); each arm gives the fusion
+    # search_depth chunks; search_ef_search is the HNSW candidate list of the vector arm.
+    search_rrf_k: int = Field(default=60, ge=1, le=1_000)
+    search_keyword_weight: float = Field(default=1.0, ge=0, le=10)
+    search_vector_weight: float = Field(default=0.7, ge=0, le=10)
+    search_keyword_candidates: int = Field(default=200, ge=20, le=5_000)
+    search_depth: int = Field(default=50, ge=20, le=500)
+    search_ef_search: int = Field(default=100, ge=20, le=1_000)
     # Language-model and embedding provider. Only the built-in fake exists (development and
     # tests); a hosted provider needs OPEN-7 and its own approval.
     llm_provider: Literal["none", "fake"] = "none"

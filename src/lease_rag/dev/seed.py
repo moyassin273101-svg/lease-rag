@@ -180,7 +180,8 @@ async def _seed_document_and_pages(connection: Any, contract: DevContract) -> UU
 
 
 async def _seed_extraction(connection: Any, contract: DevContract, document_id: UUID) -> None:
-    """One finished sync job (submitted by the service principal), one run, one field, one chunk."""
+    """One finished sync job (submitted by the service principal), one run, one field, one chunk
+    (two for a contract with a known search phrase)."""
     contract_id = dev_id("contract", contract.number)
     job_id = dev_id("job", f"{contract.number}:1")
     run_id = dev_id("run", f"{contract.number}:1")
@@ -238,6 +239,22 @@ async def _seed_extraction(connection: Any, contract: DevContract, document_id: 
         len(chunk_text),
         index_text(chunk_text),
     )
+    if contract.phrase is not None:
+        await connection.execute(
+            "INSERT INTO app.contract_chunks (id, contract_id, city_id, archived, document_id, "
+            "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end, "
+            "search_text) "
+            "SELECT $1, c.id, c.city_id, c.archived, $3, $4, 1, $5, 2, 2, 0, $6, $7 "
+            "FROM app.contracts c WHERE c.id = $2 "
+            "ON CONFLICT (id) DO UPDATE SET search_text = EXCLUDED.search_text",
+            dev_id("chunk", f"{contract.number}:1"),
+            contract_id,
+            document_id,
+            run_id,
+            contract.phrase,
+            len(contract.phrase),
+            index_text(contract.phrase),
+        )
     # The seeded version is the contract's current one, with this run (phase5b-plan.md 3) —
     # unless something was loaded since: a repeated seed takes nothing back from a later run or
     # a later version.

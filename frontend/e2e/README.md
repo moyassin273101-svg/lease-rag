@@ -35,6 +35,22 @@ E2E_USER_A=city_a E2E_USER_B=city_b E2E_ADMIN=admin E2E_INACTIVE=inactive npm ru
 Scenario 6 checks the real `POST /api/search`. On a development stack without the endpoint
 (main before PR #17) it answers 404 or 405 and the scenario is skipped with that reason.
 
+The seed (`src/lease_rag/dev/data.py`, `SEARCH_PHRASES`) gives three processed, city-assigned
+synthetic contracts one known phrase each, in a second chunk on page 2 that does not carry the
+contract number. Every word of a phrase occurs in no other seeded chunk, so a search for the
+phrase has exactly one expected contract:
+
+| Contract | City | Phrase |
+|---|---|---|
+| SYN-0002 | Riyadh (user A) | صيانة المصاعد الكهربائية على المؤجر طوال مدة الإيجار |
+| SYN-0004 | Jeddah (user A) | تسليم مفاتيح المستودع الشمالي قبل نهاية الشهر |
+| SYN-0006 | Dammam (user B) | تأمين المبنى ضد الحريق يدفعه المستأجر سنويا |
+
+Scenario 6 expects user A to find SYN-0002 first for part of its phrase, and never to see
+SYN-0006 for part of its phrase. The stack embeds the seeded chunks after the API is up
+(`docker compose --env-file .env.dev --profile api run --rm backfill-embeddings`), so the
+search is hybrid as in the application; without that step it still finds the phrases by keyword.
+
 The Vite dev server uses the real search client too. To work on the search screen without the
 backend endpoint, start it with the mock: `VITE_SEARCH_MOCK=1 npm run dev`. The production build
 never contains the mock (`npm run check:bundle`).

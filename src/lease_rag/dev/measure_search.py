@@ -3,13 +3,15 @@
     python -m lease_rag.dev.measure_search [--contracts 1000] [--runs 40] [--plans]
 
 Needs the separate development database that ``lease_rag.dev.loadgen`` filled, the API settings
-of ``.env.dev`` with ``LEASE_DEV_AUTH=true``, and the development requirements. Two measurements,
-each as a city user (two of ten cities) and as a user who reads everything
-(``contract:read_all``):
+of ``.env.dev`` with ``LEASE_DEV_AUTH=true``, and the development requirements. For the hybrid
+rows the ``LEASE_EMBEDDING_*`` settings must name the embedder and every chunk must have its
+embedding (``lease_rag.infrastructure.backfill_embeddings``). Two measurements, each as a city
+user (two of ten cities) and as a user who reads everything (``contract:read_all``):
 
 1. ``POST /search`` through the real application in this process (session, rate limit, RLS, the
-   audit row of a read-all read, snippet building): wall time per request.
-2. The search statement alone as the runtime role with the user context set, under
+   audit row of a read-all read, snippet building): wall time per request, keyword only and
+   hybrid (the query embedding included).
+2. The keyword statement alone as the runtime role with the user context set, under
    ``EXPLAIN (ANALYZE, BUFFERS)``: execution time with the planner free to use the GIN index,
    and with bitmap scans switched off in that transaction (a GIN index can only be used through
    a bitmap scan, so this is the statement without the index).
@@ -31,7 +33,7 @@ from uuid import UUID
 from lease_rag.dev.data import dev_id
 from lease_rag.dev.loadgen import lessee_of, number_of
 from lease_rag.dev.synthetic import NotDevelopment, require_development
-from lease_rag.infrastructure.repositories import _SEARCH_CHUNKS
+from lease_rag.infrastructure.repositories import _KEYWORD_CANDIDATES
 from lease_rag.search.text import query_terms
 
 USERS: Final = {"city user": "city_a", "read_all": "reader"}
@@ -39,8 +41,10 @@ KINDS: Final = ("rare", "number", "name", "clause", "common")
 GIN_INDEX: Final = "contract_chunks_search_tsv_idx"
 _ORIGIN: Final = "http://testserver"
 _LIMIT: Final = 10
+_CANDIDATES: Final = 200  # Settings.search_keyword_candidates
+_DEPTH: Final = 50  # Settings.search_depth
 # The statement of the API under EXPLAIN: two constants of the code base, no input.
-_PLAN: Final = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + _SEARCH_CHUNKS
+_PLAN: Final = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + _KEYWORD_CANDIDATES
 
 
 def query(kind: str, step: int, contracts: int) -> str:
@@ -92,7 +96,6 @@ def plan_facts(explained: Any) -> dict[str, Any]:
 
 async def measure_statement(contracts: int, runs: int, show_plans: bool) -> list[list[str]]:
     from lease_rag.config import Settings
-    from lease_rag.domain.permissions import Permission
     from lease_rag.infrastructure.db import Database
     from lease_rag.infrastructure.repositories import load_principal
 
@@ -120,13 +123,7 @@ async def measure_statement(contracts: int, runs: int, show_plans: bool) -> list
                             # reaches it; the values travel as bind parameters. A second copy
                             # of the statement text would measure something else over time.
                             # nosemgrep: lease-rag-sql-built-from-strings
-                            explained = await tx.fetchval(
-                                _PLAN,
-                                terms,
-                                _LIMIT,
-                                user,
-                                Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
-                            )
+                            explained = await tx.fetchval(_PLAN, terms, _DEPTH, _CANDIDATES)
                         if step >= 2:  # the first two warm the cache
                             facts.append(plan_facts(explained))
                         if show_plans and step == 2:
@@ -153,6 +150,17 @@ async def measure_statement(contracts: int, runs: int, show_plans: bool) -> list
 
 
 def measure_api(contracts: int, runs: int) -> list[list[str]]:
+    from lease_rag.providers.embedding import EmbeddingSettings, build_embedder
+
+    rows = _measure_api(contracts, runs, "keyword", None)
+    embedder = build_embedder(EmbeddingSettings())
+    if embedder is None:
+        sys.stderr.write("no embedder configured: hybrid rows skipped\n")
+        return rows
+    return rows + _measure_api(contracts, runs, "hybrid", embedder)
+
+
+def _measure_api(contracts: int, runs: int, mode: str, embedder: object) -> list[list[str]]:
     from fastapi.testclient import TestClient
 
     from lease_rag.config import Settings
@@ -167,7 +175,7 @@ def measure_api(contracts: int, runs: int) -> list[list[str]]:
         session_cookie_path="/",
     )
     rows: list[list[str]] = []
-    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+    with TestClient(create_app(settings, embedder), raise_server_exceptions=False) as client:
         for label, username in USERS.items():
             client.cookies.clear()
             login = client.post(
@@ -193,6 +201,7 @@ def measure_api(contracts: int, runs: int) -> list[list[str]]:
                 rows.append(
                     [
                         label,
+                        mode,
                         kind,
                         f"{percentile(times, 0.5):.1f}",
                         f"{percentile(times, 0.95):.1f}",
@@ -223,8 +232,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     statement = asyncio.run(measure_statement(arguments.contracts, arguments.runs, arguments.plans))
     api = measure_api(arguments.contracts, arguments.runs)
     sys.stdout.write("\nPOST /search, wall time in this process (ms)\n\n")
-    sys.stdout.write(table(("user", "query", "p50", "p95", "results", "failed"), api))
-    sys.stdout.write("\nSearch statement, EXPLAIN (ANALYZE, BUFFERS) execution time (ms)\n\n")
+    sys.stdout.write(table(("user", "search", "query", "p50", "p95", "results", "failed"), api))
+    sys.stdout.write("\nKeyword statement, EXPLAIN (ANALYZE, BUFFERS) execution time (ms)\n\n")
     sys.stdout.write(
         table(
             ("user", "query", "mode", "p50", "p95", "GIN used", "seq scan", "hit", "read"),

@@ -2277,6 +2277,19 @@
    ]
   },
   {
+   "name": "app.search_keys(p_text text)",
+   "owner": "lease_db_owner",
+   "security_definer": false,
+   "volatility": "i",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_db_owner=X/lease_db_owner",
+    "lease_ingest_rw=X/lease_db_owner"
+   ]
+  },
+  {
    "name": "authz._actor()",
    "owner": "lease_authz_definer",
    "security_definer": true,

@@ -122,6 +122,26 @@ services:
       LEASE_DB_SSLMODE: disable
       LEASE_DB_MIGRATOR_PASSWORD: ${LEASE_DB_MIGRATOR_PASSWORD:?}
 
+  # Embeds the current chunks that have none (P-16): the seed's chunks, or every chunk after a
+  # model change. Idempotent and resumable. Needs the embedder, so run it with its profile:
+  #   docker compose --env-file .env.dev --profile api run --rm backfill-embeddings
+  backfill-embeddings:
+    <<: *tool
+    command: ["python", "-m", "lease_rag.infrastructure.backfill_embeddings"]
+    # The default network for the database; "embed" (no route out) for the embedder.
+    networks: ["default", "embed"]
+    depends_on:
+      db:
+        condition: service_healthy
+      embedder:
+        condition: service_healthy
+    environment:
+      <<: *embedding-client
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_MIGRATOR_PASSWORD: ${LEASE_DB_MIGRATOR_PASSWORD:?}
+
   purge:
     <<: *tool
     command: ["python", "-m", "lease_rag.infrastructure.purge"]

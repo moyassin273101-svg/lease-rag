@@ -1,24 +1,36 @@
-"""Keyword search over the chunks the current user may read (Phase 5a).
+"""Search over the chunks the current user may read (Phase 5a; hybrid since P-16).
 
 ``POST /search`` — the query travels in the body, never in the URL, so it reaches no access log,
 proxy log, or browser history. Which chunks exist for the caller is decided by the database (RLS
 under the user's context), exactly as for ``/contracts``; archived contracts are left out. The
 query text is not logged and not written to the audit log.
 
+Keyword candidates and, when a query embedder is configured, vector candidates are fused by
+Reciprocal Rank Fusion (phase6-plan.md 5); both arms run in the caller's transaction under RLS.
+If the query embedding fails, the answer comes from the keyword candidates alone and only that
+fact is logged, never the query.
+
 Response fields are an allow-list: no score, no total, no chunk or document ID.
 """
 
+import logging
 from typing import Annotated, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from lease_rag.api.deps import RequestContext, RouteLimit, require_permission
+from lease_rag.config import Settings
 from lease_rag.domain.permissions import Permission
-from lease_rag.infrastructure.repositories import search_chunks
+from lease_rag.infrastructure.repositories import SearchTuning, search_chunks
+from lease_rag.infrastructure.vectors import vector_literal
 from lease_rag.log import request_id_var
+from lease_rag.ports.llm import EmbeddingProvider
+from lease_rag.providers.local_embedder import EmbedderUnavailable
 from lease_rag.search.text import query_terms, snippet
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -61,9 +73,33 @@ class SearchOut(BaseModel):
     request_id: str
 
 
+def tuning(settings: Settings) -> SearchTuning:
+    return SearchTuning(
+        keyword_candidates=settings.search_keyword_candidates,
+        depth=settings.search_depth,
+        rrf_k=settings.search_rrf_k,
+        keyword_weight=settings.search_keyword_weight,
+        vector_weight=settings.search_vector_weight,
+        ef_search=settings.search_ef_search,
+    )
+
+
+async def query_vector(embedder: EmbeddingProvider | None, query: str) -> str | None:
+    """The query as a pgvector literal, or None (no embedder, or it failed: keywords only)."""
+    if embedder is None:
+        return None
+    try:
+        return vector_literal(await embedder.embed_query(query))
+    except (EmbedderUnavailable, ValueError):
+        # ValueError: a reply with a non-finite value. Neither the query nor the error text.
+        logger.warning("query embedding unavailable; keyword search only")
+        return None
+
+
 @router.post("")
 async def search(
     body: SearchIn,
+    request: Request,
     context: Annotated[
         RequestContext,
         Depends(require_permission(Permission.CONTRACT_READ, SEARCH_LIMIT), scope="function"),
@@ -71,7 +107,10 @@ async def search(
 ) -> SearchOut:
     """The best-matching passages of the caller's contracts for a question or keywords."""
     terms = query_terms(body.query)
-    hits = await search_chunks(context.tx, context.principal, terms, body.limit)
+    vector = await query_vector(request.app.state.embedder, body.query)
+    hits = await search_chunks(
+        context.tx, context.principal, terms, body.limit, tuning(request.app.state.settings), vector
+    )
     results = []
     for hit in hits:
         cut = snippet(hit.text, terms)
