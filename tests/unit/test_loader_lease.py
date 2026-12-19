@@ -2,6 +2,7 @@
 statement is replaced by a stub; the database side of the lease is tested in tests/db."""
 
 import asyncio
+import itertools
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -28,14 +29,22 @@ def loader(alive: bool) -> tuple[Loader, list[float]]:
 
 
 def test_the_lease_is_renewed_until_the_work_is_done() -> None:
+    """The work ends only after three renewals: the test depends on their count, not on how
+    many fit into a stretch of wall-clock time on a loaded machine (review of #24)."""
     subject, beats = loader(alive=True)
 
-    async def work() -> list[list[float]]:
-        await asyncio.sleep(0.55)
-        return [[1.0]]
+    async def scenario() -> list[list[float]]:
+        async def work() -> list[list[float]]:
+            while len(beats) < 3:
+                await asyncio.sleep(0.01)
+            return [[1.0]]
 
-    assert asyncio.run(subject._renewing(uuid4(), work())) == [[1.0]]
-    assert len(beats) >= 4  # every 0.1 s for 0.55 s
+        return await asyncio.wait_for(subject._renewing(uuid4(), work()), timeout=30)
+
+    assert asyncio.run(scenario()) == [[1.0]]
+    assert len(beats) == 3
+    # Renewals are spaced by the schedule (lease / 3), not back to back.
+    assert all(later - earlier >= 0.05 for earlier, later in itertools.pairwise(beats))
 
 
 def test_quick_work_needs_no_renewal() -> None:

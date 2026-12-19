@@ -237,11 +237,16 @@ once more: it adds `LEASE_EMBEDDER_KEY` to `.env.dev` and changes nothing else. 
 `ingest` profiles now start the `embedder` service (image `lease-rag-embedder:local`, built from
 `Dockerfile.embedder`; the first build downloads PyTorch for CPU and the model, about 0.7 GB, and
 verifies every model file against `embedder/model.lock`). It has no published port and no route
-out. Contracts loaded before migration 0025 get their vectors once, with the loader stopped:
+out. The upgrade, in this order (the loader stays stopped from before `migrate` until the
+backfill has finished; the images are rebuilt first, since they carry the migrations and the
+backfill module):
 
 ```sh
-docker compose --env-file .env.dev stop loader
+docker compose --env-file .env.dev --profile ingest stop loader
+docker compose --env-file .env.dev --profile api build migrate embedder
+docker compose --env-file .env.dev run --rm migrate
 docker compose --env-file .env.dev --profile api run --rm backfill-embeddings
+docker compose --env-file .env.dev --profile ingest up -d --build stage-a0 stage-a1 stage-a2 loader
 ```
 
 The `backfill-embeddings` tool service (profile `tools`) runs
