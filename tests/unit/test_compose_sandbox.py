@@ -51,7 +51,8 @@ def test_each_ingestion_service_gets_one_credential_only() -> None:
         name: sorted(key for key in environment(service) if key.endswith(("PASSWORD", "KEY")))
         for name, service in all_services.items()
     }
-    assert passwords["loader"] == ["LEASE_DB_INGEST_PASSWORD"]
+    # One database credential; the embedder key (P-16) opens no data, only the embedder.
+    assert passwords["loader"] == ["LEASE_DB_INGEST_PASSWORD", "LEASE_EMBEDDER_KEY"]
     assert passwords["register"] == ["LEASE_DB_FETCH_PASSWORD"]
     for name in SANDBOXES:
         assert passwords[name] == []
@@ -61,6 +62,12 @@ def test_each_ingestion_service_gets_one_credential_only() -> None:
             assert "LEASE_DB_INGEST_PASSWORD" not in keys, name
         if name not in ("register", "db"):
             assert "LEASE_DB_FETCH_PASSWORD" not in keys, name
+        if name not in ("embedder", "loader", "api", "backfill-embeddings"):
+            assert "LEASE_EMBEDDER_KEY" not in keys, name
+    # The backfill tool (P-16) writes embeddings as the migrator, like the seed, and asks the
+    # embedder for them.
+    assert passwords["backfill-embeddings"] == ["LEASE_DB_MIGRATOR_PASSWORD", "LEASE_EMBEDDER_KEY"]
+    assert all_services["backfill-embeddings"]["profiles"] == ["tools"]
 
 
 def test_the_loader_reads_the_store_and_cannot_write_it() -> None:
@@ -72,16 +79,22 @@ def test_the_loader_reads_the_store_and_cannot_write_it() -> None:
 
 
 def test_the_loader_and_the_registrar_reach_the_database_and_nothing_else() -> None:
-    """ADR-0007: no route out for the services that hold an ingestion credential."""
+    """ADR-0007: no route out for the services that hold an ingestion credential. P-16: the
+    loader also reaches the embedder, on a second internal network."""
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     assert compose["networks"]["ingest-db"] == {"internal": True}
-    for name in ("loader", "register"):
+    assert compose["networks"]["embed"] == {"internal": True}
+    expected = {"loader": ["ingest-db", "embed"], "register": ["ingest-db"], "embedder": ["embed"]}
+    for name, networks in expected.items():
         service = compose["services"][name]
-        assert service["networks"] == ["ingest-db"], name
+        assert service["networks"] == networks, name
         assert "network_mode" not in service
         assert "ports" not in service
     assert compose["services"]["db"]["networks"] == ["default", "ingest-db"]
-    others = set(compose["services"]) - {"db", "loader", "register"}
+    assert compose["services"]["api"]["networks"] == ["default", "embed"]
+    assert compose["services"]["backfill-embeddings"]["networks"] == ["default", "embed"]
+    reaching = {"db", "loader", "register", "embedder", "api", "backfill-embeddings"}
+    others = set(compose["services"]) - reaching
     assert all("networks" not in compose["services"][name] for name in others)
 
 
@@ -100,3 +113,21 @@ def test_ingest_image_matches_the_api_base_and_is_not_root() -> None:
     assert "tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng" in ingest
     for word in ("curl", "wget", "ADD http", "TESSDATA_PREFIX"):
         assert word not in ingest
+
+
+def test_embedder_image_matches_the_api_base_is_offline_and_not_root() -> None:
+    """P-16 (ADR-0013): same pinned base, hash-locked packages, verified model files, offline at
+    run time, non-root, read-only in compose."""
+    api = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    embedder = (ROOT / "Dockerfile.embedder").read_text(encoding="utf-8")
+    base = re.compile(r"^FROM (\S+)", re.MULTILINE)
+    assert set(base.findall(embedder)) == set(base.findall(api))
+    assert re.search(r"^USER 10001:10001$", embedder, re.MULTILINE)
+    assert "--require-hashes" in embedder
+    assert "fetch_model.py /tmp/model.lock /model" in embedder
+    for setting in ("HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1"):
+        assert setting in embedder
+    service = services()["embedder"]
+    assert service["read_only"] is True
+    assert service["cap_drop"] == ["ALL"]
+    assert "ports" not in service

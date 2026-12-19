@@ -108,6 +108,20 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-16 — local embeddings, hybrid search, renewal links, concurrency harness — 2026-12-17
+- Three stacked pull requests. Plan and results: `docs/design/phase6-plan.md`; model choice
+  [ADR-0013](docs/adr/0013-local-embedding-model.md).
+- **PR-1, branch `feat/phase6-embeddings`**: spike (bge-m3, multilingual-e5-base, e5-small; 68
+  synthetic questions incl. 20 paraphrases); ADR-0013 (e5-small, 384 dims) and the ADR-0011
+  addendum; `Dockerfile.embedder` + compose service `embedder` on the internal network `embed`;
+  migration 0025 `app.chunk_embeddings`; loader embeds before promoting; `backfill_embeddings`;
+  CI job `embedder-image` (non-root, smoke with no route out, Trivy) in `ci-summary`.
+- Verification: unit 344 passed; DB tests on compose project `lease-rag-p16` (port 55434); local
+  embedder smoke run (healthy, 401/422, no route out, no text in the log, uid 10001).
+- Images: no new base image (the pinned `python:3.12-slim` and `pgvector/pgvector:pg17`).
+  Downloads approved by the project lead on 2026-12-17: PyTorch CPU, sentence-transformers,
+  three model revisions (spike), e5-small again at image build.
+
 ### P-15 review of #21 (8 CodeRabbit findings after "Update branch") — 2026-12-17
 - Branch `feat/phase5b-admin-api`, merged into `feat/phase5b-measurement-ci` (#22).
 - 30316d4: every route binds its dependency with `scope="function"`, so the commit happens before
@@ -986,3 +1000,6 @@ Newest first. One entry per executed prompt.
 | F-111 | Info | P-15 PR-1: `authz.request_reprocess` still targets the highest document version, not the current one. With the current-version rule this retries a newer version that failed, and re-processes the current version when it is the highest. An older current version cannot be re-processed while a newer failed version exists | Open — Architect to confirm or change (phase5b-plan.md section 3.4) |
 | F-112 | High | P-15 (CI, Trivy image scan of the API and ingestion images): CVE-2026-76642 in util-linux (packages `bsdutils`, `libblkid1`, `liblastlog2-2`, `libmount1`, `libsmartcols1`, `libuuid1`, `login`) of the `python:3.12-slim` base image pinned by digest in `Dockerfile` and `Dockerfile.ingest`. Status "affected", no fixed version published; the CI job passes because unfixed findings do not fail it | Open — accepted for development with synthetic data only (Architect, 2026-12-16, §4). **Blocks real data.** Bump the base image digest when a fix is published |
 | F-113 | Info | P-15 (review body of #20): (1) the contract detail screen shows `page_count` of the current version without saying that a newer version is pending: the detail parser ignores `newer_version_pending`, and the search screen does not show it either (frontend work, see frontend-api-needs.md §9). (2) A loader of a build before migration 0022 that is still running, or started again, after the upgrade finishes jobs without setting the current run and version, so its chunks stay out of search; the backfill does not move a contract that already has a current version. The README rule (loader stopped from before `migrate` until the backfill has finished) covers the upgrade; a rollback to an older loader is not supported. Development databases hold synthetic data only. (3) Review of #22: whether a read counts as "only through `contract:read_all`" (and is audited) is decided from the permissions in the request's principal, loaded at the start of the request; a role taken away during the request is not seen by that decision (the city grants are read in the statement). This holds for every repository path, not only the versions and needs-attention lists | Open — (1) for the frontend agent; (2) to be part of the deployment runbook before real data; (3) Architect to decide whether permission checks move into the reading statements |
+| F-114 | Info | P-16 PR-1: the embedder image is 2.95 GB (PyTorch CPU, plus scipy and scikit-learn that sentence-transformers requires and this service does not use) and its CI job downloads about 0.7 GB per run; the e2e job builds it too | Open — options: a slimmer runtime (ONNX Runtime with the model's ONNX export, a new dependency to approve), or a cached image build in CI |
+| F-115 | Low | P-16 PR-1: `requirements/embedder.txt` is locked with uv for linux x86-64 and Python 3.12 only; the other lock files come from pip-compile. Dependabot recompiles pip lock files with pip-compile, which may rewrite this file in its own format or fail on the PyTorch index | Open — watch the first Dependabot update of the file; decide whether the embedder lock is excluded from Dependabot and updated by hand |
+| F-116 | Info | P-16 PR-1: the spike's evidence is synthetic: 12 contracts of one template, 117 chunks. The hybrid recall and the weights (keyword 1.0, vector 0.7) can only be confirmed on real wording after OPEN-7; e5-base meets the limits too and is the measured fallback | Open — re-run `spikes/embeddings` on real text when OPEN-7 allows |

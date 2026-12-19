@@ -26,7 +26,7 @@ import shutil
 import signal
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,6 +37,7 @@ from pydantic import ValidationError
 
 from lease_rag.domain.permissions import SERVICE_FOLDER_SYNC
 from lease_rag.infrastructure.pg import IngestSettings, connect, principal_transaction
+from lease_rag.infrastructure.vectors import vector_literal
 from lease_rag.ingestion.fields import chunk_document, extract_fields, suggest_city
 from lease_rag.ingestion.stage_a import (
     INPUT_NAME,
@@ -51,6 +52,9 @@ from lease_rag.ingestion.stage_a import (
     write_atomic,
 )
 from lease_rag.log import configure_logging
+from lease_rag.ports.llm import EmbeddingProvider
+from lease_rag.providers.embedding import EmbeddingSettings, build_embedder
+from lease_rag.providers.local_embedder import EmbedderUnavailable
 from lease_rag.search.text import CONTEXT_FIELDS, chunk_search_text, index_text
 
 logger = logging.getLogger(__name__)
@@ -126,6 +130,17 @@ _CHUNK: Final = (
     "extraction_run_id, chunk_index, text, page_from, page_to, char_start, char_end, search_text) "
     "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
 )
+# The embeddings of the run's chunks (migration 0025), matched by chunk index; $6 the vectors in
+# the text form of pgvector, in chunk-index order ($5).
+_EMBEDDINGS: Final = (
+    "INSERT INTO app.chunk_embeddings (chunk_id, contract_id, city_id, archived, document_id, "
+    "extraction_run_id, model, embedding) "
+    "SELECT ch.id, ch.contract_id, ch.city_id, ch.archived, ch.document_id, ch.extraction_run_id, "
+    "$4, v.embedding::ext.vector "
+    "FROM unnest($5::integer[], $6::text[]) AS v(chunk_index, embedding) "
+    "JOIN app.contract_chunks ch ON ch.extraction_run_id = $3 AND ch.chunk_index = v.chunk_index "
+    "WHERE ch.contract_id = $1 AND ch.document_id = $2"
+)
 _SUGGESTION: Final = (
     "INSERT INTO app.city_suggestions (contract_id, city_id, archived, suggested_city_id, method, "
     "source, confidence) VALUES ($1, $2, $3, $4, 'label_anchored', $5, $6)"
@@ -158,11 +173,13 @@ class Loader:
         connection: Any,
         settings: IngestSettings,
         *,
+        embedder: EmbeddingProvider,
         between_polls: Hook | None = None,
         sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
     ) -> None:
         self._db = connection
         self._settings = settings
+        self._embedder = embedder
         self._between_polls = between_polls
         self._sleep = sleep
         self._last_beat = 0.0  # one heartbeat clock per claimed job, across the Stage A waits
@@ -327,6 +344,11 @@ class Loader:
         # Only a run that wrote searchable text may become current; without it the version
         # (and run) that was current stays, and the version is marked for an administrator.
         searchable = any(search_texts)
+        # The vectors are computed before the transaction (no network call while it holds the
+        # contract lock). A version becomes current only with its chunks AND their embeddings
+        # (phase6-plan section 4): without the embedder the job is retried and the version that
+        # was current stays current.
+        vectors = await self._embed(job["id"], fields, chunks) if searchable else []
         s = self._settings
         try:
             async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
@@ -389,6 +411,16 @@ class Loader:
                         for c, search_text in zip(chunks, search_texts, strict=True)
                     ],
                 )
+                if vectors:
+                    await self._db.execute(
+                        _EMBEDDINGS,
+                        contract["id"],
+                        document,
+                        run,
+                        self._embedder.name,
+                        [c.index for c in chunks],
+                        [vector_literal(vector) for vector in vectors],
+                    )
                 if contract["city_id"] == UNASSIGNED_CITY:
                     await self._suggest(key, texts, by_number)
                 await self._db.execute(_RUN_DONE, run)
@@ -405,6 +437,58 @@ class Loader:
         except Exception as error:  # a database refusal: the whole load is rolled back
             logger.warning("load failed for job %s: %s", job["id"], type(error).__name__)
             raise JobFailure("load_failed", retryable=True) from error
+
+    async def _embed(
+        self, job_id: UUID, fields: Sequence[Any], chunks: Sequence[Any]
+    ) -> list[list[float]]:
+        """One vector per chunk: the values that identify the contract (as read, in the order of
+        the search context), then the chunk text, so a clause found by meaning still names its
+        contract. Logs the failure class only. The job's lease is renewed while the embedder
+        works (review of #24)."""
+        context = " ".join(
+            f.value
+            for f in sorted(fields, key=lambda f: (f.name, f.page, f.char_start))
+            if f.name in CONTEXT_FIELDS
+        )
+        try:
+            vectors = await self._renewing(
+                job_id, self._embedder.embed([f"{context}\n{c.text}" for c in chunks])
+            )
+        except EmbedderUnavailable as error:
+            logger.warning("embedder unavailable: %s", error)
+            raise JobFailure("embedder_unavailable", retryable=True) from None
+        if len(vectors) != len(chunks) or any(
+            len(vector) != self._embedder.dimension for vector in vectors
+        ):
+            raise JobFailure("embedder_unavailable", retryable=True)
+        return vectors
+
+    async def _renewing(
+        self, job_id: UUID, work: Awaitable[list[list[float]]]
+    ) -> list[list[float]]:
+        """Await ``work`` while renewing the job's lease on the same schedule as the Stage A
+        wait. The renewal stops before the result is returned, so it never overlaps the load
+        transaction. A lost lease stops the job before anything is written."""
+        s = self._settings
+        renew_after = s.ingest_lease_seconds / 3
+        task: asyncio.Future[list[list[float]]] = asyncio.ensure_future(work)
+        try:
+            while True:
+                left = renew_after - (time.monotonic() - self._last_beat)
+                done, _ = await asyncio.wait({task}, timeout=max(left, 0.0))
+                if done:
+                    return task.result()
+                alive = await self._in_context(
+                    _HEARTBEAT, job_id, s.ingest_worker, s.ingest_lease_seconds
+                )
+                if not alive:
+                    raise JobFailure("lease_lost", retryable=True)
+                self._last_beat = time.monotonic()
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     @staticmethod
     def _confidence(page: PageText) -> float:
@@ -433,6 +517,12 @@ class Loader:
 
 
 async def run_forever(settings: IngestSettings, stop: asyncio.Event) -> None:
+    embedder = build_embedder(EmbeddingSettings())
+    if embedder is None:
+        # Without vectors no version could become current: refuse to start (phase6-plan 4).
+        raise SystemExit(
+            "the loader needs LEASE_EMBEDDING_PROVIDER (local, or fake in development)"
+        )
     connection = await connect(
         settings,
         user=settings.db_ingest_user,
@@ -440,7 +530,7 @@ async def run_forever(settings: IngestSettings, stop: asyncio.Event) -> None:
         application_name="lease-loader",
     )
     try:
-        loader = Loader(connection, settings)
+        loader = Loader(connection, settings, embedder=embedder)
         while not stop.is_set():
             try:
                 outcome = await loader.run_once()

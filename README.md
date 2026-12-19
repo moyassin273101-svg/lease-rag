@@ -232,6 +232,22 @@ and begin again at step 1. All data in that database is synthetic and is seeded 
 To start over, delete the volume (`down -v`) **and** `.env.dev`, then begin at step 1: the
 passwords in a new `.env.dev` do not match an old database.
 
+**Upgrading to Phase 6 (P-16, local embeddings).** Run `scripts/dev/init-env.sh` (or `.ps1`)
+once more: it adds `LEASE_EMBEDDER_KEY` to `.env.dev` and changes nothing else. The `api` and
+`ingest` profiles now start the `embedder` service (image `lease-rag-embedder:local`, built from
+`Dockerfile.embedder`; the first build downloads PyTorch for CPU and the model, about 0.7 GB, and
+verifies every model file against `embedder/model.lock`). It has no published port and no route
+out. Contracts loaded before migration 0025 get their vectors once, with the loader stopped:
+
+```sh
+docker compose --env-file .env.dev stop loader
+docker compose --env-file .env.dev --profile api run --rm backfill-embeddings
+```
+
+The `backfill-embeddings` tool service (profile `tools`) runs
+`python -m lease_rag.infrastructure.backfill_embeddings` with the migration login, on the `embed`
+network, with the embedder settings of `compose.yaml`; it starts the `embedder` first.
+
 **The API without Docker** (Linux, Python 3.12; the lock files target that platform):
 
 ```sh
@@ -327,6 +343,9 @@ A dependency is added only after it has been approved by name (CLAUDE.md). Then:
   (`pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/runtime.txt requirements/runtime.in`,
   then the same for `ingest`, then for `dev` — in this order, because each file is a constraint
   of the next), and commit all three lock files.
+- The embedder (`requirements/embedder.in`, P-16) is locked with uv, which reads the hashes from
+  the indexes instead of downloading every PyTorch wheel:
+  `uv pip compile requirements/embedder.in --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 --index-strategy unsafe-best-match --emit-index-url -o requirements/embedder.txt`.
 - Frontend: `npm install --save-exact <package>` in `frontend/`, and commit `package.json` and
   `package-lock.json`.
 
