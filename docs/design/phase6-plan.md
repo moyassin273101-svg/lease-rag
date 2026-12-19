@@ -157,3 +157,68 @@ and sentence-transformers, for the embedder only); no hosted model call (OPEN-7 
 - **Backfill:** `backfill_embeddings` (batch 64, two short transactions per batch, the embedder
   call between them; resumable and idempotent, tested with a provider that stops mid-run).
 - **Port change:** `EmbeddingProvider.embed_query` (E5 marks queries and passages differently).
+
+## 9. Results (PR-2) — hybrid search, F-108, deterministic seed
+
+- **Keyword candidates (F-108).** Under row level security the GIN index is never used (the
+  text-match operator is not leakproof), and `search_tsv` is stored out of line (about 1.8 KB per
+  chunk): reading it for 50,000 chunks alone took about 250 ms. Migration 0026 adds
+  `contract_chunks.search_keys`, the chunk's distinct lexemes as `hashtext` integers (about
+  390 bytes, stored in the row). The keyword statement makes one scan of the visible current
+  chunks that builds a 16-bit mask of the query terms each chunk holds (`&&` filter on the
+  integer array), computes the rarity weights per distinct mask rather than per (chunk, term)
+  pair, keeps the best `search_keyword_candidates` (200), and only then reads `search_tsv` of
+  those to verify the match and break ties with `ts_rank_cd`. At most 16 distinct terms of a
+  query count; longer queries are answered with the first 16 (HANDOFF F-117).
+- **Hybrid.** Keyword and vector candidates (HNSW, `hnsw.iterative_scan = relaxed_order`,
+  `ef_search` 100, both set transaction-local) in the user's transaction under RLS, fused in
+  Python by Reciprocal Rank Fusion (`k` 60, weights 1.0 / 0.7, depth 50; all in settings), then
+  one details statement under RLS and the read_all audit as before (T51). No `SECURITY DEFINER`
+  search function. If the query embedding fails, the search answers from keyword candidates and
+  logs one line without the query.
+- **Recall** (68 synthetic questions, local e5-small): hybrid is at least as good as keyword in
+  every group and at every cutoff.
+
+| Questions | n | keyword @1 | hybrid @1 | keyword @5 | hybrid @5 |
+|---|---|---|---|---|---|
+| all | 68 | 0.56 | 0.94 | 0.99 | 1.00 |
+| lookup | 24 | 0.88 | 1.00 | 1.00 | 1.00 |
+| clause | 24 | 0.46 | 0.96 | 1.00 | 1.00 |
+| paraphrase | 20 | 0.30 | 0.85 | 0.95 | 1.00 |
+| scanned (OCR) | 21 | 0.57 | 1.00 | 1.00 | 1.00 |
+
+- **Latency** at 1,000 contracts / 50,010 chunks (`dev/measure_search.py`, 20 runs per query
+  kind, through the API, query embedding included; one laptop, CPU embedder in a container).
+  p95 range over the five query kinds, ms:
+
+| Run | keyword, city user | keyword, read_all | hybrid, city user | hybrid, read_all |
+|---|---|---|---|---|
+| before (P-15, F-93) | 311–593 | 1,095–2,443 | — | — |
+| GIN kept, run 1 | 136–165 | 283–316 | 263–641 | 575–815 |
+| GIN kept, run 2 | 139–202 | 303–367 | 208–274 | 409–593 |
+| GIN dropped, run 1 | 163–204 | 318–365 | 260–332 | 467–528 |
+| GIN dropped, run 2 | 190–346 | 377–425 | 225–269 | 486–555 |
+
+  Targets (≤ 300 ms city user, ≤ 800 ms read_all): keyword meets both in every run. Hybrid meets
+  both in two of the four runs; in the others single query kinds reached 641 ms (city) and
+  815 ms (read_all) while other work ran on the machine. Parts at p50 / p95 (city user):
+  embedding 30 / 34 ms, keyword statement 85 / 134, vector statement 25 / 32; read_all: 28 / 33,
+  207 / 234, 91 / 106. Proposal for the gap: run the query embedding concurrently with the
+  keyword statement (saves about 30 ms), and measure on the target host rather than a laptop.
+- **GIN index (F-93), decision rule of the Architect:** drop only if keyword p95 without the
+  index is within 10% for every query kind. Alternating runs (keyword only):
+
+| Run | city: rare, number, name, clause, common | read_all: same order |
+|---|---|---|
+| with 1 | 212, 162, 169, 204, 206 | 338, 342, 324, 376, 413 |
+| without 1 | 156, 217, 212, 223, 201 | 386, 333, 404, 506, 645 |
+| with 2 | 206, 152, 157, 192, 159 | 257, 488, 386, 404, 361 |
+| without 2 | 177, 152, 172, 167, 176 | 263, 328, 333, 318, 325 |
+
+  Averaged, city number (+17%), city name (+18%) and read_all common (+25%) are more than 10%
+  slower without the index, so **the index is kept** and no destructive migration is proposed.
+  The plans never use the index in any run (statement-level EXPLAIN without it is within the
+  same range), and the run-to-run spread is larger than the 10% band.
+- **Deterministic seed (item F):** SYN-0002, SYN-0004 and SYN-0006 carry one known phrase each
+  (`frontend/e2e/README.md`); compose tool `backfill-embeddings`; E2E scenario 6 searches the
+  SYN-0002 phrase and checks that SYN-0006's phrase is not found for city A.
