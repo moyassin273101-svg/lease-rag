@@ -13,6 +13,7 @@ fact is logged, never the query.
 Response fields are an allow-list: no score, no total, no chunk or document ID.
 """
 
+import asyncio
 import logging
 from typing import Annotated, Final
 from uuid import UUID
@@ -84,13 +85,17 @@ def tuning(settings: Settings) -> SearchTuning:
     )
 
 
-async def query_vector(embedder: EmbeddingProvider | None, query: str) -> str | None:
-    """The query as a pgvector literal, or None (no embedder, or it failed: keywords only)."""
+async def query_vector(
+    embedder: EmbeddingProvider | None, query: str, timeout_seconds: float = 2.0
+) -> str | None:
+    """The query as a pgvector literal, or None (no embedder, it failed, or it took longer than
+    ``timeout_seconds``: keywords only). The user's transaction is open meanwhile, so the wait is
+    bounded well below the idle-in-transaction limit of the runtime role (review of #25)."""
     if embedder is None:
         return None
     try:
-        return vector_literal(await embedder.embed_query(query))
-    except (EmbedderUnavailable, ValueError):
+        return vector_literal(await asyncio.wait_for(embedder.embed_query(query), timeout_seconds))
+    except (EmbedderUnavailable, ValueError, TimeoutError):
         # ValueError: a reply with a non-finite value. Neither the query nor the error text.
         logger.warning("query embedding unavailable; keyword search only")
         return None
@@ -107,7 +112,10 @@ async def search(
 ) -> SearchOut:
     """The best-matching passages of the caller's contracts for a question or keywords."""
     terms = query_terms(body.query)
-    vector = await query_vector(request.app.state.embedder, body.query)
+    settings = request.app.state.settings
+    vector = await query_vector(
+        request.app.state.embedder, body.query, settings.search_embed_timeout_seconds
+    )
     hits = await search_chunks(
         context.tx, context.principal, terms, body.limit, tuning(request.app.state.settings), vector
     )

@@ -41,8 +41,6 @@ KINDS: Final = ("rare", "number", "name", "clause", "common")
 GIN_INDEX: Final = "contract_chunks_search_tsv_idx"
 _ORIGIN: Final = "http://testserver"
 _LIMIT: Final = 10
-_CANDIDATES: Final = 200  # Settings.search_keyword_candidates
-_DEPTH: Final = 50  # Settings.search_depth
 # The statement of the API under EXPLAIN: two constants of the code base, no input.
 _PLAN: Final = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + _KEYWORD_CANDIDATES
 
@@ -100,7 +98,11 @@ async def measure_statement(contracts: int, runs: int, show_plans: bool) -> list
     from lease_rag.infrastructure.repositories import load_principal
 
     rows: list[list[str]] = []
-    database = await Database.connect(Settings())
+    settings = Settings()
+    database = await Database.connect(settings)
+    # The values the API passes (search_chunks and keyword_candidates), from the same settings.
+    depth = max(_LIMIT, settings.search_depth)
+    candidates = max(depth, settings.search_keyword_candidates)
     try:
         for label, username in USERS.items():
             user: UUID = dev_id("user", username)
@@ -123,7 +125,7 @@ async def measure_statement(contracts: int, runs: int, show_plans: bool) -> list
                             # reaches it; the values travel as bind parameters. A second copy
                             # of the statement text would measure something else over time.
                             # nosemgrep: lease-rag-sql-built-from-strings
-                            explained = await tx.fetchval(_PLAN, terms, _DEPTH, _CANDIDATES)
+                            explained = await tx.fetchval(_PLAN, terms, depth, candidates)
                         if step >= 2:  # the first two warm the cache
                             facts.append(plan_facts(explained))
                         if show_plans and step == 2:
@@ -160,6 +162,26 @@ def measure_api(contracts: int, runs: int) -> list[list[str]]:
     return rows + _measure_api(contracts, runs, "hybrid", embedder)
 
 
+class _Counting:
+    """Wraps the embedder and counts query vectors returned, so a request that fell back to
+    keywords (embedder down or slow) is not reported as hybrid (review of #25)."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.name = inner.name
+        self.dimension = inner.dimension
+        self.answered = 0
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        vectors: list[list[float]] = await self._inner.embed(texts)
+        return vectors
+
+    async def embed_query(self, text: str) -> list[float]:
+        vector: list[float] = await self._inner.embed_query(text)
+        self.answered += 1
+        return vector
+
+
 def _measure_api(contracts: int, runs: int, mode: str, embedder: object) -> list[list[str]]:
     from fastapi.testclient import TestClient
 
@@ -175,7 +197,8 @@ def _measure_api(contracts: int, runs: int, mode: str, embedder: object) -> list
         session_cookie_path="/",
     )
     rows: list[list[str]] = []
-    with TestClient(create_app(settings, embedder), raise_server_exceptions=False) as client:
+    counting = None if embedder is None else _Counting(embedder)
+    with TestClient(create_app(settings, counting), raise_server_exceptions=False) as client:
         for label, username in USERS.items():
             client.cookies.clear()
             login = client.post(
@@ -188,10 +211,15 @@ def _measure_api(contracts: int, runs: int, mode: str, embedder: object) -> list
                 results = failed = 0
                 for step in range(runs + 2):
                     body = {"query": query(kind, step, contracts), "limit": _LIMIT}
+                    before = 0 if counting is None else counting.answered
                     started = time.perf_counter()
                     response = client.post("/search", json=body, headers={"Origin": _ORIGIN})
                     elapsed = (time.perf_counter() - started) * 1000
-                    if step >= 2:
+                    fell_back = counting is not None and counting.answered == before
+                    if step >= 2 and fell_back:
+                        # Answered from keywords alone: counted as failed, not timed as hybrid.
+                        failed += 1
+                    elif step >= 2:
                         times.append(elapsed)
                         if response.status_code == 200:
                             results += len(response.json()["results"])
@@ -203,9 +231,9 @@ def _measure_api(contracts: int, runs: int, mode: str, embedder: object) -> list
                         label,
                         mode,
                         kind,
-                        f"{percentile(times, 0.5):.1f}",
-                        f"{percentile(times, 0.95):.1f}",
-                        f"{results / len(times):.1f}",
+                        f"{percentile(times, 0.5):.1f}" if times else "-",
+                        f"{percentile(times, 0.95):.1f}" if times else "-",
+                        f"{results / len(times):.1f}" if times else "-",
                         str(failed),
                     ]
                 )

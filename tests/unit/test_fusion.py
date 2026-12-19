@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 
 import pytest
 
@@ -93,3 +94,20 @@ def test_a_failing_embedder_falls_back_to_keywords_and_logs_no_query(
         "query embedding unavailable; keyword search only"
     ]
     assert all(query_text not in str(r.__dict__) for r in caplog.records)
+
+
+def test_a_slow_embedder_falls_back_to_keywords_within_the_timeout(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The user's transaction is open while the query is embedded (review of #25)."""
+
+    class Slow(FakeProvider):
+        async def embed_query(self, text: str) -> list[float]:
+            await asyncio.sleep(5)
+            return await super().embed_query(text)
+
+    started = time.perf_counter()
+    assert asyncio.run(query_vector(Slow(8), "query text", 0.2)) is None
+    assert time.perf_counter() - started < 2
+    assert "keyword search only" in caplog.text
+    assert "query text" not in caplog.text
