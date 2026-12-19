@@ -337,7 +337,11 @@
   {
    "schema": "ext",
    "owner": "lease_db_owner",
-   "acl": []
+   "acl": [
+    "lease_app_rw=U/lease_db_owner",
+    "lease_db_owner=UC/lease_db_owner",
+    "lease_ingest_rw=U/lease_db_owner"
+   ]
   },
   {
    "schema": "ingest",
@@ -411,6 +415,17 @@
    "rls": false,
    "force_rls": false,
    "acl": []
+  },
+  {
+   "name": "app.chunk_embeddings",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=r/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=ar/lease_db_owner"
+   ]
   },
   {
    "name": "app.cities",
@@ -1232,6 +1247,39 @@
    ],
    "cmd": "SELECT",
    "using": "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (occurred_at < (now() - '00:15:00'::interval)))",
+   "with_check": null
+  },
+  {
+   "table": "app.chunk_embeddings",
+   "name": "chunk_embeddings_app_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
+   "with_check": null
+  },
+  {
+   "table": "app.chunk_embeddings",
+   "name": "chunk_embeddings_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = chunk_embeddings.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.chunk_embeddings",
+   "name": "chunk_embeddings_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = chunk_embeddings.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
    "with_check": null
   },
   {

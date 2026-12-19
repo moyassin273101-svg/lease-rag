@@ -2,6 +2,9 @@
 *
 !requirements/runtime.txt
 !requirements/ingest.txt
+!requirements/embedder.txt
+!embedder/model.lock
+!scripts/embedder/fetch_model.py
 !src/lease_rag/**
 !migrations/*.sql
 **/__pycache__

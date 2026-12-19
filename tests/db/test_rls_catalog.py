@@ -74,6 +74,30 @@ POLICIES: Final = (
         "VIA_MAINT_OLDER_THAN_15_MINUTES",
         None,
     ),
+    (
+        "app.chunk_embeddings",
+        "chunk_embeddings_app_select",
+        "SELECT",
+        "lease_app_rw",
+        "ARCHIVE_AWARE_SELECT",
+        None,
+    ),
+    (
+        "app.chunk_embeddings",
+        "chunk_embeddings_loader_insert",
+        "INSERT",
+        "lease_ingest_rw",
+        None,
+        "JOB_SCOPED_EMBEDDINGS",
+    ),
+    (
+        "app.chunk_embeddings",
+        "chunk_embeddings_loader_select",
+        "SELECT",
+        "lease_ingest_rw",
+        "JOB_SCOPED_EMBEDDINGS",
+        None,
+    ),
     ("app.cities", "cities_app_select", "SELECT", "lease_app_rw", "ACTIVE", None),
     (
         "app.cities",
@@ -705,7 +729,7 @@ def test_t3_every_table_has_rls_enabled_and_forced(app_sql: Sql) -> None:
         "WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('app', "
         "'authz', 'maint', 'migrate', 'ext', 'public')"
     )
-    assert len(tables) == 21
+    assert len(tables) == 22
     for table in tables:
         assert table["relrowsecurity"], table["name"]
         assert table["relforcerowsecurity"], table["name"]

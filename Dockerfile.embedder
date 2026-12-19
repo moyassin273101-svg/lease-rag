@@ -1,0 +1,54 @@
+# Lease-RAG embedder image (P-16, docs/design/phase6-plan.md section 3): the local embedding
+# model behind a small HTTP API on an internal network. Same pinned base as the other images.
+# Python packages: requirements/embedder.txt (hash-locked with uv for linux x86-64 / Python
+# 3.12; it names the PyTorch CPU index itself; CPU-only torch and sentence-transformers). The
+# model files are fetched at BUILD time at the revision pinned in embedder/model.lock and verified file by file (SHA-256); the running container needs no network
+# and has no route out (compose network "embed" is internal).
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+COPY requirements/embedder.txt /tmp/embedder.txt
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --require-hashes --only-binary=:all: -r /tmp/embedder.txt \
+    && /opt/venv/bin/pip uninstall --yes pip
+
+COPY scripts/embedder/fetch_model.py /tmp/fetch_model.py
+COPY embedder/model.lock /tmp/model.lock
+RUN python /tmp/fetch_model.py /tmp/model.lock /model
+
+
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS final
+
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 10001 lease \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin lease
+
+COPY --from=build /opt/venv /opt/venv
+COPY --from=build --chown=root:root --chmod=0755 /model /model
+COPY src/lease_rag/__init__.py src/lease_rag/log.py /app/src/lease_rag/
+COPY src/lease_rag/embedder /app/src/lease_rag/embedder
+
+# Offline at run time: the libraries never try the network, and the model is read from /model.
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PYTHONPATH=/app/src \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    HF_HOME=/tmp/hf \
+    LEASE_EMBEDDER_MODEL_DIR=/model
+
+WORKDIR /app
+USER 10001:10001
+EXPOSE 8090
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
+    CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4).status == 200 else 1)"]
+
+CMD ["python", "-m", "lease_rag.embedder"]

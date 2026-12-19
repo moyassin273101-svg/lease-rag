@@ -6,7 +6,7 @@ The contracts are confidential legal documents and may contain personal data.
 **Read `HANDOFF.md` first in every session** — current state, last prompt, open findings.
 Other coding agents follow `AGENTS.md` (scope limits; all rules of this file apply to them).
 
-**Current phase: Phase 5b — current versions and admin API, local development only (P-15).**
+**Current phase: Phase 6 — local embeddings and hybrid search, local development only (P-16).**
 Plan and what exists: `docs/design/phase3b-plan.md` (built on `docs/design/phase3a-plan.md`). Real contracts stay out until OPEN-7.
 
 ## Rules for this file

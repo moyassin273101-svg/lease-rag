@@ -444,6 +444,7 @@ jobs:
           set -euo pipefail
           sh scripts/dev/init-env.sh
           docker build --quiet --tag lease-rag-api:local .
+          docker build --quiet --tag lease-rag-embedder:local --file Dockerfile.embedder .
           docker compose --env-file .env.dev up --detach --wait db
           docker compose --env-file .env.dev run --rm migrate
           docker compose --env-file .env.dev run --rm seed
@@ -483,11 +484,105 @@ jobs:
         if: always()
         run: docker compose --env-file .env.dev --profile api down --volumes
 
+  embedder-image:
+    # P-16 (ADR-0013): the embedder image with PyTorch (CPU) and the model, verified file by file
+    # at build time (embedder/model.lock). Its own job: the build downloads about 0.7 GB.
+    name: embedder-image (build, non-root, read-only, no route out, Trivy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the embedder image
+        id: embedder_image
+        run: docker build --pull --tag lease-rag-embedder:local --file Dockerfile.embedder .
+      - name: Runs as a non-root user
+        run: |
+          set -euo pipefail
+          user="$(docker image inspect --format '{{.Config.User}}' lease-rag-embedder:local)"
+          echo "user: ${user}"
+          case "${user%%:*}" in
+            ""|root|0) echo "::error::the embedder image must not run as root"; exit 1 ;;
+          esac
+      - name: Smoke test on an internal network (key, limits, no route out)
+        run: |
+          set -euo pipefail
+          key="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+          docker network create --internal embed-smoke
+          docker run --detach --name embedder --network embed-smoke --read-only \
+            --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=64m \
+            --env "LEASE_EMBEDDER_KEY=${key}" \
+            --env LEASE_EMBEDDER_MODEL_NAME=intfloat/multilingual-e5-small \
+            --env "LEASE_EMBEDDER_QUERY_PREFIX=query: " \
+            --env "LEASE_EMBEDDER_PASSAGE_PREFIX=passage: " \
+            lease-rag-embedder:local
+          for _ in $(seq 1 60); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' embedder)"
+            [ "${status}" = healthy ] && break
+            sleep 2
+          done
+          [ "${status}" = healthy ] || { docker logs embedder; echo "::error::not healthy"; exit 1; }
+          # The client runs in the same image on the same internal network.
+          docker run --rm --network embed-smoke --env "KEY=${key}" --entrypoint python \
+            lease-rag-embedder:local -c "
+          import json, os, urllib.request, urllib.error
+          def post(body, key):
+              request = urllib.request.Request('http://embedder:8090/embed',
+                  data=json.dumps(body).encode(), method='POST',
+                  headers={'Content-Type': 'application/json', 'X-Embedder-Key': key})
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as error:
+                  return error.code, None
+          status, body = post({'kind': 'query', 'texts': ['synthetic text']}, os.environ['KEY'])
+          assert status == 200 and body['dimension'] == 384 and len(body['vectors'][0]) == 384
+          assert post({'kind': 'query', 'texts': ['x']}, 'wrong')[0] == 401
+          assert post({'kind': 'query', 'texts': ['x'] * 65}, os.environ['KEY'])[0] == 422
+          print('embedder answers with the key only, within its limits')
+          "
+          # No route out: from inside the embedder container nothing outside is reachable.
+          if docker exec embedder python -c "
+          import urllib.request
+          urllib.request.urlopen('https://huggingface.co', timeout=5)
+          "; then
+            echo "::error::the embedder reached the internet"; exit 1
+          fi
+          # No text in the log.
+          if docker logs embedder 2>&1 | grep -q "synthetic text"; then
+            echo "::error::the embedder logged a text"; exit 1
+          fi
+          docker rm --force embedder
+          docker network rm embed-smoke
+      - name: Install Trivy (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          asset="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$asset" "$base/$asset"
+          curl -fsSL --proto '=https' --tlsv1.2 -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep -E "  ${asset}\$" checksums.txt | sha256sum -c -
+          echo "${TRIVY_SHA256}  ${asset}" | sha256sum -c -
+          tar -xzf "$asset" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Trivy image scan (HIGH and CRITICAL with a fix fail; the P-11b gate)
+        run: >-
+          trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed
+          --exit-code 1 --disable-telemetry --skip-version-check --no-progress
+          lease-rag-embedder:local
+      - name: Trivy image report (HIGH and CRITICAL without a fix, not failing)
+        if: ${{ !cancelled() && steps.embedder_image.outcome == 'success' }}
+        run: >-
+          trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0
+          --disable-telemetry --skip-version-check --no-progress lease-rag-embedder:local
+
   ci-summary:
     # The single check to require in branch protection.
     name: ci-summary
     if: always()
-    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, python-quality, frontend-quality]
+    needs: [secrets-scan, docs-check, workflow-security, sast, vuln-scan, python-quality, frontend-quality, embedder-image]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

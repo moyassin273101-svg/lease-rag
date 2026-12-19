@@ -232,6 +232,12 @@ async def _run(
     from lease_rag.ingestion import sandbox
     from lease_rag.ingestion.loader import Loader, unique_worker
     from lease_rag.ingestion.register import Submission, register
+    from lease_rag.providers.embedding import (
+        EMBEDDING_DIMENSION,
+        EmbeddingSettings,
+        build_embedder,
+    )
+    from lease_rag.providers.fake import FakeProvider
     from lease_rag.search.text import query_terms
 
     contracts = build_set(count, seed)
@@ -278,7 +284,9 @@ async def _run(
             application_name="lease-evaluation",
         )
         try:
-            loader = Loader(connection, ingest, between_polls=stage_a)
+            # The configured provider (the local embedder), or the fake one in development.
+            embedder = build_embedder(EmbeddingSettings()) or FakeProvider(EMBEDDING_DIMENSION)
+            loader = Loader(connection, ingest, embedder=embedder, between_polls=stage_a)
             outcomes: list[str] = []
             while (outcome := await loader.run_once()) is not None:
                 outcomes.append(outcome)
