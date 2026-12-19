@@ -60,6 +60,12 @@ BEGIN
     WHERE c.id IN (p_new_contract_id, p_old_contract_id)
     ORDER BY c.id
     FOR UPDATE;
+    -- Again under the locks: a move between the first check and the lock could have taken a
+    -- contract out of the caller's reach (review of #26).
+    IF NOT authz._can_read_contract(v_actor, p_new_contract_id)
+       OR NOT authz._can_read_contract(v_actor, p_old_contract_id) THEN
+        RETURN authz._reject(c_action, 'not_found', 'contract', p_new_contract_id::text);
+    END IF;
     SELECT c.archived, c.number_confirmed_at, c.renews_contract_id INTO v_new
     FROM app.contracts c WHERE c.id = p_new_contract_id;
     SELECT c.archived, c.number_confirmed_at INTO v_old
@@ -109,6 +115,10 @@ DECLARE
     v_result text;
     v_link text;
 BEGIN
+    -- The links' advisory lock first, before confirm_contract locks the row: every path then
+    -- takes "advisory lock, then rows", and two of them cannot wait for each other (review of
+    -- #26). link_renewal takes it again; a transaction holds it once.
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('contract.link_renewal'));
     BEGIN
         v_result := authz.confirm_contract(p_contract_id, p_city_id, p_contract_number);
         IF v_result = 'ok' THEN

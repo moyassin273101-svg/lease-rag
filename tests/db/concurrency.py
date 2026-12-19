@@ -11,6 +11,7 @@ transactions.
 """
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final
@@ -77,9 +78,20 @@ async def _begin(connection: Any, user: UUID | None) -> Any:
     return transaction
 
 
+async def connections(stack: contextlib.AsyncExitStack, login: str, count: int) -> list[Any]:
+    """``count`` connections, each closed by ``stack`` as soon as it is open, so a failure while
+    opening the next one leaves none behind (review of #26)."""
+    opened = []
+    for _ in range(count):
+        connection = await connect(login)
+        stack.push_async_callback(connection.close)
+        opened.append(connection)
+    return opened
+
+
 async def _interleave(login: str, first: Call, second: Call) -> Interleaving:
-    a, b, observer = await connect(login), await connect(login), await connect(login)
-    try:
+    async with contextlib.AsyncExitStack() as stack:
+        a, b, observer = await connections(stack, login, 3)
         ta = await _begin(a, first.user)
         first_result = await a.fetchval(first.statement, *first.arguments)
         tb = await _begin(b, second.user)
@@ -89,9 +101,6 @@ async def _interleave(login: str, first: Call, second: Call) -> Interleaving:
         second_result = await pending
         await tb.commit()
         return Interleaving(first_result, second_result, waited)
-    finally:
-        for connection in (a, b, observer):
-            await connection.close()
 
 
 def interleave(
