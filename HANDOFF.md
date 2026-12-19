@@ -122,6 +122,19 @@ Newest first. One entry per executed prompt.
   Downloads approved by the project lead on 2026-12-17: PyTorch CPU, sentence-transformers,
   three model revisions (spike), e5-small again at image build.
 
+### P-18F — Frontend: newer-version notice (F-113, frontend part) — 2026-12-17
+- Branch `feat/frontend-newer-version` from `origin/main` after PR #20. Changed only `frontend/`
+  and this entry. No new dependency.
+- `newer_version_pending: true` on a search result or on `GET /api/contracts/{id}` shows
+  «توجد نسخة أحدث لم تُعالج بعد» as text with `role="note"` (`NewerVersionNotice`): next to the
+  result, and at the top of the detail under the heading. `false`, missing, or any non-boolean
+  value shows nothing. The search parser now treats the field as optional (a malformed value no
+  longer rejects the whole answer); the detail parser reads it the same way.
+- Verification: ESLint, tsc (app and e2e), Vitest 95/95, build, `check:bundle`, `npm audit
+  --audit-level=high` (0). No dev stack started; the e2e suite was not run (no e2e scenario changed).
+- F-113 (§6): this is its frontend part (notice on search results and contract detail). The row
+  in §6 is left unchanged for the Architect to update.
+
 ### P-15 review of #21 (8 CodeRabbit findings after "Update branch") — 2026-12-17
 - Branch `feat/phase5b-admin-api`, merged into `feat/phase5b-measurement-ci` (#22).
 - 30316d4: every route binds its dependency with `scope="function"`, so the commit happens before
