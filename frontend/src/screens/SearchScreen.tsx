@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 
 import { isContractId } from '../api/contracts'
 import { MockBadge } from '../components/MockBadge'
+import { NewerVersionNotice } from '../components/NewerVersionNotice'
 import { NotAvailable } from '../components/NotAvailable'
 import {
   loadSearchClient,
@@ -192,6 +193,7 @@ function SearchResultItem({ result }: { readonly result: SearchResult }) {
         <span>{result.cityName}</span>
         <span>صفحة {formatNumber(result.page)}</span>
       </p>
+      {result.newerVersionPending && <NewerVersionNotice />}
       <p className="search__snippet">
         {splitHighlights(result.snippet, result.highlights).map((segment, index) =>
           segment.marked ? (
