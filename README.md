@@ -237,15 +237,19 @@ once more: it adds `LEASE_EMBEDDER_KEY` to `.env.dev` and changes nothing else. 
 `ingest` profiles now start the `embedder` service (image `lease-rag-embedder:local`, built from
 `Dockerfile.embedder`; the first build downloads PyTorch for CPU and the model, about 0.7 GB, and
 verifies every model file against `embedder/model.lock`). It has no published port and no route
-out. The upgrade, in this order (the loader stays stopped from before `migrate` until the
-backfill has finished; the images are rebuilt first, since they carry the migrations and the
-backfill module):
+out. The upgrade, in this order (the loader stays stopped from before `migrate` until both
+backfills have finished; the images are rebuilt first, since they carry the migrations and the
+backfill modules). The commands are joined with `&&`, so the loader starts again only if every
+step before it succeeded. The search-text backfill records each contract's current version, which
+the embedding backfill reads; it can be repeated and does nothing on a database created at 0022 or
+later:
 
 ```sh
-docker compose --env-file .env.dev --profile ingest stop loader
-docker compose --env-file .env.dev --profile api build migrate embedder
-docker compose --env-file .env.dev run --rm migrate
-docker compose --env-file .env.dev --profile api run --rm backfill-embeddings
+docker compose --env-file .env.dev --profile ingest stop loader &&
+docker compose --env-file .env.dev --profile api build migrate embedder &&
+docker compose --env-file .env.dev run --rm migrate &&
+docker compose --env-file .env.dev run --rm migrate python -m lease_rag.infrastructure.backfill_search_text &&
+docker compose --env-file .env.dev --profile api run --rm backfill-embeddings &&
 docker compose --env-file .env.dev --profile ingest up -d --build stage-a0 stage-a1 stage-a2 loader
 ```
 
