@@ -222,3 +222,29 @@ and sentence-transformers, for the embedder only); no hosted model call (OPEN-7 
 - **Deterministic seed (item F):** SYN-0002, SYN-0004 and SYN-0006 carry one known phrase each
   (`frontend/e2e/README.md`); compose tool `backfill-embeddings`; E2E scenario 6 searches the
   SYN-0002 phrase and checks that SYN-0006's phrase is not found for city A.
+
+## 10. Results (PR-3) — renewal links, confirmation field, concurrency harness
+
+- **Migration 0027** (not destructive): `authz.link_renewal(new, old)` (`SECURITY DEFINER`, owner
+  `lease_authz_definer`, permission `contract:assign_city`). The caller must read both contracts
+  (`not_found` otherwise); both live and with a confirmed number (`archived`, `not_confirmed`);
+  `new` renews nothing yet (`already_links`); `old` is renewed by no other contract
+  (`already_renewed`); the chain from `old` must not reach `new` (`cycle`). Every answer is
+  audited (`contract.link_renewal`). All links take one transaction-level advisory lock, since
+  the cycle check reads rows that row locks on the two contracts would not cover; the two rows
+  are locked in id order. A unique partial index on `contracts.renews_contract_id` holds "one
+  renewal per old contract" for every role (the non-unique index of 0004 is now redundant,
+  F-119). `authz.confirm_renewal` confirms and links in one step: if the link is refused, the
+  confirmation is undone and the refusal is audited again.
+- **API:** `POST /admin/pending/{id}/confirm` takes an optional `renews_contract_id`. Unreadable
+  or missing target: 404; archived: 404; conflict (`not_confirmed`, `already_links`,
+  `already_renewed`, `cycle`): neutral 409. Extra fields stay forbidden.
+- **Harness (`tests/db/concurrency.py`):** `interleave()` runs two calls on two connections; the
+  first keeps its transaction open until PostgreSQL reports the second waiting for a lock
+  (`pg_stat_activity.wait_event_type = 'Lock'`), so each test checks the interleaving it claims.
+  Races (`tests/db/test_concurrency.py`): two renewals of one old contract (one `ok`, one
+  `already_renewed`); a cycle closed from both ends at once (one `cycle`); confirmation against
+  assignment and two confirmations (one `ok`, the confirmed city holds); two loaders making two
+  versions of one contract current together (version 2 ends current; F-110). Stable over three
+  repeated runs.
+

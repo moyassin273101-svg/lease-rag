@@ -18,7 +18,7 @@
 -- Not destructive: one index, one column privilege, two functions.
 
 -- One contract renews an old contract at most once. The index of 0004 (same column, same
--- predicate, not unique) is now redundant; dropping it is a destructive change (HANDOFF F-117).
+-- predicate, not unique) is now redundant; dropping it is a destructive change (HANDOFF F-119).
 CREATE UNIQUE INDEX contracts_one_renewal_idx ON app.contracts (renews_contract_id)
     WHERE renews_contract_id IS NOT NULL;
 
