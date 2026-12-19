@@ -244,7 +244,9 @@ and sentence-transformers, for the embedder only); no hosted model call (OPEN-7 
   (`pg_stat_activity.wait_event_type = 'Lock'`), so each test checks the interleaving it claims.
   Races (`tests/db/test_concurrency.py`): two renewals of one old contract (one `ok`, one
   `already_renewed`); a cycle closed from both ends at once (one `cycle`); confirmation against
-  assignment and two confirmations (one `ok`, the confirmed city holds); two loaders making two
+  assignment and two confirmations (one `ok`, the confirmed city holds); a confirmation with a
+  renewal against a link to the same old contract, in both orders (one advisory lock first on
+  every path, no deadlock); two loaders making two
   versions of one contract current together (version 2 ends current; F-110). Stable over three
   repeated runs.
 

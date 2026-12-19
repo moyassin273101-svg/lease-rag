@@ -125,7 +125,7 @@ Newest first. One entry per executed prompt.
   phase6-plan.md section 9. New: F-117, F-118.
 - **PR-3, branch `feat/phase6-renewal-links`**: migration 0027 (`authz.link_renewal`,
   `authz.confirm_renewal`, unique index); confirmation field `renews_contract_id`; harness
-  `tests/db/concurrency.py` with five races. F-105 and F-110 resolved; new F-119, F-120. Results:
+  `tests/db/concurrency.py` with seven races. F-105 and F-110 resolved; new F-119, F-120. Results:
   phase6-plan.md section 10.
 - Images: no new base image (the pinned `python:3.12-slim` and `pgvector/pgvector:pg17`).
   Downloads approved by the project lead on 2026-12-17: PyTorch CPU, sentence-transformers,
