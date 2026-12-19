@@ -104,6 +104,9 @@ class Settings(BaseSettings):
     search_keyword_candidates: int = Field(default=200, ge=20, le=5_000)
     search_depth: int = Field(default=50, ge=20, le=500)
     search_ef_search: int = Field(default=100, ge=20, le=1_000)
+    # The query embedding runs inside the user's open transaction; it must end well before the
+    # runtime role's idle-in-transaction limit (10 s), else the keyword fallback fails too.
+    search_embed_timeout_seconds: float = Field(default=2.0, gt=0, le=5)
     # Language-model and embedding provider. Only the built-in fake exists (development and
     # tests); a hosted provider needs OPEN-7 and its own approval.
     llm_provider: Literal["none", "fake"] = "none"

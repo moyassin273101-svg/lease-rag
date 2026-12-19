@@ -457,7 +457,11 @@ _CHUNK_DETAILS = (
     "FROM app.contract_chunks ch "
     "JOIN app.contracts c ON c.id = ch.contract_id "
     "JOIN app.cities ci ON ci.id = c.city_id "
-    "WHERE ch.id = ANY($1::uuid[]) AND NOT ch.archived"
+    "WHERE ch.id = ANY($1::uuid[]) AND NOT ch.archived "
+    # Read again: a version promoted between the candidate statements and this one must not
+    # bring back a chunk of the version it replaced (review of #25).
+    "  AND EXISTS (SELECT 1 FROM app.contract_documents d WHERE d.id = ch.document_id "
+    "              AND d.is_current AND d.current_run_id = ch.extraction_run_id)"
 )
 
 
