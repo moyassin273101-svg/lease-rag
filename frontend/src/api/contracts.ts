@@ -15,6 +15,8 @@ export interface Contract {
 /** GET /api/contracts/{id}: the list fields plus the page count (ContractDetailOut). */
 export interface ContractDetail extends Contract {
   pageCount: number
+  /** A newer version is registered but not processed yet. Missing or not a boolean: false. */
+  newerVersionPending: boolean
 }
 
 export interface ContractPage {
@@ -63,7 +65,7 @@ function parseDetail(value: unknown): ContractDetail | null {
   if (typeof pageCount !== 'number' || !Number.isInteger(pageCount) || pageCount < 0) {
     return null
   }
-  return { ...contract, pageCount }
+  return { ...contract, pageCount, newerVersionPending: value['newer_version_pending'] === true }
 }
 
 // Contract IDs are UUIDs, written the way the API returns them (8-4-4-4-12 hex digits).

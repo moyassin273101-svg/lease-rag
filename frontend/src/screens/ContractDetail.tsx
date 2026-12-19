@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 
 import { fetchContract, isContractId, type ContractDetail } from '../api/contracts'
 import { STATUS_LABELS } from '../components/contractStatus'
+import { NewerVersionNotice } from '../components/NewerVersionNotice'
 import { formatDate, formatNumber } from '../utils/format'
 
 type DetailState =
@@ -101,6 +102,7 @@ export function ContractDetailScreen({ onSessionEnded }: ContractDetailScreenPro
           'تفاصيل العقد'
         )}
       </h2>
+      {shown.state === 'ready' && shown.contract.newerVersionPending && <NewerVersionNotice />}
       {shown.state === 'loading' && (
         <p className="muted" role="status">
           جارٍ التحميل…
