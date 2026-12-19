@@ -237,9 +237,16 @@ once more: it adds `LEASE_EMBEDDER_KEY` to `.env.dev` and changes nothing else. 
 `ingest` profiles now start the `embedder` service (image `lease-rag-embedder:local`, built from
 `Dockerfile.embedder`; the first build downloads PyTorch for CPU and the model, about 0.7 GB, and
 verifies every model file against `embedder/model.lock`). It has no published port and no route
-out. Contracts loaded before migration 0025 get their vectors from
-`python -m lease_rag.infrastructure.backfill_embeddings` (migration login, with the embedder
-settings of `compose.yaml`).
+out. Contracts loaded before migration 0025 get their vectors once, with the loader stopped:
+
+```sh
+docker compose --env-file .env.dev stop loader
+docker compose --env-file .env.dev --profile api run --rm backfill-embeddings
+```
+
+The `backfill-embeddings` tool service (profile `tools`) runs
+`python -m lease_rag.infrastructure.backfill_embeddings` with the migration login, on the `embed`
+network, with the embedder settings of `compose.yaml`; it starts the `embedder` first.
 
 **The API without Docker** (Linux, Python 3.12; the lock files target that platform):
 

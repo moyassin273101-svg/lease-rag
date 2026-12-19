@@ -62,8 +62,12 @@ def test_each_ingestion_service_gets_one_credential_only() -> None:
             assert "LEASE_DB_INGEST_PASSWORD" not in keys, name
         if name not in ("register", "db"):
             assert "LEASE_DB_FETCH_PASSWORD" not in keys, name
-        if name not in ("embedder", "loader", "api"):
+        if name not in ("embedder", "loader", "api", "backfill-embeddings"):
             assert "LEASE_EMBEDDER_KEY" not in keys, name
+    # The backfill tool (P-16) writes embeddings as the migrator, like the seed, and asks the
+    # embedder for them.
+    assert passwords["backfill-embeddings"] == ["LEASE_DB_MIGRATOR_PASSWORD", "LEASE_EMBEDDER_KEY"]
+    assert all_services["backfill-embeddings"]["profiles"] == ["tools"]
 
 
 def test_the_loader_reads_the_store_and_cannot_write_it() -> None:
@@ -88,7 +92,9 @@ def test_the_loader_and_the_registrar_reach_the_database_and_nothing_else() -> N
         assert "ports" not in service
     assert compose["services"]["db"]["networks"] == ["default", "ingest-db"]
     assert compose["services"]["api"]["networks"] == ["default", "embed"]
-    others = set(compose["services"]) - {"db", "loader", "register", "embedder", "api"}
+    assert compose["services"]["backfill-embeddings"]["networks"] == ["default", "embed"]
+    reaching = {"db", "loader", "register", "embedder", "api", "backfill-embeddings"}
+    others = set(compose["services"]) - reaching
     assert all("networks" not in compose["services"][name] for name in others)
 
 

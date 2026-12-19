@@ -348,7 +348,7 @@ class Loader:
         # contract lock). A version becomes current only with its chunks AND their embeddings
         # (phase6-plan section 4): without the embedder the job is retried and the version that
         # was current stays current.
-        vectors = await self._embed(fields, chunks) if searchable else []
+        vectors = await self._embed(job["id"], fields, chunks) if searchable else []
         s = self._settings
         try:
             async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
@@ -438,17 +438,22 @@ class Loader:
             logger.warning("load failed for job %s: %s", job["id"], type(error).__name__)
             raise JobFailure("load_failed", retryable=True) from error
 
-    async def _embed(self, fields: Sequence[Any], chunks: Sequence[Any]) -> list[list[float]]:
+    async def _embed(
+        self, job_id: UUID, fields: Sequence[Any], chunks: Sequence[Any]
+    ) -> list[list[float]]:
         """One vector per chunk: the values that identify the contract (as read, in the order of
         the search context), then the chunk text, so a clause found by meaning still names its
-        contract. Logs the failure class only."""
+        contract. Logs the failure class only. The job's lease is renewed while the embedder
+        works (review of #24)."""
         context = " ".join(
             f.value
             for f in sorted(fields, key=lambda f: (f.name, f.page, f.char_start))
             if f.name in CONTEXT_FIELDS
         )
         try:
-            vectors = await self._embedder.embed([f"{context}\n{c.text}" for c in chunks])
+            vectors = await self._renewing(
+                job_id, self._embedder.embed([f"{context}\n{c.text}" for c in chunks])
+            )
         except EmbedderUnavailable as error:
             logger.warning("embedder unavailable: %s", error)
             raise JobFailure("embedder_unavailable", retryable=True) from None
@@ -457,6 +462,33 @@ class Loader:
         ):
             raise JobFailure("embedder_unavailable", retryable=True)
         return vectors
+
+    async def _renewing(
+        self, job_id: UUID, work: Awaitable[list[list[float]]]
+    ) -> list[list[float]]:
+        """Await ``work`` while renewing the job's lease on the same schedule as the Stage A
+        wait. The renewal stops before the result is returned, so it never overlaps the load
+        transaction. A lost lease stops the job before anything is written."""
+        s = self._settings
+        renew_after = s.ingest_lease_seconds / 3
+        task: asyncio.Future[list[list[float]]] = asyncio.ensure_future(work)
+        try:
+            while True:
+                left = renew_after - (time.monotonic() - self._last_beat)
+                done, _ = await asyncio.wait({task}, timeout=max(left, 0.0))
+                if done:
+                    return task.result()
+                alive = await self._in_context(
+                    _HEARTBEAT, job_id, s.ingest_worker, s.ingest_lease_seconds
+                )
+                if not alive:
+                    raise JobFailure("lease_lost", retryable=True)
+                self._last_beat = time.monotonic()
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     @staticmethod
     def _confidence(page: PageText) -> float:
