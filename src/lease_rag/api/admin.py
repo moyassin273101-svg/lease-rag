@@ -46,7 +46,18 @@ MAX_VARIANTS: Final = 50
 MAX_USER_CITIES: Final = 200
 _MAX_CURSOR_LENGTH: Final = 128
 # last_manager: the change would leave no active person who can manage users.
-_CONFLICTS: Final = frozenset({"duplicate", "number_conflict", "last_manager"})
+_CONFLICTS: Final = frozenset(
+    {
+        "duplicate",
+        "number_conflict",
+        "last_manager",
+        # authz.link_renewal (0027)
+        "not_confirmed",
+        "already_links",
+        "already_renewed",
+        "cycle",
+    }
+)
 
 _Cursor = Annotated[str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")]
 _Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
@@ -118,6 +129,9 @@ class ConfirmIn(BaseModel):
         if value.startswith("DOC-"):
             raise ValueError("a provisional number")
         return value
+    # The confirmed contract this one renews (ADR-0006, F-105): linked in the same transaction,
+    # or nothing is confirmed. Unreadable or missing: 404; a conflict: a neutral 409.
+    renews_contract_id: UUID | None = None
 
 
 class AttentionOut(BaseModel):
@@ -327,7 +341,9 @@ async def confirm_pending_contract(
     parsed = _uuid(contract_id)
     if parsed is None:
         raise HTTPException(HTTPStatus.NOT_FOUND)
-    result = await store.confirm_contract(context.tx, parsed, body.city_id, body.contract_number)
+    result = await store.confirm_contract(
+        context.tx, parsed, body.city_id, body.contract_number, body.renews_contract_id
+    )
     return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
 
 

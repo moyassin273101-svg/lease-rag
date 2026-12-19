@@ -260,12 +260,28 @@ async def list_versions(
 
 
 async def confirm_contract(
-    tx: UserTransaction, contract_id: UUID, city_id: UUID, contract_number: str
+    tx: UserTransaction,
+    contract_id: UUID,
+    city_id: UUID,
+    contract_number: str,
+    renews_contract_id: UUID | None = None,
 ) -> str:
-    result: str = await tx.fetchval(
-        "SELECT authz.confirm_contract($1, $2, $3)", contract_id, city_id, contract_number
+    """Confirm a waiting contract; with ``renews_contract_id``, also link it as the renewal of
+    that contract, both or neither (authz.confirm_renewal, 0027)."""
+    if renews_contract_id is None:
+        result: str = await tx.fetchval(
+            "SELECT authz.confirm_contract($1, $2, $3)", contract_id, city_id, contract_number
+        )
+        return result
+    linked: str = await tx.fetchval(
+        "SELECT authz.confirm_renewal($1, $2, $3, $4)",
+        contract_id,
+        city_id,
+        contract_number,
+        renews_contract_id,
     )
-    return result
+    return linked
+
 
 
 async def list_cities(tx: UserTransaction) -> list[AdminCityRow]:

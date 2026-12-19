@@ -66,7 +66,8 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
     # 24 of Phase 3a; 8 more in authz (3 helpers, the circuit, the source lockout, archive,
     # unarchive, re-process; record_auth_failure replaced, not added); 5 bootstrap; 6 ingest;
     # 2 more in ingest for the sync path (enqueue_document and its audit helper, 0019); 2 more
-    # for the item guard (_enqueue, enqueue_version, 0023). The trigger functions of 0009 and
+    # for the item guard (_enqueue, enqueue_version, 0023); 2 for renewal links (link_renewal,
+    # confirm_renewal, 0027). The trigger functions of 0009 and
     # 0022 are not SECURITY DEFINER and are left out here; PUBLIC cannot execute them either.
     triggers = {"app.contracts_never_back_to_unassigned", "app.contract_documents_guard_current"}
     assert {row["name"] for row in rows} >= triggers
@@ -82,7 +83,7 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
         if row["name"] in helpers
     )
     functions = [row for row in rows if row["name"] not in triggers | helpers]
-    assert len(functions) == 53
+    assert len(functions) == 55
     for row in functions:
         assert not row["public_execute"], row["name"]
         assert row["prosecdef"], row["name"]
