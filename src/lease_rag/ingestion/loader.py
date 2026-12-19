@@ -478,12 +478,15 @@ class Loader:
                 done, _ = await asyncio.wait({task}, timeout=max(left, 0.0))
                 if done:
                     return task.result()
+                # The lease is renewed from the start of the heartbeat transaction (now()), so
+                # the next renewal is counted from before the call, as in the Stage A wait.
+                beat = time.monotonic()
                 alive = await self._in_context(
                     _HEARTBEAT, job_id, s.ingest_worker, s.ingest_lease_seconds
                 )
                 if not alive:
                     raise JobFailure("lease_lost", retryable=True)
-                self._last_beat = time.monotonic()
+                self._last_beat = beat
         finally:
             if not task.done():
                 task.cancel()
