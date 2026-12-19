@@ -283,7 +283,6 @@ async def confirm_contract(
     return linked
 
 
-
 async def list_cities(tx: UserTransaction) -> list[AdminCityRow]:
     """Every city with its spelling variants, the reserved city first."""
     rows = await tx.fetch(

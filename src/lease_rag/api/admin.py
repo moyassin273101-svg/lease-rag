@@ -129,6 +129,7 @@ class ConfirmIn(BaseModel):
         if value.startswith("DOC-"):
             raise ValueError("a provisional number")
         return value
+
     # The confirmed contract this one renews (ADR-0006, F-105): linked in the same transaction,
     # or nothing is confirmed. Unreadable or missing: 404; a conflict: a neutral 409.
     renews_contract_id: UUID | None = None
