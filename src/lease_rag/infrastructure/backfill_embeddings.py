@@ -34,13 +34,16 @@ from lease_rag.search.text import CONTEXT_FIELDS
 logger = logging.getLogger(__name__)
 
 _ADVISORY_LOCK_KEY: Final = 7_203_114_001  # the migration runner's lock
+# Locked (by ALTER TABLE) in the order the loader first writes them: documents, fields, chunks,
+# embeddings. A loader that holds one of them then never waits for one this job holds, so the
+# two cannot wait for each other in a circle (review of #24).
 _READ_TABLES: Final = (
-    "app.contract_chunks",
-    "app.contract_fields",
     "app.contract_documents",
+    "app.contract_fields",
+    "app.contract_chunks",
     "app.chunk_embeddings",
 )
-_WRITE_TABLES: Final = ("app.chunk_embeddings", "app.contract_chunks")
+_WRITE_TABLES: Final = ("app.contract_chunks", "app.chunk_embeddings")
 # Fixed statements built once from the constant table names above (no input reaches them).
 _LIFT_READ: Final = tuple(f"ALTER TABLE {t} NO FORCE ROW LEVEL SECURITY" for t in _READ_TABLES)
 _FORCE_READ: Final = tuple(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY" for t in _READ_TABLES)
