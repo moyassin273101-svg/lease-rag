@@ -4,7 +4,7 @@ import { devLogin, fetchDevUsers, passwordLogin, type DevUser } from '../api/ses
 import { Logo } from './Logo'
 
 type Users = { state: 'loading' } | { state: 'unavailable' } | { state: 'ready'; users: DevUser[] }
-type Problem = 'credentials' | 'failed' | 'limited' | 'notReady' | 'missing' | null
+type Problem = 'credentials' | 'failed' | 'limited' | 'notReady' | 'missing' | 'mustChange' | null
 
 // One message for an unknown user and a wrong password: the screen never says which it was.
 const PROBLEMS: Record<Exclude<Problem, null>, string> = {
@@ -13,6 +13,8 @@ const PROBLEMS: Record<Exclude<Problem, null>, string> = {
   limited: 'محاولات كثيرة. حاول مرة أخرى لاحقًا.',
   notReady: 'تسجيل الدخول بكلمة المرور غير متاح بعد في هذه البيئة.',
   missing: 'أدخل اسم المستخدم وكلمة المرور.',
+  // Interim until the change-password screen of #37 lands: never continue into the application.
+  mustChange: 'يجب تغيير كلمة المرور المؤقتة قبل المتابعة. تواصل مع مدير الإدارة.',
 }
 
 /** A synthetic development user kept for tests only, never offered in the picker. */
@@ -78,6 +80,10 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
     setPassword('')
     switch (result.kind) {
       case 'ok':
+        if (result.data.mustChangePassword) {
+          setProblem('mustChange')
+          return
+        }
         onSignedIn()
         return
       case 'unauthorized':

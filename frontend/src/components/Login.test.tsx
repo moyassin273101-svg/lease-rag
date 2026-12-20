@@ -103,6 +103,20 @@ describe('login form', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('does not continue into the application when the server asks for a new password', async () => {
+    const fetchMock = stubApi({
+      ...anonymous(),
+      [LOGIN]: () => jsonResponse({ must_change_password: true }),
+    })
+    render(<App />)
+    await fillAndSubmit('m.ahmed', 'temporary-pass')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('يجب تغيير كلمة المرور المؤقتة')
+    expect(screen.getByRole('region', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'التنقل الرئيسي' })).not.toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === ME)).toHaveLength(1)
+  })
+
   it.each([401, 422])(
     'a %i says the same thing for an unknown user and a wrong password, and clears the password',
     async (status) => {
