@@ -140,3 +140,11 @@ def test_a_full_stop_without_a_space_still_ends_a_sentence() -> None:
     checked = check_citations("الأجرة 100 [1].التجديد تلقائي.", [source(1)])
     assert checked.text == "الأجرة 100 [1]."
     assert check_citations("الأجرة 48.500 ريال [1].", [source(1)]).text == "الأجرة 48.500 ريال [1]."
+
+
+def test_a_matching_line_longer_than_the_limit_is_cut_not_skipped() -> None:
+    """CodeRabbit CLI review of #29: the long line with the value wins over a short footer."""
+    long_line = "مقدمة " * 150 + "قيمة الإيجار 48000 ريال " + "تفاصيل " * 50
+    trimmed = trim_passage("\n".join([long_line, "نهاية"]), ["الإيجار"], 600)
+    assert "قيمة الإيجار 48000" in trimmed
+    assert len(trimmed) == 600

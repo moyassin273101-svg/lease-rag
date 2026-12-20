@@ -108,6 +108,13 @@ def trim_passage(text: str, terms: Sequence[str], limit: int = PASSAGE_CHARS) ->
         return sum(term in line for term in wanted)
 
     order = sorted(range(len(lines)), key=lambda i: (-hits(lines[i]), i))
+    best = lines[order[0]]
+    if hits(best) and len(best) > limit:
+        # The best line alone is too long: a window of it around the first match, rather than
+        # skipping it for weaker lines (CodeRabbit CLI review of #29).
+        first = min(best.find(term) for term in wanted if term in best)
+        start = max(0, min(first - limit // 3, len(best) - limit))
+        return best[start : start + limit]
     keep: set[int] = set()
     size = 0
     for index in order:

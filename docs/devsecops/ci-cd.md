@@ -156,6 +156,30 @@ pre-commit install
 
 Hooks are a fast first line; CI is the authority.
 
+### CodeRabbit CLI (local review only, not a dependency, not in CI)
+
+Approved by the Architect on 2026-12-20, for review only: used once, for the post-merge review of
+#29, which CodeRabbit's pull-request review had not covered (HANDOFF §5 P-17).
+
+- Version **1.0.0**, pinned at install (`CODERABBIT_VERSION=1.0.0`). Installed by hand on the
+  developer laptop with CodeRabbit's official Windows installer,
+  `https://cli.coderabbit.ai/install.ps1`, read before it was run. The installer downloads from
+  `https://cli.coderabbit.ai/releases/<version>/` and refuses a binary that is not
+  Authenticode-signed by CodeRabbit Inc. The installed binary's signature was verified as valid.
+- Not in `requirements/`, not in `package.json`, not in any workflow. CI keeps its own checks;
+  the GitHub CodeRabbit app reviews pull requests.
+- Sign-in: the project lead signed in through the CLI's browser flow with the existing
+  CodeRabbit account; no token is stored in the repository or in any file of it.
+- Scope: committed changes of the reviewed range only. No `.env` file or secret was in it;
+  `.env.example` holds empty placeholders.
+- Licence: proprietary. No separate CLI licence is published; use is governed by CodeRabbit's
+  Terms of Service (updated 2026-12-07, https://coderabbit.ai/terms-of-service), a limited right
+  of use for internal business purposes; reverse engineering is not allowed. On code sent for
+  review, section 3.3 says it stays confidential, is not used to train models, and that the
+  third-party model providers keep zero data retention. The terms give no retention period for
+  CodeRabbit's own storage. The repository is public, so no confidential code was disclosed;
+  contract data must never be in a reviewed range (CLAUDE.md rule 15).
+
 ### Updating pinned versions
 
 Dependabot proposes updates for the GitHub Actions, the Python lock files (`/requirements`), the

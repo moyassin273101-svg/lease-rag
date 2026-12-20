@@ -143,11 +143,30 @@ Newest first. One entry per executed prompt.
 - **#29 merged without CodeRabbit full review** (the review limit was reached when it was
   requested); post-merge review requested in PR-3 (#32), branch `docs/phase7-eval-docs`, covering
   `src/lease_rag/api/chat.py`, the chat limits, migrations 0028/0029 and
-  `authz.list_active_cities()` (result, first run 2026-12-20: CodeRabbit reviewed only the PR's
-  diff — 2 findings, both fixed in PR-3, one of them a real gap in the per-sentence citation
-  check — and did not review the named files outside the diff. The PR-2 files are still
-  **without a CodeRabbit review**; open, decision of the Architect: CodeRabbit CLI on the #29
-  range (new tool, needs approval) or bring the files into the PR-3 diff).
+  `authz.list_active_cities()`. First run (2026-12-20, CodeRabbit app on #32) reviewed only the
+  PR's diff: 2 findings, both fixed in #32, one of them a real gap in the per-sentence citation
+  check (a full stop without a space).
+- **Post-merge review of #29: done with CodeRabbit CLI v1.0.0** (approved by the Architect;
+  `docs/devsecops/ci-cd.md` §3) on `37d14e2..21370fd`, all 40 files of #29 including
+  `api/chat.py`, the chat-limit functions, migrations 0028/0029 and `GET /cities`.
+  **7 findings** (5 Minor, 2 marked unverified by the CLI), all handled in #32:
+  1. `chat.py` cleanup: a second cancel during the stream's close skipped the settlement (slot
+     left taken, tokens not counted) — fixed: the settlement is its own task, scheduled before
+     any await; test fails on the old code, passes now.
+  2. (unverified) same path through AnyIO's cancel scope — covered by the fix of 1.
+  3. (unverified) a client that stops reading could keep an answer past the 120 s stale
+     window, so its late release would lower another answer's count — recorded, not changed:
+     an answer is at most `LEASE_LLM_MAX_TOKENS` (600) tokens, a few KB of events, below the
+     server's write buffer, so a send does not block on a slow reader; the model wait has its
+     60 s deadline; the release never goes below zero.
+  4. `trim_passage`: a matching line longer than the limit was skipped for a short footer —
+     fixed: a window of that line around the match; test.
+  5. `chat_eval`: 48000 matched in 48000.5 — fixed (decimal part excluded); test.
+  6. `test_openai_compatible`: the connect-cancel test depended on timing — fixed with events.
+  7. Migration 0028 grants `lease_app_rw` SELECT/INSERT/UPDATE on `app.chat_limit_state`,
+     against the `.coderabbit.yaml` rule "changes go through SECURITY DEFINER functions" —
+     recorded as F-124, not changed: it is the design of `app.rate_limit_state` (0006,
+     Phase 3a), own-rows RLS, no contract data. Decision of the Architect.
 
 ### P-19F — Frontend: admin screens on the real admin API — 2026-12-20
 - Branch `feat/frontend-admin-real` from `origin/main`. Changed only `frontend/`,
@@ -1111,3 +1130,4 @@ Newest first. One entry per executed prompt.
 | F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Fixed in the backend by P-17 PR-2 (migration 0029, `authz.list_active_cities()`; `GET /api/cities` now allows `user:manage_cities`). Open for the frontend: drop the removal-only fallback |
 | F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |
 | F-123 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |
+| F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | Open — decision of the Architect: keep (and narrow the `.coderabbit.yaml` rule to contract-derived tables) or move both limit tables behind definer functions |

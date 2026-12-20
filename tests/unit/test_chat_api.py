@@ -2,6 +2,7 @@
 given to the model, and the streamed citation check. Synthetic text only."""
 
 import asyncio
+import contextlib
 import json
 from typing import Any
 from uuid import uuid4
@@ -226,4 +227,50 @@ def test_the_answer_time_limit_ends_with_a_timeout_event(monkeypatch: pytest.Mon
     assert out[-1].startswith(b"event: error")
     assert b'"code":"timeout"' in out[-1]
     assert model.closed
+    assert len(settled) == 1
+
+
+class _SlowToCloseStream:
+    """One cited piece, then a wait; a cancel ends the wait at once, but aclose() (tearing down
+    the provider connection) takes a while."""
+
+    def __init__(self) -> None:
+        self.sent = False
+
+    def __aiter__(self) -> "_SlowToCloseStream":
+        return self
+
+    async def __anext__(self) -> Delta:
+        if not self.sent:
+            self.sent = True
+            return Delta("الأجرة [1]." + chr(10))
+        await asyncio.Event().wait()
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        await asyncio.sleep(0.2)
+
+
+class SlowToClose:
+    def stream(self, turns: Any, max_tokens: int) -> _SlowToCloseStream:
+        return _SlowToCloseStream()
+
+
+def test_a_second_cancel_while_closing_still_settles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CodeRabbit CLI review of #29: a disconnect's cancel scope cancels again at each await in
+    the cleanup; the slot is still released and the tokens counted, exactly once."""
+    first: list[bytes] = []
+
+    async def consume(generator: Any) -> None:
+        task = asyncio.ensure_future(_drain(generator, first))
+        while not first:
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0.05)  # now inside the cleanup, waiting for the stream to close
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)  # the settlement task runs on its own
+
+    settled = _run_answer(monkeypatch, SlowToClose(), 30.0, consume)
     assert len(settled) == 1

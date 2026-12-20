@@ -296,22 +296,28 @@ def test_cancelling_a_stalled_stream_ends_the_read_with_connection_close(server:
 def test_a_cancel_while_connecting_sends_no_request(
     server: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Ordered by events, not by timing (CodeRabbit CLI review of #29): the cancel is issued
+    while connect() is held, and connect() completes only after it."""
     connect = http.client.HTTPConnection.connect
+    entered, release = threading.Event(), threading.Event()
 
-    def slow_connect(self: http.client.HTTPConnection) -> None:
-        time.sleep(0.5)  # the cancel arrives while this is still connecting
+    def held_connect(self: http.client.HTTPConnection) -> None:
+        entered.set()
+        release.wait(5)
         connect(self)
 
-    monkeypatch.setattr(http.client.HTTPConnection, "connect", slow_connect)
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", held_connect)
     Stub.plans = [{"lines": [delta("نعم [1]"), DONE]}]
 
-    async def cancel_early() -> None:
+    async def cancel_while_connecting() -> None:
         task = asyncio.ensure_future(collect(model(server)))
-        await asyncio.sleep(0.1)
+        assert await asyncio.to_thread(entered.wait, 5)
         task.cancel()
+        await asyncio.sleep(0)  # the cancel reaches the stream's cleanup, which sets the stop
+        release.set()
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
-    asyncio.run(cancel_early())
-    time.sleep(0.3)
+    asyncio.run(cancel_while_connecting())
+    time.sleep(0.2)
     assert Stub.seen == []
