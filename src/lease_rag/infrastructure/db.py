@@ -56,7 +56,11 @@ class AuthGateway:
     def __init__(self, pool: Any) -> None:
         self._pool = pool
 
-    async def _call(self, statement: str, *arguments: object) -> Any:
+    async def _call(self, statement: str, *arguments: object, via: Any = None) -> Any:
+        """In its own short transaction; or, with ``via`` (an open transaction that already
+        holds a connection), in that one, so a request never waits for a second connection."""
+        if via is not None:
+            return await via.fetchval(statement, *arguments)
         async with self._pool.acquire() as connection, connection.transaction():
             return await connection.fetchval(statement, *arguments)
 
@@ -64,17 +68,27 @@ class AuthGateway:
         user_id: UUID | None = await self._call("SELECT authz.resolve_login($1)", external_subject)
         return user_id
 
-    async def lockout_seconds(self, subject_hmac: bytes, max_failures: int, window: int) -> int:
+    async def lockout_seconds(
+        self, subject_hmac: bytes, max_failures: int, window: int, via: Any = None
+    ) -> int:
         seconds = await self._call(
-            "SELECT authz.check_auth_lockout($1, $2, $3)", subject_hmac, max_failures, window
+            "SELECT authz.check_auth_lockout($1, $2, $3)",
+            subject_hmac,
+            max_failures,
+            window,
+            via=via,
         )
         return int(seconds)
 
     async def source_lockout_seconds(
-        self, source_hmac: bytes, max_failures: int, window: int
+        self, source_hmac: bytes, max_failures: int, window: int, via: Any = None
     ) -> int:
         seconds = await self._call(
-            "SELECT authz.check_source_lockout($1, $2, $3)", source_hmac, max_failures, window
+            "SELECT authz.check_source_lockout($1, $2, $3)",
+            source_hmac,
+            max_failures,
+            window,
+            via=via,
         )
         return int(seconds)
 
@@ -87,6 +101,7 @@ class AuthGateway:
         window: int,
         circuit_threshold: int,
         circuit_window: int,
+        via: Any = None,
     ) -> int:
         """Records one failure; returns the seconds the global circuit stays open (0: closed)."""
         seconds = await self._call(
@@ -98,6 +113,7 @@ class AuthGateway:
             window,
             circuit_threshold,
             circuit_window,
+            via=via,
         )
         return int(seconds)
 
@@ -137,11 +153,36 @@ class AuthGateway:
             return None
         return PasswordCredentials(row["user_id"], row["password_hash"], row["must_change"])
 
-    async def complete_password_login(self, user_id: UUID) -> bool:
-        return bool(await self._call("SELECT authz.complete_password_login($1)", user_id))
-
-    async def rehash_password(self, user_id: UUID, old_hash: str, new_hash: str) -> None:
-        await self._call("SELECT authz.rehash_password($1, $2, $3)", user_id, old_hash, new_hash)
+    async def start_password_session(
+        self,
+        user_id: UUID,
+        verified_hash: str,
+        new_hash: str | None,
+        token_hash: bytes,
+        absolute_seconds: int,
+        idle_seconds: int,
+    ) -> bool:
+        """One transaction: the credential row is locked and must still hold ``verified_hash``;
+        then the optional rehash and the new session. A concurrent change or reset waits for it
+        (and then ends this session too), so no session outlives the password it was made with."""
+        async with self._pool.acquire() as connection, connection.transaction():
+            if not await connection.fetchval(
+                "SELECT authz.complete_password_login($1, $2)", user_id, verified_hash
+            ):
+                return False
+            if new_hash is not None:
+                await connection.fetchval(
+                    "SELECT authz.rehash_password($1, $2, $3)", user_id, verified_hash, new_hash
+                )
+            return bool(
+                await connection.fetchval(
+                    "SELECT authz.create_session($1, $2, $3, $4)",
+                    user_id,
+                    token_hash,
+                    absolute_seconds,
+                    idle_seconds,
+                )
+            )
 
 
 @dataclass(frozen=True)

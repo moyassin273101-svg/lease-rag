@@ -649,8 +649,12 @@ async def own_password_credentials(tx: UserTransaction) -> tuple[str, str] | Non
     return None if row is None else (row["login_name"], row["password_hash"])
 
 
-async def change_own_password(tx: UserTransaction, password_hash: str) -> str:
-    return str(await tx.fetchval("SELECT authz.change_own_password($1)", password_hash))
+async def change_own_password(tx: UserTransaction, password_hash: str, verified_hash: str) -> str:
+    """Written only while ``verified_hash`` (the hash the current password was checked
+    against) is still stored; else 'rejected:password_changed'."""
+    return str(
+        await tx.fetchval("SELECT authz.change_own_password($1, $2)", password_hash, verified_hash)
+    )
 
 
 async def set_password(

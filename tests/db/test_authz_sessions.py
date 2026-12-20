@@ -83,7 +83,8 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
         if row["name"] in helpers
     )
     functions = [row for row in rows if row["name"] not in triggers | helpers]
-    assert len(functions) == 64
+    assert len(functions) == 66
+    superseded = {"complete_password_login", "change_own_password"}
     for row in functions:
         assert not row["public_execute"], row["name"]
         assert row["prosecdef"], row["name"]
@@ -96,12 +97,19 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
             "ingest": "lease_ingest_definer",
         }[schema]
         assert row["owner"] == expected_owner, row["name"]
+        if name in superseded:
+            continue  # two overloads: checked below
         assert row["app_execute"] == (
             schema == "authz"
             and not name.startswith("_")
             and not bootstrap
             and name != "normalize_city_name"
         ), row["name"]
+    # 0031 replaced the one-argument forms; they stay, but only the new form is executable
+    # (which one: test_api_password_login, test_the_superseded_password_functions_...).
+    for name in superseded:
+        executable = [row["app_execute"] for row in functions if row["name"] == f"authz.{name}"]
+        assert sorted(executable) == [False, True], name
 
 
 def test_t23_other_roles_cannot_reach_the_login_functions(maint_sql: Sql) -> None:
