@@ -46,7 +46,18 @@ MAX_VARIANTS: Final = 50
 MAX_USER_CITIES: Final = 200
 _MAX_CURSOR_LENGTH: Final = 128
 # last_manager: the change would leave no active person who can manage users.
-_CONFLICTS: Final = frozenset({"duplicate", "number_conflict", "last_manager"})
+_CONFLICTS: Final = frozenset(
+    {
+        "duplicate",
+        "number_conflict",
+        "last_manager",
+        # authz.link_renewal (0027)
+        "not_confirmed",
+        "already_links",
+        "already_renewed",
+        "cycle",
+    }
+)
 
 _Cursor = Annotated[str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")]
 _Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
@@ -118,6 +129,12 @@ class ConfirmIn(BaseModel):
         if value.startswith("DOC-"):
             raise ValueError("a provisional number")
         return value
+
+    # The confirmed contract this one renews (ADR-0006, F-105): linked in the same transaction,
+    # or nothing is confirmed. Unreadable, missing or malformed: the same 404 (a string here,
+    # parsed by the route, so a value that is not a UUID is not a 422 with details: review of
+    # #26); a conflict: a neutral 409.
+    renews_contract_id: str | None = None
 
 
 class AttentionOut(BaseModel):
@@ -325,9 +342,12 @@ async def confirm_pending_contract(
 ) -> Response:
     """Confirm or correct the city and the number of a waiting contract, in one transaction."""
     parsed = _uuid(contract_id)
-    if parsed is None:
+    renews = None if body.renews_contract_id is None else _uuid(body.renews_contract_id)
+    if parsed is None or (body.renews_contract_id is not None and renews is None):
         raise HTTPException(HTTPStatus.NOT_FOUND)
-    result = await store.confirm_contract(context.tx, parsed, body.city_id, body.contract_number)
+    result = await store.confirm_contract(
+        context.tx, parsed, body.city_id, body.contract_number, renews
+    )
     return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
 
 
