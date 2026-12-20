@@ -129,6 +129,27 @@ Newest first. One entry per executed prompt.
 - New: F-121, F-122 (first numbered F-119, F-120, which main already used; renumbered).
 - Update 2026-12-20: merged main (#26); optional «يجدد عقد رقم» field (`renews_contract_id`) on the confirm form; images built under the compose project tag (`lease-rag-e2e-api:local`), never `lease-rag-api:local`.
 
+### P-21F — Frontend: chat on the real API (POST /api/chat, SSE) — 2026-12-20
+- Branch `feat/frontend-chat-real` from `origin/main`; merge after PR #30 (the backend chat).
+  Changed only `frontend/`, `docs/design/frontend-api-needs.md` §5 and this entry.
+- `src/api/chat.ts` behind the chat port: POST with the session cookie, body
+  `{messages:[{role, content}]}` trimmed client-side (10 turns, 2,000 characters each, 8,000 in
+  all; oldest dropped first; only questions with a complete answer are sent as history). The
+  stream is read with fetch + ReadableStream; `delta`, `citations`, `done`, `error` are checked
+  field by field, unknown events ignored, a malformed event fails the answer and nothing of it is
+  shown. Text is rendered as plain React text nodes.
+- UI: citation chips open the existing panel (passage, city, page, link to the contract; F-124);
+  Stop aborts the request; input disabled while two answers are in flight; 401 → login, 403 /
+  422 / 429 / 503 → neutral messages (no echo, no retry); a broken stream keeps its text marked
+  incomplete. History in component state only, gone at logout.
+- The mock is used only with `VITE_CHAT_MOCK=1` on a development server; bundle check green.
+- F-121: the users screen reads `GET /api/cities` with `user:manage_cities` (PR #30); the
+  removal-only fallback is gone (the F-121 row is left as it is on main; resolved by #30 + this).
+- E2E: 20 passed (new 17: cited answer and the "no information" answer) on compose project
+  `lease-rag-e2e`, API image `lease-rag-e2e-api:local` built from PR #30 with
+  `LEASE_LLM_PROVIDER=fake` set in a local override file (not committed). Stack and Vite stopped.
+- New: F-124.
+
 ### P-20F — Frontend: accessibility and admin E2E hardening — 2026-12-20
 - Branch `feat/frontend-a11y` from `origin/main`. Changed only `frontend/` and this entry.
 - New dev dependency, approved by name for tests only: `@axe-core/playwright` 4.14.1 (MPL-2.0;
@@ -1072,3 +1093,4 @@ Newest first. One entry per executed prompt.
 | F-120 | Info | P-16 PR-3: ADR-0006, `docs/security/rbac-authorization.md`, `docs/security/database-security.md` and the rbac-authorization and database-security skills name the permission `contract:link_renewal` for `authz.link_renewal`; it is built with `contract:assign_city`, as decided on 2026-12-16 (§4, F-105) and asked by P-16. No `contract:link_renewal` permission exists in the catalogue | Open — Architect: confirm `contract:assign_city`, then the documents and skills follow (not edited here) |
 | F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Open — decided 2026-12-20 (Architect): the backend lets `user:manage_cities` read the active city list (id + name) in P-17; until then the frontend keeps the removal-only behaviour |
 | F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |
+| F-124 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered after F-123 of PR #30 to avoid a collision | Open — backend decides whether to add the page endpoint |

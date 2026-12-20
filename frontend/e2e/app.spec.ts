@@ -256,7 +256,7 @@ test('8. keyboard: login, menu, citation chip, Escape returns focus', async ({ p
   const question = page.getByLabel('سؤالك')
   await expect(question).toBeEnabled()
   await question.focus()
-  await page.keyboard.type('أين شرط التجديد؟')
+  await page.keyboard.type('من يتحمل صيانة المصاعد في العقد؟')
   await tabTo(page.getByRole('button', { name: 'إرسال' }))
   await page.keyboard.press('Enter')
 
@@ -514,4 +514,42 @@ test('16. previous versions are shown only with contract:assign_city', async ({ 
   await expect(admin.getByRole('heading', { name: 'نسخ المستند' })).toBeVisible()
   await expect(admin.getByRole('list', { name: 'نسخ المستند' }).getByRole('listitem').first()).toContainText('النسخة الحالية')
   await adminContext.close()
+})
+
+test('17. chat on the real API: a cited answer streams, the chip opens the passage', async ({ page }) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  await page.goto('/chat')
+  const question = page.getByLabel('سؤالك')
+  await expect(question).toBeEnabled()
+  // No mock badge: the answer comes from POST /api/chat (the backend's FakeProvider in E2E).
+  await expect(page.getByRole('note')).toHaveCount(0)
+
+  const answered = page.waitForResponse(
+    (response) => response.url().endsWith('/api/chat') && response.request().method() === 'POST',
+  )
+  await question.fill('من يتحمل صيانة المصاعد في العقد؟')
+  await page.getByRole('button', { name: 'إرسال' }).click()
+  const response = await answered
+  expect(response.status()).toBe(200)
+  expect(response.headers()['content-type']).toContain('text/event-stream')
+  expect(new URL(response.url()).search).toBe('')
+
+  const chip = page.getByRole('button', { name: /^عرض العقد / }).first()
+  await expect(chip).toBeVisible()
+  await expect(page.getByRole('button', { name: 'إيقاف' })).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await chip.click()
+  const panel = page.getByRole('region', { name: 'صفحة العقد' })
+  await expect(panel.locator('.contract-panel__text')).not.toBeEmpty()
+  await expect(panel.getByRole('link', { name: 'فتح العقد' })).toHaveAttribute('href', /^\/contracts\/[0-9a-f-]{36}$/)
+  await page.keyboard.press('Escape')
+
+  // A question no visible contract answers: the "no information" sentence, as a normal answer.
+  await question.fill('ما لون الطائرة الورقية زرقاء؟')
+  await page.getByRole('button', { name: 'إرسال' }).click()
+  const answers = page.locator('.message--assistant')
+  await expect(answers).toHaveCount(2)
+  await expect(answers.nth(1).locator('.message__cursor')).toHaveCount(0)
+  await expect(answers.nth(1).locator('.message__text')).not.toBeEmpty()
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
