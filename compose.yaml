@@ -291,6 +291,10 @@ services:
       LEASE_DB_APP_PASSWORD: ${LEASE_DB_APP_PASSWORD:?}
       LEASE_AUTH_HMAC_KEY: ${LEASE_AUTH_HMAC_KEY:?}
       LEASE_RATE_LIMIT_SEARCH_PER_MINUTE: ${LEASE_RATE_LIMIT_SEARCH_PER_MINUTE:-30}
+      # Chat model (F-126): none by default (POST /api/chat answers 503). The e2e job sets fake;
+      # the settings refuse fake outside LEASE_ENVIRONMENT development or test, so it can never
+      # be the model of a staging or production deployment.
+      LEASE_LLM_PROVIDER: ${LEASE_LLM_PROVIDER:-none}
     ports:
       - "127.0.0.1:8000:8000"
     read_only: true

@@ -101,7 +101,7 @@ export function devLogin(username: string): Promise<ApiResult<true>> {
 }
 
 /**
- * Password login (P-22F). Assumed contract, until the backend PR that adds it is merged (F-127):
+ * Password login (P-22F). Assumed contract, until the backend PR that adds it is merged (F-128):
  * `POST /api/auth/login` with `{username, password}` in the JSON body; 204 (or 200) and the
  * session cookie on success; one 401 for an unknown user and a wrong password alike; 429 when
  * limited. The password is never kept by the frontend beyond the form field.
