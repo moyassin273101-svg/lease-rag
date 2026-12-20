@@ -3,8 +3,9 @@
 One adapter for every provider that speaks the OpenAI chat-completions protocol (Gemini's
 OpenAI-compatible endpoint, OpenRouter, xAI, later Azure OpenAI). Which provider is used is
 configuration only: the base URL, the model name and the key (docs/design/phase7-plan.md
-section 3 lists the presets). Nothing provider-specific is hard-coded except one privacy option:
-on OpenRouter the request asks for providers that neither collect nor retain the data.
+section 3 lists the presets). Nothing provider-specific is hard-coded except one privacy rule:
+every OpenRouter request asks for providers that neither collect nor retain the data. It cannot
+be switched off.
 
 Security (CLAUDE.md rules 10 and 11, OWASP LLM02/LLM06):
 
@@ -17,9 +18,11 @@ Security (CLAUDE.md rules 10 and 11, OWASP LLM02/LLM06):
 - The model gets no tools: the request carries messages, limits and nothing else.
 
 Streaming: the blocking HTTP stream is read in a worker thread (standard library only, no new
-dependency) and handed to the event loop through a queue. Cancelling the iteration closes the
-socket; the provider stops generating when its client goes away. A failed request is retried
-only before the first token, and only for connection errors, 429 and 5xx.
+dependency) and handed to the event loop through a queue. Cancelling the iteration shuts the
+socket down, also while connecting and after the response took the socket over; the provider
+stops generating when its client goes away. A failed request is retried only before the first
+token, and only for connection errors, 429 and every 5xx. A stream that ends without ``[DONE]``
+or a ``finish_reason`` is a failure, never a complete answer.
 """
 
 import asyncio
@@ -37,7 +40,7 @@ from lease_rag.ports.llm import ChatModelUnavailable, ChatTurn, Delta, StreamEve
 
 _DONE: Final = object()
 _LOOPBACK: Final = frozenset({"127.0.0.1", "::1", "localhost"})
-_RETRY_STATUS: Final = frozenset({429, 500, 502, 503, 504})
+_TOO_MANY: Final = 429
 # Wait before retry n (seconds), with up to 25% jitter; Retry-After is honoured up to the cap.
 _BACKOFF: Final = (0.5, 1.5)
 _RETRY_AFTER_CAP: Final = 5.0
@@ -52,6 +55,42 @@ class _Retryable(ChatModelUnavailable):
         self.wait = wait
 
 
+def retryable_status(status: int) -> bool:
+    """429 and every 5xx are temporary; every other status is final."""
+    return status == _TOO_MANY or 500 <= status < 600
+
+
+class _Socket:
+    """The socket of the current attempt, shared by the worker and the cancelling task.
+
+    The lock orders a cancel against the registration: either the worker sees the stop before it
+    sends the request (and sends nothing), or the cancel finds the registered socket and shuts it
+    down. Shutting down the socket itself, not ``connection.sock``, also ends a ``readline()``
+    blocked after ``getresponse()`` took the socket over (``Connection: close``)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sock: Any = None
+
+    def register(self, sock: Any, stop: threading.Event) -> bool:
+        """Keep ``sock`` for a cancel; False (and the socket closed) when already stopped."""
+        with self._lock:
+            if stop.is_set():
+                with contextlib.suppress(OSError):
+                    sock.close()
+                return False
+            self._sock = sock
+            return True
+
+    def cancel(self, stop: threading.Event) -> None:
+        with self._lock:
+            stop.set()
+            sock = self._sock
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(2)
+
+
 class OpenAICompatibleLLM:
     def __init__(
         self,
@@ -61,7 +100,6 @@ class OpenAICompatibleLLM:
         *,
         timeout_seconds: float = 60.0,
         temperature: float = 0.1,
-        zero_data_retention: bool = True,
         retries: int = 2,
     ) -> None:
         parts = urlsplit(base_url)
@@ -79,9 +117,9 @@ class OpenAICompatibleLLM:
         self._key = key
         self._timeout = timeout_seconds
         self._temperature = temperature
-        self._privacy = zero_data_retention and (
-            host == "openrouter.ai" or host.endswith(".openrouter.ai")
-        )
+        # OpenRouter: every request carries the privacy constraints (ADR-0014). There is no
+        # setting that removes them.
+        self._privacy = host == "openrouter.ai" or host.endswith(".openrouter.ai")
         self._retries = retries
         self.name = model
 
@@ -117,7 +155,7 @@ class OpenAICompatibleLLM:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Any] = asyncio.Queue()
         stop = threading.Event()
-        holder: dict[str, http.client.HTTPConnection] = {}
+        socket_ = _Socket()
         body = self._body(turns, max_tokens)
         prompt_chars = sum(len(t.content) for t in turns)
 
@@ -126,7 +164,7 @@ class OpenAICompatibleLLM:
 
         def run() -> None:
             try:
-                self._attempts(body, holder, stop, put, prompt_chars)
+                self._attempts(body, socket_, stop, put, prompt_chars)
             except ChatModelUnavailable as error:
                 put(ChatModelUnavailable(str(error)))
             except Exception as error:  # reported as a class name only
@@ -145,24 +183,20 @@ class OpenAICompatibleLLM:
                     raise item
                 yield item
         finally:
-            stop.set()
-            connection = holder.get("connection")
-            if connection is not None and connection.sock is not None:
-                with contextlib.suppress(OSError):
-                    connection.sock.shutdown(2)
+            socket_.cancel(stop)
             await asyncio.to_thread(worker.join, 5)
 
     def _attempts(
         self,
         body: bytes,
-        holder: dict[str, http.client.HTTPConnection],
+        socket_: _Socket,
         stop: threading.Event,
         put: Callable[[object], None],
         prompt_chars: int,
     ) -> None:
         for attempt in range(self._retries + 1):
             try:
-                self._read(body, holder, stop, put, prompt_chars)
+                self._read(body, socket_, stop, put, prompt_chars)
                 return
             except _Retryable as error:
                 if attempt == self._retries or stop.is_set():
@@ -176,17 +210,20 @@ class OpenAICompatibleLLM:
     def _read(
         self,
         body: bytes,
-        holder: dict[str, http.client.HTTPConnection],
+        socket_: _Socket,
         stop: threading.Event,
         put: Callable[[object], None],
         prompt_chars: int,
     ) -> None:
         connection = self._connection()
-        holder["connection"] = connection
         response: http.client.HTTPResponse | None = None
         started = False
         try:
             try:
+                # Connect, register the socket, and send only if no cancel came meanwhile.
+                connection.connect()
+                if not socket_.register(connection.sock, stop):
+                    return
                 connection.request(
                     "POST",
                     self._path,
@@ -203,15 +240,18 @@ class OpenAICompatibleLLM:
                 # A certificate or protocol failure is not retried: it will not fix itself.
                 raise ChatModelUnavailable(type(error).__name__) from None
             except (OSError, http.client.HTTPException) as error:
+                if stop.is_set():
+                    return
                 raise _Retryable(type(error).__name__) from None
             if response.status != 200:
                 response.read()
                 reason = f"status {response.status}"
-                if response.status in _RETRY_STATUS:
+                if retryable_status(response.status):
                     raise _Retryable(reason, _retry_after(response.getheader("Retry-After")))
                 raise ChatModelUnavailable(reason)
             usage: Usage | None = None
             answer_chars = 0
+            completed = False  # [DONE] or a finish_reason: the provider ended the answer
             while not stop.is_set():
                 try:
                     raw = response.readline()
@@ -228,8 +268,10 @@ class OpenAICompatibleLLM:
                     continue
                 data = line[5:].strip()
                 if data == b"[DONE]":
+                    completed = True
                     break
-                text, reported = _parse(data)
+                text, reported, finished = _parse(data)
+                completed = completed or finished
                 if reported is not None:
                     usage = reported
                 if text:
@@ -238,6 +280,11 @@ class OpenAICompatibleLLM:
                     put(Delta(text))
             if stop.is_set():
                 return
+            if not completed:
+                # Cut off, not complete. Retried only while nothing was sent (an empty 200 too).
+                if not started:
+                    raise _Retryable("incomplete stream")
+                raise ChatModelUnavailable("incomplete stream")
             put(
                 usage
                 or Usage(
@@ -263,7 +310,8 @@ def _retry_after(value: str | None) -> float | None:
     return seconds if seconds >= 0 else None
 
 
-def _parse(data: bytes) -> tuple[str, Usage | None]:
+def _parse(data: bytes) -> tuple[str, Usage | None, bool]:
+    """The text, the usage and whether the chunk ends the answer (a ``finish_reason``)."""
     try:
         chunk = json.loads(data)
     except ValueError:
@@ -273,15 +321,17 @@ def _parse(data: bytes) -> tuple[str, Usage | None]:
     if "error" in chunk:
         raise ChatModelUnavailable("model error")
     text = ""
+    finished = False
     choices = chunk.get("choices")
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
         delta = choices[0].get("delta")
         if isinstance(delta, dict) and isinstance(delta.get("content"), str):
             text = delta["content"]
+        finished = bool(choices[0].get("finish_reason"))
     usage = None
     reported = chunk.get("usage")
     if isinstance(reported, dict):
         prompt, completion = reported.get("prompt_tokens"), reported.get("completion_tokens")
         if isinstance(prompt, int) and isinstance(completion, int):
             usage = Usage(prompt, completion)
-    return text, usage
+    return text, usage, finished

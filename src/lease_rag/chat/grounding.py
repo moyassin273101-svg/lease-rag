@@ -8,8 +8,8 @@ what it returns; it never calls the model and never touches the database.
   delimiter or a chat-template token is neutralized first, so contract text cannot close its
   own block or open a new turn (indirect prompt injection, OWASP LLM01).
 - The model cites passages by local index, ``[1]``, ``[2]``... The server maps the indexes to the
-  retrieved passages; an index outside the retrieved set is dropped; an answer with no valid
-  citation is replaced by ``NO_INFORMATION`` (no uncited claims).
+  retrieved passages; an index outside the retrieved set is dropped; a sentence without a valid
+  citation is dropped; an answer with no cited sentence is replaced by ``NO_INFORMATION``.
 """
 
 import re
@@ -49,7 +49,7 @@ _TEMPLATE_TOKEN: Final = re.compile(
 # Delimiter look-alikes: the brackets of the markers, and runs of angle brackets or similar
 # characters a passage could use to imitate a block boundary.
 _BRACKETS: Final = re.compile(r"[⟦⟧〚〛【】〖〗]|[<>]{2,}|[=\-_*#]{4,}")
-_CITATION: Final = re.compile(r"\[(\d{1,3})\]")
+_CITATION: Final = re.compile(r"\[(\d+)\]")
 _SPACES: Final = re.compile(r"[ \t]{2,}")
 
 
@@ -114,7 +114,8 @@ def trim_passage(text: str, terms: Sequence[str], limit: int = PASSAGE_CHARS) ->
         for candidate in (index, index - 1, index + 1):
             if candidate in keep or not 0 <= candidate < len(lines):
                 continue
-            extra = len(lines[candidate]) + 1
+            # The line break counts only between two kept lines (CodeRabbit #29).
+            extra = len(lines[candidate]) + (1 if keep else 0)
             if size + extra > limit:
                 continue
             keep.add(candidate)
@@ -147,82 +148,111 @@ def user_message(question: str, sources: Sequence[Source]) -> str:
 
 
 def check_citations(answer: str, sources: Sequence[Source]) -> Checked:
-    """Drop citations outside the retrieved set; replace an answer with none left.
-
-    The model's own "no information" sentence is kept as the standard sentence, uncited."""
-    by_index = {source.index: source for source in sources}
-    cited: dict[int, Source] = {}
-
-    def keep(match: re.Match[str]) -> str:
-        index = int(match.group(1))
-        source = by_index.get(index)
-        if source is None:
-            return ""
-        cited.setdefault(index, source)
-        return match.group(0)
-
-    text = _SPACES.sub(" ", _CITATION.sub(keep, answer)).strip()
+    """The streamed check of ``CitationStream`` applied to a whole answer: every sentence keeps
+    only valid citations, a sentence without one is dropped, and an answer left with none is
+    replaced by ``NO_INFORMATION`` (the model's own "no information" sentence included)."""
+    stream = CitationStream(sources)
+    sent = stream.feed(answer)
+    rest, cited = stream.finish()
     if not cited:
-        return Checked(NO_INFORMATION, (), replaced=text != NO_INFORMATION)
-    return Checked(text, tuple(cited.values()), replaced=False)
+        return Checked(NO_INFORMATION, (), replaced=answer.strip() != NO_INFORMATION)
+    return Checked(_SPACES.sub(" ", sent + rest).strip(), cited, replaced=False)
 
 
-_PARTIAL_CITATION: Final = re.compile(r"\[\d{0,3}$")
+# A sentence ends at . ! ? or ؟ followed by white space (so "48.5" is not an end), or at a line
+# break. The citations written right after the end belong to that sentence ("…ريال. [1]").
+_SENTENCE_END: Final = re.compile(r"[.!?؟](?=\s)|\n")
+_TRAILING_CITATIONS: Final = re.compile(r"(?:[ \t]*\[\d+\])+")
+# What may still turn into a citation of the sentence just ended: spaces, "[", "[12".
+_MAYBE_CITATION: Final = re.compile(r"[ \t]*(?:\[\d*)?")
+_MAX_INDEX_DIGITS: Final = 3
+_NO_CLAIM: Final = re.compile(r"[\s.!?؟,،:;؛\-\u2013\u2014()]*")
 
 
 class CitationStream:
-    """The citation check of ``check_citations``, applied to a stream of text pieces.
+    """The citation check applied to a stream of text pieces, sentence by sentence.
 
-    Nothing is released until the first valid citation has arrived: then the text so far, and
-    every later piece, go out with citations outside the retrieved set removed. A citation split
-    across two pieces (``[`` then ``2]``) is held back until it is complete. If the stream ends
-    without a valid citation, only the "no information" sentence is released: no uncited claim
-    reaches the client."""
+    Every claim must be cited (CodeRabbit #29): a sentence is sent only once it is complete and
+    holds at least one valid citation; citations outside the retrieved set are removed first; a
+    sentence without a valid citation is dropped, never sent. A citation split across pieces
+    (``[`` then ``2]``) is held until complete. If no sentence was cited, only the "no
+    information" sentence is released."""
 
     def __init__(self, sources: Sequence[Source]) -> None:
         self._by_index = {source.index: source for source in sources}
         self._cited: dict[int, Source] = {}
         self._pending = ""
-        self._open = False
+        self._released = False
+        self.dropped = 0  # sentences dropped for lack of a valid citation
 
-    def _clean(self, text: str) -> str:
+    def _source(self, digits: str) -> Source | None:
+        # Any length is matched; more than three digits is never a passage index (and is not
+        # turned into an int).
+        if len(digits) > _MAX_INDEX_DIGITS:
+            return None
+        return self._by_index.get(int(digits))
+
+    def _segment(self, text: str) -> str:
+        """One complete sentence: cleaned and sent, or dropped."""
+        found: list[Source] = []
+
         def keep(match: re.Match[str]) -> str:
-            source = self._by_index.get(int(match.group(1)))
+            source = self._source(match.group(1))
             if source is None:
                 return ""
-            self._cited.setdefault(source.index, source)
+            found.append(source)
             return match.group(0)
 
-        return _CITATION.sub(keep, text)
+        cleaned = _CITATION.sub(keep, text)
+        if found:
+            for source in found:
+                self._cited.setdefault(source.index, source)
+            self._released = True
+            return cleaned
+        if _NO_CLAIM.fullmatch(cleaned):
+            # Only spaces, line breaks or punctuation: no claim to cite. Kept between sentences
+            # that were sent, so the layout stays; dropped before the first one.
+            return cleaned if self._released else ""
+        self.dropped += 1
+        return ""
+
+    def _boundary(self, final: bool) -> int | None:
+        """The end of the first complete sentence in the buffer, if there is one."""
+        end_match = _SENTENCE_END.search(self._pending)
+        if end_match is None:
+            return len(self._pending) if final and self._pending else None
+        end = end_match.end()
+        trailing = _TRAILING_CITATIONS.match(self._pending, end)
+        if trailing:
+            end = trailing.end()
+        if not final and _MAYBE_CITATION.fullmatch(self._pending, end):
+            return None  # a citation of this sentence may still be on its way
+        return end
+
+    def _drain(self, final: bool) -> str:
+        out = []
+        while (end := self._boundary(final)) is not None:
+            segment, self._pending = self._pending[:end], self._pending[end:]
+            out.append(self._segment(segment))
+        return "".join(out)
 
     def feed(self, piece: str) -> str:
         """The text that may be sent now (possibly empty)."""
         self._pending += piece
-        tail = _PARTIAL_CITATION.search(self._pending)
-        cut = tail.start() if tail else len(self._pending)
-        ready, self._pending = self._pending[:cut], self._pending[cut:]
-        if self._open:
-            return self._clean(ready)
-        cleaned = self._clean(ready)
-        if self._cited:
-            self._open = True
-            return cleaned
-        # Still nothing valid: keep everything (cleaned once more later is harmless).
-        self._pending = ready + self._pending
-        return ""
+        return self._drain(final=False)
 
     def finish(self) -> tuple[str, tuple[Source, ...]]:
-        """The rest to send, and the sources cited. With no valid citation the rest is the "no
+        """The rest to send, and the sources cited. With no cited sentence the rest is the "no
         information" sentence and nothing is cited."""
-        rest = self._clean(self._pending)
+        rest = self._drain(final=True)
         self._pending = ""
         if not self._cited:
             return NO_INFORMATION, ()
-        return rest, tuple(self._cited.values())
+        return rest.rstrip() if rest.strip() else "", tuple(self._cited.values())
 
     @property
     def released(self) -> bool:
-        return self._open
+        return self._released
 
 
 def says_no_information(text: str) -> bool:

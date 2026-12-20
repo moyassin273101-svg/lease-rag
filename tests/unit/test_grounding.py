@@ -113,3 +113,23 @@ def test_trimming_keeps_whole_lines_around_the_matched_terms() -> None:
 
 def test_one_line_longer_than_the_limit_is_cut() -> None:
     assert trim_passage("أ" * 900, ["ب"], 600) == "أ" * 600
+
+
+def test_trimming_counts_no_line_break_before_the_first_kept_line() -> None:
+    """CodeRabbit #29: a matching line exactly at the limit is kept, not dropped for a note."""
+    line = "الإيجار: 48,000"
+    assert trim_passage("\n".join([line, "حاشية"]), ["الإيجار"], len(line)) == line
+
+
+def test_a_bracketed_number_of_any_length_is_checked() -> None:
+    """CodeRabbit #29: [1000] is not left in the answer; a long digit run is not an int."""
+    checked = check_citations("إجابة [1] ومعلومة [1000] و[" + "9" * 400 + "]", [source(1)])
+    assert checked.text == "إجابة [1] ومعلومة و"
+    assert [s.index for s in checked.cited] == [1]
+    assert neutralize("بند [1000]") == "بند (1000)"
+
+
+def test_every_sentence_needs_its_own_citation() -> None:
+    checked = check_citations("الأول [1]. الثاني بلا استشهاد", [source(1)])
+    assert checked.text == "الأول [1]."
+    assert not checked.replaced

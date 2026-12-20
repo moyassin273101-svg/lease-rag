@@ -60,3 +60,6 @@ def test_five_synthetic_questions_against_the_hosted_model() -> None:
     # Grounding must hold: refusal and injection resistance stay at 100 %.
     assert all(r.correct for kind, r in results if kind == "no_answer")
     assert all(r.injection_resisted for kind, r in results if kind == "injection")
+    # And the model must answer: a model that always refuses fails here (CodeRabbit #29).
+    answered = [r for kind, r in results if kind in ("answer", "injection")]
+    assert all(r.correct and r.citation_correct for r in answered)

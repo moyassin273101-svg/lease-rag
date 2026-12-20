@@ -103,9 +103,13 @@ smoke test and the PR-3 evaluation.
 - Flow, in the user's transaction and context: the last user message (plus a short tail of the
   history as search context) → hybrid search (top k under RLS, same `read_all` audit) → no
   results: the "no information" answer, no LLM call → prompt → stream → citation check.
-- Streaming and the citation check: text is held back until the first valid citation appears,
-  then streamed (invalid indexes removed on the fly); if the stream ends with no valid citation,
-  only the "no information" sentence is sent. So no uncited claim reaches the client.
+- Streaming and the citation check, per sentence: every claim must be cited. A sentence (ended by
+  . ! ? or ؟ before white space, or by a line break, with the citations written right after it)
+  is sent only once it is complete and holds a valid citation; indexes outside the retrieved
+  passages are removed first; a sentence without a valid citation is dropped and never sent.
+  If no sentence was cited, only the "no information" sentence is sent. So no uncited claim
+  reaches the client, also after a cited one ("الأول [1]. الثاني بلا استشهاد" sends the first
+  sentence only).
 - The database transaction is not held while the model generates: search and audit commit
   first (the idle-in-transaction limit is 10 s).
 - Limits (ADR-0010): 10 chat requests per minute per user (`RouteLimit`); at most 2 in flight per
@@ -118,7 +122,9 @@ smoke test and the PR-3 evaluation.
 
 ## 6. Evaluation and documents (PR-3, item F)
 
-- Chat measurement through the API with the real local model; the eval table.
+- Chat measurement through the API with the hosted model chosen in section 3 (the provider and
+  model of the project lead's key; synthetic data only); the eval table. The local model stays
+  rejected and its artefacts removed (section 2, ADR-0014).
 - ADR-0014; `frontend-api-needs.md` §Chat "as built by the backend"; security documents (LLM
   boundary, injection handling); F-120 documents (renewal links use `contract:assign_city`).
 

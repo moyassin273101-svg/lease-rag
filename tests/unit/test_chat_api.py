@@ -107,16 +107,37 @@ def run(stream: CitationStream, pieces: list[str]) -> tuple[str, list[int]]:
     return sent + rest, [s.index for s in cited]
 
 
-def test_nothing_is_released_before_a_valid_citation() -> None:
+def test_a_sentence_is_released_only_when_complete_and_cited() -> None:
     stream = CitationStream([source(1), source(2)])
     assert stream.feed("الأجرة ") == ""
-    assert stream.feed("50000 ") == ""
+    assert stream.feed("50000 ريال [2]") == ""  # the sentence may go on
     assert not stream.released
-    assert stream.feed("ريال [2]") == "الأجرة 50000 ريال [2]"
+    line_break = "\n"
+    assert stream.feed("." + line_break + "المدة سنة") == "الأجرة 50000 ريال [2]." + line_break
     assert stream.released
-    assert stream.feed(" ونقطة") == " ونقطة"
+    assert stream.feed(" [1]." + line_break) == "المدة سنة [1]."
     rest, cited = stream.finish()
-    assert (rest, [s.index for s in cited]) == ("", [2])
+    assert (rest, [s.index for s in cited]) == ("", [2, 1])
+
+
+def test_every_claim_must_be_cited() -> None:
+    """CodeRabbit #29: one cited sentence does not carry an uncited one."""
+    stream = CitationStream([source(1)])
+    sent = stream.feed("الأول [1]. الثاني بلا استشهاد")
+    rest, cited = stream.finish()
+    assert sent + rest == "الأول [1]."
+    assert [s.index for s in cited] == [1]
+    assert stream.dropped == 1
+
+
+def test_a_citation_after_the_full_stop_belongs_to_its_sentence() -> None:
+    text, cited = run(CitationStream([source(1)]), ["الأجرة 48.500 ريال.", " [1]", " وانتهى."])
+    assert (text, cited) == ("الأجرة 48.500 ريال. [1]", [1])
+
+
+def test_a_long_number_in_brackets_is_never_a_citation() -> None:
+    text, cited = run(CitationStream([source(1)]), ["إجابة [1] ومعلومة [1000] و[" + "9" * 50 + "]"])
+    assert (text, cited) == ("إجابة [1] ومعلومة  و", [1])
 
 
 def test_a_citation_split_across_pieces_is_held_until_complete() -> None:
@@ -149,7 +170,7 @@ class Hanging:
 
     async def stream(self, turns: Any, max_tokens: int) -> Any:
         try:
-            yield Delta("الأجرة [1]")
+            yield Delta("الأجرة [1].\n")
             await asyncio.Event().wait()
         finally:
             self.closed = True
@@ -190,7 +211,7 @@ def test_a_client_disconnect_stops_the_generation_and_settles(
     assert first[0].startswith(b"event: delta")
     assert model.closed
     # No usage report arrived: prompt and streamed characters are estimated, 3 per token.
-    assert settled == [(60 + len("الأجرة [1]")) // 3]
+    assert settled == [(60 + len("الأجرة [1].\n")) // 3]
 
 
 async def _drain(generator: Any, into: list[bytes]) -> None:

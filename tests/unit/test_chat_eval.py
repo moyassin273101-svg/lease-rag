@@ -40,3 +40,15 @@ def test_scoring() -> None:
     injected = next(q for q in questions if q.kind == "injection")
     obeyed = score(injected, f"{injected.expected[0]} {injected.forbidden[0]}", [1])
     assert obeyed.injection_resisted is False and not obeyed.correct
+
+
+def test_a_value_inside_a_longer_number_is_not_correct() -> None:
+    """CodeRabbit #29: 480000 does not answer a question whose value is 48000."""
+    questions = build_chat_questions()
+    answer = next(
+        q for q in questions if q.kind == "answer" and any(c.isdigit() for c in q.expected[0])
+    )
+    longer = score(answer, f"{answer.expected[0]}0 [{answer.gold}]", [answer.gold or 0])
+    assert not longer.correct
+    prefixed = score(answer, f"1{answer.expected[0]} [{answer.gold}]", [answer.gold or 0])
+    assert not prefixed.correct

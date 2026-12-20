@@ -81,7 +81,7 @@ direction changed first.
    pins stay here.
 3. **Configuration** (`providers/chat_model.py`): `LEASE_LLM_PROVIDER` (`none`, `fake`,
    `openai_compatible`), `LEASE_LLM_BASE_URL`, `LEASE_LLM_MODEL`, `LEASE_LLM_TIMEOUT_SECONDS`
-   (≤ 60), `LEASE_LLM_MAX_TOKENS`, `LEASE_LLM_ZERO_DATA_RETENTION`; the key
+   (≤ 60), `LEASE_LLM_MAX_TOKENS`, `LEASE_LLM_ZERO_DATA_RETENTION` (accepts only `true`); the key
    `LEASE_LLM_API_KEY` comes from an environment secret only — never in code, compose files,
    logs, errors or the repository.
 4. **Network boundary.** HTTPS only, certificate verified; the API connects to the configured

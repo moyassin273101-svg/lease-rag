@@ -3,8 +3,11 @@
 The stub listens on 127.0.0.1 only: no test makes a network call outside this machine."""
 
 import asyncio
+import contextlib
+import http.client
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar
@@ -51,6 +54,16 @@ class Stub(BaseHTTPRequestHandler):
         self.end_headers()
         if status != 200:
             self.wfile.write(b'{"error": {"message": "x"}}')
+            return
+        if "stall" in plan:
+            # Some text, then silence until the client goes away (HTTP/1.0: the response owns
+            # the socket on the client side, like Connection: close).
+            for line in plan["stall"]:
+                self.wfile.write(line)
+            self.wfile.flush()
+            with contextlib.suppress(OSError):
+                self.rfile.read(1)
+            Stub.stopped.set()
             return
         if plan.get("slow"):
             try:
@@ -149,10 +162,8 @@ def test_openrouter_requests_ask_for_no_data_collection_and_zero_retention() -> 
     turns = [ChatTurn("user", "q")]
     on = json.loads(model("https://openrouter.ai/api/v1")._body(turns, 10))
     assert on["provider"] == {"data_collection": "deny", "zdr": True}
-    off = json.loads(
-        model("https://openrouter.ai/api/v1", zero_data_retention=False)._body(turns, 10)
-    )
-    assert "provider" not in off
+    sub = json.loads(model("https://eu.openrouter.ai/api/v1")._body(turns, 10))
+    assert sub["provider"] == {"data_collection": "deny", "zdr": True}
     other = json.loads(model("https://api.x.ai/v1")._body(turns, 10))
     assert "provider" not in other
 
@@ -198,10 +209,35 @@ def test_nothing_is_retried_once_text_has_been_streamed(server: str) -> None:
         async for event in model(server).stream([ChatTurn("user", "q")], 50):
             events.append(event)
 
-    # The stream ends early without [DONE]: the text so far, then an estimated usage.
-    asyncio.run(run())
-    assert events[0] == Delta("جزء")
+    # The stream ends without [DONE] or a finish_reason: the text so far, then a failure, never
+    # a normal end (CodeRabbit #29).
+    with pytest.raises(ChatModelUnavailable, match="incomplete stream"):
+        asyncio.run(run())
+    assert events == [Delta("جزء")]
     assert len(Stub.seen) == 1
+
+
+def test_an_empty_answer_is_retried_then_unavailable(server: str) -> None:
+    Stub.plans = [{"lines": []}] * 3  # 200, then the connection ends: nothing, no [DONE]
+    with pytest.raises(ChatModelUnavailable, match="incomplete stream"):
+        asyncio.run(collect(model(server)))
+    assert len(Stub.seen) == 3
+
+
+def test_a_finish_reason_ends_the_answer_without_done(server: str) -> None:
+    Stub.plans = [
+        {"lines": [delta("نعم [1]"), chunk({"choices": [{"delta": {}, "finish_reason": "stop"}]})]}
+    ]
+    events = asyncio.run(collect(model(server)))
+    assert events[0] == Delta("نعم [1]")
+    assert isinstance(events[-1], Usage)
+
+
+@pytest.mark.parametrize("status", [500, 501, 529, 599])
+def test_every_5xx_is_retried(server: str, status: int) -> None:
+    Stub.plans = [{"status": status}, {"lines": [delta("نعم [1]"), DONE]}]
+    assert asyncio.run(collect(model(server)))[0] == Delta("نعم [1]")
+    assert len(Stub.seen) == 2
 
 
 @pytest.mark.parametrize(
@@ -239,3 +275,43 @@ def test_cancelling_the_stream_closes_the_connection(server: str) -> None:
     assert asyncio.run(take_three()) == 3
     assert Stub.stopped.wait(5), "the server kept writing after the client went away"
     assert len(Stub.seen) == 1
+
+
+def test_cancelling_a_stalled_stream_ends_the_read_with_connection_close(server: str) -> None:
+    """readline() blocked on a silent provider ends when the answer is cancelled, although
+    getresponse() detached the socket from the connection (CodeRabbit #29)."""
+    Stub.plans = [{"stall": [delta("أول")]}]
+
+    async def first_then_cancel() -> float:
+        stream = model(server).stream([ChatTurn("user", "q")], 50)
+        assert await anext(stream) == Delta("أول")  # type: ignore[call-overload]
+        started = time.monotonic()
+        await stream.aclose()  # type: ignore[attr-defined]
+        return time.monotonic() - started
+
+    assert asyncio.run(first_then_cancel()) < 2
+    assert Stub.stopped.wait(5)
+
+
+def test_a_cancel_while_connecting_sends_no_request(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect = http.client.HTTPConnection.connect
+
+    def slow_connect(self: http.client.HTTPConnection) -> None:
+        time.sleep(0.5)  # the cancel arrives while this is still connecting
+        connect(self)
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", slow_connect)
+    Stub.plans = [{"lines": [delta("نعم [1]"), DONE]}]
+
+    async def cancel_early() -> None:
+        task = asyncio.ensure_future(collect(model(server)))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_early())
+    time.sleep(0.3)
+    assert Stub.seen == []

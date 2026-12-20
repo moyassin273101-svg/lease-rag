@@ -69,3 +69,14 @@ def test_the_timeout_cannot_exceed_sixty_seconds() -> None:
 def test_a_remote_url_without_https_is_refused_when_built() -> None:
     with pytest.raises(ValueError, match="https"):
         build_chat_model(ChatModelSettings(**(HOSTED | {"llm_base_url": "http://x.test/v1"})))
+
+
+def test_the_openrouter_privacy_constraints_cannot_be_switched_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CodeRabbit #29 (CWE-693): "false" is refused at start, not ignored."""
+    monkeypatch.setenv("LEASE_LLM_ZERO_DATA_RETENTION", "false")
+    with pytest.raises(ValidationError):
+        ChatModelSettings()
+    monkeypatch.setenv("LEASE_LLM_ZERO_DATA_RETENTION", "true")
+    assert ChatModelSettings().llm_zero_data_retention is True
