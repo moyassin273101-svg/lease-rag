@@ -6,6 +6,7 @@ import { hasAnyPermission, PERMISSION } from '../auth/permissions'
 import type { AdminPort, AdminUser, UserChange } from '../ports/admin'
 import {
   AdminLoadStatus,
+  DoneNotice,
   ConfirmStep,
   SampleBadge,
   failureText,
@@ -231,10 +232,12 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
 export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly onSessionEnded: () => void }) {
   const { data, reload } = useAdminData(readUsers, onSessionEnded)
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRound, setNoticeRound] = useState(0)
   const canSwitch = hasAnyPermission(me, [PERMISSION.userManage])
   const canSetCities = hasAnyPermission(me, [PERMISSION.userManageCities])
 
   function done(message: string) {
+    setNoticeRound((count) => count + 1)
     setNotice(message)
     reload()
   }
@@ -250,11 +253,7 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
       <p className="muted">
         تظهر المدن المسندة إلى كل مستخدم؛ لا يمنح الدور وحده رؤية أي عقد. لا يمكنك تعديل حسابك.
       </p>
-      {notice !== null && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
+      <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة المستخدمين" />
       {data.state === 'ready' && data.data.users.length === 0 && (
         <p className="muted">لا يوجد مستخدمون.</p>

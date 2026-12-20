@@ -45,7 +45,8 @@ test('a11y: contracts, detail, search, chat (user A)', async ({ page }) => {
   const input = page.getByLabel('عبارة البحث')
   await input.fill('صيانة المصاعد')
   await input.press('Enter')
-  await expect(page.getByRole('region', { name: 'البحث في العقود' }).getByRole('status')).toBeVisible()
+  // The results themselves, not only the status line (it exists while the request runs).
+  await expect(page.getByRole('list', { name: 'نتائج البحث' }).getByRole('listitem').first()).toBeVisible()
   await scan(page, 'search (results)')
 
   await page.goto('/chat')
@@ -86,6 +87,7 @@ test('a11y: admin tabs and contract detail with versions (admin)', async ({ page
 
   await page.goto('/contracts')
   await page.locator('table tbody tr a').first().click()
-  await expect(page.getByRole('heading', { name: 'نسخ المستند' })).toBeVisible()
+  // The version items, not only the heading (it is shown while loading and on an error too).
+  await expect(page.getByRole('list', { name: 'نسخ المستند' }).getByRole('listitem').first()).toBeVisible()
   await scan(page, 'contract detail (admin, versions)')
 })

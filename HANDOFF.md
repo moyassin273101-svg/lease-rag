@@ -143,10 +143,11 @@ Newest first. One entry per executed prompt.
 - E2E 13 to 16: users (grant and remove a city, deactivate with confirmation and focus return,
   re-activate; 409 last_manager message asserted when it occurs), self-change refusal,
   needs-attention rendering, versions only with `contract:assign_city` (user A: no request, the
-  API refuses). Scenario 14 skips on the seed: the users list does not show the signed-in admin,
-  and no other user holds `user:manage`, so a 403 self or 409 last_manager cannot be reached
-  from the UI. Run on compose project `lease-rag-e2e` with images `lease-rag-e2e-api:local` and
-  `lease-rag-e2e-embedder:local`: 18 passed, 1 skipped. Stack and Vite stopped.
+  API refuses). Run on compose project `lease-rag-e2e` with images `lease-rag-e2e-api:local`
+  and `lease-rag-e2e-embedder:local`: 19 passed after the CodeRabbit fixes (scenario 14 had
+  skipped because it counted rows before the list loaded). Stack and Vite stopped.
+- After a successful change the list reloads and the row is rebuilt: focus moves to the outcome
+  message (`DoneNotice`, `role="status"`, `tabIndex=-1`) instead of falling to the page.
 
 ### P-16 — local embeddings, hybrid search, renewal links, concurrency harness — 2026-12-17
 - Three stacked pull requests. Plan and results: `docs/design/phase6-plan.md`; model choice

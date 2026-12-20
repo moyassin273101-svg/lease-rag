@@ -143,6 +143,28 @@ export function failureText(result: Failure, texts: FailureTexts = {}): string {
   }
 }
 
+/**
+ * The outcome of a change. A change reloads the list, which removes the row and the button that
+ * had focus, so focus moves here instead of falling to the page: a keyboard user continues from
+ * the message, and a screen reader reads it. `round` changes with every outcome.
+ */
+export function DoneNotice({ message, round }: { message: string | null; round: number }) {
+  const ref = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (round > 0) {
+      ref.current?.focus()
+    }
+  }, [round])
+  if (message === null) {
+    return null
+  }
+  return (
+    <p ref={ref} className="notice" role="status" tabIndex={-1}>
+      {message}
+    </p>
+  )
+}
+
 interface ConfirmStepProps {
   readonly question: string
   readonly confirmLabel: string

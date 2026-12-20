@@ -4,6 +4,7 @@ import type { ApiResult } from '../api/client'
 import type { AdminCity, AdminPort, CityChange } from '../ports/admin'
 import {
   AdminLoadStatus,
+  DoneNotice,
   ConfirmStep,
   SampleBadge,
   failureText,
@@ -340,9 +341,11 @@ function CityActions({
 export function CityListScreen({ onSessionEnded }: { readonly onSessionEnded: () => void }) {
   const { data, reload } = useAdminData(readCities, onSessionEnded)
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRound, setNoticeRound] = useState(0)
   const cities = data.state === 'ready' ? data.data : null
 
   function done(message: string) {
+    setNoticeRound((count) => count + 1)
     setNotice(message)
     reload()
   }
@@ -359,11 +362,7 @@ export function CityListScreen({ onSessionEnded }: { readonly onSessionEnded: ()
         المدينة المحجوزة «غير مسندة» نظامية للقراءة فقط. المدينة الموقوفة لا تُسند إليها عقود جديدة.
         الأسماء البديلة تُضاف فقط ولا تُحذف.
       </p>
-      {notice !== null && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
+      <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة المدن" />
       {data.state === 'ready' && (
         <CreateCityForm port={data.port} onDone={done} onSessionEnded={onSessionEnded} />

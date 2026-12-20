@@ -499,6 +499,8 @@ describe('cities', () => {
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
     expect(await screen.findByText('أُوقفت مدينة الرياض.')).toBeInTheDocument()
     expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ is_active: false })
+    // The row is rebuilt by the reload: focus goes to the outcome message, not to the page.
+    expect(screen.getByText('أُوقفت مدينة الرياض.')).toHaveFocus()
   })
 
   it('the confirmation step keeps focus inside and returns it to its button on cancel', async () => {

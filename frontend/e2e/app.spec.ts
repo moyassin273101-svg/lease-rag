@@ -440,23 +440,23 @@ test('13. users: deactivate needs a confirmation; cities are granted and removed
   await off.click()
   const deactivate = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/admin/users/'))
   await row().getByRole('button', { name: 'تأكيد الإيقاف' }).click()
-  const answer = await deactivate
-  if (answer.status() === 409) {
-    // Only when the target is the last active user manager.
-    await expect(row().getByRole('alert')).toHaveText('لا يمكن تنفيذ التغيير: لن يبقى أي مستخدم نشط يستطيع إدارة المستخدمين.')
-    return
-  }
-  expect(answer.status()).toBe(200)
-  await expect(row()).toContainText('غير نشط')
+  // The target holds no management permission, so it is never the last user manager.
+  expect((await deactivate).status()).toBe(200)
+  // Focus moves to the outcome message: the row it was in is rebuilt by the reload.
+  await expect(page.getByRole('status').filter({ hasText: `أُوقف ${target}.` })).toBeFocused()
+  await expect(row().locator('td').nth(1)).toHaveText('غير نشط')
   await row().getByRole('button', { name: `تفعيل ${target}` }).click()
-  await expect(row().getByRole('button', { name: `إيقاف ${target}` })).toBeVisible()
+  await expect(row().locator('td').nth(1)).toHaveText('نشط')
 })
 
 test('14. the admin cannot switch themself off: one neutral message', async ({ page }) => {
   await signIn(page, userFrom('E2E_ADMIN'))
   const name = (await page.request.get('/api/me').then((r) => r.json()) as { display_name: string }).display_name
   await page.goto('/admin/users')
-  const row = page.getByRole('table', { name: 'المستخدمون والمدن المسندة إليهم' }).locator('tr', { hasText: name })
+  const table = page.getByRole('table', { name: 'المستخدمون والمدن المسندة إليهم' })
+  // Wait for the list itself before deciding to skip: the table appears only once it is loaded.
+  await expect(table).toBeVisible()
+  const row = table.locator('tr', { hasText: name })
   test.skip((await row.count()) === 0, 'the admin is not in the user list')
   await row.getByRole('button', { name: `إيقاف ${name}` }).click()
   const answer = page.waitForResponse((r) => r.request().method() === 'PATCH')
@@ -469,7 +469,7 @@ test('14. the admin cannot switch themself off: one neutral message', async ({ p
       ? 'لا تملك صلاحية تنفيذ هذا الإجراء.'
       : 'لا يمكن تنفيذ التغيير: لن يبقى أي مستخدم نشط يستطيع إدارة المستخدمين.',
   )
-  await expect(row).toContainText('نشط')
+  await expect(row.locator('td').nth(1)).toHaveText('نشط')
 })
 
 test('15. needs-attention renders a table or the empty state', async ({ page }) => {
