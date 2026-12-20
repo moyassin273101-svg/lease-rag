@@ -8,6 +8,8 @@
   --color-text: #1b1f24;
   --color-muted: #5b6470;
   --color-border: #d9dee5;
+  /* Form control edges: at least 3:1 against the surface (WCAG 1.4.11); #737b86 is 4.2:1. */
+  --color-control-border: #737b86;
   --color-ok: #1a7f37;
   --color-down: #b42318;
   --color-checking: #8a6d00;
@@ -259,7 +261,9 @@ a:hover {
 a:focus-visible,
 button:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -766,4 +770,11 @@ textarea:focus-visible {
 .versions {
   margin: 0;
   padding-inline-start: 1.25rem;
+}
+
+/* P-20F: form controls show their edge at 3:1 or more (WCAG 1.4.11). */
+.form__input,
+.form__textarea,
+.select {
+  border-color: var(--color-control-border);
 }

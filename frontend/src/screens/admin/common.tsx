@@ -151,8 +151,36 @@ interface ConfirmStepProps {
 }
 
 /**
+ * Returns focus to the button that opened a confirmation step or an edit form, once the row is
+ * back in its idle state (the button is rendered again, so focus would otherwise fall to the
+ * page). `remember` is called by the opening button's click handler.
+ */
+export function useFocusReturn<E extends HTMLElement>(idle: boolean) {
+  const container = useRef<E>(null)
+  const opener = useRef<string | null>(null)
+  useEffect(() => {
+    if (!idle || opener.current === null) {
+      return
+    }
+    const label = opener.current
+    opener.current = null
+    const buttons = container.current?.querySelectorAll<HTMLElement>('button[aria-label]') ?? []
+    for (const button of buttons) {
+      if (button.getAttribute('aria-label') === label) {
+        button.focus()
+        return
+      }
+    }
+  }, [idle])
+  const remember = useCallback((event: { currentTarget: HTMLElement }) => {
+    opener.current = event.currentTarget.getAttribute('aria-label')
+  }, [])
+  return { container, remember }
+}
+
+/**
  * Asks before an action that takes something away (deactivating a user or a city). Focus moves
- * to the confirm button; Escape cancels.
+ * to the confirm button and stays inside the step (Tab and Shift+Tab cycle); Escape cancels.
  */
 export function ConfirmStep({ question, confirmLabel, onConfirm, onCancel }: ConfirmStepProps) {
   const questionId = useId()
@@ -167,7 +195,21 @@ export function ConfirmStep({ question, confirmLabel, onConfirm, onCancel }: Con
       aria-labelledby={questionId}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
+          event.preventDefault()
           onCancel()
+          return
+        }
+        if (event.key === 'Tab') {
+          const buttons = [...event.currentTarget.querySelectorAll('button')]
+          const first = buttons[0]
+          const last = buttons[buttons.length - 1]
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault()
+            last?.focus()
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault()
+            first?.focus()
+          }
         }
       }}
     >

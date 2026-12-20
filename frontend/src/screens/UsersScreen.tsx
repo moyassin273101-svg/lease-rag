@@ -10,6 +10,7 @@ import {
   SampleBadge,
   failureText,
   useAdminData,
+  useFocusReturn,
 } from './admin/common'
 
 interface UsersData {
@@ -55,6 +56,7 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
   const [chosen, setChosen] = useState<readonly string[]>(user.cities.map((city) => city.id))
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const { container, remember } = useFocusReturn<HTMLTableCellElement>(mode === 'idle')
 
   // The user's own cities stay in the list even when the catalogue does not offer them
   // (an inactive city, or no permission to list cities): they can still be removed.
@@ -117,7 +119,7 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
           ))}
         </ul>
       </td>
-      <td>
+      <td ref={container}>
         {mode === 'idle' && (
           <div className="row-actions">
             {canSwitch &&
@@ -127,7 +129,8 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
                   className="button"
                   aria-label={`إيقاف ${user.displayName}`}
                   disabled={busy}
-                  onClick={() => {
+                  onClick={(event) => {
+                    remember(event)
                     setProblem(null)
                     setMode('confirm-off')
                   }}
@@ -150,7 +153,8 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
                 type="button"
                 className="button"
                 aria-label={`تعديل مدن ${user.displayName}`}
-                onClick={() => {
+                onClick={(event) => {
+                  remember(event)
                   setProblem(null)
                   setChosen(user.cities.map((city) => city.id))
                   setMode('cities')
