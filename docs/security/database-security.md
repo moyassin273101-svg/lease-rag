@@ -634,6 +634,11 @@ password. The limits around it:
   user exists; the client sees one generic 401.
 - The hash never leaves the process: it is not logged, returned, audited or stored in a session.
 - The table `app.user_credentials` has RLS ENABLE+FORCE; `lease_app` has no grant on it.
+- The session is bound to the verified hash (0031): `authz.complete_password_login(user, hash)`
+  locks the credential row and compares the hash, and the session is created in the same
+  transaction; a password change likewise writes only while the hash its check used is stored.
+- At most `LEASE_PASSWORD_HASH_CONCURRENCY` argon2 operations run at once (about 64 MiB each);
+  a request that finds no slot within the wait gets a neutral 503, never a skipped check.
 
 ### 5.5 Connection pooling
 

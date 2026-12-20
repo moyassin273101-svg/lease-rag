@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from lease_rag.log import request_id_var
+from lease_rag.services.passwords import HashingBusy
 
 
 def error_body(
@@ -76,7 +77,14 @@ def internal_error_response() -> JSONResponse:
     )
 
 
+async def _hashing_busy_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Neutral: the same answer for every user and every outcome, so it says nothing about the
+    # account. The request's transaction is rolled back; nothing was decided.
+    return error_response(HTTPStatus.SERVICE_UNAVAILABLE, {"Retry-After": "1"})
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach the handlers for HTTP errors and request validation errors."""
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
+    app.add_exception_handler(HashingBusy, _hashing_busy_handler)

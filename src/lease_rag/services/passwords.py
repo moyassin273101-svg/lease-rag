@@ -5,8 +5,10 @@ recommended profile of RFC 9106). The database stores the PHC string only and ne
 password. Nothing here logs a password, a hash or a login name.
 """
 
+import asyncio
 import secrets
 import string
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
@@ -26,6 +28,32 @@ _HASHER: Final = PasswordHasher()
 # Verified when there is no such user, so a missing user costs the same time as a wrong password
 # (no user enumeration by timing). Its password is random and thrown away.
 _DUMMY_HASH: Final = _HASHER.hash(secrets.token_urlsafe(32))
+
+
+class HashingBusy(Exception):
+    """Every argon2 slot stayed taken for the whole wait: the request gets a neutral 503."""
+
+
+class HashingGate:
+    """At most ``limit`` argon2 operations at a time (each takes about 64 MiB of memory).
+
+    A request waits up to ``wait_seconds`` for a slot, then fails with HashingBusy: the check
+    is never skipped. A slot is freed only when the thread's work has ended, also when the
+    request was cancelled meanwhile, so cancelled requests cannot push the memory over the cap.
+    """
+
+    def __init__(self, limit: int, wait_seconds: float) -> None:
+        self._slots = asyncio.Semaphore(limit)
+        self._wait = wait_seconds
+
+    async def run[T](self, work: Callable[..., T], *args: object) -> T:
+        try:
+            await asyncio.wait_for(self._slots.acquire(), self._wait)
+        except TimeoutError:
+            raise HashingBusy from None
+        running = asyncio.ensure_future(asyncio.to_thread(work, *args))
+        running.add_done_callback(lambda _done: self._slots.release())
+        return await asyncio.shield(running)
 
 
 @dataclass(frozen=True)

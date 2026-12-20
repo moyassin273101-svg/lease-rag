@@ -6,7 +6,6 @@ user, the failed-login counter, and sessions are the same for every authenticato
 ``SessionService``; authorization code never sees which authenticator was used.
 """
 
-import asyncio
 import hashlib
 import hmac
 import secrets
@@ -83,6 +82,9 @@ class SessionService:
         self._circuit_window = settings.login_circuit_window_seconds
         self._absolute = settings.session_absolute_seconds
         self._idle = settings.session_idle_seconds
+        self.hashing = passwords.HashingGate(
+            settings.password_hash_concurrency, settings.password_hash_wait_seconds
+        )
 
     def _digest(self, kind: str, value: str) -> bytes:
         # The failed-login counter never stores who was tried or from where, only keyed digests.
@@ -129,18 +131,24 @@ class SessionService:
         )
         return LoginResult(retry_after_seconds=circuit_open_for)
 
-    async def _locked_for(self, subject: str, source_address: str) -> tuple[bytes, bytes, int]:
+    async def _locked_for(
+        self, subject: str, source_address: str, via: UserTransaction | None = None
+    ) -> tuple[bytes, bytes, int]:
         subject_hmac = self._digest("subject", subject)
         source_hmac = self._digest("source", source_address)
         locked_for = max(
-            await self._gateway.lockout_seconds(subject_hmac, self._max_failures, self._window),
+            await self._gateway.lockout_seconds(
+                subject_hmac, self._max_failures, self._window, via=via
+            ),
             await self._gateway.source_lockout_seconds(
-                source_hmac, self._source_max_failures, self._window
+                source_hmac, self._source_max_failures, self._window, via=via
             ),
         )
         return subject_hmac, source_hmac, locked_for
 
-    async def _failure(self, subject_hmac: bytes, source_hmac: bytes) -> int:
+    async def _failure(
+        self, subject_hmac: bytes, source_hmac: bytes, via: UserTransaction | None = None
+    ) -> int:
         return await self._gateway.record_failure(
             subject_hmac,
             source_hmac,
@@ -149,15 +157,8 @@ class SessionService:
             self._window,
             self._circuit_threshold,
             self._circuit_window,
+            via=via,
         )
-
-    async def new_session(self, user_id: UUID) -> str | None:
-        """A new session value for the user, or None when the user cannot have one."""
-        session_value = secrets.token_urlsafe(32)
-        created = await self._gateway.create_session(
-            user_id, hash_session_value(session_value), self._absolute, self._idle
-        )
-        return session_value if created else None
 
     async def new_session_in(self, tx: UserTransaction, user_id: UUID) -> str:
         """A new session in the caller's transaction (after a password change ended all the
@@ -193,35 +194,46 @@ class SessionService:
 
         credentials = await self._gateway.password_credentials(login_name)
         stored = None if credentials is None else credentials.password_hash
-        verified = await asyncio.to_thread(passwords.verify, stored, password)
+        verified = await self.hashing.run(passwords.verify, stored, password)
         if credentials is not None and verified.ok:
-            if verified.new_hash is not None:
-                await self._gateway.rehash_password(
-                    credentials.user_id, credentials.password_hash, verified.new_hash
+            await self.logout(previous_session_value)
+            session_value = secrets.token_urlsafe(32)
+            if await self._gateway.start_password_session(
+                credentials.user_id,
+                credentials.password_hash,
+                verified.new_hash,
+                hash_session_value(session_value),
+                self._absolute,
+                self._idle,
+            ):
+                return LoginResult(
+                    session_value=session_value,
+                    must_change_password=credentials.must_change,
                 )
-            if await self._gateway.complete_password_login(credentials.user_id):
-                await self.logout(previous_session_value)
-                session_value = await self.new_session(credentials.user_id)
-                if session_value is not None:
-                    return LoginResult(
-                        session_value=session_value,
-                        must_change_password=credentials.must_change,
-                    )
         return LoginResult(retry_after_seconds=await self._failure(subject_hmac, source_hmac))
 
     async def check_current_password(
-        self, login_name: str, stored_hash: str, password: str, source_address: str
+        self,
+        tx: UserTransaction,
+        login_name: str,
+        stored_hash: str,
+        password: str,
+        source_address: str,
     ) -> int | None:
         """Before a password change: None when the current password is right; else the seconds
-        to wait (0: wrong, not locked). A wrong one counts as a failed login of that name."""
+        to wait (0: wrong, not locked). A wrong one counts as a failed login of that name.
+
+        Runs in the request's transaction (``tx``): the request already holds a connection and
+        never waits for a second one. The caller commits that transaction also on a refusal (it
+        returns the error instead of raising it), so the failure is counted."""
         subject_hmac, source_hmac, locked_for = await self._locked_for(
-            LOCAL_SUBJECT_PREFIX + login_name, source_address
+            LOCAL_SUBJECT_PREFIX + login_name, source_address, via=tx
         )
         if locked_for > 0:
             return locked_for
-        if (await asyncio.to_thread(passwords.verify, stored_hash, password)).ok:
+        if (await self.hashing.run(passwords.verify, stored_hash, password)).ok:
             return None
-        return await self._failure(subject_hmac, source_hmac)
+        return await self._failure(subject_hmac, source_hmac, via=tx)
 
     async def user_for(self, session_value: str | None) -> UUID | None:
         """The user of a valid session. Also moves its idle expiry forward."""

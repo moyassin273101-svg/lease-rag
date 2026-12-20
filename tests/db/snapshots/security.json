@@ -2684,6 +2684,18 @@
     "search_path=pg_catalog, pg_temp"
    ],
    "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.change_own_password(p_hash text, p_verified_hash text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
     "lease_app_rw=X/lease_authz_definer",
     "lease_authz_definer=X/lease_authz_definer"
    ]
@@ -2716,6 +2728,18 @@
   },
   {
    "name": "authz.complete_password_login(p_user_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.complete_password_login(p_user_id uuid, p_verified_hash text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",

@@ -15,6 +15,8 @@ import pytest
 from dbsupport import ENV, ORIGIN, Owner, Sql, error_without_request_id, login, user_id
 from fastapi.testclient import TestClient
 
+from lease_rag.api import auth as auth_api
+from lease_rag.infrastructure.db import PasswordCredentials
 from lease_rag.services import passwords
 
 # Made at random per run: no password is written in the repository.
@@ -336,3 +338,105 @@ def test_no_password_hash_or_login_name_reaches_the_logs(
     for secret in (PASSWORD, NEW_PASSWORD, wrong_guess, login_name, stored[0][0]):
         assert secret not in everything
     assert ENV["LEASE_AUTH_HMAC_KEY"] not in everything
+
+
+# --- P-18 follow-up: post-merge review of #37 (CodeRabbit CLI) -------------------------------
+
+
+def test_no_session_when_the_verified_hash_was_replaced_meanwhile(
+    pw_client: TestClient, owner: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The login read a hash, verified the password against it, and the password was changed
+    before the session was made: no session (CWE-367, finding 3)."""
+    give_password(owner, "city_a", "user.a", must_change=False)
+    stale = owner.run(
+        ("app.user_credentials",),
+        "SELECT user_id, password_hash FROM app.user_credentials WHERE login_name = 'user.a'",
+    )[0]
+    owner.run(
+        ("app.user_credentials",),
+        "UPDATE app.user_credentials SET password_hash = $1 WHERE login_name = 'user.a' "
+        "RETURNING 1",
+        passwords.hash_password(NEW_PASSWORD),
+    )
+    gateway = pw_client.app.state.sessions._gateway  # type: ignore[attr-defined]
+
+    async def stale_read(_name: str) -> PasswordCredentials:
+        return PasswordCredentials(stale["user_id"], stale["password_hash"], False)
+
+    monkeypatch.setattr(gateway, "password_credentials", stale_read)
+    marker = owner.audit_marker()
+    response = password_login(pw_client, "user.a", PASSWORD)
+    assert response.status_code == 401
+    assert "set-cookie" not in response.headers
+    assert not any(row["action"] == "auth.login" for row in owner.audit_since(marker))
+    assert not owner.run(
+        ("app.sessions",), "SELECT 1 FROM app.sessions WHERE user_id = $1", stale["user_id"]
+    )
+
+
+def test_the_own_change_does_not_overwrite_a_reset_made_meanwhile(
+    pw_client: TestClient, owner: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The current password was checked against a hash an administrator has replaced since:
+    nothing is written, 409, audited (CWE-367, finding 2)."""
+    give_password(owner, "city_a", "user.a", must_change=False)
+    assert password_login(pw_client, "user.a", PASSWORD).status_code == 200
+    stale_hash = owner.run(
+        ("app.user_credentials",),
+        "SELECT password_hash FROM app.user_credentials WHERE login_name = 'user.a'",
+    )[0]["password_hash"]
+    reset_hash = passwords.hash_password(secrets.token_urlsafe(18))
+    owner.run(
+        ("app.user_credentials",),
+        "UPDATE app.user_credentials SET password_hash = $1, must_change = true "
+        "WHERE login_name = 'user.a' RETURNING 1",
+        reset_hash,
+    )
+
+    async def stale_own(_tx: object) -> tuple[str, str]:
+        return "user.a", stale_hash
+
+    monkeypatch.setattr(auth_api, "own_password_credentials", stale_own)
+    marker = owner.audit_marker()
+    response = pw_client.post(
+        "/auth/password",
+        json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+        headers=HEADERS,
+    )
+    assert response.status_code == 409
+    row = owner.run(
+        ("app.user_credentials",),
+        "SELECT password_hash, must_change FROM app.user_credentials WHERE login_name = 'user.a'",
+    )[0]
+    assert (row["password_hash"], row["must_change"]) == (reset_hash, True)
+    audit = owner.audit_since(marker)
+    assert any(
+        (r["action"], r["reason_code"]) == ("user.change_password", "password_changed")
+        for r in audit
+    )
+
+
+def test_the_superseded_password_functions_are_not_callable(app_sql: Sql) -> None:
+    for statement in (
+        "SELECT authz.complete_password_login(gen_random_uuid())",
+        "SELECT authz.change_own_password('$argon2id$x')",
+    ):
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            app_sql.fetch(statement)
+
+
+def test_the_password_change_works_with_a_pool_of_one_connection(
+    make_client: Any, owner: Owner
+) -> None:
+    """The check of the current password uses the request's own transaction: with one pooled
+    connection it neither waits for ever nor loses the failure count (finding 4)."""
+    give_password(owner, "city_a", "user.a", must_change=False)
+    with make_client(password_login=True, db_pool_min_size=1, db_pool_max_size=1) as client:
+        assert password_login(client, "user.a", PASSWORD).status_code == 200
+        wrong = {"current_password": secrets.token_urlsafe(18), "new_password": NEW_PASSWORD}
+        statuses = [
+            client.post("/auth/password", json=wrong, headers=HEADERS).status_code for _ in range(6)
+        ]
+        assert statuses[:5] == [401] * 5
+        assert statuses[5] == 429  # the failures were counted, so the lockout applies
