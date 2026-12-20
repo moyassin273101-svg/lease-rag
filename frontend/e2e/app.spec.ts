@@ -262,9 +262,10 @@ test('8. keyboard: login, menu, citation chip, Escape returns focus', async ({ p
     (response) => response.url().endsWith('/api/chat') && response.request().method() === 'POST',
   )
   await page.keyboard.press('Enter')
-  // A stack without a chat model (LEASE_LLM_PROVIDER unset, as in CI) answers 503: the neutral
-  // message is the whole check; the chip part needs the FakeProvider (F-126).
+  // A stack without a chat model (LEASE_LLM_PROVIDER=none) answers 503: the neutral message is
+  // the whole check. CI runs the FakeProvider and sets E2E_CHAT_MODEL, so there a 503 fails (F-126).
   if ((await answered).status() === 503) {
+    expect(process.env['E2E_CHAT_MODEL'], 'the stack should have a chat model').toBeUndefined()
     await expect(page.getByRole('alert')).toHaveText('المساعد غير متاح حالياً.')
     test.skip(true, 'no chat model configured (LEASE_LLM_PROVIDER); the chip part needs the FakeProvider')
   }
@@ -541,7 +542,8 @@ test('17. chat on the real API: a cited answer streams, the chip opens the passa
   const response = await answered
   expect(new URL(response.url()).search).toBe('')
   if (response.status() === 503) {
-    // No chat model on this stack (CI): the neutral message, no retry (F-126).
+    // No chat model on this stack: the neutral message, no retry. CI has one, so a 503 fails (F-126).
+    expect(process.env['E2E_CHAT_MODEL'], 'the stack should have a chat model').toBeUndefined()
     await expect(page.getByRole('alert')).toHaveText('المساعد غير متاح حالياً.')
     test.skip(true, 'no chat model configured (LEASE_LLM_PROVIDER); the answer part needs the FakeProvider')
   }

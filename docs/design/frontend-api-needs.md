@@ -233,6 +233,59 @@ permission (and return it from `/me`) or state that `contract:read` is the chat 
 - The citation chip opens a panel with the `snippet`, city and page and a link to the contract;
   §6 below is not built, so the full page is not shown (F-125).
 
+### As built by the backend (P-17, final) — exact contract
+
+Source of truth: `src/lease_rag/api/chat.py`, `src/lease_rag/chat/grounding.py`. Defaults are the
+development values of `src/lease_rag/config.py`; a deployment may change them.
+
+**Request.** `POST /api/chat`, session cookie, a trusted `Origin` (CSRF check), JSON body only:
+
+```json
+{"messages": [{"role": "user", "content": "…"}, {"role": "assistant", "content": "…"},
+              {"role": "user", "content": "…"}]}
+```
+
+1–10 turns; `role` is `user` or `assistant`; the last turn is the user's; each `content` is 1–2,000
+characters after trimming; all together at most 8,000; any other field → `422`. Nothing of the
+conversation is stored: the client sends the recent turns every time. The server keeps only the
+last 4 earlier turns for the model (`LEASE_CHAT_HISTORY_TURNS`). A short follow-up (fewer than 3
+search terms) is searched together with the user's previous question.
+
+**Refusals before the stream** (JSON, `{"error": {"code", "message", "request_id"}}`; no body
+text is ever echoed back):
+
+| Status | `code` | When |
+|---|---|---|
+| `401` | `unauthorized` | no valid session |
+| `403` | `forbidden` | no trusted `Origin`, or neither `contract:read` nor `contract:read_all` |
+| `422` | `validation_error` | the body breaks a rule above; `details` holds location and type only |
+| `429` | `too_many_requests` | 10 requests per minute per user; 2 answers in flight per user; daily token budget (200,000 per user). `Retry-After` in seconds (the budget says 3,600). The refusal is audited |
+| `503` | `service_unavailable` | no chat model configured (`LEASE_LLM_PROVIDER=none`) |
+
+**Stream.** `200`, `Content-Type: text/event-stream`, `Cache-Control: no-store`. Each event is
+`event: <name>\ndata: <one line of JSON>\n\n` (UTF-8, Arabic not escaped, newlines in text
+escaped by JSON, so a data line never ends an event early). Events, in this order:
+
+| Event | Data | Notes |
+|---|---|---|
+| `delta` | `{"text": "…"}` | zero or more; whole sentences, each with at least one valid citation `[n]` |
+| `citations` | `[{"contract_id", "contract_number", "city_name", "page", "snippet"}]` | once; only the passages the answer cites, in the order first cited; `[]` with the "no information" sentence |
+| `done` | `{"request_id": "…"}` | the answer is complete |
+| `error` | `{"code": "timeout" \| "model_unavailable", "message", "request_id"}` | instead of `citations` and `done`; the stream ends; the text so far is incomplete |
+
+- `[n]` in the text is the number of a passage given to the model. The `citations` entries carry
+  no number: they are listed in the order in which each `[n]` first appears in the text, so the
+  k-th distinct `[n]` of the text is the k-th entry. Numbers outside the retrieved passages are
+  removed from the text before it is sent.
+- A sentence without a valid citation is not sent. When no sentence survives, or no passage the
+  caller may read matches, the whole answer is exactly
+  `لا توجد معلومات كافية في العقود المتاحة لك.` followed by `citations: []` and `done` (no
+  model call in the second case).
+- The answer is capped at 600 tokens (`LEASE_LLM_MAX_TOKENS`) and 60 seconds; after that the
+  stream ends with `error` `timeout`.
+- Closing the connection stops the generation; the in-flight slot is released and the tokens
+  used so far are counted.
+
 ## 6. Contract page panel (citations)
 
 **`GET /api/contracts/{contract_id}/pages/{page_number}`** — permission `contract:read`.

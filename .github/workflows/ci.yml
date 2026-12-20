@@ -450,7 +450,9 @@ jobs:
           docker compose --env-file .env.dev up --detach --wait db
           docker compose --env-file .env.dev run --rm migrate
           docker compose --env-file .env.dev run --rm seed
-          docker compose --env-file .env.dev --profile api up --detach --wait api
+          # The FakeProvider as chat model (F-126): scenarios 8 and 17 check a real streamed,
+          # cited answer. Development stack only; the settings refuse fake in staging and production.
+          LEASE_LLM_PROVIDER=fake docker compose --env-file .env.dev --profile api up --detach --wait api
           docker compose --env-file .env.dev --profile api run --rm backfill-embeddings
       - name: Install locked frontend dependencies
         working-directory: frontend
@@ -479,6 +481,8 @@ jobs:
           E2E_USER_B: city_b
           E2E_ADMIN: admin
           E2E_INACTIVE: inactive
+          # The stack has a chat model: a 503 from POST /api/chat fails scenarios 8 and 17 (F-126).
+          E2E_CHAT_MODEL: fake
         run: npm run test:e2e
       - name: API log on failure (request lines only; the API logs no content)
         if: failure()
