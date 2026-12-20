@@ -1,16 +1,8 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { App } from './App'
-import {
-  calls,
-  empty,
-  json,
-  jsonResponse,
-  stubApi,
-  urlOf,
-  type Routes,
-} from './test/stubApi'
+import { calls, empty, json, jsonResponse, stubApi, urlOf, type Routes } from './test/stubApi'
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
@@ -78,7 +70,9 @@ describe('application shell', () => {
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveAttribute('data-state', 'ok')
     })
-    const nav = await screen.findByRole('navigation', { name: 'التنقل الرئيسي' })
+    const nav = await screen.findByRole('navigation', {
+      name: 'التنقل الرئيسي',
+    })
     expect(within(nav).getByRole('link', { name: 'العقود' })).toHaveAttribute('href', '/contracts')
     expect(within(nav).getByRole('link', { name: 'المحادثة' })).toHaveAttribute('href', '/chat')
     expect(within(nav).queryByRole('link', { name: 'الإدارة' })).not.toBeInTheDocument()
@@ -120,7 +114,10 @@ describe('health indicator', () => {
   })
 
   it('shows "down" when the API answers with an error status', async () => {
-    stubApi({ ...ANONYMOUS, [LIVE]: json({ error: { code: 'internal_error' } }, 500) })
+    stubApi({
+      ...ANONYMOUS,
+      [LIVE]: json({ error: { code: 'internal_error' } }, 500),
+    })
     render(<App />)
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveAttribute('data-state', 'down')
@@ -137,7 +134,10 @@ describe('health indicator', () => {
   })
 
   it('shows "down" when the request fails', async () => {
-    stubApi({ ...ANONYMOUS, [LIVE]: () => Promise.reject(new TypeError('network error')) })
+    stubApi({
+      ...ANONYMOUS,
+      [LIVE]: () => Promise.reject(new TypeError('network error')),
+    })
     render(<App />)
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveAttribute('data-state', 'down')
@@ -172,7 +172,9 @@ describe('development login', () => {
     })
     render(<App />)
 
-    const button = await screen.findByRole('button', { name: 'City user A (dev)' })
+    const button = await screen.findByRole('button', {
+      name: 'City user A (dev)',
+    })
     button.click()
 
     expect(await screen.findByRole('heading', { name: 'City user A (dev)' })).toBeInTheDocument()
@@ -187,7 +189,10 @@ describe('development login', () => {
   })
 
   it('shows one generic message when the login is refused', async () => {
-    stubApi({ ...ANONYMOUS, [DEV_LOGIN]: json({ error: { code: 'unauthorized' } }, 401) })
+    stubApi({
+      ...ANONYMOUS,
+      [DEV_LOGIN]: json({ error: { code: 'unauthorized' } }, 401),
+    })
     render(<App />)
     ;(await screen.findByRole('button', { name: 'City user A (dev)' })).click()
     expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر تسجيل الدخول.')
@@ -201,11 +206,150 @@ describe('development login', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('محاولات كثيرة')
   })
 
-  it('offers no login where the development login does not exist', async () => {
-    stubApi({ ...ANONYMOUS, [DEV_USERS]: json({ error: { code: 'not_found' } }, 404) })
+  it('offers no login when the server cannot say which login it has', async () => {
+    stubApi({
+      ...ANONYMOUS,
+      [DEV_USERS]: json({ error: { code: 'internal_error' } }, 500),
+    })
     render(<App />)
     expect(await screen.findByText('تسجيل الدخول غير متاح في هذه البيئة.')).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+})
+
+// P-18: where the development login does not exist (404), the username and password form.
+const PASSWORD_LOGIN = 'POST /api/auth/login'
+const PASSWORD_CHANGE = 'POST /api/auth/password'
+const NO_DEV_LOGIN = {
+  [DEV_USERS]: json({ error: { code: 'not_found' } }, 404),
+}
+
+/** /me answers 401 until a login succeeded, then the user (with the given must-change flag). */
+function meAfterLogin(state: { signedIn: boolean; mustChange: boolean }) {
+  return () =>
+    state.signedIn
+      ? jsonResponse({ ...ME_BODY, must_change_password: state.mustChange })
+      : jsonResponse({ error: { code: 'unauthorized' } }, 401)
+}
+
+function fillLogin(username: string, password: string) {
+  fireEvent.change(screen.getByLabelText('اسم المستخدم'), {
+    target: { value: username },
+  })
+  fireEvent.change(screen.getByLabelText('كلمة المرور'), {
+    target: { value: password },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'دخول' }))
+}
+
+describe('password login (P-18)', () => {
+  it('sends the name and password in the body only, then shows the contracts', async () => {
+    const state = { signedIn: false, mustChange: false }
+    const fetchMock = stubApi({
+      ...SIGNED_IN,
+      ...NO_DEV_LOGIN,
+      [ME]: meAfterLogin(state),
+      [PASSWORD_LOGIN]: () => {
+        state.signedIn = true
+        return jsonResponse({ must_change_password: false })
+      },
+    })
+    render(<App />)
+    await screen.findByLabelText('اسم المستخدم')
+    fillLogin(' user.a ', 'synthetic-secret-value')
+    expect(await screen.findByRole('link', { name: 'SYN-0001' })).toBeInTheDocument()
+    const login = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(login?.[0]).toBe('/api/auth/login')
+    expect(login?.[1]?.body).toBe(
+      JSON.stringify({
+        username: 'user.a',
+        password: 'synthetic-secret-value',
+      }),
+    )
+    for (const [url] of fetchMock.mock.calls) {
+      expect(urlOf(url)).not.toContain('synthetic-secret-value')
+      expect(urlOf(url)).not.toContain('user.a')
+    }
+  })
+
+  it('shows one generic message for every refusal and clears the password', async () => {
+    stubApi({
+      ...ANONYMOUS,
+      ...NO_DEV_LOGIN,
+      [PASSWORD_LOGIN]: json({ error: { code: 'unauthorized' } }, 401),
+    })
+    render(<App />)
+    await screen.findByLabelText('اسم المستخدم')
+    fillLogin('user.a', 'wrong-password-value')
+    expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر تسجيل الدخول.')
+    expect(screen.getByLabelText('كلمة المرور')).toHaveValue('')
+  })
+
+  it('with a temporary password shows only the change screen until it is replaced', async () => {
+    const state = { signedIn: false, mustChange: true }
+    const fetchMock = stubApi({
+      ...SIGNED_IN,
+      ...NO_DEV_LOGIN,
+      [ME]: meAfterLogin(state),
+      [PASSWORD_LOGIN]: () => {
+        state.signedIn = true
+        return jsonResponse({ must_change_password: true })
+      },
+      [PASSWORD_CHANGE]: () => {
+        state.mustChange = false
+        return new Response(null, { status: 204 })
+      },
+    })
+    render(<App />)
+    await screen.findByLabelText('اسم المستخدم')
+    fillLogin('user.a', 'temporary-value-1')
+    expect(
+      await screen.findByText('كلمة المرور الحالية مؤقتة: غيّرها للمتابعة.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(CONTRACTS)
+
+    fireEvent.change(screen.getByLabelText('كلمة المرور الحالية'), {
+      target: { value: 'temporary-value-1' },
+    })
+    fireEvent.change(screen.getByLabelText('كلمة المرور الجديدة'), {
+      target: { value: 'a-new-long-password' },
+    })
+    fireEvent.change(screen.getByLabelText('تأكيد كلمة المرور الجديدة'), {
+      target: { value: 'a-new-long-password' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByRole('link', { name: 'SYN-0001' })).toBeInTheDocument()
+    const change = fetchMock.mock.calls.find(([url]) => urlOf(url) === '/api/auth/password')
+    expect(change?.[1]?.body).toBe(
+      JSON.stringify({
+        current_password: 'temporary-value-1',
+        new_password: 'a-new-long-password',
+      }),
+    )
+  })
+
+  it('checks the new password locally before sending it', async () => {
+    const state = { signedIn: true, mustChange: true }
+    const fetchMock = stubApi({
+      ...SIGNED_IN,
+      ...NO_DEV_LOGIN,
+      [ME]: meAfterLogin(state),
+    })
+    render(<App />)
+    await screen.findByLabelText('كلمة المرور الحالية')
+    fireEvent.change(screen.getByLabelText('كلمة المرور الحالية'), {
+      target: { value: 'x' },
+    })
+    fireEvent.change(screen.getByLabelText('كلمة المرور الجديدة'), {
+      target: { value: 'a-new-long-password' },
+    })
+    fireEvent.change(screen.getByLabelText('تأكيد كلمة المرور الجديدة'), {
+      target: { value: 'a-different-password' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('غير متطابقتين')
+    expect(calls(fetchMock)).not.toContain(PASSWORD_CHANGE)
   })
 })
 
@@ -216,10 +360,11 @@ describe('signed-in user', () => {
 
     expect(await screen.findByRole('heading', { name: 'City user A (dev)' })).toBeInTheDocument()
     const cities = screen.getByRole('list', { name: 'المدن المسندة إليك' })
-    expect(within(cities).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'جدة',
-      'الرياض',
-    ])
+    expect(
+      within(cities)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['جدة', 'الرياض'])
 
     const table = await screen.findByRole('table')
     const rows = within(table).getAllByRole('row').slice(1)
@@ -240,7 +385,11 @@ describe('signed-in user', () => {
   it('shows the empty state for a user with no contract', async () => {
     stubApi({
       ...SIGNED_IN,
-      [ME]: json({ ...ME_BODY, display_name: 'No-city user (dev)', cities: [] }),
+      [ME]: json({
+        ...ME_BODY,
+        display_name: 'No-city user (dev)',
+        cities: [],
+      }),
       [CONTRACTS]: json({ items: [], next_cursor: null }),
     })
     render(<App />)
@@ -252,7 +401,10 @@ describe('signed-in user', () => {
   it('loads the next page with the cursor the server gave', async () => {
     const fetchMock = stubApi({
       ...SIGNED_IN,
-      [CONTRACTS]: json({ items: [contract('SYN-0001')], next_cursor: 'U1lOLTAwMDE=' }),
+      [CONTRACTS]: json({
+        items: [contract('SYN-0001')],
+        next_cursor: 'U1lOLTAwMDE=',
+      }),
       'GET /api/contracts?limit=20&cursor=U1lOLTAwMDE%3D': json({
         items: [contract('SYN-0002')],
         next_cursor: null,
@@ -277,7 +429,10 @@ describe('signed-in user', () => {
   it('rejects a contract list of an unexpected shape', async () => {
     stubApi({
       ...SIGNED_IN,
-      [CONTRACTS]: json({ items: [{ id: 'x', contract_number: 7 }], next_cursor: null }),
+      [CONTRACTS]: json({
+        items: [{ id: 'x', contract_number: 7 }],
+        next_cursor: null,
+      }),
     })
     render(<App />)
     expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر تحميل العقود.')
@@ -319,7 +474,11 @@ describe('signed-in user', () => {
   })
 
   it('leaves the page of a signed-in user even when the logout request fails', async () => {
-    stubApi({ ...SIGNED_IN, [LOGOUT]: empty(500), [DEV_USERS]: json(DEV_USERS_BODY) })
+    stubApi({
+      ...SIGNED_IN,
+      [LOGOUT]: empty(500),
+      [DEV_USERS]: json(DEV_USERS_BODY),
+    })
     render(<App />)
     ;(await screen.findByRole('button', { name: 'تسجيل الخروج' })).click()
     expect(await screen.findByRole('region', { name: 'تسجيل الدخول' })).toBeInTheDocument()

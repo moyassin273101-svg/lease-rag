@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     # --- Authentication and sessions (ADR-0010, ADR-0012)
     # Development login: choose a seeded user, no password. Development environment only.
     dev_auth: bool = False
+    # Interim username and password login (P-18, ADR-0012 addendum). When on, the development
+    # login is not offered even in development. Entra ID stays required before real data.
+    password_login: bool = False
     # Server-side key for HMAC of login subjects in the failed-login counter.
     auth_hmac_key: SecretStr | None = None
     session_absolute_seconds: int = Field(default=8 * 3600, ge=60, le=86400)
@@ -156,6 +159,9 @@ class Settings(BaseSettings):
         # The fake provider answers without a model: never outside development and tests.
         if self.llm_provider == "fake" and self.environment not in ("development", "test"):
             msg = "llm_provider 'fake' is allowed only in development and test"
+            raise ValueError(msg)
+        if self.password_login and not self.database_configured:
+            msg = "password_login needs a configured database"
             raise ValueError(msg)
         if self.dev_auth and not self.database_configured:
             msg = "dev_auth needs a configured database"

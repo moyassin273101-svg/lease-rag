@@ -12,6 +12,7 @@ Users are provisioned elsewhere (ADR-0012): no route creates one, and access is 
 permissions, never by a role name (role names in the user list are display data).
 """
 
+import asyncio
 import base64
 import binascii
 import datetime
@@ -36,7 +37,8 @@ from lease_rag.api.errors import error_response
 from lease_rag.api.me import CityOut
 from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure import admin_repository as store
-from lease_rag.infrastructure.repositories import CityRow
+from lease_rag.infrastructure.repositories import CityRow, set_password
+from lease_rag.services import passwords
 
 router = APIRouter(tags=["admin"])
 
@@ -51,6 +53,7 @@ _CONFLICTS: Final = frozenset(
         "duplicate",
         "number_conflict",
         "last_manager",
+        "login_name_taken",
         # authz.link_renewal (0027)
         "not_confirmed",
         "already_links",
@@ -70,6 +73,7 @@ _Name = Annotated[
 ]
 _ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function")
 _CITIES = Depends(require_permission(Permission.CITY_MANAGE), scope="function")
+_USER_MANAGE = Depends(require_permission(Permission.USER_MANAGE), scope="function")
 _USERS = Depends(
     require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES), scope="function"
 )
@@ -458,3 +462,44 @@ async def update_user(
     cities = await store.city_catalogue(context.tx)
     updated = [row for row in await store.list_users(context.tx) if row.id == parsed]
     return _admin_user(_only(updated), cities)
+
+
+class PasswordSetIn(BaseModel):
+    """The login name the person will use. The temporary password is made by the server."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    login_name: Annotated[str, StringConstraints(pattern=passwords.LOGIN_NAME_PATTERN)]
+
+    @field_validator("login_name", mode="before")
+    @classmethod
+    def _normalize(cls, value: object) -> object:
+        # Trimmed and lower case before the pattern is checked ("  User.B " is "user.b").
+        return value.strip().lower() if isinstance(value, str) else value
+
+
+class PasswordSetOut(BaseModel):
+    login_name: str
+    temporary_password: str
+
+
+@router.post("/admin/users/{user_id}/password", response_model=PasswordSetOut)
+async def set_user_password(
+    user_id: str,
+    body: PasswordSetIn,
+    response: Response,
+    context: Annotated[RequestContext, _USER_MANAGE],
+) -> Any:
+    """Give another person a login name and a temporary password (P-18, ``user:manage``). The
+    password is shown once, here, and must be changed at the next login; every session of that
+    person ends. Not stored or logged in clear anywhere."""
+    parsed = _uuid(user_id)
+    if parsed is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    temporary = passwords.temporary_password()
+    hashed = await asyncio.to_thread(passwords.hash_password, temporary)
+    refused = _refusal(await set_password(context.tx, parsed, body.login_name, hashed))
+    if refused is not None:
+        return refused
+    response.headers["Cache-Control"] = "no-store"
+    return PasswordSetOut(login_name=body.login_name, temporary_password=temporary)

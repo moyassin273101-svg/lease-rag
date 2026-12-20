@@ -101,6 +101,7 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-20 | `GET /api/cities` readable with `user:manage_cities` (active cities, id and name only), built in P-17 PR-2 | Accepted (Architect, P-17) | phase7-plan.md §5 |
 | 2026-12-20 | **Stacked pull requests:** a PR is never merged into a feature-branch base. When the lower PR has merged into `main`, the upper PR is retargeted (`gh pr edit N --base main`), reviewed there (CodeRabbit, CI, branch protection) and only then merged. Reason: #30 was merged into `feat/phase7-llm` and its code reached #29 without a CodeRabbit review; branch protection guards `main` only | Accepted (Architect, P-17 follow-up) | HANDOFF §5 P-17 |
 | 2026-12-20 | **Direct grants on per-user counter tables (F-124):** `SECURITY DEFINER` functions are required for writes to tables with contract-derived data or cross-user effects; per-user counter tables with own-rows RLS (`ENABLE` and `FORCE`), no contract-derived data and no `DELETE` for `lease_app_rw` may use direct grants. Applies to `app.rate_limit_state` (0006) and `app.chat_limit_state` (0028), which stay as built | Accepted (Architect) | `.coderabbit.yaml`, `database-security.md` "Where the implementation refined this document" |
+| 2026-12-20 | **Interim username and password login (P-18):** replaces the development login for demos; argon2id (`argon2-cffi`, approved by name), credentials in their own table behind `authz` functions, temporary password set by an administrator and changed at first login. **Microsoft Entra ID remains required before real data** | Accepted (project lead) | [ADR-0012](docs/adr/0012-authentication.md) addendum, `docs/design/p18-password-login-plan.md` |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -115,6 +116,19 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-18 — interim username and password login — 2026-12-20
+- Branch `feat/p18-password-login`. Plan `docs/design/p18-password-login-plan.md`; ADR-0012
+  addendum (Entra ID still required before real data).
+- Migration `0030_password_login.sql`: `app.user_credentials` (RLS ENABLE+FORCE, 6 policies),
+  `authz.*` definer functions for login, rehash, set, change. argon2-cffi 25.1.0 (MIT) added to the
+  runtime and dev lock files (not ingest; shared set in `requirements/base.in`) with its three dependencies (MIT, MIT-0, BSD-3-Clause).
+- API: `POST /api/auth/login`, `POST /api/auth/password`, `POST /api/admin/users/{id}/password`;
+  a user with a temporary password reaches only `/me`, logout and the change endpoint (403
+  otherwise). Bootstrap `set-password`. Frontend login form and change screen; E2E
+  `e2e/password.spec.ts` (runs when `E2E_PASSWORD_USER` and `E2E_PASSWORD_TEMP` are set).
+- Verification: ruff, mypy, unit and DB suites, frontend lint, typecheck, Vitest (see PR).
+- Not done: breached-password list (optional later); password E2E is not in CI yet.
 
 ### F-127 — "every click logs me out": test database guard — 2026-12-20
 - Root cause: not cookies or origins. The database tests (their reset deletes `app.sessions` and

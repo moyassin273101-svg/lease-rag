@@ -45,3 +45,19 @@ needs a login to exercise authorization before any identity provider is connecte
 - First-login user creation, left open in earlier documents, is decided: there is none.
 - Go-live with real contracts has one more gate: the Entra ID configuration, verified.
 - OPEN-14 is decided (interim and target).
+
+## Addendum — 2026-12-20: interim username and password login (P-18)
+
+Decided by the project lead on 2026-12-20; design in
+[p18-password-login-plan.md](../design/p18-password-login-plan.md).
+
+- **Interim** username and password login replaces the development login for demos. Passwords
+  are hashed with argon2id in the application; credentials are kept in their own table that only
+  the `authz` functions reach. Decision 2 still holds: only pre-provisioned users log in (an
+  administrator sets a temporary password for an existing user), and every refusal is the same
+  generic failure.
+- **Microsoft Entra ID remains required before real data** (decision 3 is unchanged). The
+  password login is not a substitute for it and is used only while the system holds synthetic
+  data.
+- The development login (decision 5) stays development-only and is not offered when the password
+  login is enabled (`LEASE_PASSWORD_LOGIN=true`).

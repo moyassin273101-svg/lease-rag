@@ -615,6 +615,17 @@
    ]
   },
   {
+   "name": "app.user_credentials",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_authz_definer=arw/lease_db_owner",
+    "lease_bootstrap_definer=arw/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.user_roles",
    "owner": "lease_db_owner",
    "rls": true,
@@ -2113,6 +2124,72 @@
    "with_check": null
   },
   {
+   "table": "app.user_credentials",
+   "name": "user_credentials_authz_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.user_credentials",
+   "name": "user_credentials_authz_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.user_credentials",
+   "name": "user_credentials_authz_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.user_credentials",
+   "name": "user_credentials_bootstrap_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.user_credentials",
+   "name": "user_credentials_bootstrap_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.user_credentials",
+   "name": "user_credentials_bootstrap_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_bootstrap_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_bootstrap_x'::name, 'MEMBER'::text)"
+  },
+  {
    "table": "app.user_roles",
    "name": "user_roles_app_select",
    "permissive": "PERMISSIVE",
@@ -2586,6 +2663,32 @@
    ]
   },
   {
+   "name": "authz.bootstrap_set_password(p_email text, p_login_name text, p_hash text)",
+   "owner": "lease_bootstrap_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_bootstrap_definer=X/lease_bootstrap_definer",
+    "lease_bootstrap_x=X/lease_bootstrap_definer"
+   ]
+  },
+  {
+   "name": "authz.change_own_password(p_hash text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.check_auth_lockout(p_subject_hmac bytea, p_max_failures integer, p_window_seconds integer)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -2603,6 +2706,19 @@
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.complete_password_login(p_user_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],
@@ -2780,7 +2896,59 @@
    ]
   },
   {
+   "name": "authz.own_password_credentials()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.password_change_required(p_user_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.password_credentials(p_login_name text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.record_auth_failure(p_subject_hmac bytea, p_source_hmac bytea, p_max_failures integer, p_source_max_failures integer, p_window_seconds integer, p_circuit_threshold integer, p_circuit_window_seconds integer)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.rehash_password(p_user_id uuid, p_old_hash text, p_new_hash text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
@@ -2846,6 +3014,19 @@
   },
   {
    "name": "authz.revoke_role(p_user_id uuid, p_role_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.set_password(p_user_id uuid, p_login_name text, p_hash text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",

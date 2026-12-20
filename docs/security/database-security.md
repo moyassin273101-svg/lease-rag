@@ -616,6 +616,25 @@ CREATE POLICY contract_chunks_select ON app.contract_chunks
 - Any `SECURITY DEFINER` function has a pinned `search_path`, is owned by a `NOLOGIN` role, and has
   `EXECUTE` revoked from `PUBLIC`.
 
+### 5.4a Password login: a hash before authentication (P-18)
+
+`authz.password_credentials(login_name)` (SECURITY DEFINER, owned by `lease_authz_definer`,
+EXECUTE to `lease_app_rw` only) returns the user's argon2id hash, the `must_change` flag and the
+user ID to `lease_app` **before** the user is authenticated. This is on purpose: argon2id runs in
+Python (argon2-cffi), not in the database, so the application needs the stored hash to verify the
+password. The limits around it:
+
+- It is called only from the login path (`POST /api/auth/login`); no other route or LLM tool
+  calls it. The password change reads the signed-in user's own hash through
+  `authz.own_password_credentials()`, which takes no argument and uses the session's user.
+- That path is rate limited and locked out after failures (5 per subject and 20 per source in
+  15 minutes, plus the global circuit, `app.auth_failures`); a locked subject is refused before
+  the function is called.
+- An unknown login name verifies against a dummy hash, so time and answer do not reveal whether a
+  user exists; the client sees one generic 401.
+- The hash never leaves the process: it is not logged, returned, audited or stored in a session.
+- The table `app.user_credentials` has RLS ENABLE+FORCE; `lease_app` has no grant on it.
+
 ### 5.5 Connection pooling
 
 - Context is set only with transaction scope. Session-level `SET` is prohibited in application code.

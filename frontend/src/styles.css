@@ -167,6 +167,20 @@ body {
   font-size: 0.9rem;
 }
 
+/* P-18: the username and password form, and the password change. */
+.login__form,
+.password-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
 .login__users {
   display: flex;
   flex-direction: column;

@@ -93,6 +93,7 @@ _LIFT_FORCE: Final = {
     "app.auth_failures": "ALTER TABLE app.auth_failures NO FORCE ROW LEVEL SECURITY",
     "app.rate_limit_state": "ALTER TABLE app.rate_limit_state NO FORCE ROW LEVEL SECURITY",
     "app.chat_limit_state": "ALTER TABLE app.chat_limit_state NO FORCE ROW LEVEL SECURITY",
+    "app.user_credentials": "ALTER TABLE app.user_credentials NO FORCE ROW LEVEL SECURITY",
     "app.contract_documents": "ALTER TABLE app.contract_documents NO FORCE ROW LEVEL SECURITY",
     "app.ingestion_jobs": "ALTER TABLE app.ingestion_jobs NO FORCE ROW LEVEL SECURITY",
     "app.extraction_runs": "ALTER TABLE app.extraction_runs NO FORCE ROW LEVEL SECURITY",
@@ -255,6 +256,8 @@ class Owner:
             # city and archive state (children first: the foreign keys RESTRICT).
             for statement in (
                 "DELETE FROM app.sessions WHERE true",
+                # The seed sets no password (P-18): a test that sets one starts from none.
+                "DELETE FROM app.user_credentials WHERE true",
                 "DELETE FROM app.auth_failures WHERE true",
                 "DELETE FROM app.rate_limit_state WHERE true",
                 "DELETE FROM app.chat_limit_state WHERE true",

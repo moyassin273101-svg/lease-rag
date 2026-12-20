@@ -108,7 +108,10 @@ def create_app(
         app.include_router(search.router)
         app.include_router(chat.router)
         app.include_router(admin.router)
-        if settings.dev_auth:
+        if settings.password_login:
+            # Interim username and password login (P-18, ADR-0012 addendum).
+            app.include_router(auth.password_router)
+        if settings.dev_auth and not settings.password_login:
             # Development login (ADR-0012). The settings accept dev_auth only when the
             # environment is "development"; anywhere else the process does not start.
             app.state.authenticator = DevAuthenticator()
