@@ -524,6 +524,50 @@ describe('cities', () => {
     expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ name: 'Ar Riyadh' })
   })
 
+  it('a cancelled rename draft is not sent with a later rename', async () => {
+    const fetchMock = stubApi(cityRoutes({ [PATCH_RIYADH]: json(ADMIN_CITY_LIST.items[0]) }))
+    open('/admin/cities')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    fireEvent.change(screen.getByLabelText('الاسم بالعربية', { selector: 'td input' }), {
+      target: { value: 'مسودة ملغاة' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    expect(screen.getByLabelText('الاسم بالعربية', { selector: 'td input' })).toHaveValue('الرياض')
+    fireEvent.change(screen.getByLabelText('الاسم بالإنجليزية', { selector: 'td input' }), {
+      target: { value: 'Ar Riyadh' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText('حُدّث اسم مدينة الرياض.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ name: 'Ar Riyadh' })
+  })
+
+  it('a second click on "show more" while a page loads sends no second request', async () => {
+    let release: (() => void) | undefined
+    const fetchMock = stubApi(
+      routesFor(ADMIN, {
+        [PENDING]: json({ items: [PENDING_ITEM], next_cursor: 'c1' }),
+        [CITIES]: json({ items: [RIYADH] }),
+        'GET /api/admin/pending?limit=20&cursor=c1': () =>
+          new Promise<Response>((resolve) => {
+            release = () => {
+              resolve(jsonResponse({ items: [], next_cursor: null }))
+            }
+          }),
+      }),
+    )
+    open('/admin/pending')
+
+    const more = await screen.findByRole('button', { name: 'عرض المزيد' })
+    fireEvent.click(more)
+    fireEvent.click(more)
+    expect(more).toBeDisabled()
+    release?.()
+    await screen.findByText('DOC-0001')
+    expect(calls(fetchMock).filter((call) => call.includes('cursor=c1'))).toHaveLength(1)
+  })
+
   it.each([
     [422, 'إحدى القيم غير صالحة.'],
     [404, 'المدينة غير موجودة أو لا يمكن تعديلها.'],
@@ -636,6 +680,12 @@ describe('users', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('a 401 on the city list ends the session instead of falling back', async () => {
+    stubApi(userRoutes(ADMIN, { [CITIES]: json({}, 401), [DEV_USERS]: json({ users: [] }) }))
+    open('/admin/users')
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
   })
 
   it('a 401 on a change returns to the login screen', async () => {

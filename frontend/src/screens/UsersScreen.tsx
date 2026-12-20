@@ -26,6 +26,10 @@ async function readUsers(port: AdminPort, signal: AbortSignal): Promise<ApiResul
   if (users.kind !== 'ok') {
     return users
   }
+  // A 401 ends the session; only a refusal of the list falls back to removal only.
+  if (cities.kind === 'unauthorized') {
+    return cities
+  }
   return { kind: 'ok', data: { users: users.data, cities: cities.kind === 'ok' ? cities.data : null } }
 }
 

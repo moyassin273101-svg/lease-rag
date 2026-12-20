@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 
 import type { ApiResult } from '../api/client'
@@ -35,16 +35,28 @@ export function NeedsAttention({ onSessionEnded }: { readonly onSessionEnded: ()
   const { data } = useAdminData(readAttention, onSessionEnded)
   const [more, setMore] = useState<{ items: AttentionItem[]; cursor: string | null } | null>(null)
   const [moreProblem, setMoreProblem] = useState<string | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  // One page request at a time; a refresh makes any answer still on its way stale.
+  const pageRound = useRef(0)
+  const pageBusy = useRef(false)
 
   const ready = data.state === 'ready' ? data : null
   const items = ready === null ? [] : [...ready.data.items, ...(more?.items ?? [])]
   const cursor = more === null ? (ready?.data.nextCursor ?? null) : more.cursor
 
   async function loadMore() {
-    if (ready === null || cursor === null) {
+    if (ready === null || cursor === null || pageBusy.current) {
       return
     }
+    const round = pageRound.current
+    pageBusy.current = true
+    setLoadingMore(true)
     const result = await ready.port.listAttention(cursor)
+    pageBusy.current = false
+    setLoadingMore(false)
+    if (round !== pageRound.current) {
+      return
+    }
     if (result.kind === 'ok') {
       setMoreProblem(null)
       setMore({ items: [...(more?.items ?? []), ...result.data.items], cursor: result.data.nextCursor })
@@ -103,7 +115,12 @@ export function NeedsAttention({ onSessionEnded }: { readonly onSessionEnded: ()
         </div>
       )}
       {ready !== null && cursor !== null && (
-        <button type="button" className="button" onClick={() => void loadMore()}>
+        <button
+          type="button"
+          className="button"
+          disabled={loadingMore}
+          onClick={() => void loadMore()}
+        >
           عرض المزيد
         </button>
       )}

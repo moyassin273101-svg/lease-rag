@@ -66,7 +66,9 @@ export function useAdminData<T>(
     }
   }, [read, onSessionEnded, round])
 
+  // Back to loading at once: no form stays usable with the data from before the change.
   const reload = useCallback(() => {
+    setData({ state: 'loading' })
     setRound((count) => count + 1)
   }, [])
   return { data, reload }

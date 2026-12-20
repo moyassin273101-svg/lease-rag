@@ -195,6 +195,9 @@ function CityActions({
             aria-label={`تعديل اسم مدينة ${city.nameAr}`}
             onClick={() => {
               setProblem(null)
+              // Start from the current names, never from a cancelled draft.
+              setName(city.name)
+              setNameAr(city.nameAr)
               setMode('rename')
             }}
           >

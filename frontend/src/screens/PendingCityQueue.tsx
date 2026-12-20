@@ -1,4 +1,4 @@
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useRef, useState, type SyntheticEvent } from 'react'
 
 import type { ApiResult } from '../api/client'
 import { isContractId } from '../api/contracts'
@@ -234,6 +234,10 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
   const { data, reload } = useAdminData(readQueue, onSessionEnded)
   const [more, setMore] = useState<{ items: PendingContract[]; cursor: string | null } | null>(null)
   const [moreProblem, setMoreProblem] = useState<string | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  // One page request at a time; a refresh makes any answer still on its way stale.
+  const pageRound = useRef(0)
+  const pageBusy = useRef(false)
   const [notice, setNotice] = useState<string | null>(null)
 
   const ready = data.state === 'ready' ? data : null
@@ -241,16 +245,27 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
   const cursor = more === null ? (ready?.data.page.nextCursor ?? null) : more.cursor
 
   function refresh() {
+    pageRound.current += 1
+    pageBusy.current = false
+    setLoadingMore(false)
     setMore(null)
     setMoreProblem(null)
     reload()
   }
 
   async function loadMore() {
-    if (ready === null || cursor === null) {
+    if (ready === null || cursor === null || pageBusy.current) {
       return
     }
+    const round = pageRound.current
+    pageBusy.current = true
+    setLoadingMore(true)
     const result = await ready.port.listPending(cursor)
+    pageBusy.current = false
+    setLoadingMore(false)
+    if (round !== pageRound.current) {
+      return
+    }
     if (result.kind === 'ok') {
       setMoreProblem(null)
       setMore({ items: [...(more?.items ?? []), ...result.data.items], cursor: result.data.nextCursor })
@@ -318,7 +333,12 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
         </div>
       )}
       {ready !== null && cursor !== null && (
-        <button type="button" className="button" onClick={() => void loadMore()}>
+        <button
+          type="button"
+          className="button"
+          disabled={loadingMore}
+          onClick={() => void loadMore()}
+        >
           عرض المزيد
         </button>
       )}
