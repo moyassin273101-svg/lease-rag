@@ -1,0 +1,328 @@
+"""Grounded chat (P-17, docs/design/phase7-plan.md sections 4 and 5, ADR-0014).
+
+``POST /chat`` answers the last user message from passages of the contracts the caller may read,
+and streams the answer as Server-Sent Events. Everything that touches data runs in the caller's
+transaction under RLS: the limits, the hybrid search (with the ``contract:read_all`` audit of
+``/search``) and the audit of refusals. That transaction commits before the first event; the
+model is never called inside it. Nothing of the conversation is stored: the client sends the
+recent turns, and only audit rows and limit counters are written.
+
+Grounding: the model gets the system prompt of ``lease_rag.chat.grounding``, the retrieved
+passages as delimited data, and the recent turns. It gets no tools, no SQL, no credentials and no
+other contract. Its answer passes ``CitationStream``: nothing is sent before the first valid
+citation, citations outside the retrieved passages are removed, and an answer with none becomes
+the "no information" sentence.
+
+Events (``text/event-stream``, ``Cache-Control: no-store``):
+
+- ``delta``      ``{"text": "..."}`` — a piece of the answer;
+- ``citations``  ``[{"contract_id", "contract_number", "city_name", "page", "snippet"}]``;
+- ``done``       ``{"request_id": "..."}``;
+- ``error``      ``{"code", "message", "request_id"}`` — neutral; the stream ends.
+
+No prompt, passage, answer or question is logged or audited (CLAUDE.md rule 11).
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import AsyncIterator, Sequence
+from http import HTTPStatus
+from typing import Annotated, Any, Final, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from lease_rag.api.deps import RequestContext, require_any_permission
+from lease_rag.api.errors import error_response
+from lease_rag.api.search import query_vector, tuning
+from lease_rag.chat.grounding import (
+    NO_INFORMATION,
+    SYSTEM_PROMPT,
+    CitationStream,
+    Source,
+    neutralize,
+    trim_passage,
+    user_message,
+)
+from lease_rag.config import Settings
+from lease_rag.domain.permissions import Permission
+from lease_rag.infrastructure.db import Database
+from lease_rag.infrastructure.repositories import (
+    ChunkHit,
+    acquire_chat_slot,
+    add_chat_tokens,
+    audit,
+    chat_tokens_used,
+    hit_chat_requests,
+    release_chat_slot,
+    search_chunks,
+)
+from lease_rag.log import request_id_var
+from lease_rag.ports.llm import (
+    ChatModel,
+    ChatModelUnavailable,
+    ChatTurn,
+    Delta,
+    StreamEvent,
+    Usage,
+)
+from lease_rag.search.text import query_terms, snippet
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/chat", tags=["chat"])
+
+MAX_TURNS: Final = 10
+MAX_TURN_CHARS: Final = 2_000
+MAX_TOTAL_CHARS: Final = 8_000
+# The search query: the last user message, and the one before it when the last is short.
+_QUERY_CHARS: Final = 500
+_SHORT_QUERY_TERMS: Final = 3
+# The estimate of tokens when the provider reported no usage (as the adapter's, ADR-0014).
+_CHARS_PER_TOKEN: Final = 3
+
+_ACCESS = Depends(
+    require_any_permission(Permission.CONTRACT_READ, Permission.CONTRACT_READ_ALL),
+    scope="function",
+)
+
+
+class TurnIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # "role" in JSON. The attribute is named for what it is (who spoke), not an access role.
+    speaker: Literal["user", "assistant"] = Field(alias="role")
+    content: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TURN_CHARS)
+    ]
+
+
+class ChatIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[TurnIn] = Field(min_length=1, max_length=MAX_TURNS)
+
+    @model_validator(mode="after")
+    def _check(self) -> "ChatIn":
+        if self.messages[-1].speaker != "user":
+            msg = "the last message must be the user's"
+            raise ValueError(msg)
+        if sum(len(turn.content) for turn in self.messages) > MAX_TOTAL_CHARS:
+            msg = "the messages are too long together"
+            raise ValueError(msg)
+        return self
+
+
+def sse(event: str, data: Any) -> bytes:
+    """One Server-Sent Event. The data is JSON on one line (``ensure_ascii`` off: Arabic stays
+    readable; JSON escapes every newline, so no data line can end the event early)."""
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {payload}\n\n".encode()
+
+
+def _too_many(wait: int) -> JSONResponse:
+    # Returned, not raised: the audit row and the counters commit with the transaction.
+    return error_response(HTTPStatus.TOO_MANY_REQUESTS, {"Retry-After": str(max(1, wait))})
+
+
+def search_query(messages: Sequence[TurnIn]) -> str:
+    """The text searched for: the last user message; with fewer than three terms (a follow-up
+    such as «وماذا عن التأمين؟») the user message before it is put in front."""
+    last = messages[-1].content
+    if len(query_terms(last)) >= _SHORT_QUERY_TERMS:
+        return last[:_QUERY_CHARS]
+    earlier = [t.content for t in messages[:-1] if t.speaker == "user"]
+    if not earlier:
+        return last[:_QUERY_CHARS]
+    return f"{earlier[-1]} {last}"[-_QUERY_CHARS:]
+
+
+def build_turns(
+    messages: Sequence[TurnIn], sources: Sequence[Source], history: int
+) -> list[ChatTurn]:
+    """System prompt, up to ``history`` earlier turns (neutralized like passages), then the last
+    user message with the passages as data."""
+    earlier = messages[:-1][-history:] if history else []
+    turns = [ChatTurn("system", SYSTEM_PROMPT)]
+    turns += [ChatTurn(t.speaker, neutralize(t.content)) for t in earlier]
+    turns.append(ChatTurn("user", user_message(messages[-1].content, sources)))
+    return turns
+
+
+def _sources(hits: Sequence[ChunkHit], terms: list[str], words: list[str]) -> list[Source]:
+    return [
+        Source(
+            index=index,
+            contract_id=hit.contract_id,
+            contract_number=hit.contract_number,
+            city_name=hit.city_name_ar,
+            page=hit.page,
+            text=trim_passage(hit.text, [*words, *terms]),
+        )
+        for index, hit in enumerate(hits, start=1)
+    ]
+
+
+@router.post("", response_model=None)
+async def chat(
+    body: ChatIn, request: Request, context: Annotated[RequestContext, _ACCESS]
+) -> StreamingResponse | JSONResponse:
+    """A grounded answer to the last user message, streamed as Server-Sent Events."""
+    settings: Settings = request.app.state.settings
+    model: ChatModel | None = request.app.state.chat_model
+    if model is None:
+        return error_response(HTTPStatus.SERVICE_UNAVAILABLE)
+
+    tx = context.tx
+    wait = await hit_chat_requests(tx, settings.rate_limit_chat_per_minute)
+    if wait:
+        await audit(tx, "request.rate_limited", "denied", "chat_rate_limit")
+        return _too_many(wait)
+    if await chat_tokens_used(tx) >= settings.chat_daily_token_budget:
+        await audit(tx, "request.rate_limited", "denied", "chat_token_budget")
+        return _too_many(3600)
+    if not await acquire_chat_slot(tx, settings.chat_max_in_flight):
+        await audit(tx, "request.rate_limited", "denied", "chat_in_flight")
+        return _too_many(5)
+
+    query = search_query(body.messages)
+    terms = query_terms(query)
+    vector = asyncio.ensure_future(
+        query_vector(request.app.state.embedder, query, settings.search_embed_timeout_seconds)
+    )
+    try:
+        hits = await search_chunks(
+            tx, context.principal, terms, settings.chat_passages, tuning(settings), vector
+        )
+    finally:
+        if not vector.done():
+            vector.cancel()
+    words = query.replace("؟", " ").split()
+    sources = _sources(hits, terms, words)
+    citations = {
+        s.index: {
+            "contract_id": str(s.contract_id),
+            "contract_number": s.contract_number,
+            "city_name": s.city_name,
+            "page": s.page,
+            "snippet": snippet(hit.text, terms).text,
+        }
+        for s, hit in zip(sources, hits, strict=True)
+    }
+    turns = build_turns(body.messages, sources, settings.chat_history_turns) if sources else []
+    stream = _answer(
+        request.app.state.database,
+        context.principal.user_id,
+        model,
+        turns,
+        sources,
+        citations,
+        settings.chat_answer_timeout_seconds,
+        request.app.state.chat_max_tokens,
+        request_id_var.get(),
+    )
+    # The request transaction commits when this handler returns, before the first event.
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _answer(
+    database: Database,
+    user_id: UUID,
+    model: ChatModel,
+    turns: list[ChatTurn],
+    sources: list[Source],
+    citations: dict[int, dict[str, Any]],
+    timeout: float,
+    max_tokens: int,
+    request_id: str,
+) -> AsyncIterator[bytes]:
+    tokens: int | None = None  # from the provider's usage report
+    sent_chars = 0
+    stream: AsyncIterator[StreamEvent] | None = None
+    try:
+        if not sources:
+            # Nothing the caller may read matches: no model call.
+            yield sse("delta", {"text": NO_INFORMATION})
+            yield sse("citations", [])
+            yield sse("done", {"request_id": request_id})
+            return
+        check = CitationStream(sources)
+        stream = model.stream(turns, max_tokens)
+        # One deadline for the whole answer, applied to each wait for the model only: a timeout
+        # scope must not span a yield of this generator.
+        deadline = asyncio.get_running_loop().time() + timeout
+        try:
+            while True:
+                async with asyncio.timeout_at(deadline):
+                    event = await anext(stream, None)
+                if event is None:
+                    break
+                if isinstance(event, Delta):
+                    sent_chars += len(event.text)
+                    text = check.feed(event.text)
+                    if text:
+                        yield sse("delta", {"text": text})
+                elif isinstance(event, Usage):
+                    tokens = event.prompt_tokens + event.completion_tokens
+        except (ChatModelUnavailable, TimeoutError) as error:
+            code = "timeout" if isinstance(error, TimeoutError) else "model_unavailable"
+            logger.warning("chat answer failed: %s", code)
+            yield sse(
+                "error",
+                {
+                    "code": code,
+                    "message": "The answer could not be completed",
+                    "request_id": request_id,
+                },
+            )
+            return
+        rest, cited = check.finish()
+        if rest:
+            yield sse("delta", {"text": rest})
+        yield sse("citations", [citations[s.index] for s in cited])
+        yield sse("done", {"request_id": request_id})
+    finally:
+        # Also on a client disconnect (Starlette cancels this task): stop the generation, which
+        # closes the provider's request, then release the slot and count the tokens. Without a
+        # usage report (cut short) they are estimated, so a disconnect does not spend for free.
+        # The settlement is scheduled as its own task BEFORE any await: the cancel scope of a
+        # disconnect re-delivers the cancellation at every await in this block, and an await that
+        # raises must not skip the release (CodeRabbit CLI review of #29).
+        if tokens is None:
+            prompt_chars = sum(len(turn.content) for turn in turns) if stream is not None else 0
+            tokens = (prompt_chars + sent_chars) // _CHARS_PER_TOKEN
+        settle = asyncio.ensure_future(_settle(database, user_id, tokens))
+        _SETTLING.add(settle)
+        settle.add_done_callback(_SETTLING.discard)
+        if stream is not None:
+            await _close(stream)
+        await asyncio.shield(settle)
+
+
+# Settlement tasks in progress: a reference keeps each task alive until it is done.
+_SETTLING: set[asyncio.Future[None]] = set()
+
+
+async def _close(stream: AsyncIterator[StreamEvent]) -> None:
+    close = getattr(stream, "aclose", None)
+    if close is not None:
+        with contextlib.suppress(Exception):
+            await asyncio.shield(close())
+
+
+async def _settle(database: Database, user_id: UUID, tokens: int) -> None:
+    with contextlib.suppress(Exception):
+        async with database.user_transaction(user_id) as tx:
+            await release_chat_slot(tx)
+            if tokens:
+                await add_chat_tokens(tx, tokens)
+            return
+    logger.warning("chat limits not settled")

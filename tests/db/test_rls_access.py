@@ -19,6 +19,7 @@ READABLE_TABLES = (
     "SELECT count(*) FROM app.contract_pages",
     "SELECT count(*) FROM app.city_suggestions",
     "SELECT count(*) FROM app.rate_limit_state",
+    "SELECT count(*) FROM app.chat_limit_state",
 )
 CITY_A_NUMBERS = ["SYN-0001", "SYN-0002", "SYN-0003", "SYN-0004", "SYN-0005"]
 CITY_B_NUMBERS = ["SYN-0006", "SYN-0007"]

@@ -113,12 +113,17 @@ async def search(
     """The best-matching passages of the caller's contracts for a question or keywords."""
     terms = query_terms(body.query)
     settings = request.app.state.settings
-    vector = await query_vector(
-        request.app.state.embedder, body.query, settings.search_embed_timeout_seconds
+    # F-118: the query embedding runs while the keyword statement runs.
+    vector = asyncio.ensure_future(
+        query_vector(request.app.state.embedder, body.query, settings.search_embed_timeout_seconds)
     )
-    hits = await search_chunks(
-        context.tx, context.principal, terms, body.limit, tuning(request.app.state.settings), vector
-    )
+    try:
+        hits = await search_chunks(
+            context.tx, context.principal, terms, body.limit, tuning(settings), vector
+        )
+    finally:
+        if not vector.done():
+            vector.cancel()
     results = []
     for hit in hits:
         cut = snippet(hit.text, terms)

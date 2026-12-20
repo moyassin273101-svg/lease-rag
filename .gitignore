@@ -50,3 +50,6 @@ frontend/coverage/
 .idea/
 Thumbs.db
 .DS_Store
+
+# uv's lock file: dependencies are pinned with hashes in requirements/*.txt, not by uv
+uv.lock

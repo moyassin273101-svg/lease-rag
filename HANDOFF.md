@@ -96,6 +96,11 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-19 | F-120 (renewal permission): renewal links use `contract:assign_city`, as built in P-16 PR-3. ADR-0006, the RBAC and security documents and the two skills that name `contract:link_renewal` are updated in the next prompt, not now | Accepted (Architect, P-16 follow-up) | HANDOFF §6 F-120 |
 | 2026-12-19 | F-118 (hybrid p95 spread): accepted as a measured gap. Parallel query embedding and a measurement on the target host come in the next prompt | Accepted (Architect, P-16 follow-up) | HANDOFF §6 F-118, phase6-plan.md §9 |
 | 2026-12-19 | Images (restated): any new image is named with its digest **before** it is pulled. `semgrep/semgrep:1.188.0` (sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8), pulled in P-16 without naming it first, is accepted after the fact | Accepted (Architect, P-16 follow-up) | HANDOFF §4 (2026-12-15 image rule) |
+| 2026-12-20 | P-17 chat model: first a local LLM (llama.cpp, Qwen3-4B/8B spike); the same day changed to **a hosted model through one OpenAI-compatible adapter** (Gemini, OpenRouter or xAI by configuration, project key from an environment secret). Local LLM rejected for now on latency and memory on the development laptop; its artefacts removed. Embeddings stay local (ADR-0013) | Accepted (project lead; Architect spike rules) | [ADR-0014](docs/adr/0014-chat-model.md), phase7-plan.md §2–3 |
+| 2026-12-20 | **Data rule for the hosted model:** synthetic data only until OPEN-7 is approved in writing; legal also to answer data residency under the PDPL; free tiers that train on inputs are not allowed. CI and tests use the fake provider only (no key, no network); the live smoke test is opt-in and never runs in CI | Accepted (project lead) | ADR-0014 "Data rule", `.env.example` |
+| 2026-12-20 | `GET /api/cities` readable with `user:manage_cities` (active cities, id and name only), built in P-17 PR-2 | Accepted (Architect, P-17) | phase7-plan.md §5 |
+| 2026-12-20 | **Stacked pull requests:** a PR is never merged into a feature-branch base. When the lower PR has merged into `main`, the upper PR is retargeted (`gh pr edit N --base main`), reviewed there (CodeRabbit, CI, branch protection) and only then merged. Reason: #30 was merged into `feat/phase7-llm` and its code reached #29 without a CodeRabbit review; branch protection guards `main` only | Accepted (Architect, P-17 follow-up) | HANDOFF §5 P-17 |
+| 2026-12-20 | **Direct grants on per-user counter tables (F-124):** `SECURITY DEFINER` functions are required for writes to tables with contract-derived data or cross-user effects; per-user counter tables with own-rows RLS (`ENABLE` and `FORCE`), no contract-derived data and no `DELETE` for `lease_app_rw` may use direct grants. Applies to `app.rate_limit_state` (0006) and `app.chat_limit_state` (0028), which stay as built | Accepted (Architect) | `.coderabbit.yaml`, `database-security.md` "Where the implementation refined this document" |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -110,6 +115,60 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-17 — grounded chat with a hosted model (OpenAI-compatible), streaming, citations — 2026-12-20
+- Three stacked pull requests. Plan and results: `docs/design/phase7-plan.md`; decision
+  [ADR-0014](docs/adr/0014-chat-model.md).
+- **PR-1, branch `feat/phase7-llm`**: local spike (Qwen3-4B, Qwen3-8B on llama.cpp, CPU; numbers in
+  ADR-0014), then the direction change; `ChatModel` port (streaming); grounding module (system
+  prompt in code, delimited passages, neutralization, trimming, citation check);
+  `OpenAICompatibleLLM` (HTTPS only, verified TLS, retries before the first token, usage for the
+  budget); settings (`LEASE_LLM_*`, key from the environment only); fake streaming chat model;
+  30 synthetic chat questions; opt-in live smoke test.
+- **PR-2, branch `feat/phase7-chat-api`**: `POST /api/chat` (SSE: `delta`, `citations`, `done`,
+  `error`; stateless; `contract:read` or `contract:read_all`); hybrid search in the caller's
+  transaction with the `read_all` audit of `/search`; no passage → no model call; streamed
+  citation check per sentence (since the #29 review: an uncited sentence is dropped, invalid
+  indexes removed, none cited → «لا توجد معلومات كافية…»); limits in the new table `app.chat_limit_state` (migration 0028: 10/min,
+  2 in flight, 200k tokens/day, 60 s, disconnect stops the model; 429 audited); F-118 (query
+  embedding runs in parallel with the keyword candidates); `GET /api/cities` for
+  `user:manage_cities` through the new function `authz.list_active_cities()` (migration 0029).
+  It returns `id, code, name, name_ar` — the same four fields as before, no flags or variants —
+  because the frontend's city parser requires `code`; the §4 row says "id and name only".
+- Images and downloads: `ghcr.io/ggml-org/llama.cpp:server-v1.2.0@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca`
+  and the two Qwen3 GGUF files (7.53 GB), approved 2026-12-20, used for the spike and removed.
+- Compose project `lease-rag-p17` (port 55435).
+- Review history: #30 (PR-2) was merged into its base `feat/phase7-llm`, not `main`, so its code
+  reached #29 without its own CodeRabbit review (rule added to §4). The 11 CodeRabbit threads of
+  #29 were fixed in `e6bcff4` and resolved.
+- **#29 merged without CodeRabbit full review** (the review limit was reached when it was
+  requested); post-merge review requested in PR-3 (#32), branch `docs/phase7-eval-docs`, covering
+  `src/lease_rag/api/chat.py`, the chat limits, migrations 0028/0029 and
+  `authz.list_active_cities()`. First run (2026-12-20, CodeRabbit app on #32) reviewed only the
+  PR's diff: 2 findings, both fixed in #32, one of them a real gap in the per-sentence citation
+  check (a full stop without a space).
+- **Post-merge review of #29: done with CodeRabbit CLI v1.0.0** (approved by the Architect;
+  `docs/devsecops/ci-cd.md` §3) on `37d14e2..21370fd`, all 40 files of #29 including
+  `api/chat.py`, the chat-limit functions, migrations 0028/0029 and `GET /cities`.
+  **7 findings** (5 Minor, 2 marked unverified by the CLI), all handled in #32:
+  1. `chat.py` cleanup: a second cancel during the stream's close skipped the settlement (slot
+     left taken, tokens not counted) — fixed: the settlement is its own task, scheduled before
+     any await; test fails on the old code, passes now.
+  2. (unverified) same path through AnyIO's cancel scope — covered by the fix of 1.
+  3. (unverified) a client that stops reading could keep an answer past the 120 s stale
+     window, so its late release would lower another answer's count — recorded, not changed
+     (accepted by the Architect, 2026-12-20):
+     an answer is at most `LEASE_LLM_MAX_TOKENS` (600) tokens, a few KB of events, below the
+     server's write buffer, so a send does not block on a slow reader; the model wait has its
+     60 s deadline; the release never goes below zero.
+  4. `trim_passage`: a matching line longer than the limit was skipped for a short footer —
+     fixed: a window of that line around the match; test.
+  5. `chat_eval`: 48000 matched in 48000.5 — fixed (decimal part excluded); test.
+  6. `test_openai_compatible`: the connect-cancel test depended on timing — fixed with events.
+  7. Migration 0028 grants `lease_app_rw` SELECT/INSERT/UPDATE on `app.chat_limit_state`,
+     against the `.coderabbit.yaml` rule "changes go through SECURITY DEFINER functions" —
+     recorded as F-124, not changed: it is the design of `app.rate_limit_state` (0006,
+     Phase 3a), own-rows RLS, no contract data. Architect decision 2026-12-20: keep (§4).
 
 ### P-19F — Frontend: admin screens on the real admin API — 2026-12-20
 - Branch `feat/frontend-admin-real` from `origin/main`. Changed only `frontend/`,
@@ -138,7 +197,7 @@ Newest first. One entry per executed prompt.
   stream is read with fetch + ReadableStream; `delta`, `citations`, `done`, `error` are checked
   field by field, unknown events ignored, a malformed event fails the answer and nothing of it is
   shown. Text is rendered as plain React text nodes.
-- UI: citation chips open the existing panel (passage, city, page, link to the contract; F-124);
+- UI: citation chips open the existing panel (passage, city, page, link to the contract; F-125);
   Stop aborts the request; input disabled while two answers are in flight; 401 → login, 403 /
   422 / 429 / 503 → neutral messages (no echo, no retry); a broken stream keeps its text marked
   incomplete. History in component state only, gone at logout.
@@ -148,7 +207,15 @@ Newest first. One entry per executed prompt.
 - E2E: 20 passed (new 17: cited answer and the "no information" answer) on compose project
   `lease-rag-e2e`, API image `lease-rag-e2e-api:local` built from PR #30 with
   `LEASE_LLM_PROVIDER=fake` set in a local override file (not committed). Stack and Vite stopped.
-- New: F-124.
+- New: F-125 (first F-124, which main now uses; renumbered), F-126.
+- Update 2026-12-20: merged main (#29, #32). The CI e2e failure: `/api/chat` answered 404 (the
+  PR's merge preview had no chat route then); with main it answers 503 there (no chat model,
+  F-126). E2E 8 and 17 now handle the 503 with the neutral message. Contract re-checked against
+  main: same four events and fields; the no-information sentence and the per-sentence citation
+  filter are server-side only, and the UI shows nothing but the `delta` text it receives. E2E on
+  main's API: 19 passed, 1 skipped both without a model (17's answer part skipped) and with the
+  FakeProvider (scenario 11 skipped: the earlier run had already confirmed the only waiting
+  contract). Stack and Vite stopped.
 
 ### P-20F — Frontend: accessibility and admin E2E hardening — 2026-12-20
 - Branch `feat/frontend-a11y` from `origin/main`. Changed only `frontend/` and this entry.
@@ -1091,6 +1158,9 @@ Newest first. One entry per executed prompt.
 | F-118 | Low | P-16 PR-2: hybrid p95 at 50,010 chunks was within target in two of four runs on one laptop; in the others single query kinds reached 641 ms (city user, target 300) and 815 ms (read_all, target 800) while other work ran on the machine. Parts: embedding about 30 ms, vector statement 25 ms (city) / 91 ms (read_all), keyword statement 85 / 207 ms (p50) | Open — proposal: embed the query concurrently with the keyword statement (about 30 ms), and measure on the target host (OPEN-12) |
 | F-119 | Info | P-16 PR-3: migration 0027 adds a unique partial index on `contracts.renews_contract_id`; the non-unique partial index of 0004 on the same column and predicate is now redundant (it costs writes only on the rare rows with a renewal) | Open — drop it in a `*.destructive.sql` migration when convenient, for approval |
 | F-120 | Info | P-16 PR-3: ADR-0006, `docs/security/rbac-authorization.md`, `docs/security/database-security.md` and the rbac-authorization and database-security skills name the permission `contract:link_renewal` for `authz.link_renewal`; it is built with `contract:assign_city`, as decided on 2026-12-16 (§4, F-105) and asked by P-16. No `contract:link_renewal` permission exists in the catalogue | Open — Architect: confirm `contract:assign_city`, then the documents and skills follow (not edited here) |
-| F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Open — decided 2026-12-20 (Architect): the backend lets `user:manage_cities` read the active city list (id + name) in P-17; until then the frontend keeps the removal-only behaviour |
+| F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Fixed in the backend by P-17 PR-2 (migration 0029, `authz.list_active_cities()`; `GET /api/cities` now allows `user:manage_cities`). Open for the frontend: drop the removal-only fallback |
 | F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |
-| F-124 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered after F-123 of PR #30 to avoid a collision | Open — backend decides whether to add the page endpoint |
+| F-123 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |
+| F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | **Resolved (decision)** 2026-12-20, Architect: keep the direct grants on both limit tables; `.coderabbit.yaml` rule narrowed; `database-security.md` updated (§4 row) |
+| F-125 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered F-125 after F-123/F-124 on main | Open — backend decides whether to add the page endpoint |
+| F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | Open — backend/CI: set `LEASE_LLM_PROVIDER: fake` for the e2e stack (outside frontend/) |

@@ -86,7 +86,7 @@ def test_a_changed_applied_migration_stops_the_runner(
     job_environment.setenv("LEASE_MIGRATIONS_DIR", str(MIGRATIONS))
     assert migrate.main() == 0
     with app_sql.transaction():
-        assert app_sql.fetchval("SELECT count(*) FROM pg_catalog.pg_policies") == 102
+        assert app_sql.fetchval("SELECT count(*) FROM pg_catalog.pg_policies") == 105
 
 
 def test_the_runtime_role_cannot_run_migrations(owner: Owner) -> None:

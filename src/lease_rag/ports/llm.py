@@ -8,7 +8,7 @@ a later, separately approved adapter (OPEN-7): contract text may reach it only t
 calls, and it never receives database access or credentials (CLAUDE.md rule 10).
 """
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
@@ -47,6 +47,55 @@ class EmbeddingProvider(Protocol):
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
     async def embed_query(self, text: str) -> list[float]: ...
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """One message given to a chat model. The system turn is built in code (P-17)."""
+
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+@dataclass(frozen=True)
+class Delta:
+    """A piece of the answer text, as the model produces it."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class Usage:
+    """Token counts of one generation, reported once at the end of the stream. ``estimated``:
+    the provider gave no counts and the adapter counted them itself."""
+
+    prompt_tokens: int
+    completion_tokens: int
+    estimated: bool = False
+
+
+StreamEvent = Delta | Usage
+
+
+@runtime_checkable
+class ChatModel(Protocol):
+    """A chat model behind the LLM port (P-17, ADR-0014): turns in, a stream of text out.
+
+    It gets no tools, no database access and no credentials (CLAUDE.md rule 10). Grounding
+    (which passages it sees, what it may answer) is done by the caller, ``lease_rag.chat``.
+    Cancelling the iteration stops the generation. A hosted model (Azure OpenAI, after OPEN-7)
+    is a second adapter of this protocol."""
+
+    name: str
+
+    def stream(self, turns: Sequence[ChatTurn], max_tokens: int) -> AsyncIterator[StreamEvent]:
+        """Deltas, then exactly one ``Usage``; raises ``ChatModelUnavailable`` on failure."""
+        ...
+
+
+class ChatModelUnavailable(RuntimeError):
+    """The model did not answer (down, refused, timed out or malformed). The message names the
+    failure class only, never a prompt or an answer."""
 
 
 @runtime_checkable

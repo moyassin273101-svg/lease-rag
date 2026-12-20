@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from lease_rag import __version__
-from lease_rag.api import admin, auth, contracts, health, me, search
+from lease_rag.api import admin, auth, chat, contracts, health, me, search
 from lease_rag.api.errors import register_exception_handlers
 from lease_rag.api.middleware import (
     REQUEST_ID_HEADER,
@@ -22,7 +22,8 @@ from lease_rag.api.middleware import (
 from lease_rag.config import Settings
 from lease_rag.infrastructure.db import Database
 from lease_rag.log import configure_logging
-from lease_rag.ports.llm import EmbeddingProvider
+from lease_rag.ports.llm import ChatModel, EmbeddingProvider
+from lease_rag.providers.chat_model import ChatModelSettings, build_chat_model
 from lease_rag.providers.embedding import EmbeddingSettings, build_embedder
 from lease_rag.services.auth import DevAuthenticator, SessionService
 
@@ -49,15 +50,22 @@ _FROM_ENVIRONMENT: Final = object()
 def create_app(
     settings: Settings | None = None,
     embedder: EmbeddingProvider | object | None = _FROM_ENVIRONMENT,
+    chat_model: ChatModel | object | None = _FROM_ENVIRONMENT,
 ) -> FastAPI:
     """Build the API application from settings (read from the environment when not given).
 
     ``embedder``: the query embedder of hybrid search; by default the one the ``LEASE_EMBEDDING_*``
-    settings name (none: keyword search only)."""
+    settings name (none: keyword search only). ``chat_model``: the model of ``POST /api/chat``;
+    by default the one the ``LEASE_LLM_*`` settings name (none: chat answers 503)."""
     settings = settings or Settings()
     configure_logging(settings.log_level)
     if embedder is _FROM_ENVIRONMENT:
         embedder = build_embedder(EmbeddingSettings())
+    chat_max_tokens = 600
+    if chat_model is _FROM_ENVIRONMENT:
+        chat_settings = ChatModelSettings()
+        chat_model = build_chat_model(chat_settings)
+        chat_max_tokens = chat_settings.llm_max_tokens
 
     app = FastAPI(
         title="Lease-RAG API",
@@ -71,6 +79,8 @@ def create_app(
     )
     app.state.settings = settings
     app.state.embedder = embedder
+    app.state.chat_model = chat_model
+    app.state.chat_max_tokens = chat_max_tokens
 
     # Middleware added last runs first (outermost).
     if settings.cors_allowed_origins:
@@ -96,6 +106,7 @@ def create_app(
         app.include_router(me.router)
         app.include_router(contracts.router)
         app.include_router(search.router)
+        app.include_router(chat.router)
         app.include_router(admin.router)
         if settings.dev_auth:
             # Development login (ADR-0012). The settings accept dev_auth only when the

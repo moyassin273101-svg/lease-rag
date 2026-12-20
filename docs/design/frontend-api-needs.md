@@ -231,7 +231,7 @@ permission (and return it from `/me`) or state that `contract:read` is the chat 
   `401` → login; `403`, `422` («السؤال طويل جدًا»), `429`, `503` («المساعد غير متاح حالياً») →
   neutral messages, no automatic retry. Stop aborts the request; at most two answers in flight.
 - The citation chip opens a panel with the `snippet`, city and page and a link to the contract;
-  §6 below is not built, so the full page is not shown (F-124).
+  §6 below is not built, so the full page is not shown (F-125).
 
 ## 6. Contract page panel (citations)
 

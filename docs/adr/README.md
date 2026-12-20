@@ -35,6 +35,7 @@ table, and record it in `HANDOFF.md` §4.
 | [0011](0011-v1-technology-stack-and-repository-layout.md) | v1 technology stack and repository layout | Accepted | ARCH-6 |
 | [0012](0012-authentication.md) | Authentication: generic OpenID Connect, pre-provisioned users only, Entra ID required for real contracts | Accepted | OPEN-14 |
 | [0013](0013-local-embedding-model.md) | Local embedding model: multilingual-e5-small (MIT, 384 dims), hybrid keyword 1.0 / vector 0.7, verified files, no hosted call | Accepted | OPEN-7, F-96 |
+| [0014](0014-chat-model.md) | Chat model: one hosted OpenAI-compatible adapter (Gemini, OpenRouter, xAI by configuration); local LLM rejected for now (latency, memory); synthetic data only until OPEN-7 | Accepted | OPEN-7 |
 
 ## Template
 

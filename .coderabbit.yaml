@@ -36,8 +36,11 @@ reviews:
           explicit policies; no policy uses USING (true); no NO FORCE except in a file that the
           repository test lists as approved.
         - Grants are least privilege and column-level where possible. The runtime role
-          lease_app_rw must not gain table privileges to make something work; changes go through
-          SECURITY DEFINER functions owned by a dedicated definer role.
+          lease_app_rw must not gain table privileges to make something work. Writes to tables
+          with contract-derived data or cross-user effects go through SECURITY DEFINER functions
+          owned by a dedicated definer role. Per-user counter tables with own-rows RLS (ENABLE and
+          FORCE), no contract-derived data and no DELETE for lease_app_rw (app.rate_limit_state,
+          app.chat_limit_state) may use direct grants (F-124, Architect decision).
         - Every foreign key and every column used in an RLS predicate has an index.
         - Destructive statements (DROP, TRUNCATE, DELETE, a column or constraint removal) appear
           only in a file named *.destructive.sql; contract data is archived, never deleted.

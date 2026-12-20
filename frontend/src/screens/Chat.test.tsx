@@ -171,7 +171,8 @@ describe('chat on POST /api/chat', () => {
   })
 
   it('shows the "no information" answer as a normal answer', async () => {
-    const none = 'لا تتوفر لدي معلومات كافية في العقود المتاحة لك للإجابة عن هذا السؤال.'
+    // The exact sentence of src/lease_rag/chat/grounding.py NO_INFORMATION on main.
+    const none = 'لا توجد معلومات كافية في العقود المتاحة لك.'
     stubApi(routesFor(READER, stream([sse('delta', { text: none }), sse('citations', []), DONE])))
     render(<App />)
     await ask('سؤال')

@@ -546,6 +546,38 @@ def test_the_city_lists(client: TestClient, owner: Owner) -> None:
     assert set(assignable[0]) == {"id", "code", "name", "name_ar"}
 
 
+def test_the_user_administrator_reads_the_active_cities(client: TestClient, owner: Owner) -> None:
+    """HANDOFF §4 2026-12-20: user:manage_cities alone may read GET /cities; inactive cities
+    and the reserved city are left out, and no flag or spelling variant is sent."""
+    owner.run(
+        ("app.cities",), "UPDATE app.cities SET is_active = false WHERE id = $1", city_id("TABUK")
+    )
+    only_permissions(owner, "reader", "user:manage_cities")
+    login(client, "reader")
+    response = client.get("/cities")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert len(items) == 9
+    assert not {"UNASSIGNED", "TABUK"} & {item["code"] for item in items}
+    assert all(set(item) == {"id", "code", "name", "name_ar"} for item in items)
+    # Without it (user:manage only, or contract:read): refused.
+    for permission in ("user:manage", "contract:read"):
+        only_permissions(owner, "reader", permission)
+        assert client.get("/cities").status_code == 403
+
+
+def test_the_active_city_function_gives_nothing_without_a_permission(
+    app_sql: Sql, owner: Owner
+) -> None:
+    """Below the API: authz.list_active_cities checks the permission itself."""
+    for user in (user_id("city_a"), user_id("inactive"), None):
+        assert app_sql.call(user, "SELECT count(*) FROM authz.list_active_cities()") == 0
+    only_permissions(owner, "reader", "user:manage_cities")
+    assert app_sql.call(user_id("reader"), "SELECT count(*) FROM authz.list_active_cities()") == 10
+    only_permissions(owner, "reader", "user:manage")
+    assert app_sql.call(user_id("reader"), "SELECT count(*) FROM authz.list_active_cities()") == 0
+
+
 def test_a_city_is_created_changed_and_audited(client: TestClient, owner: Owner) -> None:
     login(client, "admin")
     marker = owner.audit_marker()
