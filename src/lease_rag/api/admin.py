@@ -12,7 +12,6 @@ Users are provisioned elsewhere (ADR-0012): no route creates one, and access is 
 permissions, never by a role name (role names in the user list are display data).
 """
 
-import asyncio
 import base64
 import binascii
 import datetime
@@ -20,7 +19,7 @@ from http import HTTPStatus
 from typing import Annotated, Any, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import (
     BaseModel,
@@ -39,6 +38,7 @@ from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure import admin_repository as store
 from lease_rag.infrastructure.repositories import CityRow, set_password
 from lease_rag.services import passwords
+from lease_rag.services.auth import SessionService
 
 router = APIRouter(tags=["admin"])
 
@@ -487,6 +487,7 @@ class PasswordSetOut(BaseModel):
 async def set_user_password(
     user_id: str,
     body: PasswordSetIn,
+    request: Request,
     response: Response,
     context: Annotated[RequestContext, _USER_MANAGE],
 ) -> Any:
@@ -497,7 +498,8 @@ async def set_user_password(
     if parsed is None:
         raise HTTPException(HTTPStatus.NOT_FOUND)
     temporary = passwords.temporary_password()
-    hashed = await asyncio.to_thread(passwords.hash_password, temporary)
+    sessions: SessionService = request.app.state.sessions
+    hashed = await sessions.hashing.run(passwords.hash_password, temporary)
     refused = _refusal(await set_password(context.tx, parsed, body.login_name, hashed))
     if refused is not None:
         return refused

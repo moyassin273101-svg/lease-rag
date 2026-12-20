@@ -102,6 +102,7 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-20 | **Stacked pull requests:** a PR is never merged into a feature-branch base. When the lower PR has merged into `main`, the upper PR is retargeted (`gh pr edit N --base main`), reviewed there (CodeRabbit, CI, branch protection) and only then merged. Reason: #30 was merged into `feat/phase7-llm` and its code reached #29 without a CodeRabbit review; branch protection guards `main` only | Accepted (Architect, P-17 follow-up) | HANDOFF §5 P-17 |
 | 2026-12-20 | **Direct grants on per-user counter tables (F-124):** `SECURITY DEFINER` functions are required for writes to tables with contract-derived data or cross-user effects; per-user counter tables with own-rows RLS (`ENABLE` and `FORCE`), no contract-derived data and no `DELETE` for `lease_app_rw` may use direct grants. Applies to `app.rate_limit_state` (0006) and `app.chat_limit_state` (0028), which stay as built | Accepted (Architect) | `.coderabbit.yaml`, `database-security.md` "Where the implementation refined this document" |
 | 2026-12-20 | **Interim username and password login (P-18):** replaces the development login for demos; argon2id (`argon2-cffi`, approved by name), credentials in their own table behind `authz` functions, temporary password set by an administrator and changed at first login. **Microsoft Entra ID remains required before real data** | Accepted (project lead) | [ADR-0012](docs/adr/0012-authentication.md) addendum, `docs/design/p18-password-login-plan.md` |
+| 2026-12-20 | **#37 (P-18) merged on the Architect's review without a CodeRabbit review** (CodeRabbit's pull-request review was at its usage limit for all three requests). Post-merge review: the CodeRabbit CLI on the #37 merge range (`499e7f6..68dfc7b`) when the limit reset; its findings are fixed in the follow-up PR (branch `fix/p18-followup`) | Accepted (Architect, post-merge review OK) | HANDOFF §5 P-18 follow-up |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -116,6 +117,34 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-18 follow-up — post-merge review of #37, argon2 limit, password E2E in CI — 2026-12-20
+- Branch `fix/p18-followup` from `main` (after #37).
+- **Post-merge review of #37: CodeRabbit CLI v1.0.0** (signature verified, as for #29) on
+  `499e7f6..68dfc7b`, 43 files. **4 findings**:
+  1. (Minor) migration 0030 holds `DELETE` but is not `*.destructive.sql` — **not applied**:
+     the `DELETE`s are in function bodies (sessions ended by a password change), as in 0007,
+     0008, 0017 and 0024; nothing is deleted when the migration runs. Renaming an applied
+     migration would break the runner's checksum.
+  2. (Major, CWE-367) the own change could overwrite an administrator reset made between the
+     check and the write — fixed: migration `0031_password_races.sql`,
+     `change_own_password(new, verified)` writes only while the verified hash is stored, else
+     `rejected:password_changed` (audited), API 409.
+  3. (Major, CWE-367) a login could create a session with a password changed meanwhile — fixed:
+     `complete_password_login(user, verified)` locks the credential row and compares the hash;
+     the API makes the session in the same transaction. The old one-argument forms stay (no
+     destructive migration) but the runtime can no longer execute them.
+  4. (Major) the current-password check took a second pool connection while the request held
+     one (stuck with a pool of one) — fixed: lockout check and failure count run in the
+     request's transaction; refusals are returned, not raised, so the count commits.
+- argon2 limit: `LEASE_PASSWORD_HASH_CONCURRENCY` (default 4, about 64 MiB each) and
+  `LEASE_PASSWORD_HASH_WAIT_SECONDS` (default 2); a request waits, then gets a neutral 503
+  with `Retry-After`; the check is never skipped; a cancelled request keeps its slot until its
+  thread ends.
+- CI e2e: after the main run, the admin API gives the seed user `city_b` a temporary password
+  (masked), the API restarts with `LEASE_PASSWORD_LOGIN=true`, and `e2e/password.spec.ts` runs.
+  `compose.yaml` passes `LEASE_PASSWORD_LOGIN` (default false).
+- The p17 test database container is stopped; its volume is kept.
 
 ### P-18 — interim username and password login — 2026-12-20
 - Branch `feat/p18-password-login`. Plan `docs/design/p18-password-login-plan.md`; ADR-0012

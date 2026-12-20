@@ -9,15 +9,15 @@ Logout and the session cookie are the same for every authenticator. No password,
 name is logged.
 """
 
-import asyncio
 from http import HTTPStatus
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from lease_rag.api.client_address import client_address
 from lease_rag.api.deps import SESSION_COOKIE, RequestContext, require_session
+from lease_rag.api.errors import error_response
 from lease_rag.config import Settings
 from lease_rag.dev.data import USERS
 from lease_rag.infrastructure.repositories import change_own_password, own_password_credentials
@@ -149,7 +149,7 @@ async def password_login(
     return PasswordLoginOut(must_change_password=result.must_change_password)
 
 
-@password_router.post("/password", status_code=HTTPStatus.NO_CONTENT)
+@password_router.post("/password", status_code=HTTPStatus.NO_CONTENT, response_model=None)
 async def change_password(
     body: PasswordChangeRequest,
     request: Request,
@@ -158,7 +158,7 @@ async def change_password(
         RequestContext,
         Depends(require_session(while_password_change_pending=True), scope="function"),
     ],
-) -> None:
+) -> Any:
     """Replace one's own password: the current one is checked (a wrong one counts as a failed
     login), the new one meets the policy. Every session of the user ends and a new cookie is
     issued. Acts only on the session's user; no user ID is read from the request."""
@@ -169,20 +169,26 @@ async def change_password(
         raise HTTPException(HTTPStatus.FORBIDDEN)
     login_name, stored_hash = own
     wait = await sessions.check_current_password(
-        login_name, stored_hash, body.current_password, _source(request, settings)
+        context.tx, login_name, stored_hash, body.current_password, _source(request, settings)
     )
+    # Returned, not raised: the failure was counted in this transaction, which must commit.
     if wait is not None:
         if wait > 0:
-            raise HTTPException(HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": str(wait)})
-        raise HTTPException(HTTPStatus.UNAUTHORIZED)
+            return error_response(HTTPStatus.TOO_MANY_REQUESTS, {"Retry-After": str(wait)})
+        return error_response(HTTPStatus.UNAUTHORIZED)
     if passwords.policy_refusal(body.new_password, login_name, body.current_password):
         raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY)
-    new_hash = await asyncio.to_thread(passwords.hash_password, body.new_password)
-    if await change_own_password(context.tx, new_hash) != "ok":
+    new_hash = await sessions.hashing.run(passwords.hash_password, body.new_password)
+    changed = await change_own_password(context.tx, new_hash, stored_hash)
+    if changed == "rejected:password_changed":
+        # An administrator reset the password meanwhile: nothing written (audited); sign in again.
+        return error_response(HTTPStatus.CONFLICT)
+    if changed != "ok":
         raise HTTPException(HTTPStatus.FORBIDDEN)
     # The function ended every session of the user (in this transaction); a new one follows.
     session_value = await sessions.new_session_in(context.tx, context.principal.user_id)
     _set_session_cookie(response, settings, session_value)
+    return None
 
 
 @router.post("/logout", status_code=HTTPStatus.NO_CONTENT)

@@ -1,9 +1,14 @@
 """P-18: argon2id hashing, verification, the password policy and temporary passwords."""
 
+import asyncio
 import secrets
+import threading
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from lease_rag.api.errors import register_exception_handlers
 from lease_rag.config import Settings
 from lease_rag.services import passwords
 
@@ -81,3 +86,79 @@ def test_a_temporary_password_is_random_long_and_readable() -> None:
 def test_password_login_needs_a_database() -> None:
     with pytest.raises(ValueError, match="password_login needs a configured database"):
         Settings(password_login=True)
+
+
+# --- The argon2 concurrency cap (P-18 follow-up) ---------------------------------------------
+
+
+def _blocking(gate_open: threading.Event, active: list[int], peak: list[int]) -> str:
+    active[0] += 1
+    peak[0] = max(peak[0], active[0])
+    gate_open.wait(5)
+    active[0] -= 1
+    return "done"
+
+
+def test_no_more_than_the_limit_run_at_once() -> None:
+    async def scenario() -> list[str]:
+        gate = passwords.HashingGate(limit=2, wait_seconds=5)
+        release, active, peak = threading.Event(), [0], [0]
+        tasks = [asyncio.create_task(gate.run(_blocking, release, active, peak)) for _ in range(5)]
+        await asyncio.sleep(0.2)
+        assert peak[0] == 2
+        release.set()
+        return await asyncio.gather(*tasks)
+
+    assert asyncio.run(scenario()) == ["done"] * 5
+
+
+def test_a_request_that_waits_too_long_is_refused_and_the_check_does_not_run() -> None:
+    called: list[str] = []
+
+    async def scenario() -> None:
+        gate = passwords.HashingGate(limit=1, wait_seconds=0.1)
+        release, active, peak = threading.Event(), [0], [0]
+        holder = asyncio.create_task(gate.run(_blocking, release, active, peak))
+        await asyncio.sleep(0.05)
+        with pytest.raises(passwords.HashingBusy):
+            await gate.run(called.append, "verify")
+        release.set()
+        await holder
+
+    asyncio.run(scenario())
+    assert called == []
+
+
+def test_a_cancelled_request_keeps_its_slot_until_the_thread_ends() -> None:
+    async def scenario() -> None:
+        gate = passwords.HashingGate(limit=1, wait_seconds=0.1)
+        release, active, peak = threading.Event(), [0], [0]
+        holder = asyncio.create_task(gate.run(_blocking, release, active, peak))
+        await asyncio.sleep(0.05)
+        holder.cancel()
+        await asyncio.sleep(0.05)
+        assert active[0] == 1  # the thread still works: its memory is still in use
+        with pytest.raises(passwords.HashingBusy):
+            await gate.run(str, "next")
+        release.set()
+        await asyncio.sleep(0.1)
+        assert await gate.run(str, "next") == "next"
+
+    asyncio.run(scenario())
+
+
+def test_a_full_gate_answers_a_neutral_503() -> None:
+    app = FastAPI()
+    register_exception_handlers(app)
+
+    @app.post("/auth/login")
+    async def busy() -> None:
+        raise passwords.HashingBusy
+
+    with TestClient(app) as client:
+        response = client.post("/auth/login")
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    error = response.json()["error"]
+    assert (error["code"], error["message"]) == ("service_unavailable", "Service Unavailable")
+    assert set(error) == {"code", "message", "request_id"}

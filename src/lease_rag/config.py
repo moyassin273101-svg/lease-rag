@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     # Interim username and password login (P-18, ADR-0012 addendum). When on, the development
     # login is not offered even in development. Entra ID stays required before real data.
     password_login: bool = False
+    # argon2 operations at the same time (about 64 MiB each), and how long a request waits for a
+    # free slot before a neutral 503. The check is never skipped.
+    password_hash_concurrency: int = Field(default=4, ge=1, le=64)
+    password_hash_wait_seconds: float = Field(default=2.0, gt=0, le=30)
     # Server-side key for HMAC of login subjects in the failed-login counter.
     auth_hmac_key: SecretStr | None = None
     session_absolute_seconds: int = Field(default=8 * 3600, ge=60, le=86400)
