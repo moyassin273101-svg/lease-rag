@@ -484,13 +484,17 @@ jobs:
           # The stack has a chat model: a 503 from POST /api/chat fails scenarios 8 and 17 (F-126).
           E2E_CHAT_MODEL: fake
         run: npm run test:e2e
-      - name: Give a synthetic seed user a temporary password (admin API, development login)
-        id: temporary
+      - name: Playwright, password login (e2e/password.spec.ts)
+        # One step, so the temporary password stays in a shell variable: never printed, never a
+        # step output. It is synthetic and lives only in this runner's throwaway database.
+        working-directory: frontend
         run: |
           set -euo pipefail
           jar="$RUNNER_TEMP/admin.cookies"
           api=http://127.0.0.1:5173/api
           origin='Origin: http://127.0.0.1:5173'
+          # The development login (still on) as the seed administrator; the admin API gives the
+          # seed user city_b a login name and a temporary password.
           curl -fsS -c "$jar" -H "$origin" -H 'Content-Type: application/json' \
             -d '{"username":"admin"}' "$api/auth/dev-login"
           user_id=$(curl -fsS -b "$jar" "$api/admin/users" \
@@ -498,20 +502,12 @@ jobs:
           temporary=$(curl -fsS -b "$jar" -H "$origin" -H 'Content-Type: application/json' \
             -d '{"login_name":"e2e.city_b"}' "$api/admin/users/$user_id/password" \
             | jq -er .temporary_password)
-          echo "::add-mask::$temporary"
-          echo "password=$temporary" >> "$GITHUB_OUTPUT"
           rm -f "$jar"
-      - name: Restart the API with the password login (P-18)
-        run: |
-          set -euo pipefail
-          LEASE_LLM_PROVIDER=fake LEASE_PASSWORD_LOGIN=true \
-            docker compose --env-file .env.dev --profile api up --detach --wait api
-      - name: Playwright, password login (e2e/password.spec.ts)
-        working-directory: frontend
-        env:
-          E2E_PASSWORD_USER: e2e.city_b
-          E2E_PASSWORD_TEMP: ${{ steps.temporary.outputs.password }}
-        run: npx playwright test e2e/password.spec.ts
+          # Restart the API with the password login (the development login is then not offered).
+          (cd .. && LEASE_LLM_PROVIDER=fake LEASE_PASSWORD_LOGIN=true \
+            docker compose --env-file .env.dev --profile api up --detach --wait api)
+          E2E_PASSWORD_USER=e2e.city_b E2E_PASSWORD_TEMP="$temporary" \
+            npx playwright test e2e/password.spec.ts
       - name: API log on failure (request lines only; the API logs no content)
         if: failure()
         run: docker compose --env-file .env.dev --profile api logs --no-color --tail 80 api

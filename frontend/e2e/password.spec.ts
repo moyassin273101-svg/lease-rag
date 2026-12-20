@@ -20,16 +20,16 @@ test('P-18: password login, forced change at the first login, then the normal sc
 
   await page.goto('/login')
   // No development user list on this stack.
-  await expect(page.getByLabel('اسم المستخدم')).toBeVisible()
+  await expect(page.getByLabel('اسم المستخدم', { exact: true })).toBeVisible()
 
   // One wrong password: the generic message, nothing about the name.
-  await page.getByLabel('اسم المستخدم').fill(user)
-  await page.getByLabel('كلمة المرور').fill('definitely-not-the-password')
+  await page.getByLabel('اسم المستخدم', { exact: true }).fill(user)
+  await page.getByLabel('كلمة المرور', { exact: true }).fill('definitely-not-the-password')
   await page.getByRole('button', { name: 'دخول' }).click()
   await expect(page.getByRole('alert')).toHaveText('تعذّر تسجيل الدخول.')
 
-  await page.getByLabel('اسم المستخدم').fill(user)
-  await page.getByLabel('كلمة المرور').fill(TEMPORARY ?? '')
+  await page.getByLabel('اسم المستخدم', { exact: true }).fill(user)
+  await page.getByLabel('كلمة المرور', { exact: true }).fill(TEMPORARY ?? '')
   await page.getByRole('button', { name: 'دخول' }).click()
 
   // A temporary password: only the change screen, no navigation.
@@ -37,8 +37,8 @@ test('P-18: password login, forced change at the first login, then the normal sc
   await expect(page.getByRole('navigation', { name: NAV })).toHaveCount(0)
   expect((await page.request.get('/api/contracts')).status()).toBe(403)
 
-  await page.getByLabel('كلمة المرور الحالية').fill(TEMPORARY ?? '')
-  await page.getByLabel('كلمة المرور الجديدة').fill(replacement)
+  await page.getByLabel('كلمة المرور الحالية', { exact: true }).fill(TEMPORARY ?? '')
+  await page.getByLabel('كلمة المرور الجديدة', { exact: true }).fill(replacement)
   await page.getByLabel('تأكيد كلمة المرور الجديدة').fill(replacement)
   await page.getByRole('button', { name: 'حفظ' }).click()
 
@@ -51,11 +51,11 @@ test('P-18: password login, forced change at the first login, then the normal sc
   // The temporary password no longer works; the new one does.
   await page.getByRole('button', { name: 'تسجيل الخروج' }).click()
   await page.goto('/login')
-  await page.getByLabel('اسم المستخدم').fill(user)
-  await page.getByLabel('كلمة المرور').fill(TEMPORARY ?? '')
+  await page.getByLabel('اسم المستخدم', { exact: true }).fill(user)
+  await page.getByLabel('كلمة المرور', { exact: true }).fill(TEMPORARY ?? '')
   await page.getByRole('button', { name: 'دخول' }).click()
   await expect(page.getByRole('alert')).toHaveText('تعذّر تسجيل الدخول.')
-  await page.getByLabel('كلمة المرور').fill(replacement)
+  await page.getByLabel('كلمة المرور', { exact: true }).fill(replacement)
   await page.getByRole('button', { name: 'دخول' }).click()
   await expect(page.getByRole('navigation', { name: NAV })).toBeVisible()
 })
