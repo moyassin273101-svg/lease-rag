@@ -142,7 +142,7 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           canSearch(me) ? <SearchScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
         }
       />
-      <Route path="/chat" element={canUseChat(me) ? <ChatScreen /> : <NoPermission />} />
+      <Route path="/chat" element={canUseChat(me) ? <ChatScreen onSessionEnded={onSessionEnded} /> : <NoPermission />} />
       <Route
         path="/admin"
         element={canManageAdmin(me) ? <AdminPage me={me} /> : <NoPermission />}

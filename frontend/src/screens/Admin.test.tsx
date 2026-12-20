@@ -735,15 +735,16 @@ describe('users', () => {
   })
 
   it('shows only the actions the permissions cover', async () => {
-    stubApi(userRoutes(meWith(['user:manage_cities']), { [CITIES]: json(ERROR_BODY, 403) }))
+    stubApi(userRoutes(meWith(['user:manage_cities'])))
     open('/admin/users')
 
     expect(await screen.findByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'إيقاف قارئ تجريبي' })).not.toBeInTheDocument()
-    // Without the city list, the user's own cities can still be removed.
+    // F-121: user:manage_cities reads GET /api/cities, so every active city can be granted.
     fireEvent.click(screen.getByRole('button', { name: 'تعديل مدن قارئ تجريبي' }))
-    expect(screen.getByText(/يمكنك إزالة مدن هذا المستخدم فقط/)).toBeInTheDocument()
     expect(screen.getByLabelText('الرياض')).toBeChecked()
+    expect(screen.getByLabelText('جدة')).not.toBeChecked()
+    expect(screen.queryByText(/يمكنك إزالة مدن هذا المستخدم فقط/)).not.toBeInTheDocument()
     cleanup()
 
     stubApi(userRoutes(meWith(['user:manage'])))
@@ -764,6 +765,23 @@ describe('users', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('with user:manage only, the city list is not requested and the users stay manageable', async () => {
+    const fetchMock = stubApi(userRoutes(meWith(['user:manage']), { [CITIES]: json(ERROR_BODY, 403) }))
+    open('/admin/users')
+
+    expect(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(CITIES)
+  })
+
+  it('a refused city list is a failed load, not a removal-only editor', async () => {
+    stubApi(userRoutes(meWith(['user:manage_cities']), { [CITIES]: json(ERROR_BODY, 403) }))
+    open('/admin/users')
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).not.toBeInTheDocument()
   })
 
   it('a 401 on the city list ends the session instead of falling back', async () => {

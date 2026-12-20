@@ -188,6 +188,35 @@ Newest first. One entry per executed prompt.
 - New: F-121, F-122 (first numbered F-119, F-120, which main already used; renumbered).
 - Update 2026-12-20: merged main (#26); optional «يجدد عقد رقم» field (`renews_contract_id`) on the confirm form; images built under the compose project tag (`lease-rag-e2e-api:local`), never `lease-rag-api:local`.
 
+### P-21F — Frontend: chat on the real API (POST /api/chat, SSE) — 2026-12-20
+- Branch `feat/frontend-chat-real` from `origin/main`; merge after PR #30 (the backend chat).
+  Changed only `frontend/`, `docs/design/frontend-api-needs.md` §5 and this entry.
+- `src/api/chat.ts` behind the chat port: POST with the session cookie, body
+  `{messages:[{role, content}]}` trimmed client-side (10 turns, 2,000 characters each, 8,000 in
+  all; oldest dropped first; only questions with a complete answer are sent as history). The
+  stream is read with fetch + ReadableStream; `delta`, `citations`, `done`, `error` are checked
+  field by field, unknown events ignored, a malformed event fails the answer and nothing of it is
+  shown. Text is rendered as plain React text nodes.
+- UI: citation chips open the existing panel (passage, city, page, link to the contract; F-125);
+  Stop aborts the request; input disabled while two answers are in flight; 401 → login, 403 /
+  422 / 429 / 503 → neutral messages (no echo, no retry); a broken stream keeps its text marked
+  incomplete. History in component state only, gone at logout.
+- The mock is used only with `VITE_CHAT_MOCK=1` on a development server; bundle check green.
+- F-121: the users screen reads `GET /api/cities` with `user:manage_cities` (PR #30); the
+  removal-only fallback is gone (the F-121 row is left as it is on main; resolved by #30 + this).
+- E2E: 20 passed (new 17: cited answer and the "no information" answer) on compose project
+  `lease-rag-e2e`, API image `lease-rag-e2e-api:local` built from PR #30 with
+  `LEASE_LLM_PROVIDER=fake` set in a local override file (not committed). Stack and Vite stopped.
+- New: F-125 (first F-124, which main now uses; renumbered), F-126.
+- Update 2026-12-20: merged main (#29, #32). The CI e2e failure: `/api/chat` answered 404 (the
+  PR's merge preview had no chat route then); with main it answers 503 there (no chat model,
+  F-126). E2E 8 and 17 now handle the 503 with the neutral message. Contract re-checked against
+  main: same four events and fields; the no-information sentence and the per-sentence citation
+  filter are server-side only, and the UI shows nothing but the `delta` text it receives. E2E on
+  main's API: 19 passed, 1 skipped both without a model (17's answer part skipped) and with the
+  FakeProvider (scenario 11 skipped: the earlier run had already confirmed the only waiting
+  contract). Stack and Vite stopped.
+
 ### P-20F — Frontend: accessibility and admin E2E hardening — 2026-12-20
 - Branch `feat/frontend-a11y` from `origin/main`. Changed only `frontend/` and this entry.
 - New dev dependency, approved by name for tests only: `@axe-core/playwright` 4.14.1 (MPL-2.0;
@@ -1133,3 +1162,5 @@ Newest first. One entry per executed prompt.
 | F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |
 | F-123 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |
 | F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | **Resolved (decision)** 2026-12-20, Architect: keep the direct grants on both limit tables; `.coderabbit.yaml` rule narrowed; `database-security.md` updated (§4 row) |
+| F-125 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered F-125 after F-123/F-124 on main | Open — backend decides whether to add the page endpoint |
+| F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | Open — backend/CI: set `LEASE_LLM_PROVIDER: fake` for the e2e stack (outside frontend/) |

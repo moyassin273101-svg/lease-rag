@@ -1,54 +1,139 @@
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { Link } from 'react-router'
 
 import { MockBadge } from '../components/MockBadge'
-import { NotAvailable } from '../components/NotAvailable'
-import { loadChatPort, type ChatPort, type Citation, type ContractPageText } from '../ports/chat'
+import {
+  CHAT_MAX_IN_FLIGHT,
+  CHAT_MAX_TURN_CHARS,
+  loadChatPort,
+  trimHistory,
+  type ChatOutcome,
+  type ChatTurn,
+  type Citation,
+} from '../ports/chat'
 import { usePort } from '../ports/usePort'
 import { formatNumber } from '../utils/format'
 
-interface DisplayMessage {
+type AnswerState = 'streaming' | 'done' | 'stopped' | 'incomplete' | 'failed'
+
+interface UserMessage {
   readonly id: string
-  readonly role: 'user' | 'assistant'
+  readonly role: 'user'
   readonly text: string
-  readonly citations: readonly Citation[]
-  readonly streaming: boolean
-  readonly failed: boolean
 }
 
-const MAX_QUESTION_LENGTH = 1000
+interface AssistantMessage {
+  readonly id: string
+  readonly role: 'assistant'
+  readonly text: string
+  readonly citations: readonly Citation[]
+  readonly state: AnswerState
+  /** A neutral sentence chosen by the screen; never text from the server. */
+  readonly problem: string | null
+  readonly requestId: string | null
+}
+
+type DisplayMessage = UserMessage | AssistantMessage
+
+const PROBLEM = {
+  forbidden: 'لا يمكن استخدام المحادثة بهذا الحساب.',
+  invalid: 'السؤال طويل جدًا. اختصره ثم حاول مرة أخرى.',
+  limited: 'طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
+  unavailable: 'المساعد غير متاح حالياً.',
+  error: 'تعذّر إنشاء الإجابة. حاول مرة أخرى.',
+  interrupted: 'انقطعت الإجابة؛ النص أعلاه غير مكتمل.',
+  stopped: 'أُوقفت الإجابة؛ النص أعلاه غير مكتمل.',
+} as const
+
+/** The earlier turns worth sending: questions with a complete answer, and those answers. */
+function historyOf(messages: readonly DisplayMessage[]): ChatTurn[] {
+  const turns: ChatTurn[] = []
+  messages.forEach((message, index) => {
+    const answer = messages[index + 1]
+    if (message.role === 'user' && answer?.role === 'assistant' && answer.state === 'done') {
+      turns.push({ role: 'user', content: message.text })
+      turns.push({ role: 'assistant', content: answer.text })
+    }
+  })
+  return turns
+}
+
+/** What a finished request leaves on its answer. */
+function settle(message: AssistantMessage, outcome: ChatOutcome): AssistantMessage {
+  const end = { ...message, requestId: null }
+  switch (outcome.kind) {
+    case 'done':
+      return { ...end, state: 'done', problem: null }
+    case 'aborted':
+      return { ...end, state: 'stopped', problem: PROBLEM.stopped }
+    case 'interrupted':
+      return {
+        ...end,
+        state: 'incomplete',
+        problem: PROBLEM.interrupted,
+        requestId: outcome.requestId ?? null,
+      }
+    case 'error':
+      // An answer that did not parse is not shown at all.
+      return {
+        ...end,
+        text: '',
+        citations: [],
+        state: 'failed',
+        problem: PROBLEM.error,
+        requestId: outcome.requestId ?? null,
+      }
+    case 'unauthorized':
+      return { ...end, text: '', citations: [], state: 'failed', problem: PROBLEM.error }
+    case 'forbidden':
+    case 'invalid':
+    case 'limited':
+    case 'unavailable':
+      return { ...end, text: '', citations: [], state: 'failed', problem: PROBLEM[outcome.kind] }
+  }
+}
 
 /**
- * Chat shell. The question goes into a POST body, never into the address; the answer rendering
- * accepts text in pieces so a streaming endpoint can be connected without redesigning the view.
- * Citations are chips that open a contract page panel. The data is a local mock for now.
+ * The chat. Questions go in a POST body, never into the address; the conversation lives in this
+ * component's state only (no storage), so it is gone when the user logs out or leaves the screen.
+ * The answer is rendered as plain text nodes; citation chips open a panel with the cited passage.
  */
-export function ChatScreen() {
+export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const inputId = useId()
   const hintId = useId()
   const nextId = useRef(0)
-  const activeStream = useRef<AbortController | null>(null)
+  const controllers = useRef(new Map<string, AbortController>())
   const panelTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [question, setQuestion] = useState('')
-  const [streaming, setStreaming] = useState(false)
-  const [selected, setSelected] = useState<Citation | null>(null)
+  const [selected, setSelected] = useState<{ answerId: string; citation: Citation } | null>(null)
   const chat = usePort(loadChatPort)
   const port = chat.state === 'ready' ? chat.port : null
+  const inFlight = messages.filter(
+    (message) => message.role === 'assistant' && message.state === 'streaming',
+  ).length
+  const full = inFlight >= CHAT_MAX_IN_FLIGHT
 
-  useEffect(
-    () => () => {
-      activeStream.current?.abort()
-    },
-    [],
-  )
+  useEffect(() => {
+    const open = controllers.current
+    return () => {
+      for (const controller of open.values()) {
+        controller.abort()
+      }
+    }
+  }, [])
 
   function makeId(): string {
     nextId.current += 1
     return `message-${String(nextId.current)}`
   }
 
-  function updateMessage(id: string, update: (message: DisplayMessage) => DisplayMessage) {
-    setMessages((current) => current.map((message) => (message.id === id ? update(message) : message)))
+  function updateAnswer(id: string, update: (message: AssistantMessage) => AssistantMessage) {
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === id && message.role === 'assistant' ? update(message) : message,
+      ),
+    )
   }
 
   function closePanel() {
@@ -60,47 +145,55 @@ export function ChatScreen() {
   async function send(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
     const text = question.trim()
-    if (text === '' || streaming || port === null) {
+    if (text === '' || full || port === null) {
       return
     }
+    const turns = trimHistory(historyOf(messages), text)
     setQuestion('')
-    setStreaming(true)
-    const assistantId = makeId()
+    const answerId = makeId()
     setMessages((current) => [
       ...current,
-      { id: makeId(), role: 'user', text, citations: [], streaming: false, failed: false },
-      { id: assistantId, role: 'assistant', text: '', citations: [], streaming: true, failed: false },
+      { id: makeId(), role: 'user', text },
+      {
+        id: answerId,
+        role: 'assistant',
+        text: '',
+        citations: [],
+        state: 'streaming',
+        problem: null,
+        requestId: null,
+      },
     ])
 
     const controller = new AbortController()
-    activeStream.current = controller
-    try {
-      const outcome = await port.streamAnswer(
-        { question: text },
-        {
-          onDelta: (delta) => {
-            updateMessage(assistantId, (message) => ({ ...message, text: message.text + delta }))
-          },
-          onCitations: (citations) => {
-            updateMessage(assistantId, (message) => ({ ...message, citations }))
-          },
+    controllers.current.set(answerId, controller)
+    const outcome = await port.streamAnswer(
+      turns,
+      {
+        onDelta: (delta) => {
+          if (!controller.signal.aborted) {
+            updateAnswer(answerId, (message) => ({ ...message, text: message.text + delta }))
+          }
         },
-        controller.signal,
-      )
-      if (outcome === 'done') {
-        updateMessage(assistantId, (message) => ({ ...message, streaming: false }))
-      }
-    } catch {
-      updateMessage(assistantId, (message) => ({
-        ...message,
-        streaming: false,
-        failed: true,
-      }))
-    } finally {
-      activeStream.current = null
-      if (!controller.signal.aborted) {
-        setStreaming(false)
-      }
+        onCitations: (citations) => {
+          if (!controller.signal.aborted) {
+            updateAnswer(answerId, (message) => ({ ...message, citations }))
+          }
+        },
+      },
+      controller.signal,
+    )
+    controllers.current.delete(answerId)
+    if (outcome.kind === 'unauthorized') {
+      onSessionEnded()
+      return
+    }
+    updateAnswer(answerId, (message) =>
+      settle(message, controller.signal.aborted ? { kind: 'aborted' } : outcome),
+    )
+    if (!controller.signal.aborted && outcome.kind !== 'done' && outcome.kind !== 'interrupted') {
+      // The answer was rejected: a panel opened from it must not keep showing its passage.
+      setSelected((current) => (current?.answerId === answerId ? null : current))
     }
   }
 
@@ -110,11 +203,10 @@ export function ChatScreen() {
         <h2 id="chat-title" className="panel__title">
           المحادثة
         </h2>
-        {chat.state !== 'unavailable' && <MockBadge label="المحادثة والمراجع" />}
+        {port?.mock === true && <MockBadge label="المحادثة والمراجع" />}
       </div>
-      {chat.state === 'unavailable' && <NotAvailable what="المحادثة" />}
 
-      <div className="chat__messages" aria-live="polite" aria-busy={streaming}>
+      <div className="chat__messages" aria-live="polite" aria-busy={inFlight > 0}>
         {messages.length === 0 ? (
           <p className="chat__empty">اكتب سؤالًا عن العقود التي تستطيع رؤيتها.</p>
         ) : (
@@ -122,50 +214,23 @@ export function ChatScreen() {
             {messages.map((message) => (
               <li key={message.id} className={`message message--${message.role}`}>
                 <p className="message__role">{message.role === 'user' ? 'أنت' : 'المساعد'}</p>
-                <p className="message__text">
-                  {message.text}
-                  {message.streaming && (
-                    <span className="message__cursor" aria-hidden="true">
-                      ▍
-                    </span>
-                  )}
-                </p>
-                {message.citations.length > 0 && (
-                  <ul className="citation-list" aria-label="مراجع الإجابة">
-                    {message.citations.map((citation) => (
-                      <li key={`${citation.contractId}-${String(citation.page)}`}>
-                        <button
-                          type="button"
-                          className="citation"
-                          aria-label={`عرض العقد ${citation.contractNumber}، صفحة ${formatNumber(
-                            citation.page,
-                          )}`}
-                          onClick={(event) => {
-                            panelTrigger.current = event.currentTarget
-                            setSelected(citation)
-                          }}
-                        >
-                          <span dir="ltr" className="citation__number">
-                            {citation.contractNumber}
-                          </span>
-                          <span className="citation__page">
-                            صفحة {formatNumber(citation.page)}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {message.failed && (
-                  <p className="problem" role="alert">
-                    تعذّر إنشاء الإجابة. حاول مرة أخرى.
-                  </p>
+                {message.role === 'user' ? (
+                  <p className="message__text">{message.text}</p>
+                ) : (
+                  <Answer
+                    message={message}
+                    onStop={() => controllers.current.get(message.id)?.abort()}
+                    onOpen={(citation, trigger) => {
+                      panelTrigger.current = trigger
+                      setSelected({ answerId: message.id, citation })
+                    }}
+                  />
                 )}
               </li>
             ))}
           </ol>
         )}
-        {streaming && (
+        {inFlight > 0 && (
           <p className="muted" role="status">
             جارٍ إنشاء الإجابة…
           </p>
@@ -180,62 +245,101 @@ export function ChatScreen() {
           id={inputId}
           className="form__textarea"
           rows={3}
-          maxLength={MAX_QUESTION_LENGTH}
+          maxLength={CHAT_MAX_TURN_CHARS}
           value={question}
-          disabled={streaming || port === null}
+          disabled={full || port === null}
           aria-describedby={hintId}
           onChange={(event) => {
             setQuestion(event.target.value)
           }}
         />
         <p id={hintId} className="muted form__hint">
-          يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. الإجابة الحالية تجريبية.
+          {full
+            ? 'انتظر انتهاء إحدى الإجابتين الجاريتين قبل سؤال جديد.'
+            : 'يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.'}
         </p>
-        <button type="submit" className="button button--primary" disabled={streaming || port === null || question.trim() === ''}>
+        <button
+          type="submit"
+          className="button button--primary"
+          disabled={full || port === null || question.trim() === ''}
+        >
           إرسال
         </button>
       </form>
 
-      {selected !== null && port !== null && (
-        <ContractPagePanel port={port} citation={selected} onClose={closePanel} />
-      )}
+      {selected !== null && <CitationPanel citation={selected.citation} onClose={closePanel} />}
     </section>
   )
 }
 
-interface ContractPagePanelProps {
-  readonly port: ChatPort
-  readonly citation: Citation
-  readonly onClose: () => void
+interface AnswerProps {
+  readonly message: AssistantMessage
+  readonly onStop: () => void
+  readonly onOpen: (citation: Citation, trigger: HTMLButtonElement) => void
 }
 
-function ContractPagePanel({ port, citation, onClose }: ContractPagePanelProps) {
-  const closeRef = useRef<HTMLButtonElement>(null)
-  const [page, setPage] = useState<ContractPageText | 'loading' | 'error'>('loading')
+function Answer({ message, onStop, onOpen }: AnswerProps) {
+  return (
+    <>
+      {message.text !== '' || message.state === 'streaming' ? (
+        <p className="message__text">
+          {message.text}
+          {message.state === 'streaming' && (
+            <span className="message__cursor" aria-hidden="true">
+              ▍
+            </span>
+          )}
+        </p>
+      ) : null}
+      {message.citations.length > 0 && (
+        <ul className="citation-list" aria-label="مراجع الإجابة">
+          {message.citations.map((citation, index) => (
+            <li key={`${citation.contractId}-${String(citation.page)}-${String(index)}`}>
+              <button
+                type="button"
+                className="citation"
+                aria-label={`عرض العقد ${citation.contractNumber}، صفحة ${formatNumber(
+                  citation.page,
+                )}`}
+                onClick={(event) => {
+                  onOpen(citation, event.currentTarget)
+                }}
+              >
+                <span dir="ltr" className="citation__number">
+                  {citation.contractNumber}
+                </span>
+                <span className="citation__page">صفحة {formatNumber(citation.page)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {message.state === 'streaming' && (
+        <button type="button" className="button" onClick={onStop}>
+          إيقاف
+        </button>
+      )}
+      {message.problem !== null && (
+        <p className="problem" role="alert">
+          {message.problem}
+          {message.requestId !== null && (
+            <>
+              {' '}
+              رقم الطلب: <span dir="ltr">{message.requestId}</span>
+            </>
+          )}
+        </p>
+      )}
+    </>
+  )
+}
 
-  useEffect(() => {
-    let active = true
-    setPage('loading')
-    port.getContractPage(citation).then(
-      (value) => {
-        if (active) {
-          setPage(value)
-        }
-      },
-      () => {
-        if (active) {
-          setPage('error')
-        }
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [port, citation])
+function CitationPanel({ citation, onClose }: { citation: Citation; onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     closeRef.current?.focus()
-  }, [])
+  }, [citation])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -250,12 +354,7 @@ function ContractPagePanel({ port, citation, onClose }: ContractPagePanelProps) 
   }, [onClose])
 
   return (
-    <aside
-      className="contract-panel"
-      role="region"
-      aria-labelledby="contract-panel-title"
-      aria-busy={page === 'loading'}
-    >
+    <aside className="contract-panel" role="region" aria-labelledby="contract-panel-title">
       <div className="panel__head">
         <h3 id="contract-panel-title" className="admin__subtitle">
           صفحة العقد
@@ -268,20 +367,11 @@ function ContractPagePanel({ port, citation, onClose }: ContractPagePanelProps) 
         <span dir="ltr" className="table__code">
           {citation.contractNumber}
         </span>
+        <span>{citation.cityName}</span>
         <span>صفحة {formatNumber(citation.page)}</span>
       </p>
-      <MockBadge label="نص صفحة العقد" />
-      {page === 'loading' && (
-        <p className="muted" role="status">
-          جارٍ التحميل…
-        </p>
-      )}
-      {page === 'error' && (
-        <p className="problem" role="alert">
-          تعذّر تحميل الصفحة.
-        </p>
-      )}
-      {typeof page === 'object' && <p className="contract-panel__text">{page.text}</p>}
+      <p className="contract-panel__text">{citation.snippet}</p>
+      <Link to={`/contracts/${citation.contractId}`}>فتح العقد</Link>
     </aside>
   )
 }

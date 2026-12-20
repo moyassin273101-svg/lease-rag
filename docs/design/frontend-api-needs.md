@@ -183,7 +183,8 @@ development server started with `VITE_ADMIN_MOCK=1` and never reaches the produc
 - `GET /api/cities` needs `contract:assign_city` or `city:manage`. A holder of only
   `user:manage_cities` cannot list the cities to grant; the screen then offers only removal of
   the user's present cities (F-121). Decided 2026-12-20: the backend opens the active city list
-  (id + name) to `user:manage_cities` in P-17; the frontend keeps this behaviour until then.
+  (id + name) to `user:manage_cities` in P-17 (PR #30); since P-21F the users screen reads it and
+  the removal-only fallback is gone (a refused list is a failed load).
 - A `needs-attention` reason other than `no_searchable_text` is shown as its code only when it is
   a plain identifier; anything else shows a generic text.
 - Contract detail: `status` and `renewed_by` as above (a link only when `renewed_by` is given);
@@ -213,6 +214,25 @@ documents list it as an example. The frontend gates the chat menu on `contract:r
 permission (and return it from `/me`) or state that `contract:read` is the chat permission
 (HANDOFF finding F-69).
 
+### As built by the backend (P-17, PR #30) and used by the frontend (P-21F)
+
+- `POST /api/chat`, permission `contract:read` or `contract:read_all` (F-69). Body
+  `{"messages": [{"role": "user"|"assistant", "content": "…"}]}`: 1–10 turns, the last from the
+  user, each 1–2,000 characters, together ≤ 8,000; extra fields → `422`. The frontend trims the
+  history to fit (oldest first) and sends only questions with a complete answer as history.
+- Answer: `text/event-stream`, events `delta` `{"text"}`, `citations`
+  `[{"contract_id", "contract_number", "city_name", "page", "snippet"}]`, `done`
+  `{"request_id"}`, `error` `{"code", "message", "request_id"}`. Before the stream: `401`, `422`,
+  `429` (rate, in-flight limit of 2, daily token budget), `503` (no model configured).
+- Frontend (`src/api/chat.ts`): fetch + ReadableStream (EventSource cannot POST); every event is
+  checked field by field, unknown events are ignored, a malformed event fails the whole answer
+  and nothing of it is shown; the model text is rendered as text only. `error` and a broken
+  stream keep the text so far, marked incomplete; the `error` code and message are never shown.
+  `401` → login; `403`, `422` («السؤال طويل جدًا»), `429`, `503` («المساعد غير متاح حالياً») →
+  neutral messages, no automatic retry. Stop aborts the request; at most two answers in flight.
+- The citation chip opens a panel with the `snippet`, city and page and a link to the contract;
+  §6 below is not built, so the full page is not shown (F-125).
+
 ## 6. Contract page panel (citations)
 
 **`GET /api/contracts/{contract_id}/pages/{page_number}`** — permission `contract:read`.
@@ -231,7 +251,7 @@ the open panel, and the panel is closed by Escape or its close button.
 | File | Stands in for | Screen |
 |---|---|---|
 | `frontend/src/mocks/admin.ts` | `GET /api/admin/pending-contracts`, `GET /api/cities`, `POST /api/admin/contracts/{id}/city`, `GET /api/admin/cities`, `GET /api/admin/users` | Pending queue, city list, users |
-| `frontend/src/mocks/chat.ts` | `POST /api/chat` (streamed) and `GET /api/contracts/{id}/pages/{page}` | Chat and contract page panel |
+| `frontend/src/mocks/chat.ts` | `POST /api/chat` (streamed), development only with `VITE_CHAT_MOCK=1` (P-21F) | Chat |
 | `frontend/src/mocks/search.ts` | `POST /api/search` (§9) | Search |
 
 Since P-15F the screens reach the mocks only through typed ports in `frontend/src/ports/`

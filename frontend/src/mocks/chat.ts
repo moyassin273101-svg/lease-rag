@@ -1,96 +1,53 @@
-// Typed stand-in for the chat endpoints. No request leaves the browser: the stream is produced
-// locally so the shell can be built and tested before the backend exists. The intended request
-// is a POST whose JSON body carries the question (never the address), and the answer arrives as
-// a stream with citations; see docs/design/frontend-api-needs.md.
+// Typed stand-in for POST /api/chat, used only by a development server started with
+// VITE_CHAT_MOCK=1. No request leaves the browser: the answer is produced locally in pieces.
 //
 // All text and citations below are synthetic (CLAUDE.md rule 15): no real contract number and no
 // text from a real contract.
 
-import type {
-  ChatPort,
-  ChatQuestionBody,
-  ChatStreamHandlers,
-  Citation,
-  ContractPageText,
-} from '../ports/chat'
-
-type MockContractPage = ContractPageText
+import type { ChatOutcome, ChatPort, ChatStreamHandlers, ChatTurn, Citation } from '../ports/chat'
 
 const MOCK_ANSWER =
   'بحسب البيانات التجريبية، تنص عقود الإيجار على تجديد تلقائي ما لم يخطر أحد الطرفين الآخر قبل ' +
-  'انتهاء المدة. المبلغ الإجمالي في العقد الأول يظهر في الصفحة الرابعة، والصفحة الثانية من ' +
-  'العقد الرابع تتضمن شرط الزيادة السنوية. هذه إجابة تجريبية ولا تُستخدم في قرار فعلي.'
+  'انتهاء المدة [1]. والصفحة الثانية من العقد الرابع تتضمن شرط الزيادة السنوية [2]. ' +
+  'هذه إجابة تجريبية ولا تُستخدم في قرار فعلي.'
 
 const MOCK_CITATIONS: readonly Citation[] = [
-  { contractId: 'contract-mock-1', contractNumber: 'SYN-1001', page: 4 },
-  { contractId: 'contract-mock-4', contractNumber: 'SYN-1004', page: 2 },
+  {
+    contractId: '00000000-0000-4000-8000-000000001001',
+    contractNumber: 'SYN-1001',
+    cityName: 'الرياض',
+    page: 4,
+    snippet: 'مقتطف تجريبي من الصفحة الرابعة؛ لا يحتوي أي نص من عقد حقيقي.',
+  },
+  {
+    contractId: '00000000-0000-4000-8000-000000001004',
+    contractNumber: 'SYN-1004',
+    cityName: 'جدة',
+    page: 2,
+    snippet: 'مقتطف تجريبي: شرط الزيادة السنوية كما يعرضه نموذج الصفحة.',
+  },
 ]
 
-const MOCK_PAGES: Readonly<Record<string, MockContractPage>> = {
-  'contract-mock-1:4': {
-    contractNumber: 'SYN-1001',
-    page: 4,
-    text:
-      'مقتطف تجريبي من الصفحة الرابعة: يوضح هذا النص شكل عرض صفحة العقد داخل لوحة المراجع. ' +
-      'لا يحتوي أي نص من عقد حقيقي ولا أي بيانات شخصية.',
-  },
-  'contract-mock-4:2': {
-    contractNumber: 'SYN-1004',
-    page: 2,
-    text:
-      'مقتطف تجريبي من الصفحة الثانية: شرط الزيادة السنوية كما يعرضه نموذج الصفحة. ' +
-      'النص تجريبي فقط.',
-  },
-}
-
-/**
- * Streams a mock answer in small pieces. `signal` stops the stream (for example when the screen
- * is left); the caller is responsible for rendering each piece as it arrives.
- */
 async function streamMockAnswer(
-  body: ChatQuestionBody,
+  turns: readonly ChatTurn[],
   handlers: ChatStreamHandlers,
-  signal?: AbortSignal,
-): Promise<'done' | 'aborted'> {
-  const question = body.question.trim()
-  if (question === '') {
-    throw new Error('empty mock question')
+  signal: AbortSignal,
+): Promise<ChatOutcome> {
+  if (turns.at(-1)?.role !== 'user') {
+    return { kind: 'invalid' }
   }
-
   const words = MOCK_ANSWER.split(' ')
   const wordsPerChunk = 4
   for (let index = 0; index < words.length; index += wordsPerChunk) {
-    if (signal?.aborted === true) {
-      return 'aborted'
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    if (signal.aborted) {
+      return { kind: 'aborted' }
     }
     const part = words.slice(index, index + wordsPerChunk).join(' ')
-    const delta = index + wordsPerChunk < words.length ? `${part} ` : part
-    await Promise.resolve()
-    handlers.onDelta(delta)
-  }
-
-  if (signal?.aborted === true) {
-    return 'aborted'
+    handlers.onDelta(index + wordsPerChunk < words.length ? `${part} ` : part)
   }
   handlers.onCitations([...MOCK_CITATIONS])
-  return 'done'
+  return { kind: 'done' }
 }
 
-/** The page a citation chip opens. The real endpoint must enforce the same access as the contract. */
-async function getMockContractPage(citation: Citation): Promise<MockContractPage> {
-  await Promise.resolve()
-  const page = MOCK_PAGES[`${citation.contractId}:${String(citation.page)}`]
-  if (page === undefined) {
-    return {
-      contractNumber: citation.contractNumber,
-      page: citation.page,
-      text: 'مقتطف تجريبي غير متوفر لهذه الصفحة.',
-    }
-  }
-  return page
-}
-
-export const mockChatPort: ChatPort = {
-  streamAnswer: streamMockAnswer,
-  getContractPage: getMockContractPage,
-}
+export const mockChatPort: ChatPort = { mock: true, streamAnswer: streamMockAnswer }

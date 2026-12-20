@@ -1,11 +1,15 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
-import { json, stubApi, urlOf } from '../test/stubApi'
+import { splitEvents } from '../api/chat'
+import { CHAT_MAX_TOTAL_CHARS, CHAT_MAX_TURN_CHARS, CHAT_MAX_TURNS, trimHistory, type ChatTurn } from '../ports/chat'
+import { json, stubApi, urlOf, type Handler } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
+const CHAT = 'POST /api/chat'
+const LOGOUT = 'POST /api/auth/logout'
 
 const READER = {
   id: 'user-chat-test',
@@ -14,14 +18,75 @@ const READER = {
   permissions: ['contract:read'],
 }
 
-function routesFor(me: unknown) {
-  return {
-    [LIVE]: json({ status: 'ok' }),
-    [ME]: json(me),
+const CITATION = {
+  contract_id: '00000000-0000-4000-8000-000000002001',
+  contract_number: 'SYN-2001',
+  city_name: 'الرياض',
+  page: 4,
+  snippet: 'مقتطف تجريبي من الصفحة الرابعة.',
+}
+
+function sse(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+}
+
+const DONE = sse('done', { request_id: 'req-1' })
+
+/** A streamed answer; `parts` are sent one by one. */
+function stream(parts: readonly string[]): Handler {
+  return () => {
+    const encoder = new TextEncoder()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) {
+          controller.enqueue(encoder.encode(part))
+        }
+        controller.close()
+      },
+    })
+    return new Response(body, {
+      headers: { 'Content-Type': 'text/event-stream', 'X-Request-ID': 'req-1' },
+    })
   }
 }
 
-/** The input is enabled once the chat port has loaded; typing earlier would be lost. */
+/** A stream the test feeds by hand; it ends when the request is aborted. */
+function openStream() {
+  const encoder = new TextEncoder()
+  let feed: ReadableStreamDefaultController<Uint8Array> | null = null
+  const handler: Handler = (init) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        feed = controller
+        init?.signal?.addEventListener('abort', () => {
+          controller.error(new DOMException('aborted', 'AbortError'))
+        })
+      },
+    })
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  return {
+    handler,
+    send(text: string) {
+      feed?.enqueue(encoder.encode(text))
+    },
+    end() {
+      feed?.close()
+    },
+    drop() {
+      feed?.error(new TypeError('network'))
+    },
+  }
+}
+
+function routesFor(me: unknown, chat?: Handler) {
+  return {
+    [LIVE]: json({ status: 'ok' }),
+    [ME]: json(me),
+    ...(chat === undefined ? {} : { [CHAT]: chat }),
+  }
+}
+
 async function readyInput(): Promise<HTMLElement> {
   const input = await screen.findByLabelText('سؤالك')
   await vi.waitFor(() => {
@@ -30,83 +95,307 @@ async function readyInput(): Promise<HTMLElement> {
   return input
 }
 
+async function ask(text: string) {
+  fireEvent.change(await readyInput(), { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
+}
+
+function chatBodies(fetchMock: ReturnType<typeof stubApi>): { messages: ChatTurn[] }[] {
+  return fetchMock.mock.calls
+    .filter(([input, init]) => init?.method === 'POST' && urlOf(input) === '/api/chat')
+    .map(([, init]) => JSON.parse(init?.body as string) as { messages: ChatTurn[] })
+}
+
 beforeEach(() => {
   window.history.replaceState(null, '', '/chat')
 })
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllEnvs()
 })
 
-describe('chat shell', () => {
-  it('is reachable from the menu and marks its mock data', async () => {
-    stubApi(routesFor(READER))
+describe('chat on POST /api/chat', () => {
+  it('streams the answer as text and sends the question in the body only', async () => {
+    const fetchMock = stubApi(
+      routesFor(
+        READER,
+        stream([sse('delta', { text: 'مدة العقد ' }), sse('delta', { text: 'سنتان [1].' }), sse('citations', [CITATION]), DONE]),
+      ),
+    )
     render(<App />)
+    await ask('ما مدة العقد؟')
 
-    const nav = await screen.findByRole('navigation', { name: 'التنقل الرئيسي' })
-    expect(within(nav).getByRole('link', { name: 'المحادثة' })).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { name: 'المحادثة' })).toBeInTheDocument()
-    expect(screen.getByRole('note')).toHaveTextContent('mock')
-    expect(screen.getByLabelText('سؤالك')).toBeInTheDocument()
-  })
-
-  it('sends the question in a request body, never in the address, and streams an answer', async () => {
-    const fetchMock = stubApi(routesFor(READER))
-    render(<App />)
-
-    const input = await readyInput()
-    const submit = screen.getByRole('button', { name: 'إرسال' })
-    expect(submit).toBeDisabled()
-
-    fireEvent.change(input, { target: { value: 'ما مدة العقد؟' } })
-    fireEvent.click(submit)
-
-    expect(await screen.findByText('ما مدة العقد؟')).toBeInTheDocument()
-    expect(await screen.findByText(/تجديد تلقائي/)).toBeInTheDocument()
-
-    // No request carries the typed question: the mock is local, and the real endpoint is a POST.
+    expect(await screen.findByText('مدة العقد سنتان [1].')).toBeInTheDocument()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    expect(chatBodies(fetchMock)).toEqual([{ messages: [{ role: 'user', content: 'ما مدة العقد؟' }] }])
     for (const [request] of fetchMock.mock.calls) {
-      expect(urlOf(request)).not.toContain('مدة')
       expect(urlOf(request)).not.toContain(encodeURIComponent('ما مدة العقد؟'))
     }
+    const init = fetchMock.mock.calls.find(([input]) => urlOf(input) === '/api/chat')?.[1]
+    expect(init?.credentials).toBe('same-origin')
   })
 
-  it('renders citations as chips that open a contract page panel, closable with Escape', async () => {
-    stubApi(routesFor(READER))
+  it('renders pieces as they arrive, with a cursor until done', async () => {
+    const live = openStream()
+    stubApi(routesFor(READER, live.handler))
     render(<App />)
+    await ask('سؤال')
 
-    const input = await readyInput()
-    fireEvent.change(input, { target: { value: 'أين شرط التجديد؟' } })
-    fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
-
-    const chip = await screen.findByRole('button', {
-      name: 'عرض العقد SYN-1001، صفحة ٤',
+    act(() => {
+      live.send(sse('delta', { text: 'الجزء الأول' }))
     })
-    fireEvent.click(chip)
+    expect(await screen.findByText('الجزء الأول')).toBeInTheDocument()
+    expect(screen.getByText('جارٍ إنشاء الإجابة…')).toBeInTheDocument()
+    act(() => {
+      live.send(sse('delta', { text: ' والثاني' }))
+      live.send(sse('citations', []))
+      live.send(DONE)
+      live.end()
+    })
+    expect(await screen.findByText('الجزء الأول والثاني')).toBeInTheDocument()
+    await vi.waitFor(() => {
+      expect(screen.queryByText('جارٍ إنشاء الإجابة…')).not.toBeInTheDocument()
+    })
+  })
 
-    const panel = await screen.findByRole('region', { name: 'صفحة العقد' })
-    expect(within(panel).getByText('SYN-1001')).toBeInTheDocument()
-    expect(within(panel).getAllByText(/صفحة ٤/).length).toBeGreaterThan(0)
-    expect(within(panel).getByRole('note')).toHaveTextContent('mock')
+  it('renders model text containing markup as text, never as HTML', async () => {
+    const evil = '<script>window.__x = 1</script><img src=x onerror=alert(1)>'
+    stubApi(routesFor(READER, stream([sse('delta', { text: evil }), sse('citations', []), DONE])))
+    const { container } = render(<App />)
+    await ask('سؤال')
+
+    expect(await screen.findByText(evil)).toBeInTheDocument()
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('shows the "no information" answer as a normal answer', async () => {
+    // The exact sentence of src/lease_rag/chat/grounding.py NO_INFORMATION on main.
+    const none = 'لا توجد معلومات كافية في العقود المتاحة لك.'
+    stubApi(routesFor(READER, stream([sse('delta', { text: none }), sse('citations', []), DONE])))
+    render(<App />)
+    await ask('سؤال')
+
+    expect(await screen.findByText(none)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('opens a citation chip in the page panel, closable with Escape, focus returning', async () => {
+    stubApi(routesFor(READER, stream([sse('delta', { text: 'نص [1]' }), sse('citations', [CITATION]), DONE])))
+    render(<App />)
+    await ask('سؤال')
+
+    const chip = await screen.findByRole('button', { name: 'عرض العقد SYN-2001، صفحة ٤' })
+    fireEvent.click(chip)
+    const panel = screen.getByRole('region', { name: 'صفحة العقد' })
+    expect(within(panel).getByText('SYN-2001')).toBeInTheDocument()
+    expect(within(panel).getByText('الرياض')).toBeInTheDocument()
+    expect(within(panel).getByText(CITATION.snippet)).toBeInTheDocument()
+    expect(within(panel).getByRole('link', { name: 'فتح العقد' })).toHaveAttribute(
+      'href',
+      `/contracts/${CITATION.contract_id}`,
+    )
     expect(within(panel).getByRole('button', { name: 'إغلاق' })).toHaveFocus()
 
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('region', { name: 'صفحة العقد' })).not.toBeInTheDocument()
+    expect(chip).toHaveFocus()
   })
 
-  it('closes the contract page panel with its close button', async () => {
-    stubApi(routesFor(READER))
+  it('closes a panel opened from an answer that is then rejected', async () => {
+    const live = openStream()
+    stubApi(routesFor(READER, live.handler))
     render(<App />)
-
-    fireEvent.change(await readyInput(), {
-      target: { value: 'اعرض الصفحة' },
+    await ask('سؤال')
+    act(() => {
+      live.send(sse('delta', { text: 'نص [1]' }) + sse('citations', [CITATION]))
     })
-    fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'عرض العقد SYN-1004، صفحة ٢' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض العقد SYN-2001، صفحة ٤' }))
+    expect(screen.getByRole('region', { name: 'صفحة العقد' })).toBeInTheDocument()
+    act(() => {
+      live.send(sse('done', { request_id: 1 }))
+    })
 
-    expect(await screen.findByRole('region', { name: 'صفحة العقد' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'إغلاق' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر إنشاء الإجابة')
     expect(screen.queryByRole('region', { name: 'صفحة العقد' })).not.toBeInTheDocument()
+    expect(screen.queryByText(CITATION.snippet)).not.toBeInTheDocument()
+  })
+
+  it('stops an answer: the request is aborted and the text kept as incomplete', async () => {
+    const live = openStream()
+    const fetchMock = stubApi(routesFor(READER, live.handler))
+    render(<App />)
+    await ask('سؤال')
+
+    act(() => {
+      live.send(sse('delta', { text: 'بداية' }))
+    })
+    expect(await screen.findByText('بداية')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'إيقاف' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('أُوقفت الإجابة')
+    expect(screen.getByText('بداية')).toBeInTheDocument()
+    const init = fetchMock.mock.calls.find(([input]) => urlOf(input) === '/api/chat')?.[1]
+    expect(init?.signal?.aborted).toBe(true)
+    expect(screen.queryByRole('button', { name: 'إيقاف' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the partial text marked incomplete when the connection drops mid-stream', async () => {
+    const live = openStream()
+    stubApi(routesFor(READER, live.handler))
+    render(<App />)
+    await ask('سؤال')
+    act(() => {
+      live.send(sse('delta', { text: 'نص جزئي' }))
+    })
+    expect(await screen.findByText('نص جزئي')).toBeInTheDocument()
+    act(() => {
+      live.drop()
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('انقطعت الإجابة؛ النص أعلاه غير مكتمل.')
+    expect(screen.getByText('نص جزئي')).toBeInTheDocument()
+  })
+
+  it('treats an error event as an incomplete answer with a neutral message', async () => {
+    stubApi(
+      routesFor(
+        READER,
+        stream([
+          sse('delta', { text: 'نص جزئي' }),
+          sse('error', { code: 'timeout', message: 'internal detail', request_id: 'req-9' }),
+        ]),
+      ),
+    )
+    render(<App />)
+    await ask('سؤال')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('غير مكتمل')
+    expect(alert).toHaveTextContent('req-9')
+    expect(screen.queryByText(/internal detail|timeout/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a delta with an extra field', sse('delta', { text: 'x', html: '<b>' })],
+    ['a delta that is not JSON', 'event: delta\ndata: {not json\n\n'],
+    ['a citation with a bad id', sse('citations', [{ ...CITATION, contract_id: '../x' }])],
+    ['a citation with a missing field', sse('citations', [{ ...CITATION, snippet: undefined }])],
+  ])('renders nothing of an answer with %s', async (_name, bad) => {
+    stubApi(routesFor(READER, stream([sse('delta', { text: 'نص سابق' }), bad, DONE])))
+    render(<App />)
+    await ask('سؤال')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر إنشاء الإجابة')
+    expect(screen.queryByText('نص سابق')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /عرض العقد/ })).not.toBeInTheDocument()
+  })
+
+  it('ignores unknown events and comments', async () => {
+    stubApi(
+      routesFor(
+        READER,
+        stream([': keep-alive\n\n', sse('ping', { any: 1 }), sse('delta', { text: 'نص' }), sse('citations', []), DONE]),
+      ),
+    )
+    render(<App />)
+    await ask('سؤال')
+
+    expect(await screen.findByText('نص')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [403, 'لا يمكن استخدام المحادثة بهذا الحساب.'],
+    [422, 'السؤال طويل جدًا. اختصره ثم حاول مرة أخرى.'],
+    [429, 'طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.'],
+    [503, 'المساعد غير متاح حالياً.'],
+    [500, 'تعذّر إنشاء الإجابة. حاول مرة أخرى.'],
+  ])('a %i shows a neutral message that does not echo the question', async (status, text) => {
+    const fetchMock = stubApi(routesFor(READER, json({ error: { code: 'x', message: 'detail' } }, status)))
+    render(<App />)
+    await ask('سؤال سري طويل')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+    expect(screen.getByRole('alert')).not.toHaveTextContent('سؤال سري طويل')
+    expect(screen.queryByText('detail')).not.toBeInTheDocument()
+    // No automatic retry.
+    expect(chatBodies(fetchMock)).toHaveLength(1)
+  })
+
+  it('a 401 returns to the login screen', async () => {
+    stubApi(routesFor(READER, json({}, 401)))
+    render(<App />)
+    await ask('سؤال')
+
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+  })
+
+  it('sends the earlier complete turns as history', async () => {
+    let call = 0
+    const fetchMock = stubApi(
+      routesFor(READER, (init) => {
+        call += 1
+        return stream([sse('delta', { text: `جواب ${String(call)}` }), sse('citations', []), DONE])(init)
+      }),
+    )
+    render(<App />)
+    await ask('الأول')
+    expect(await screen.findByText('جواب 1')).toBeInTheDocument()
+    await ask('الثاني')
+    expect(await screen.findByText('جواب 2')).toBeInTheDocument()
+
+    expect(chatBodies(fetchMock)[1]).toEqual({
+      messages: [
+        { role: 'user', content: 'الأول' },
+        { role: 'assistant', content: 'جواب 1' },
+        { role: 'user', content: 'الثاني' },
+      ],
+    })
+  })
+
+  it('disables the input while two answers are in flight', async () => {
+    const first = openStream()
+    const second = openStream()
+    let call = 0
+    stubApi(
+      routesFor(READER, (init) => {
+        call += 1
+        return (call === 1 ? first : second).handler(init)
+      }),
+    )
+    render(<App />)
+    await ask('الأول')
+    await ask('الثاني')
+
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText('سؤالك')).toBeDisabled()
+    })
+    expect(screen.getAllByRole('button', { name: 'إيقاف' })).toHaveLength(2)
+    act(() => {
+      first.send(sse('citations', []) + DONE)
+      first.end()
+    })
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText('سؤالك')).toBeEnabled()
+    })
+  })
+
+  it('keeps no conversation after logout, and stores nothing', async () => {
+    stubApi({
+      ...routesFor(READER, stream([sse('delta', { text: 'جواب' }), sse('citations', []), DONE])),
+      [LOGOUT]: () => new Response(null, { status: 204 }),
+    })
+    render(<App />)
+    await ask('سؤال')
+    expect(await screen.findByText('جواب')).toBeInTheDocument()
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'تسجيل الخروج' }))
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+    expect(screen.queryByText('جواب')).not.toBeInTheDocument()
   })
 
   it('shows no chat menu or screen without a read permission', async () => {
@@ -115,24 +404,67 @@ describe('chat shell', () => {
 
     const nav = await screen.findByRole('navigation', { name: 'التنقل الرئيسي' })
     expect(within(nav).queryByRole('link', { name: 'المحادثة' })).not.toBeInTheDocument()
-    expect(
-      await screen.findByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' })).toBeInTheDocument()
   })
 })
 
-describe('chat shell outside development', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
+describe('chat mock', () => {
+  it('is used only with VITE_CHAT_MOCK=1 in development, and is labelled', async () => {
+    vi.stubEnv('VITE_CHAT_MOCK', '1')
+    const fetchMock = stubApi(routesFor(READER))
+    render(<App />)
+    await ask('سؤال')
+
+    expect(await screen.findByRole('note')).toHaveTextContent('mock')
+    expect(await screen.findByRole('button', { name: 'عرض العقد SYN-1001، صفحة ٤' })).toBeInTheDocument()
+    expect(chatBodies(fetchMock)).toHaveLength(0)
+  })
+})
+
+describe('trimHistory', () => {
+  it('keeps at most ten turns, the question last', () => {
+    const history: ChatTurn[] = Array.from({ length: 30 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: `turn ${String(index)}`,
+    }))
+    const turns = trimHistory(history, 'last')
+    expect(turns).toHaveLength(CHAT_MAX_TURNS)
+    expect(turns.at(-1)).toEqual({ role: 'user', content: 'last' })
+    expect(turns[0]?.content).toBe('turn 21')
   })
 
-  it('says "not available yet" and disables the input', async () => {
-    vi.stubEnv('DEV', false)
-    stubApi(routesFor(READER))
-    render(<App />)
+  it('cuts each turn and drops the oldest until the total fits', () => {
+    const long = 'ب'.repeat(CHAT_MAX_TURN_CHARS + 500)
+    const history: ChatTurn[] = Array.from({ length: 6 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: long,
+    }))
+    const turns = trimHistory(history, 'سؤال')
+    const total = turns.reduce((sum, turn) => sum + turn.content.length, 0)
+    expect(total).toBeLessThanOrEqual(CHAT_MAX_TOTAL_CHARS)
+    expect(turns.every((turn) => turn.content.length <= CHAT_MAX_TURN_CHARS)).toBe(true)
+    expect(turns).toHaveLength(4)
+    expect(turns.at(-1)?.content).toBe('سؤال')
+  })
 
-    expect(await screen.findByText('المحادثة: غير متاح بعد.')).toBeInTheDocument()
-    expect(screen.getByLabelText('سؤالك')).toBeDisabled()
-    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  it('leaves out empty turns', () => {
+    expect(trimHistory([{ role: 'assistant', content: '  ' }], 'س')).toEqual([{ role: 'user', content: 'س' }])
+  })
+})
+
+describe('splitEvents', () => {
+  it('keeps a CR at a chunk end until the next chunk: a split CRLF loses nothing', () => {
+    const whole = 'event: delta\r\ndata: {"text":"x"}\r\n\r\n'
+    const first = splitEvents('event: delta\r')
+    expect(first.events).toEqual([])
+    const second = splitEvents(first.rest + '\ndata: {"text":"x"}\r\n\r\n')
+    expect(second.events).toEqual(splitEvents(whole).events)
+    expect(second.events).toEqual([{ event: 'delta', data: '{"text":"x"}' }])
+  })
+
+  it('handles CRLF, multi-line data and an unfinished tail', () => {
+    const { events, rest } = splitEvents('event: delta\r\ndata: {"text":\r\ndata: "x"}\r\n\r\nevent: done\ndata: {')
+    expect(events).toEqual([{ event: 'delta', data: '{"text":\n"x"}' }])
+    expect(rest).toBe('event: done\ndata: {')
   })
 })

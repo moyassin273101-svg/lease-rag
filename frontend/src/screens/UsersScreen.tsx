@@ -16,11 +16,20 @@ import {
 
 interface UsersData {
   readonly users: readonly AdminUser[]
-  /** Cities that can be granted, or `null` when the caller may not list them (see F-121). */
-  readonly cities: readonly City[] | null
+  /** Active cities that can be granted (GET /api/cities, readable with user:manage_cities). */
+  readonly cities: readonly City[]
 }
 
-async function readUsers(port: AdminPort, signal: AbortSignal): Promise<ApiResult<UsersData>> {
+/** Without user:manage_cities there is no city editor, so the city list is not asked for. */
+async function readUsersOnly(port: AdminPort, signal: AbortSignal): Promise<ApiResult<UsersData>> {
+  const users = await port.listUsers(signal)
+  return users.kind === 'ok' ? { kind: 'ok', data: { users: users.data, cities: [] } } : users
+}
+
+async function readUsersAndCities(
+  port: AdminPort,
+  signal: AbortSignal,
+): Promise<ApiResult<UsersData>> {
   const [users, cities] = await Promise.all([
     port.listUsers(signal),
     port.listAssignableCities(signal),
@@ -28,11 +37,11 @@ async function readUsers(port: AdminPort, signal: AbortSignal): Promise<ApiResul
   if (users.kind !== 'ok') {
     return users
   }
-  // A 401 ends the session; only a refusal of the list falls back to removal only.
-  if (cities.kind === 'unauthorized') {
+  // F-121 resolved: the list is readable with user:manage_cities, so a failure is a failure.
+  if (cities.kind !== 'ok') {
     return cities
   }
-  return { kind: 'ok', data: { users: users.data, cities: cities.kind === 'ok' ? cities.data : null } }
+  return { kind: 'ok', data: { users: users.data, cities: cities.data } }
 }
 
 const USER_TEXTS = {
@@ -44,7 +53,7 @@ const USER_TEXTS = {
 interface UserRowProps {
   readonly port: AdminPort
   readonly user: AdminUser
-  readonly grantable: readonly City[] | null
+  readonly grantable: readonly City[]
   readonly canSwitch: boolean
   readonly canSetCities: boolean
   readonly onDone: (message: string) => void
@@ -60,10 +69,10 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
   const { container, remember } = useFocusReturn<HTMLTableCellElement>(mode === 'idle')
 
   // The user's own cities stay in the list even when the catalogue does not offer them
-  // (an inactive city, or no permission to list cities): they can still be removed.
+  // (an inactive city): they can still be removed.
   const options = [
     ...user.cities,
-    ...(grantable ?? []).filter((city) => !user.cities.some((held) => held.id === city.id)),
+    ...grantable.filter((city) => !user.cities.some((held) => held.id === city.id)),
   ]
 
   async function change(body: UserChange, message: string) {
@@ -195,11 +204,6 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
                   {city.nameAr}
                 </label>
               ))}
-              {grantable === null && (
-                <p className="form__hint">
-                  لا يمكن عرض قائمة المدن لحسابك؛ يمكنك إزالة مدن هذا المستخدم فقط.
-                </p>
-              )}
             </fieldset>
             <button type="submit" className="button button--primary" disabled={busy}>
               حفظ المدن
@@ -230,11 +234,14 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
  * `user:manage_cities`; the buttons follow /me, and the server checks each field again.
  */
 export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly onSessionEnded: () => void }) {
-  const { data, reload } = useAdminData(readUsers, onSessionEnded)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [noticeRound, setNoticeRound] = useState(0)
   const canSwitch = hasAnyPermission(me, [PERMISSION.userManage])
   const canSetCities = hasAnyPermission(me, [PERMISSION.userManageCities])
+  const { data, reload } = useAdminData(
+    canSetCities ? readUsersAndCities : readUsersOnly,
+    onSessionEnded,
+  )
+  const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRound, setNoticeRound] = useState(0)
 
   function done(message: string) {
     setNoticeRound((count) => count + 1)
