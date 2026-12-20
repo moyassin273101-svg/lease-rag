@@ -116,6 +116,17 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### F-127 — "every click logs me out": test database guard — 2026-12-20
+- Root cause: not cookies or origins. The database tests (their reset deletes `app.sessions` and
+  `app.user_cities`) ran against the same database as the local demo; the API log shows every 401
+  inside the test run. Cookie (`HttpOnly; Path=/api; SameSite=strict`, no `Secure` in development)
+  and the Vite proxy work on both http://127.0.0.1:5173 and http://localhost:5173.
+- Branch `fix/test-db-guard`: marker check in `tests/db/conftest.py` (pytest exits with code 4,
+  before the first test); `scripts/dev/mark-test-db.sh`; CI marks its database before pytest;
+  `tests/unit/test_test_db_guard.py`; E2E 18 (several screens and a chat question, no 401);
+  README "Run the checks" and "Run a demo". Verified: refused unmarked, 24 passed marked; E2E 17
+  and 18 passed locally on the FakeProvider.
+
 ### P-17 PR-3 part 2 — chat contract, chat security, F-120 documents — 2026-12-20
 - Branch `docs/phase7-chat-docs` from `main`. Documents only.
 - `frontend-api-needs.md` §5 "As built by the backend (P-17, final)": request rules, refusals
@@ -1182,3 +1193,4 @@ Newest first. One entry per executed prompt.
 | F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | **Resolved (decision)** 2026-12-20, Architect: keep the direct grants on both limit tables; `.coderabbit.yaml` rule narrowed; `database-security.md` updated (§4 row) |
 | F-125 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered F-125 after F-123/F-124 on main | Open — backend decides whether to add the page endpoint |
 | F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | **Fixed** (2026-12-20, `fix/e2e-fake-llm`): compose passes `LEASE_LLM_PROVIDER` to the development `api` only (default `none`); the CI e2e job sets `fake` and `E2E_CHAT_MODEL`, so a 503 fails scenarios 8 and 17; the settings refuse `fake` outside development and test (tests) |
+| F-127 | Medium | Local test 2026-12-20: the database test suite deletes sessions and grants after every test and ran against the same database as a running demo, so the project lead was sent to the login page at every click. Nothing stopped the suite from running against any database it could reach | **Fixed** (`fix/test-db-guard`): the suite refuses a database without the superuser-set marker `lease.test_database = on` (`scripts/dev/mark-test-db.sh`), checked on the first connection before any reset; CI marks its own database; README "Run a demo" (own compose project); E2E 18 |
