@@ -141,10 +141,13 @@ Newest first. One entry per executed prompt.
   reached #29 without its own CodeRabbit review (rule added to §4). The 11 CodeRabbit threads of
   #29 were fixed in `e6bcff4` and resolved.
 - **#29 merged without CodeRabbit full review** (the review limit was reached when it was
-  requested); post-merge review done in PR-3, branch `docs/phase7-eval-docs`, covering
+  requested); post-merge review requested in PR-3 (#32), branch `docs/phase7-eval-docs`, covering
   `src/lease_rag/api/chat.py`, the chat limits, migrations 0028/0029 and
-  `authz.list_active_cities()` (result: pending — the CodeRabbit CLI is not installed here, so
-  the review is requested on PR-3).
+  `authz.list_active_cities()` (result, first run 2026-12-20: CodeRabbit reviewed only the PR's
+  diff — 2 findings, both fixed in PR-3, one of them a real gap in the per-sentence citation
+  check — and did not review the named files outside the diff. The PR-2 files are still
+  **without a CodeRabbit review**; open, decision of the Architect: CodeRabbit CLI on the #29
+  range (new tool, needs approval) or bring the files into the PR-3 diff).
 
 ### P-19F — Frontend: admin screens on the real admin API — 2026-12-20
 - Branch `feat/frontend-admin-real` from `origin/main`. Changed only `frontend/`,

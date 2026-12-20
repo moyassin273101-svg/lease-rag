@@ -133,3 +133,10 @@ def test_every_sentence_needs_its_own_citation() -> None:
     checked = check_citations("الأول [1]. الثاني بلا استشهاد", [source(1)])
     assert checked.text == "الأول [1]."
     assert not checked.replaced
+
+
+def test_a_full_stop_without_a_space_still_ends_a_sentence() -> None:
+    """CodeRabbit #32: the second, uncited sentence is not sent with the first."""
+    checked = check_citations("الأجرة 100 [1].التجديد تلقائي.", [source(1)])
+    assert checked.text == "الأجرة 100 [1]."
+    assert check_citations("الأجرة 48.500 ريال [1].", [source(1)]).text == "الأجرة 48.500 ريال [1]."
