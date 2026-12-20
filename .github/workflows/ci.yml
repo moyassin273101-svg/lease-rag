@@ -349,6 +349,8 @@ jobs:
           docker compose --env-file .env.dev run --rm seed
           docker compose --env-file .env.dev run --rm migrate 2>&1 | tee "$RUNNER_TEMP/migrate-again.log"
           grep -q 'applied now: 0' "$RUNNER_TEMP/migrate-again.log"
+      - name: Mark the CI database as a test database (the database tests refuse any other)
+        run: sh scripts/dev/mark-test-db.sh lease-rag
       - name: Install Tesseract for the OCR tests (Ubuntu packages, fast ara and eng models)
         # The A2 step and the end-to-end test of a scanned synthetic contract call the tesseract
         # binary. In the ingestion image it comes from Debian; here from the runner's Ubuntu.

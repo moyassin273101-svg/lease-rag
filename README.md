@@ -302,14 +302,47 @@ ruff check . && ruff format --check . && mypy && pytest
 
 `pytest` runs the unit tests and, when it is told where the database is, the database tests
 (`tests/db/`). They need the local database of "Run it locally", migrated and seeded, and connect
-to it as `lease_app`; a helper puts the seeded data back after every test, so do not point them at
-a database you want to keep. Without `LEASE_DB_HOST` they are skipped, and the coverage threshold
-is then not reached.
+to it as `lease_app`; a helper deletes sessions and grants and puts the seeded data back after
+every test. They therefore **refuse to run** unless the database is marked as a test database,
+once, by the PostgreSQL superuser (`sh scripts/dev/mark-test-db.sh <compose-project>`). Never mark
+a database you want to keep, such as a demo (see "Run a demo"). Without `LEASE_DB_HOST` they are
+skipped, and the coverage threshold is then not reached.
 
 ```sh
+sh scripts/dev/mark-test-db.sh lease-rag      # once, for the test database of "Run it locally"
 set -a && . ./.env.dev && set +a
 LEASE_DB_HOST=127.0.0.1 pytest
 ```
+
+## Run a demo
+
+A demo gets **its own compose project and database**, so no test can touch it: the database tests
+wipe sessions after every test, and anyone signed in to a demo on that database is sent back to
+the login page at every click. Do not mark a demo database as a test database, and never run
+`pytest` against it.
+
+```sh
+docker compose -p lease-rag-demo --env-file .env.dev up --detach --wait db
+docker compose -p lease-rag-demo --env-file .env.dev run --rm migrate
+docker compose -p lease-rag-demo --env-file .env.dev run --rm seed
+docker compose -p lease-rag-demo --env-file .env.dev --profile api up --detach --wait api
+docker compose -p lease-rag-demo --env-file .env.dev --profile api run --rm backfill-embeddings
+cd frontend && npm run dev
+```
+
+Open **http://127.0.0.1:5173** (http://localhost:5173 works too; both are trusted origins in
+development only). Stop it from the repository root (`npm run dev` left you in `frontend`):
+
+```sh
+cd ..
+docker compose -p lease-rag-demo --env-file .env.dev --profile api down
+```
+
+A demo and the stack of "Run it locally" both bind `127.0.0.1:5432` (database) and
+`127.0.0.1:8000` (API) by default. Either stop the other stack first, or give the demo its own
+host ports: put `LEASE_DB_PORT=55433` and `LEASE_API_PORT=8001` in front of **every** demo
+`docker compose` command above, and start the page with
+`LEASE_DEV_API_TARGET=http://127.0.0.1:8001 npm run dev`.
 
 On **Windows**, always use the container form below: the lock files are compiled for Linux and
 Python 3.12, so `pip install --require-hashes` on Windows is not supported. In Git Bash, prefix the
