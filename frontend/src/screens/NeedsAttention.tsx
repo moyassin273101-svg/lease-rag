@@ -52,11 +52,13 @@ export function NeedsAttention({ onSessionEnded }: { readonly onSessionEnded: ()
     pageBusy.current = true
     setLoadingMore(true)
     const result = await ready.port.listAttention(cursor)
-    pageBusy.current = false
-    setLoadingMore(false)
+    // A stale answer (a refresh came in between) touches no state: the request of the current
+    // round may be in flight, and only that one clears the busy flag.
     if (round !== pageRound.current) {
       return
     }
+    pageBusy.current = false
+    setLoadingMore(false)
     if (result.kind === 'ok') {
       setMoreProblem(null)
       setMore({ items: [...(more?.items ?? []), ...result.data.items], cursor: result.data.nextCursor })

@@ -543,6 +543,52 @@ describe('cities', () => {
     expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ name: 'Ar Riyadh' })
   })
 
+  it('a stale page answer after a refresh leaves the newer request busy and the list intact', async () => {
+    const held: Record<string, (body: unknown) => void> = {}
+    const hold = (key: string) => () =>
+      new Promise<Response>((resolve) => {
+        held[key] = (body) => {
+          resolve(jsonResponse(body))
+        }
+      })
+    const fresh = { ...PENDING_ITEM, id: '77777777-7777-4777-8777-777777777777', contract_number: 'DOC-0003' }
+    stubApi(
+      routesFor(ADMIN, {
+        [PENDING]: sequence(
+          json({ items: [PENDING_ITEM], next_cursor: 'old' }),
+          json({ items: [fresh], next_cursor: 'new' }),
+        ),
+        [CITIES]: json({ items: [RIYADH] }),
+        [CONFIRM]: empty(204),
+        'GET /api/admin/pending?limit=20&cursor=old': hold('old'),
+        'GET /api/admin/pending?limit=20&cursor=new': hold('new'),
+      }),
+    )
+    open('/admin/pending')
+
+    // Page load 1 is in flight; a confirmation refreshes the queue meanwhile.
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    const row = rowOf(screen.getByText('DOC-0001'))
+    fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+    expect(await screen.findByText('DOC-0003')).toBeInTheDocument()
+
+    // Page load 2 starts; the stale answer of page load 1 arrives last.
+    const more = screen.getByRole('button', { name: 'عرض المزيد' })
+    fireEvent.click(more)
+    expect(more).toBeDisabled()
+    const staleItem = { ...PENDING_ITEM, id: '88888888-8888-4888-8888-888888888888', contract_number: 'DOC-STALE' }
+    held['old']?.({ items: [staleItem], next_cursor: null })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(more).toBeDisabled()
+    expect(screen.queryByText('DOC-STALE')).not.toBeInTheDocument()
+
+    const newer = { ...PENDING_ITEM, id: '99999999-9999-4999-8999-999999999990', contract_number: 'DOC-0004' }
+    held['new']?.({ items: [newer], next_cursor: null })
+    expect(await screen.findByText('DOC-0004')).toBeInTheDocument()
+    expect(screen.getByText('DOC-0003')).toBeInTheDocument()
+    expect(screen.queryByText('DOC-STALE')).not.toBeInTheDocument()
+  })
+
   it('a second click on "show more" while a page loads sends no second request', async () => {
     let release: (() => void) | undefined
     const fetchMock = stubApi(
