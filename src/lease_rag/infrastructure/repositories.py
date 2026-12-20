@@ -631,3 +631,33 @@ async def search_chunks(
         limit,
     )
     return await chunk_hits(tx, principal, chosen)
+
+
+# ---------------------------------------------------------------- passwords (P-18)
+# The actor comes from the transaction context (authz._actor), never from an argument.
+
+
+async def password_change_required(tx: UserTransaction, user_id: UUID) -> bool:
+    return bool(await tx.fetchval("SELECT authz.password_change_required($1)", user_id))
+
+
+async def own_password_credentials(tx: UserTransaction) -> tuple[str, str] | None:
+    """The actor's login name and stored hash; None without a password. Never logged."""
+    row = await tx.fetchrow(
+        "SELECT login_name, password_hash FROM authz.own_password_credentials()"
+    )
+    return None if row is None else (row["login_name"], row["password_hash"])
+
+
+async def change_own_password(tx: UserTransaction, password_hash: str) -> str:
+    return str(await tx.fetchval("SELECT authz.change_own_password($1)", password_hash))
+
+
+async def set_password(
+    tx: UserTransaction, user_id: UUID, login_name: str, password_hash: str
+) -> str:
+    return str(
+        await tx.fetchval(
+            "SELECT authz.set_password($1, $2, $3)", user_id, login_name, password_hash
+        )
+    )

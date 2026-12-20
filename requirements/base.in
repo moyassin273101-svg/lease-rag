@@ -1,0 +1,8 @@
+# Dependencies shared by the API and the ingestion image (approved by name in P-11 and P-12; see
+# docs/adr/0011). Not compiled on its own: runtime.in and ingest.in include it.
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+# Database driver (approved by name in P-12; Apache-2.0).
+asyncpg

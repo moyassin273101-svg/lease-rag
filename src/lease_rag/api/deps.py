@@ -24,7 +24,13 @@ from fastapi import HTTPException, Request
 from lease_rag.config import Settings
 from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure.db import Database, UserTransaction
-from lease_rag.infrastructure.repositories import Principal, audit, hit_rate_limit, load_principal
+from lease_rag.infrastructure.repositories import (
+    Principal,
+    audit,
+    hit_rate_limit,
+    load_principal,
+    password_change_required,
+)
 from lease_rag.services.auth import SessionService
 
 SESSION_COOKIE: Final = "lease_session"
@@ -38,6 +44,9 @@ class RequestContext:
 
     principal: Principal
     tx: UserTransaction
+    # P-18: the user must replace a temporary password; only the routes declared with
+    # ``while_password_change_pending`` are reachable meanwhile.
+    password_change_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,9 +71,12 @@ class Requirement:
         self,
         permission: Permission | tuple[Permission, ...] | None,
         limit: "RouteLimit | None" = None,
+        *,
+        while_password_change_pending: bool = False,
     ) -> None:
         self.permission = permission
         self.limit = limit
+        self.while_password_change_pending = while_password_change_pending
 
     def _refuses(self, principal: Principal) -> bool:
         if self.permission is None:
@@ -91,11 +103,15 @@ class Requirement:
                 wait = await hit_rate_limit(
                     tx, _API_LIMIT, settings.rate_limit_api_per_minute, _API_WINDOW_SECONDS
                 )
+                pending = await password_change_required(tx, user_id)
                 if wait > 0:
                     await audit(tx, "request.rate_limited", "denied", "rate_limit")
                     refusal = HTTPException(
                         HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": str(wait)}
                     )
+                elif pending and not self.while_password_change_pending:
+                    await audit(tx, "request.denied", "denied", "password_change_required")
+                    refusal = HTTPException(HTTPStatus.FORBIDDEN)
                 elif self._refuses(principal):
                     await audit(tx, "request.denied", "denied", "permission")
                     refusal = HTTPException(HTTPStatus.FORBIDDEN)
@@ -113,7 +129,7 @@ class Requirement:
                         HTTPStatus.TOO_MANY_REQUESTS, headers={"Retry-After": str(wait)}
                     )
                 else:
-                    yield RequestContext(principal, tx)
+                    yield RequestContext(principal, tx, password_change_required=pending)
                     return
         # The transaction above is committed here, so the audit row and the counter persist.
         raise refusal
@@ -137,6 +153,9 @@ def require_any_permission(*permissions: Permission) -> Requirement:
     return Requirement(tuple(permissions))
 
 
-def require_session() -> Requirement:
-    """Declare that a route needs a valid session and no particular permission."""
-    return Requirement(None)
+def require_session(*, while_password_change_pending: bool = False) -> Requirement:
+    """Declare that a route needs a valid session and no particular permission.
+
+    ``while_password_change_pending`` lets the route answer a user who must still replace a
+    temporary password (P-18): only ``/me``, the password change and logout."""
+    return Requirement(None, while_password_change_pending=while_password_change_pending)

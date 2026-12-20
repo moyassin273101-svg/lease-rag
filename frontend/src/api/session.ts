@@ -12,6 +12,8 @@ export interface Me {
   cities: City[]
   /** Permission codes. Shown so the UI can hide what the user cannot do; the server decides. */
   permissions: string[]
+  /** P-18: a temporary password must be replaced; the server refuses everything else meanwhile. */
+  mustChangePassword: boolean
 }
 
 export interface DevUser {
@@ -29,7 +31,12 @@ export function parseCity(value: unknown): City | null {
   ) {
     return null
   }
-  return { id: value['id'], code: value['code'], name: value['name'], nameAr: value['name_ar'] }
+  return {
+    id: value['id'],
+    code: value['code'],
+    name: value['name'],
+    nameAr: value['name_ar'],
+  }
 }
 
 export function parseList<T>(value: unknown, parseItem: (item: unknown) => T | null): T[] | null {
@@ -67,9 +74,16 @@ function parseMe(body: unknown): Me | null {
   }
   const cities = parseList(body['cities'], parseCity)
   const permissions = parseStringList(body['permissions'])
-  return cities === null || permissions === null
+  // Absent on a server without the password login: false.
+  const mustChange = body['must_change_password'] ?? false
+  return cities === null || permissions === null || typeof mustChange !== 'boolean'
     ? null
-    : { displayName: body['display_name'], cities, permissions }
+    : {
+        displayName: body['display_name'],
+        cities,
+        permissions,
+        mustChangePassword: mustChange,
+      }
 }
 
 function parseDevUser(value: unknown): DevUser | null {
@@ -97,14 +111,28 @@ export function fetchDevUsers(signal: AbortSignal): Promise<ApiResult<DevUser[]>
 
 /** Development login. The user name goes in the request body, never in the address. */
 export function devLogin(username: string): Promise<ApiResult<true>> {
-  return request('/auth/dev-login', done, { method: 'POST', body: { username } })
+  return request('/auth/dev-login', done, {
+    method: 'POST',
+    body: { username },
+  })
+}
+
+/** Replace one's own password. The server ends every session and sets a new cookie. */
+export function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<ApiResult<true>> {
+  return request('/auth/password', done, {
+    method: 'POST',
+    body: { current_password: currentPassword, new_password: newPassword },
+  })
 }
 
 /**
- * Password login (P-22F). Assumed contract, until the backend PR that adds it is merged (F-128):
- * `POST /api/auth/login` with `{username, password}` in the JSON body; 204 (or 200) and the
- * session cookie on success; one 401 for an unknown user and a wrong password alike; 429 when
- * limited. The password is never kept by the frontend beyond the form field.
+ * Username and password login (P-18, #37): `POST /api/auth/login` with `{username, password}` in
+ * the JSON body only. 200 `{must_change_password}` and the session cookie on success; one 401 for
+ * an unknown user, a wrong password and an inactive user alike; 429 with Retry-After when locked
+ * out. The password is never kept by the frontend beyond the form field.
  */
 export interface LoginOutcome {
   /** True when the server asks for a new password before anything else (#37). */

@@ -11,6 +11,7 @@ import {
   PERMISSION,
 } from './auth/permissions'
 import { Account } from './components/Account'
+import { ChangePasswordScreen } from './components/ChangePasswordScreen'
 import { ContractsList } from './components/ContractsList'
 import { Header } from './components/Header'
 import { HealthIndicator } from './components/HealthIndicator'
@@ -79,7 +80,23 @@ function AppShell() {
     setSession({ state: 'anonymous' })
   }, [])
 
-  return session.state === 'signed-in' ? (
+  return session.state === 'signed-in' && session.me.mustChangePassword ? (
+    // P-18: a temporary password. The server refuses everything but /me, the change and logout
+    // until it is replaced, so no menu and no other screen are shown.
+    <div className="shell shell--app">
+      <aside className="sidebar">
+        <Logo size="sm" />
+      </aside>
+      <div className="shell__content">
+        <Header>
+          <Account me={session.me} onSignedOut={signedOut} />
+        </Header>
+        <main className="shell__main login-main">
+          <ChangePasswordScreen required onChanged={signedIn} onSessionEnded={signedOut} />
+        </main>
+      </div>
+    </div>
+  ) : session.state === 'signed-in' ? (
     <div className="shell shell--app">
       <aside className="sidebar">
         <Logo size="sm" />
@@ -136,6 +153,16 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
     <Routes>
       <Route path="/" element={<Navigate to="/contracts" replace />} />
       <Route path="/login" element={<Navigate to="/contracts" replace />} />
+      <Route
+        path="/account/password"
+        element={
+          <ChangePasswordScreen
+            required={false}
+            onChanged={() => {}}
+            onSessionEnded={onSessionEnded}
+          />
+        }
+      />
       <Route
         path="/contracts"
         element={

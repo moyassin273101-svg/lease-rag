@@ -635,6 +635,56 @@ POLICIES: Final = (
         "VIA_AUTHZ",
         None,
     ),
+    # P-18 (0030): credentials of the password login, reached by the authz and bootstrap
+    # functions only; no login role has a policy or a privilege on the table.
+    (
+        "app.user_credentials",
+        "user_credentials_authz_insert",
+        "INSERT",
+        "lease_authz_definer",
+        None,
+        "VIA_AUTHZ",
+    ),
+    (
+        "app.user_credentials",
+        "user_credentials_authz_select",
+        "SELECT",
+        "lease_authz_definer",
+        "VIA_AUTHZ",
+        None,
+    ),
+    (
+        "app.user_credentials",
+        "user_credentials_authz_update",
+        "UPDATE",
+        "lease_authz_definer",
+        "VIA_AUTHZ",
+        "VIA_AUTHZ",
+    ),
+    (
+        "app.user_credentials",
+        "user_credentials_bootstrap_insert",
+        "INSERT",
+        "lease_bootstrap_definer",
+        None,
+        "VIA_BOOTSTRAP",
+    ),
+    (
+        "app.user_credentials",
+        "user_credentials_bootstrap_select",
+        "SELECT",
+        "lease_bootstrap_definer",
+        "VIA_BOOTSTRAP",
+        None,
+    ),
+    (
+        "app.user_credentials",
+        "user_credentials_bootstrap_update",
+        "UPDATE",
+        "lease_bootstrap_definer",
+        "VIA_BOOTSTRAP",
+        "VIA_BOOTSTRAP",
+    ),
     ("app.user_roles", "user_roles_app_select", "SELECT", "lease_app_rw", "OWN_ROWS", None),
     (
         "app.user_roles",
@@ -754,7 +804,7 @@ def test_t3_every_table_has_rls_enabled_and_forced(app_sql: Sql) -> None:
         "WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('app', "
         "'authz', 'maint', 'migrate', 'ext', 'public')"
     )
-    assert len(tables) == 23
+    assert len(tables) == 24
     for table in tables:
         assert table["relrowsecurity"], table["name"]
         assert table["relforcerowsecurity"], table["name"]

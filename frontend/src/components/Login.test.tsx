@@ -103,20 +103,6 @@ describe('login form', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('does not continue into the application when the server asks for a new password', async () => {
-    const fetchMock = stubApi({
-      ...anonymous(),
-      [LOGIN]: () => jsonResponse({ must_change_password: true }),
-    })
-    render(<App />)
-    await fillAndSubmit('m.ahmed', 'temporary-pass')
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('يجب تغيير كلمة المرور المؤقتة')
-    expect(screen.getByRole('region', { name: 'تسجيل الدخول' })).toBeInTheDocument()
-    expect(screen.queryByRole('navigation', { name: 'التنقل الرئيسي' })).not.toBeInTheDocument()
-    expect(calls(fetchMock).filter((call) => call === ME)).toHaveLength(1)
-  })
-
   it.each([401, 422])(
     'a %i says the same thing for an unknown user and a wrong password, and clears the password',
     async (status) => {
@@ -179,5 +165,62 @@ describe('logo', () => {
       expect(fallback).toHaveTextContent('درعة')
       expect(fallback).toHaveTextContent('DERAAH')
     }
+  })
+})
+
+describe('change-password step (P-18) in the branded shell', () => {
+  const PASSWORD_CHANGE = 'POST /api/auth/password'
+  const PENDING = { ...ME_BODY, must_change_password: true }
+
+  function pending(answer: () => Response) {
+    window.history.replaceState(null, '', '/contracts')
+    return stubApi({
+      [LIVE]: json({ status: 'ok' }),
+      [ME]: json(PENDING),
+      [PASSWORD_CHANGE]: answer,
+    })
+  }
+
+  async function change(current: string, next: string) {
+    fireEvent.change(await screen.findByLabelText('كلمة المرور الحالية'), {
+      target: { value: current },
+    })
+    fireEvent.change(screen.getByLabelText('كلمة المرور الجديدة'), { target: { value: next } })
+    fireEvent.change(screen.getByLabelText('تأكيد كلمة المرور الجديدة'), {
+      target: { value: next },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+  }
+
+  it('blocks every other screen: no menu, no contracts request, no change link', async () => {
+    const fetchMock = pending(() => new Response(null, { status: 204 }))
+    render(<App />)
+
+    expect(await screen.findByRole('region', { name: 'تغيير كلمة المرور' })).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'التنقل الرئيسي' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'تغيير كلمة المرور' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'تسجيل الخروج' })).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call.includes('/contracts'))).toEqual([])
+  })
+
+  it('a wrong current password keeps the session and says so; the fields are cleared', async () => {
+    pending(() => json({ error: { code: 'unauthorized' } }, 401)())
+    render(<App />)
+    await change('not-the-current', 'a-new-long-password')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('كلمة المرور الحالية غير صحيحة.')
+    expect(screen.getByRole('region', { name: 'تغيير كلمة المرور' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'تسجيل الدخول' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('كلمة المرور الحالية')).toHaveValue('')
+  })
+
+  it.each([
+    [429, 'محاولات كثيرة'],
+    [422, 'من 12 إلى 128 حرفًا'],
+  ])('a %i shows the lockout or policy message', async (status, text) => {
+    pending(() => json({ error: { code: 'x' } }, status)())
+    render(<App />)
+    await change('temporary-value-1', 'a-new-long-password')
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
   })
 })

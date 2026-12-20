@@ -101,6 +101,7 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-20 | `GET /api/cities` readable with `user:manage_cities` (active cities, id and name only), built in P-17 PR-2 | Accepted (Architect, P-17) | phase7-plan.md §5 |
 | 2026-12-20 | **Stacked pull requests:** a PR is never merged into a feature-branch base. When the lower PR has merged into `main`, the upper PR is retargeted (`gh pr edit N --base main`), reviewed there (CodeRabbit, CI, branch protection) and only then merged. Reason: #30 was merged into `feat/phase7-llm` and its code reached #29 without a CodeRabbit review; branch protection guards `main` only | Accepted (Architect, P-17 follow-up) | HANDOFF §5 P-17 |
 | 2026-12-20 | **Direct grants on per-user counter tables (F-124):** `SECURITY DEFINER` functions are required for writes to tables with contract-derived data or cross-user effects; per-user counter tables with own-rows RLS (`ENABLE` and `FORCE`), no contract-derived data and no `DELETE` for `lease_app_rw` may use direct grants. Applies to `app.rate_limit_state` (0006) and `app.chat_limit_state` (0028), which stay as built | Accepted (Architect) | `.coderabbit.yaml`, `database-security.md` "Where the implementation refined this document" |
+| 2026-12-20 | **Interim username and password login (P-18):** replaces the development login for demos; argon2id (`argon2-cffi`, approved by name), credentials in their own table behind `authz` functions, temporary password set by an administrator and changed at first login. **Microsoft Entra ID remains required before real data** | Accepted (project lead) | [ADR-0012](docs/adr/0012-authentication.md) addendum, `docs/design/p18-password-login-plan.md` |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -115,6 +116,30 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-18 — interim username and password login — 2026-12-20
+- Branch `feat/p18-password-login`. Plan `docs/design/p18-password-login-plan.md`; ADR-0012
+  addendum (Entra ID still required before real data).
+- Migration `0030_password_login.sql`: `app.user_credentials` (RLS ENABLE+FORCE, 6 policies),
+  `authz.*` definer functions for login, rehash, set, change. argon2-cffi 25.1.0 (MIT) added to the
+  runtime and dev lock files (not ingest; shared set in `requirements/base.in`) with its three dependencies (MIT, MIT-0, BSD-3-Clause).
+- API: `POST /api/auth/login`, `POST /api/auth/password`, `POST /api/admin/users/{id}/password`;
+  a user with a temporary password reaches only `/me`, logout and the change endpoint (403
+  otherwise). Bootstrap `set-password`. Frontend login form and change screen; E2E
+  `e2e/password.spec.ts` (runs when `E2E_PASSWORD_USER` and `E2E_PASSWORD_TEMP` are set).
+- Verification: ruff, mypy, unit and DB suites, frontend lint, typecheck, Vitest (see PR).
+- Not done: breached-password list (optional later); password E2E is not in CI yet.
+
+### F-127 — "every click logs me out": test database guard — 2026-12-20
+- Root cause: not cookies or origins. The database tests (their reset deletes `app.sessions` and
+  `app.user_cities`) ran against the same database as the local demo; the API log shows every 401
+  inside the test run. Cookie (`HttpOnly; Path=/api; SameSite=strict`, no `Secure` in development)
+  and the Vite proxy work on both http://127.0.0.1:5173 and http://localhost:5173.
+- Branch `fix/test-db-guard`: marker check in `tests/db/conftest.py` (pytest exits with code 4,
+  before the first test); `scripts/dev/mark-test-db.sh`; CI marks its database before pytest;
+  `tests/unit/test_test_db_guard.py`; E2E 18 (several screens and a chat question, no 401);
+  README "Run the checks" and "Run a demo". Verified: refused unmarked, 24 passed marked; E2E 17
+  and 18 passed locally on the FakeProvider.
 
 ### P-17 PR-3 part 2 — chat contract, chat security, F-120 documents — 2026-12-20
 - Branch `docs/phase7-chat-docs` from `main`. Documents only.
@@ -228,7 +253,18 @@ Newest first. One entry per executed prompt.
 - Verification: Vitest 183 passed; ESLint, tsc, check:bundle, check_docs OK; E2E 20/20 on
   compose project `lease-rag-e2e` (image `lease-rag-e2e-api:local`), axe 0 violations on every
   screen. Stack and Vite stopped.
-- New: F-128, F-129 (first F-127 and F-128; #35 uses F-127).
+- New: F-128 (resolved by #37), F-129 (first F-127 and F-128; #35 uses F-127).
+- Update 2026-12-20: merged main (#34, #35, #37). Kept the branded login and took #37's
+  change-password step into the branded shell: with `must_change_password` only the step (no
+  menu, no other screen) is shown; a wrong current password keeps the session; lockout (429) and
+  policy (422) messages; the «تغيير كلمة المرور» link in the top bar. One `passwordLogin` (empty
+  200 accepted).
+  Vitest 193 passed. E2E on compose project `lease-rag-e2e` (API on 127.0.0.1:8010, because 8000
+  was held by a process this session did not start): development-login stack 21 passed (password
+  spec skipped there); then the same stack with `LEASE_PASSWORD_LOGIN=true` (local override file)
+  and a temporary password set through the admin API for the synthetic `city_b`: #37's
+  `password.spec.ts` passed (its label lookups made exact: «كلمة المرور الجديدة» also matched the
+  confirm field). Stack, Vite and the temporary-password file removed.
 
 ### P-21F — Frontend: chat on the real API (POST /api/chat, SSE) — 2026-12-20
 - Branch `feat/frontend-chat-real` from `origin/main`; merge after PR #30 (the backend chat).
@@ -1206,5 +1242,6 @@ Newest first. One entry per executed prompt.
 | F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | **Resolved (decision)** 2026-12-20, Architect: keep the direct grants on both limit tables; `.coderabbit.yaml` rule narrowed; `database-security.md` updated (§4 row) |
 | F-125 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered F-125 after F-123/F-124 on main | Open — backend decides whether to add the page endpoint |
 | F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | **Fixed** (2026-12-20, `fix/e2e-fake-llm`): compose passes `LEASE_LLM_PROVIDER` to the development `api` only (default `none`); the CI e2e job sets `fake` and `E2E_CHAT_MODEL`, so a 503 fails scenarios 8 and 17; the settings refuse `fake` outside development and test (tests) |
-| F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Open — align with the backend PR when it lands |
+| F-127 | Medium | Local test 2026-12-20: the database test suite deletes sessions and grants after every test and ran against the same database as a running demo, so the project lead was sent to the login page at every click. Nothing stopped the suite from running against any database it could reach | **Fixed** (`fix/test-db-guard`): the suite refuses a database without the superuser-set marker `lease.test_database = on` (`scripts/dev/mark-test-db.sh`), checked on the first connection before any reset; CI marks its own database; README "Run a demo" (own compose project); E2E 18 |
+| F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Resolved 2026-12-20 — #37 built the route as assumed (200 `{must_change_password}`, one 401, 429 with Retry-After); the form uses it, and the change-password step of #37 is in the branded shell |
 | F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |

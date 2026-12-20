@@ -24,7 +24,7 @@ the same `404` body.
 | GET | `/api/contracts` | `contract:read` | Contracts screen; keyset cursor |
 | GET | `/api/contracts/{contract_id}` | `contract:read` | Not used by a screen yet |
 | POST | `/api/auth/dev-login`, `/api/auth/logout` | development / session | Login screen, logout |
-| POST | `/api/auth/login` | none (password) | Login form (P-22F). **Assumed contract** until the backend PR exists (F-128): body `{username, password}`; `204`/`200` with the session cookie; one `401` for unknown user and wrong password alike; `422` treated the same; `429` when limited; `404` (no route yet) shows «غير متاح بعد». The development picker below the form is shown only on a Vite development server |
+| POST | `/api/auth/login`, `/api/auth/password` | none (password) / session | Login form and change-password step (P-18 #37, P-22F): `{username, password}` → 200 `{must_change_password}` (an empty 200 is accepted too), one 401 for unknown user and wrong password, 429 when locked out; `{current_password, new_password}` → 204, 401 wrong current password (the session stays), 422 policy, 429. While `/me` says `must_change_password`, only the change step is shown (F-128 resolved). The development picker is shown only on a Vite development server |
 
 ## 2. Admin — pending city queue
 

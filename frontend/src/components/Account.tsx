@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 
 import { logout, type Me } from '../api/session'
 
@@ -33,6 +34,11 @@ export function Account({ me, onSignedOut }: AccountProps) {
             </li>
           ))}
         </ul>
+      )}
+      {!me.mustChangePassword && (
+        <Link className="account__link" to="/account/password">
+          تغيير كلمة المرور
+        </Link>
       )}
       <button
         type="button"

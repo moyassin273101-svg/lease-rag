@@ -4,7 +4,7 @@ import { devLogin, fetchDevUsers, passwordLogin, type DevUser } from '../api/ses
 import { Logo } from './Logo'
 
 type Users = { state: 'loading' } | { state: 'unavailable' } | { state: 'ready'; users: DevUser[] }
-type Problem = 'credentials' | 'failed' | 'limited' | 'notReady' | 'missing' | 'mustChange' | null
+type Problem = 'credentials' | 'failed' | 'limited' | 'notReady' | 'missing' | null
 
 // One message for an unknown user and a wrong password: the screen never says which it was.
 const PROBLEMS: Record<Exclude<Problem, null>, string> = {
@@ -13,8 +13,6 @@ const PROBLEMS: Record<Exclude<Problem, null>, string> = {
   limited: 'محاولات كثيرة. حاول مرة أخرى لاحقًا.',
   notReady: 'تسجيل الدخول بكلمة المرور غير متاح بعد في هذه البيئة.',
   missing: 'أدخل اسم المستخدم وكلمة المرور.',
-  // Interim until the change-password screen of #37 lands: never continue into the application.
-  mustChange: 'يجب تغيير كلمة المرور المؤقتة قبل المتابعة. تواصل مع مدير الإدارة.',
 }
 
 /** A synthetic development user kept for tests only, never offered in the picker. */
@@ -26,7 +24,7 @@ interface LoginScreenProps {
 
 /**
  * Login (frame 01 of the Deraah design). The user name and the password go in a POST body to
- * /api/auth/login, never into the address or any storage. On a development server only, the
+ * /api/auth/login (P-18, #37), never into the address or any storage. On a development server only, the
  * synthetic users of the development login (ADR-0012) are offered below the form, when the API
  * lists them.
  */
@@ -80,10 +78,8 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
     setPassword('')
     switch (result.kind) {
       case 'ok':
-        if (result.data.mustChangePassword) {
-          setProblem('mustChange')
-          return
-        }
+        // A temporary password: /me then reports must_change_password and the shell shows only
+        // the change-password step (P-18); the server refuses everything else meanwhile.
         onSignedIn()
         return
       case 'unauthorized':

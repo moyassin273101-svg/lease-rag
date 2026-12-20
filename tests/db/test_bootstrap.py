@@ -197,3 +197,43 @@ def test_t48_the_bootstrap_login_can_do_nothing_else(bootstrap_sql: Sql, stateme
         statement,
         error,
     )
+
+
+# ---------------------------------------------------------------- P-18: set-password
+SET_CREDENTIAL: Final = "SELECT authz.bootstrap_set_password($1, $2, $3)"
+
+
+def test_p18_the_administrator_gets_a_temporary_password(bootstrap_sql: Sql, owner: Owner) -> None:
+    from lease_rag.services import passwords
+
+    marker = owner.audit_marker()
+    hashed = passwords.hash_password("synthetic temporary value")
+    assert (
+        bootstrap_sql.call(None, SET_CREDENTIAL, "Admin@dev.invalid", "the.admin", hashed) == "ok"
+    )
+    rows = owner.run(
+        ("app.user_credentials",),
+        "SELECT user_id, login_name, password_hash, must_change FROM app.user_credentials",
+    )
+    assert [tuple(row) for row in rows] == [(user_id("admin"), "the.admin", hashed, True)]
+    assert audit(owner, marker) == [
+        (None, "bootstrap.set_password", "ok", None, str(user_id("admin")))
+    ]
+    assert "the.admin" not in repr(owner.audit_since(marker))
+
+
+@pytest.mark.parametrize(
+    ("email", "login_name", "hashed", "result"),
+    [
+        ("city_a@dev.invalid", "user.a", "$argon2id$v=19$x", "rejected:not_administrator"),
+        ("nobody@dev.invalid", "user.x", "$argon2id$v=19$x", "rejected:not_administrator"),
+        ("admin@dev.invalid", "BAD NAME", "$argon2id$v=19$x", "rejected:invalid_argument"),
+        ("admin@dev.invalid", "the.admin", "plain-text-password", "rejected:invalid_argument"),
+    ],
+)
+def test_p18_set_password_refusals(
+    bootstrap_sql: Sql, owner: Owner, email: str, login_name: str, hashed: str, result: str
+) -> None:
+    assert bootstrap_sql.call(None, SET_CREDENTIAL, email, login_name, hashed) == result
+    rows = owner.run(("app.user_credentials",), "SELECT count(*) AS n FROM app.user_credentials")
+    assert rows[0]["n"] == 0
