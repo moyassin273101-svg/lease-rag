@@ -303,3 +303,96 @@ test('10. one failed login shows a generic message', async ({ page }) => {
   await expect(alert).toHaveText('تعذّر تسجيل الدخول.')
   expect(await alert.innerText()).not.toMatch(/غير موجود|غير نشط|موقوف|exist|inactive/i)
 })
+
+// P-19F. Both scenarios change the stack (one contract leaves the queue, one city is added and
+// switched off): run them only on a disposable stack (e2e/README.md, "Admin").
+
+/** A suffix that makes names unique per run: upper-case letters and digits. */
+const RUN = Date.now().toString(36).toUpperCase()
+
+test('11. admin confirms city and number of a waiting contract in one request', async ({ page }) => {
+  await signIn(page, userFrom('E2E_ADMIN'))
+  test.skip(
+    !(await me(page)).permissions.includes('contract:assign_city'),
+    'the admin user lacks contract:assign_city',
+  )
+  await page.goto('/admin/pending')
+  const panel = page.getByRole('region', { name: 'العقود بانتظار تأكيد المدينة' })
+  const table = panel.getByRole('table', { name: 'عقود بانتظار تأكيد المدينة' })
+  const empty = panel.getByText('لا توجد عقود بانتظار المدينة.')
+  await expect(table.or(empty)).toBeVisible()
+  test.skip(await empty.isVisible(), 'no contract waits for confirmation on this stack')
+
+  const row = table.locator('tbody tr').first()
+  const provisional = (await row.locator('td').first().innerText()).trim()
+  const city = row.getByLabel('المدينة')
+  if ((await city.inputValue()) === '') {
+    await city.selectOption({ index: 1 })
+  }
+  const number = `SYN-E2E-${RUN}`
+  await row.getByLabel('رقم العقد').fill(number)
+
+  const confirm = page.waitForRequest((r) => /\/api\/admin\/pending\/[0-9a-f-]{36}\/confirm$/.test(r.url()))
+  const answer = page.waitForResponse((r) => /\/confirm$/.test(r.url()))
+  await row.getByRole('button', { name: 'تأكيد المدينة والرقم' }).click()
+  const body = (await confirm).postDataJSON() as Record<string, unknown>
+  expect(Object.keys(body).sort()).toEqual(['city_id', 'contract_number'])
+  expect(body['contract_number']).toBe(number)
+  expect((await answer).status()).toBe(204)
+
+  await expect(panel.getByRole('status').filter({ hasText: number })).toBeVisible()
+  await expect(table.getByText(provisional, { exact: true })).toHaveCount(0)
+
+  // A second confirmation of the same contract is refused: it no longer waits.
+  const gone = await page.request.post(new URL((await confirm).url()).pathname, {
+    data: { city_id: body['city_id'], contract_number: `${number}-2` },
+    // The API accepts a change only from a trusted origin, as the browser sends it.
+    headers: { Origin: new URL(page.url()).origin },
+  })
+  expect(gone.status()).toBe(404)
+})
+
+test('12. admin adds a city and deactivates it after a confirmation step', async ({ page }) => {
+  await signIn(page, userFrom('E2E_ADMIN'))
+  test.skip(!(await me(page)).permissions.includes('city:manage'), 'the admin user lacks city:manage')
+  await page.goto('/admin/cities')
+  const panel = page.getByRole('region', { name: 'المدن' })
+  const table = panel.getByRole('table', { name: 'قائمة المدن وأسماؤها البديلة' })
+  await expect(table).toBeVisible()
+
+  const system = table.locator('tr', { hasText: 'UNASSIGNED' })
+  await expect(system).toContainText('للقراءة فقط')
+  await expect(system.getByRole('button')).toHaveCount(0)
+
+  const code = `E2E_${RUN}`
+  const nameAr = `مدينة اختبار ${RUN}`
+  const form = panel.getByRole('form', { name: 'إضافة مدينة' })
+  await form.getByLabel('الرمز').fill(code)
+  await form.getByLabel('الاسم بالعربية').fill(nameAr)
+  await form.getByLabel('الاسم بالإنجليزية').fill(`E2E city ${RUN}`)
+  const create = page.waitForRequest((r) => r.url().endsWith('/api/admin/cities') && r.method() === 'POST')
+  await form.getByRole('button', { name: 'إضافة المدينة' }).click()
+  expect(Object.keys((await create).postDataJSON() as object).sort()).toEqual(['code', 'name', 'name_ar'])
+  expect((await (await create).response())?.status()).toBe(201)
+
+  const row = table.locator('tr', { hasText: code })
+  await expect(row).toContainText('نشطة')
+  await row.getByRole('button', { name: `إيقاف مدينة ${nameAr}` }).click()
+  const dialog = row.getByRole('alertdialog')
+  await expect(dialog).toContainText('لن تُسند إليها عقود جديدة')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  await row.getByRole('button', { name: `إيقاف مدينة ${nameAr}` }).click()
+  const patch = page.waitForRequest((r) => r.method() === 'PATCH' && /\/api\/admin\/cities\//.test(r.url()))
+  await row.getByRole('button', { name: 'تأكيد الإيقاف' }).click()
+  expect((await patch).postDataJSON()).toEqual({ is_active: false })
+  await expect(row).toContainText('موقوفة')
+  await expect(row).toContainText('لا تُسند إليها عقود جديدة')
+
+  // An inactive city is not offered for confirmation.
+  const assignable = (await (await page.request.get('/api/cities')).json()) as {
+    items: { code: string }[]
+  }
+  expect(assignable.items.map((item) => item.code)).not.toContain(code)
+})

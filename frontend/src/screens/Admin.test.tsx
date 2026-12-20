@@ -2,18 +2,41 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
-import { json, stubApi } from '../test/stubApi'
+import {
+  calls,
+  empty,
+  json,
+  jsonResponse,
+  stubApi,
+  urlOf,
+  type Handler,
+  type Routes,
+} from '../test/stubApi'
 
+// Every value is synthetic (CLAUDE.md rule 15).
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
+const DEV_USERS = 'GET /api/auth/dev-users'
+const PENDING = 'GET /api/admin/pending?limit=20'
+const ATTENTION = 'GET /api/admin/needs-attention?limit=20'
+const CITIES = 'GET /api/cities'
+const ADMIN_CITIES = 'GET /api/admin/cities'
+const USERS = 'GET /api/admin/users'
+
+const CONTRACT_ID = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'
+const CONFIRM = `POST /api/admin/pending/${CONTRACT_ID}/confirm`
+const RIYADH_ID = '11111111-1111-4111-8111-111111111111'
+const JEDDAH_ID = '22222222-2222-4222-8222-222222222222'
+const SYSTEM_ID = '99999999-9999-4999-8999-999999999999'
+const USER_ID = '33333333-3333-4333-8333-333333333333'
+const PATCH_RIYADH = `PATCH /api/admin/cities/${RIYADH_ID}`
+const PATCH_USER = `PATCH /api/admin/users/${USER_ID}`
+
+const RIYADH = { id: RIYADH_ID, code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
+const JEDDAH = { id: JEDDAH_ID, code: 'JEDDAH', name: 'Jeddah', name_ar: 'جدة' }
 
 function meWith(permissions: string[]) {
-  return {
-    id: 'user-admin-test',
-    display_name: 'مستخدم إداري (تجريبي)',
-    cities: [],
-    permissions,
-  }
+  return { display_name: 'مستخدم إداري (تجريبي)', cities: [], permissions }
 }
 
 const ADMIN = meWith([
@@ -24,11 +47,64 @@ const ADMIN = meWith([
   'user:manage_cities',
 ])
 
-function routesFor(me: unknown) {
-  return {
-    [LIVE]: json({ status: 'ok' }),
-    [ME]: json(me),
+const PENDING_ITEM = {
+  id: CONTRACT_ID,
+  contract_number: 'DOC-0001',
+  page_count: 12,
+  received_at: '2026-12-10',
+  suggestion: { city: RIYADH, confidence: 0.82, method: 'label_anchor' },
+  number_reading: { value: 'SYN-1001', page: 3, confidence: 0.9 },
+}
+
+const ADMIN_CITY_LIST = {
+  items: [
+    { ...RIYADH, is_system: false, is_active: true, variants: ['رياض'] },
+    { ...JEDDAH, is_system: false, is_active: false, variants: [] },
+    {
+      id: SYSTEM_ID,
+      code: 'UNASSIGNED',
+      name: 'Unassigned',
+      name_ar: 'غير مسندة',
+      is_system: true,
+      is_active: true,
+      variants: [],
+    },
+  ],
+}
+
+const USER = {
+  id: USER_ID,
+  display_name: 'قارئ تجريبي',
+  is_active: true,
+  cities: [RIYADH],
+  roles: ['city_reader'],
+}
+
+const ERROR_BODY = { error: { code: 'x', message: 'neutral', request_id: 'req-1' } }
+
+function routesFor(me: unknown, extra: Routes = {}): Routes {
+  return { [LIVE]: json({ status: 'ok' }), [ME]: json(me), ...extra }
+}
+
+/** Answers in turn; the last answer repeats. */
+function sequence(...handlers: Handler[]): Handler {
+  let index = 0
+  return (init) => {
+    const handler = handlers[Math.min(index, handlers.length - 1)]
+    index += 1
+    if (handler === undefined) {
+      throw new Error('no handler')
+    }
+    return handler(init)
   }
+}
+
+function bodyOf(fetchMock: ReturnType<typeof stubApi>, key: string): unknown {
+  const call = fetchMock.mock.calls.find(
+    ([input, init]) => `${init?.method ?? 'GET'} ${urlOf(input)}` === key,
+  )
+  const body = call?.[1]?.body
+  return typeof body === 'string' ? (JSON.parse(body) as unknown) : undefined
 }
 
 function rowOf(target: string | HTMLElement): HTMLElement {
@@ -40,34 +116,43 @@ function rowOf(target: string | HTMLElement): HTMLElement {
   return row
 }
 
+function open(path: string) {
+  window.history.replaceState(null, '', path)
+  render(<App />)
+}
+
 beforeEach(() => {
   window.history.replaceState(null, '', '/admin')
 })
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllEnvs()
 })
 
-describe('admin screens', () => {
-  it('shows the admin menu and tabs only to users with admin permissions', async () => {
-    stubApi(routesFor(ADMIN))
+describe('admin menu (presentation only; the server is the gate)', () => {
+  it('shows every tab to a user with every admin permission', async () => {
+    stubApi(
+      routesFor(ADMIN, {
+        [PENDING]: json({ items: [], next_cursor: null }),
+        [CITIES]: json({ items: [] }),
+      }),
+    )
     render(<App />)
 
     const nav = await screen.findByRole('navigation', { name: 'التنقل الرئيسي' })
     expect(within(nav).getByRole('link', { name: 'الإدارة' })).toHaveAttribute('href', '/admin')
-
-    // /admin has no screen of its own: it opens the first allowed tab.
     expect(
       await screen.findByRole('heading', { name: 'العقود بانتظار تأكيد المدينة' }),
     ).toBeInTheDocument()
     const tabs = screen.getByRole('navigation', { name: 'أقسام الإدارة' })
-    expect(within(tabs).getByRole('link', { name: 'العقود بانتظار المدينة' })).toBeInTheDocument()
-    expect(within(tabs).getByRole('link', { name: 'المدن' })).toBeInTheDocument()
-    expect(within(tabs).getByRole('link', { name: 'المستخدمون' })).toBeInTheDocument()
+    for (const name of ['العقود بانتظار المدينة', 'بحاجة إلى متابعة', 'المدن', 'المستخدمون']) {
+      expect(within(tabs).getByRole('link', { name })).toBeInTheDocument()
+    }
   })
 
-  it('shows no admin menu or admin screen to a user without an admin permission', async () => {
-    stubApi(routesFor(meWith(['contract:read'])))
+  it('shows no admin menu or screen without an admin permission, and calls no admin route', async () => {
+    const fetchMock = stubApi(routesFor(meWith(['contract:read'])))
     render(<App />)
 
     const nav = await screen.findByRole('navigation', { name: 'التنقل الرئيسي' })
@@ -75,106 +160,608 @@ describe('admin screens', () => {
     expect(
       await screen.findByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' }),
     ).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call.includes('/admin'))).toEqual([])
   })
 
-  it('shows only the admin tabs the permissions cover', async () => {
-    window.history.replaceState(null, '', '/admin/users')
+  it('shows only the tabs the permissions cover', async () => {
     stubApi(routesFor(meWith(['contract:read', 'city:manage'])))
-    render(<App />)
+    open('/admin/users')
 
     const tabs = await screen.findByRole('navigation', { name: 'أقسام الإدارة' })
     expect(within(tabs).getByRole('link', { name: 'المدن' })).toBeInTheDocument()
     expect(within(tabs).queryByRole('link', { name: 'المستخدمون' })).not.toBeInTheDocument()
-    expect(within(tabs).queryByRole('link', { name: 'العقود بانتظار المدينة' })).not.toBeInTheDocument()
+    expect(within(tabs).queryByRole('link', { name: 'بحاجة إلى متابعة' })).not.toBeInTheDocument()
     expect(
       await screen.findByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' }),
     ).toBeInTheDocument()
   })
+})
 
-  it('lists the pending queue with the suggestion, an Arabic date, and a mock badge', async () => {
-    window.history.replaceState(null, '', '/admin/pending')
-    stubApi(routesFor(ADMIN))
-    render(<App />)
+describe('pending confirmation queue', () => {
+  function pendingRoutes(extra: Routes = {}): Routes {
+    return routesFor(ADMIN, {
+      [PENDING]: json({ items: [PENDING_ITEM], next_cursor: null }),
+      [CITIES]: json({ items: [RIYADH, JEDDAH] }),
+      ...extra,
+    })
+  }
 
-    expect(
-      await screen.findByRole('heading', { name: 'العقود بانتظار تأكيد المدينة' }),
-    ).toBeInTheDocument()
-    expect(screen.getAllByRole('note').length).toBeGreaterThan(0)
-    expect(screen.getAllByRole('note')[0]).toHaveTextContent('mock')
+  async function confirmWith(number: string) {
+    const row = rowOf(await screen.findByText('DOC-0001'))
+    fireEvent.change(within(row).getByLabelText('رقم العقد'), { target: { value: number } })
+    fireEvent.change(within(row).getByLabelText('المدينة'), { target: { value: JEDDAH_ID } })
+    fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+    return row
+  }
 
-    const table = await screen.findByRole('table', { name: 'عقود بانتظار تأكيد المدينة' })
-    expect(within(table).getAllByRole('row')).toHaveLength(4)
+  it('lists the suggestion, the extracted number with its page, and no sample badge', async () => {
+    stubApi(pendingRoutes())
+    open('/admin/pending')
 
-    const first = rowOf('SYN-1001')
-    expect(first).toHaveTextContent('الرياض')
-    expect(within(first).getByText('٨٢٪')).toBeInTheDocument()
-    expect(within(first).getByText('١٢')).toBeInTheDocument()
-    expect(within(first).getByText('١٠ ديسمبر ٢٠٢٦')).toBeInTheDocument()
-
-    const noSuggestion = rowOf('SYN-1003')
-    expect(within(noSuggestion).getByText('لا يوجد اقتراح')).toBeInTheDocument()
-    expect(within(noSuggestion).getByRole('button', { name: 'تأكيد المدينة' })).toBeDisabled()
+    const row = rowOf(await screen.findByText('DOC-0001'))
+    expect(row).toHaveTextContent('الرياض')
+    expect(row).toHaveTextContent('٨٢٪')
+    expect(row).toHaveTextContent('SYN-1001')
+    expect(row).toHaveTextContent('صفحة ٣')
+    expect(row).toHaveTextContent('١٠ ديسمبر ٢٠٢٦')
+    // Pre-filled from the suggestion and the number reading, never from the provisional number.
+    expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+    expect(within(row).getByLabelText('رقم العقد')).toHaveValue('SYN-1001')
+    expect(screen.queryByText('mock')).not.toBeInTheDocument()
   })
 
-  it('confirms a city in the mock and removes the contract from the queue', async () => {
-    window.history.replaceState(null, '', '/admin/pending')
-    stubApi(routesFor(ADMIN))
-    render(<App />)
+  it('confirms city and number in one request with exactly the API fields, then refreshes', async () => {
+    const fetchMock = stubApi(
+      pendingRoutes({
+        [PENDING]: sequence(
+          json({ items: [PENDING_ITEM], next_cursor: null }),
+          json({ items: [], next_cursor: null }),
+        ),
+        [CONFIRM]: empty(204),
+      }),
+    )
+    open('/admin/pending')
 
-    const row = rowOf(await screen.findByText('SYN-1003'))
-    const select = within(row).getByLabelText('اختيار مدينة للعقد SYN-1003')
-    fireEvent.change(select, { target: { value: 'city-dammam' } })
-    fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة' }))
-
-    expect(await screen.findByText(/تم تأكيد مدينة العقد SYN-1003: الدمام/)).toBeInTheDocument()
-    expect(screen.queryByText('SYN-1003')).not.toBeInTheDocument()
-    expect(screen.getByRole('table', { name: 'عقود بانتظار تأكيد المدينة' })).toBeInTheDocument()
+    await confirmWith('  SYN-2002 ')
+    expect(await screen.findByText(/تم تأكيد العقد DOC-0001: المدينة جدة، الرقم SYN-2002/)).toBeInTheDocument()
+    expect(bodyOf(fetchMock, CONFIRM)).toEqual({ city_id: JEDDAH_ID, contract_number: 'SYN-2002' })
+    expect(await screen.findByText('لا توجد عقود بانتظار المدينة.')).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === PENDING)).toHaveLength(2)
   })
 
-  it('shows the city list with variants, counts, and the reserved system city', async () => {
-    window.history.replaceState(null, '', '/admin/cities')
-    stubApi(routesFor(ADMIN))
-    render(<App />)
+  describe('renews contract (optional, #26)', () => {
+    const RENEWED = '66666666-6666-4666-8666-666666666666'
 
-    expect(await screen.findByRole('heading', { name: 'المدن' })).toBeInTheDocument()
-    const table = await screen.findByRole('table', { name: 'قائمة المدن وأسماؤها البديلة' })
-    expect(within(table).getAllByRole('row')).toHaveLength(7)
-    expect(table).toHaveTextContent('UNASSIGNED')
-    expect(table).toHaveTextContent('نظامية')
-    expect(within(table).getByRole('list', { name: 'أسماء بديلة لمدينة الرياض' })).toBeInTheDocument()
-    expect(table).toHaveTextContent('٤')
+    async function confirmRenewing(renews: string) {
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      fireEvent.change(within(row).getByLabelText('يجدد عقد رقم (اختياري)'), {
+        target: { value: renews },
+      })
+      fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+      return row
+    }
+
+    it('sends renews_contract_id when given', async () => {
+      const fetchMock = stubApi(pendingRoutes({ [CONFIRM]: empty(204) }))
+      open('/admin/pending')
+
+      await confirmRenewing(` ${RENEWED} `)
+      expect(await screen.findByText(/تم تأكيد العقد DOC-0001/)).toBeInTheDocument()
+      expect(bodyOf(fetchMock, CONFIRM)).toEqual({
+        city_id: RIYADH_ID,
+        contract_number: 'SYN-1001',
+        renews_contract_id: RENEWED,
+      })
+    })
+
+    it('omits the field when empty', async () => {
+      const fetchMock = stubApi(pendingRoutes({ [CONFIRM]: empty(204) }))
+      open('/admin/pending')
+
+      await confirmRenewing('')
+      expect(await screen.findByText(/تم تأكيد العقد DOC-0001/)).toBeInTheDocument()
+      expect(bodyOf(fetchMock, CONFIRM)).toEqual({ city_id: RIYADH_ID, contract_number: 'SYN-1001' })
+    })
+
+    it('refuses a malformed ID without calling the server', async () => {
+      const fetchMock = stubApi(pendingRoutes())
+      open('/admin/pending')
+
+      const row = await confirmRenewing('not-an-id')
+      expect(await within(row).findByRole('alert')).toHaveTextContent('معرّف العقد المجدَّد غير صالح.')
+      expect(calls(fetchMock)).not.toContain(CONFIRM)
+    })
+
+    it.each([
+      [404, 'العقد المجدَّد غير موجود أو خارج صلاحيتك'],
+      [409, 'تعارض: رقم العقد مستخدم، أو العقد المجدَّد مرتبط بتجديد آخر.'],
+    ])('a %i shows a neutral message without the ID', async (status, text) => {
+      stubApi(pendingRoutes({ [CONFIRM]: json(ERROR_BODY, status) }))
+      open('/admin/pending')
+
+      const row = await confirmRenewing(RENEWED)
+      const alert = await within(row).findByRole('alert')
+      expect(alert).toHaveTextContent(text)
+      expect(alert).not.toHaveTextContent(RENEWED)
+    })
   })
 
-  it('shows users with their cities and active state', async () => {
-    window.history.replaceState(null, '', '/admin/users')
-    stubApi(routesFor(ADMIN))
-    render(<App />)
+  it('refuses a provisional DOC- number without calling the server', async () => {
+    const fetchMock = stubApi(pendingRoutes())
+    open('/admin/pending')
 
-    expect(await screen.findByRole('heading', { name: 'المستخدمون' })).toBeInTheDocument()
-    const table = await screen.findByRole('table', { name: 'المستخدمون والمدن المسندة إليهم' })
-    expect(within(table).getAllByRole('row')).toHaveLength(5)
-    expect(table).toHaveTextContent('مدير الدائرة (تجريبي)')
-    expect(table).toHaveTextContent('غير نشط')
-    expect(table).toHaveTextContent('لا توجد مدن')
-    expect(table).toHaveTextContent('city_reader')
+    await confirmWith('DOC-7')
+    expect(await screen.findByRole('alert')).toHaveTextContent('الرقم المؤقت')
+    expect(calls(fetchMock)).not.toContain(CONFIRM)
+  })
+
+  it.each([
+    [409, 'رقم العقد مستخدم لعقد آخر.'],
+    [422, 'رقم العقد أو المدينة غير صالحة.'],
+    [429, 'حاولت كثيرًا، انتظر قليلًا ثم أعد المحاولة.'],
+    [403, 'لا تملك صلاحية تنفيذ هذا الإجراء.'],
+  ])('shows a neutral message for %i without echoing the input', async (status, text) => {
+    stubApi(pendingRoutes({ [CONFIRM]: json({ error: { code: 'x', message: 'SECRET-DETAIL' } }, status) }))
+    open('/admin/pending')
+
+    const row = await confirmWith('SYN-ECHO-9')
+    const alert = await within(row).findByRole('alert')
+    expect(alert).toHaveTextContent(text)
+    expect(alert).not.toHaveTextContent('SYN-ECHO-9')
+    expect(screen.queryByText(/SECRET-DETAIL/)).not.toBeInTheDocument()
+  })
+
+  it('a 404 on confirm says the contract no longer waits and refreshes the list', async () => {
+    const fetchMock = stubApi(
+      pendingRoutes({
+        [PENDING]: sequence(
+          json({ items: [PENDING_ITEM], next_cursor: null }),
+          json({ items: [], next_cursor: null }),
+        ),
+        [CONFIRM]: json(ERROR_BODY, 404),
+      }),
+    )
+    open('/admin/pending')
+
+    await confirmWith('SYN-2002')
+    expect(await screen.findByText('لا توجد عقود بانتظار المدينة.')).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === PENDING)).toHaveLength(2)
+  })
+
+  it('a 401 while listing returns to the login screen', async () => {
+    stubApi(
+      pendingRoutes({
+        [PENDING]: json({}, 401),
+        [DEV_USERS]: json({ users: [] }),
+      }),
+    )
+    open('/admin/pending')
+
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+  })
+
+  it.each([403, 404])('a %i while listing shows the neutral refusal', async (status) => {
+    stubApi(pendingRoutes({ [PENDING]: json(ERROR_BODY, status) }))
+    open('/admin/pending')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'لا تملك صلاحية عرض قائمة العقود بانتظار المدينة.',
+    )
+  })
+
+  it('a 429 while listing asks to wait; a 500 shows the request ID only', async () => {
+    stubApi(pendingRoutes({ [PENDING]: json(ERROR_BODY, 429) }))
+    open('/admin/pending')
+    expect(await screen.findByRole('alert')).toHaveTextContent('انتظر قليلًا')
+    cleanup()
+
+    stubApi(pendingRoutes({ [PENDING]: json(ERROR_BODY, 500) }))
+    open('/admin/pending')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('req-1')
+    expect(alert).not.toHaveTextContent('neutral')
+  })
+
+  it('loads the next page with the opaque cursor', async () => {
+    const second = { ...PENDING_ITEM, id: '44444444-4444-4444-8444-444444444444', contract_number: 'DOC-0002' }
+    stubApi(
+      pendingRoutes({
+        [PENDING]: json({ items: [PENDING_ITEM], next_cursor: 'abc_1=' }),
+        'GET /api/admin/pending?limit=20&cursor=abc_1%3D': json({ items: [second], next_cursor: null }),
+      }),
+    )
+    open('/admin/pending')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    expect(await screen.findByText('DOC-0002')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'عرض المزيد' })).not.toBeInTheDocument()
   })
 })
 
-describe('admin screens outside development', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
+describe('needs attention', () => {
+  const ITEM = {
+    contract_id: CONTRACT_ID,
+    contract_number: 'SYN-4001',
+    city: RIYADH,
+    version: 2,
+    reason: 'no_searchable_text',
+    since: '2026-12-12T08:00:00Z',
+  }
+
+  it('lists versions with a readable reason and a link to the contract', async () => {
+    stubApi(
+      routesFor(ADMIN, {
+        [ATTENTION]: json({
+          items: [
+            ITEM,
+            { ...ITEM, version: 3, reason: 'OcrError' },
+            { ...ITEM, version: 4, reason: 'failed: /srv/store/x.pdf' },
+          ],
+          next_cursor: null,
+        }),
+      }),
+    )
+    open('/admin/attention')
+
+    const table = await screen.findByRole('table', { name: 'نسخ بحاجة إلى متابعة' })
+    expect(table).toHaveTextContent('لا يوجد نص قابل للبحث')
+    expect(table).toHaveTextContent('فشلت المعالجة OcrError')
+    // A reason that is not a plain code is not shown.
+    expect(table).not.toHaveTextContent('/srv/store')
+    expect(table).toHaveTextContent('١٢ ديسمبر ٢٠٢٦')
+    expect(within(table).getAllByRole('link', { name: 'SYN-4001' })[0]).toHaveAttribute(
+      'href',
+      `/contracts/${CONTRACT_ID}`,
+    )
   })
 
-  it('say "not available yet" and show no mock data or badge', async () => {
-    vi.stubEnv('DEV', false)
-    stubApi(routesFor(ADMIN))
-    window.history.replaceState(null, '', '/admin/pending')
-    render(<App />)
+  it.each([403, 404])('a %i shows the neutral refusal', async (status) => {
+    stubApi(routesFor(ADMIN, { [ATTENTION]: json(ERROR_BODY, status) }))
+    open('/admin/attention')
+    expect(await screen.findByRole('alert')).toHaveTextContent('لا تملك صلاحية')
+  })
 
-    expect(
-      await screen.findByText('قائمة العقود بانتظار المدينة: غير متاح بعد.'),
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/SYN-/)).not.toBeInTheDocument()
+  it('a 401 returns to the login screen', async () => {
+    stubApi(routesFor(ADMIN, { [ATTENTION]: json({}, 401), [DEV_USERS]: json({ users: [] }) }))
+    open('/admin/attention')
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+  })
+})
+
+describe('cities', () => {
+  function cityRoutes(extra: Routes = {}): Routes {
+    return routesFor(ADMIN, { [ADMIN_CITIES]: json(ADMIN_CITY_LIST), ...extra })
+  }
+
+  it('lists cities, marks inactive ones, and keeps the system city read-only', async () => {
+    stubApi(cityRoutes())
+    open('/admin/cities')
+
+    const table = await screen.findByRole('table', { name: 'قائمة المدن وأسماؤها البديلة' })
+    expect(rowOf(within(table).getByText('جدة'))).toHaveTextContent('لا تُسند إليها عقود جديدة')
+    const system = rowOf(within(table).getByText('UNASSIGNED'))
+    expect(system).toHaveTextContent('للقراءة فقط')
+    expect(within(system).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(table).getByRole('list', { name: 'أسماء بديلة لمدينة الرياض' })).toHaveTextContent('رياض')
+  })
+
+  it('creates a city with exactly code, name, and name_ar, then refreshes', async () => {
+    const created = { id: '55555555-5555-4555-8555-555555555555', code: 'ABHA', name: 'Abha', name_ar: 'أبها', is_system: false, is_active: true, variants: [] }
+    const fetchMock = stubApi(cityRoutes({ 'POST /api/admin/cities': json(created, 201) }))
+    open('/admin/cities')
+
+    const form = await screen.findByRole('form', { name: 'إضافة مدينة' })
+    fireEvent.change(within(form).getByLabelText('الرمز'), { target: { value: 'ABHA' } })
+    fireEvent.change(within(form).getByLabelText('الاسم بالعربية'), { target: { value: ' أبها ' } })
+    fireEvent.change(within(form).getByLabelText('الاسم بالإنجليزية'), { target: { value: 'Abha' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'إضافة المدينة' }))
+
+    expect(await screen.findByText('أُضيفت مدينة أبها.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, 'POST /api/admin/cities')).toEqual({ code: 'ABHA', name: 'Abha', name_ar: 'أبها' })
+    expect(calls(fetchMock).filter((call) => call === ADMIN_CITIES)).toHaveLength(2)
+  })
+
+  it('a duplicate city (409) shows a neutral message', async () => {
+    stubApi(cityRoutes({ 'POST /api/admin/cities': json(ERROR_BODY, 409) }))
+    open('/admin/cities')
+
+    const form = await screen.findByRole('form', { name: 'إضافة مدينة' })
+    fireEvent.change(within(form).getByLabelText('الرمز'), { target: { value: 'RIYADH' } })
+    fireEvent.change(within(form).getByLabelText('الاسم بالعربية'), { target: { value: 'الرياض' } })
+    fireEvent.change(within(form).getByLabelText('الاسم بالإنجليزية'), { target: { value: 'Riyadh' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'إضافة المدينة' }))
+
+    expect(await within(form).findByRole('alert')).toHaveTextContent('يوجد بالفعل مدينة أو اسم بديل بهذه القيمة.')
+  })
+
+  it('deactivating asks first; cancel sends nothing; confirm sends {is_active: false}', async () => {
+    const fetchMock = stubApi(
+      cityRoutes({ [PATCH_RIYADH]: json({ ...ADMIN_CITY_LIST.items[0], is_active: false }) }),
+    )
+    open('/admin/cities')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'إيقاف مدينة الرياض' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent('لن تُسند إليها عقود جديدة')
+    expect(within(dialog).getByRole('button', { name: 'تأكيد الإيقاف' })).toHaveFocus()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(PATCH_RIYADH)
+
+    fireEvent.click(screen.getByRole('button', { name: 'إيقاف مدينة الرياض' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
+    expect(await screen.findByText('أُوقفت مدينة الرياض.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ is_active: false })
+  })
+
+  it('activates an inactive city without a confirmation step', async () => {
+    const patch = `PATCH /api/admin/cities/${JEDDAH_ID}`
+    const fetchMock = stubApi(cityRoutes({ [patch]: json({ ...ADMIN_CITY_LIST.items[1], is_active: true }) }))
+    open('/admin/cities')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'تفعيل مدينة جدة' }))
+    expect(await screen.findByText('فُعّلت مدينة جدة.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, patch)).toEqual({ is_active: true })
+  })
+
+  it('adds a variant with only add_variants and renames with only the changed name', async () => {
+    const fetchMock = stubApi(cityRoutes({ [PATCH_RIYADH]: json(ADMIN_CITY_LIST.items[0]) }))
+    open('/admin/cities')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'إضافة اسم بديل لمدينة الرياض' }))
+    fireEvent.change(screen.getByLabelText('اسم بديل'), { target: { value: 'الرياض العاصمة' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إضافة' }))
+    expect(await screen.findByText('أُضيف اسم بديل لمدينة الرياض.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ add_variants: ['الرياض العاصمة'] })
+
+    fetchMock.mockClear()
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    fireEvent.change(screen.getByLabelText('الاسم بالإنجليزية', { selector: 'td input' }), {
+      target: { value: 'Ar Riyadh' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText('حُدّث اسم مدينة الرياض.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ name: 'Ar Riyadh' })
+  })
+
+  it('a cancelled rename draft is not sent with a later rename', async () => {
+    const fetchMock = stubApi(cityRoutes({ [PATCH_RIYADH]: json(ADMIN_CITY_LIST.items[0]) }))
+    open('/admin/cities')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    fireEvent.change(screen.getByLabelText('الاسم بالعربية', { selector: 'td input' }), {
+      target: { value: 'مسودة ملغاة' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    expect(screen.getByLabelText('الاسم بالعربية', { selector: 'td input' })).toHaveValue('الرياض')
+    fireEvent.change(screen.getByLabelText('الاسم بالإنجليزية', { selector: 'td input' }), {
+      target: { value: 'Ar Riyadh' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText('حُدّث اسم مدينة الرياض.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ name: 'Ar Riyadh' })
+  })
+
+  it('a stale page answer after a refresh leaves the newer request busy and the list intact', async () => {
+    const held: Record<string, (body: unknown) => void> = {}
+    const hold = (key: string) => () =>
+      new Promise<Response>((resolve) => {
+        held[key] = (body) => {
+          resolve(jsonResponse(body))
+        }
+      })
+    const fresh = { ...PENDING_ITEM, id: '77777777-7777-4777-8777-777777777777', contract_number: 'DOC-0003' }
+    stubApi(
+      routesFor(ADMIN, {
+        [PENDING]: sequence(
+          json({ items: [PENDING_ITEM], next_cursor: 'old' }),
+          json({ items: [fresh], next_cursor: 'new' }),
+        ),
+        [CITIES]: json({ items: [RIYADH] }),
+        [CONFIRM]: empty(204),
+        'GET /api/admin/pending?limit=20&cursor=old': hold('old'),
+        'GET /api/admin/pending?limit=20&cursor=new': hold('new'),
+      }),
+    )
+    open('/admin/pending')
+
+    // Page load 1 is in flight; a confirmation refreshes the queue meanwhile.
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    const row = rowOf(screen.getByText('DOC-0001'))
+    fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+    expect(await screen.findByText('DOC-0003')).toBeInTheDocument()
+
+    // Page load 2 starts; the stale answer of page load 1 arrives last.
+    const more = screen.getByRole('button', { name: 'عرض المزيد' })
+    fireEvent.click(more)
+    expect(more).toBeDisabled()
+    const staleItem = { ...PENDING_ITEM, id: '88888888-8888-4888-8888-888888888888', contract_number: 'DOC-STALE' }
+    held['old']?.({ items: [staleItem], next_cursor: null })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(more).toBeDisabled()
+    expect(screen.queryByText('DOC-STALE')).not.toBeInTheDocument()
+
+    const newer = { ...PENDING_ITEM, id: '99999999-9999-4999-8999-999999999990', contract_number: 'DOC-0004' }
+    held['new']?.({ items: [newer], next_cursor: null })
+    expect(await screen.findByText('DOC-0004')).toBeInTheDocument()
+    expect(screen.getByText('DOC-0003')).toBeInTheDocument()
+    expect(screen.queryByText('DOC-STALE')).not.toBeInTheDocument()
+  })
+
+  it('a second click on "show more" while a page loads sends no second request', async () => {
+    let release: (() => void) | undefined
+    const fetchMock = stubApi(
+      routesFor(ADMIN, {
+        [PENDING]: json({ items: [PENDING_ITEM], next_cursor: 'c1' }),
+        [CITIES]: json({ items: [RIYADH] }),
+        'GET /api/admin/pending?limit=20&cursor=c1': () =>
+          new Promise<Response>((resolve) => {
+            release = () => {
+              resolve(jsonResponse({ items: [], next_cursor: null }))
+            }
+          }),
+      }),
+    )
+    open('/admin/pending')
+
+    const more = await screen.findByRole('button', { name: 'عرض المزيد' })
+    fireEvent.click(more)
+    fireEvent.click(more)
+    expect(more).toBeDisabled()
+    release?.()
+    await screen.findByText('DOC-0001')
+    expect(calls(fetchMock).filter((call) => call.includes('cursor=c1'))).toHaveLength(1)
+  })
+
+  it.each([
+    [422, 'إحدى القيم غير صالحة.'],
+    [404, 'المدينة غير موجودة أو لا يمكن تعديلها.'],
+    [429, 'انتظر قليلًا'],
+  ])('a %i on a change shows a field message without the input', async (status, text) => {
+    stubApi(cityRoutes({ [PATCH_RIYADH]: json(ERROR_BODY, status) }))
+    open('/admin/cities')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'إضافة اسم بديل لمدينة الرياض' }))
+    fireEvent.change(screen.getByLabelText('اسم بديل'), { target: { value: 'ECHO-VARIANT' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إضافة' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(text)
+    expect(alert).not.toHaveTextContent('ECHO-VARIANT')
+  })
+
+  it('a 401 returns to the login screen; a 403 shows the neutral refusal', async () => {
+    stubApi(routesFor(ADMIN, { [ADMIN_CITIES]: json({}, 401), [DEV_USERS]: json({ users: [] }) }))
+    open('/admin/cities')
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+    cleanup()
+
+    stubApi(routesFor(ADMIN, { [ADMIN_CITIES]: json(ERROR_BODY, 403) }))
+    open('/admin/cities')
+    expect(await screen.findByRole('alert')).toHaveTextContent('لا تملك صلاحية عرض قائمة المدن.')
+  })
+})
+
+describe('users', () => {
+  function userRoutes(me: unknown = ADMIN, extra: Routes = {}): Routes {
+    return routesFor(me, {
+      [USERS]: json({ items: [USER] }),
+      [CITIES]: json({ items: [RIYADH, JEDDAH] }),
+      ...extra,
+    })
+  }
+
+  it('lists users with cities, roles, and state', async () => {
+    stubApi(userRoutes())
+    open('/admin/users')
+
+    const table = await screen.findByRole('table', { name: 'المستخدمون والمدن المسندة إليهم' })
+    const row = rowOf(within(table).getByText('قارئ تجريبي'))
+    expect(row).toHaveTextContent('نشط')
+    expect(row).toHaveTextContent('الرياض')
+    expect(row).toHaveTextContent('city_reader')
+  })
+
+  it('deactivating asks first and sends only {is_active: false}', async () => {
+    const fetchMock = stubApi(userRoutes(ADMIN, { [PATCH_USER]: json({ ...USER, is_active: false }) }))
+    open('/admin/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
+    expect(await screen.findByText('أُوقف قارئ تجريبي.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_USER)).toEqual({ is_active: false })
+  })
+
+  it('shows 409 last_manager clearly', async () => {
+    stubApi(userRoutes(ADMIN, { [PATCH_USER]: json(ERROR_BODY, 409) }))
+    open('/admin/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'لا يمكن تنفيذ التغيير: لن يبقى أي مستخدم نشط يستطيع إدارة المستخدمين.',
+    )
+  })
+
+  it('grants and removes cities by sending the full set as city_ids', async () => {
+    const fetchMock = stubApi(userRoutes(ADMIN, { [PATCH_USER]: json({ ...USER, cities: [JEDDAH] }) }))
+    open('/admin/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل مدن قارئ تجريبي' }))
+    const group = screen.getByRole('group', { name: 'مدن قارئ تجريبي' })
+    fireEvent.click(within(group).getByLabelText('الرياض'))
+    fireEvent.click(within(group).getByLabelText('جدة'))
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ المدن' }))
+    expect(await screen.findByText('حُدّثت مدن قارئ تجريبي.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_USER)).toEqual({ city_ids: [JEDDAH_ID] })
+  })
+
+  it('shows only the actions the permissions cover', async () => {
+    stubApi(userRoutes(meWith(['user:manage_cities']), { [CITIES]: json(ERROR_BODY, 403) }))
+    open('/admin/users')
+
+    expect(await screen.findByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'إيقاف قارئ تجريبي' })).not.toBeInTheDocument()
+    // Without the city list, the user's own cities can still be removed.
+    fireEvent.click(screen.getByRole('button', { name: 'تعديل مدن قارئ تجريبي' }))
+    expect(screen.getByText(/يمكنك إزالة مدن هذا المستخدم فقط/)).toBeInTheDocument()
+    expect(screen.getByLabelText('الرياض')).toBeChecked()
+    cleanup()
+
+    stubApi(userRoutes(meWith(['user:manage'])))
+    open('/admin/users')
+    expect(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [403, 'لا تملك صلاحية تنفيذ هذا الإجراء.'],
+    [404, 'المستخدم أو إحدى المدن غير موجودة أو خارج صلاحيتك.'],
+    [422, 'إحدى القيم غير صالحة.'],
+    [429, 'انتظر قليلًا'],
+  ])('a %i on a change shows a neutral message', async (status, text) => {
+    stubApi(userRoutes(ADMIN, { [PATCH_USER]: json(ERROR_BODY, status) }))
+    open('/admin/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('a 401 on the city list ends the session instead of falling back', async () => {
+    stubApi(userRoutes(ADMIN, { [CITIES]: json({}, 401), [DEV_USERS]: json({ users: [] }) }))
+    open('/admin/users')
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+  })
+
+  it('a 401 on a change returns to the login screen', async () => {
+    stubApi(userRoutes(ADMIN, { [PATCH_USER]: () => jsonResponse({}, 401), [DEV_USERS]: json({ users: [] }) }))
+    open('/admin/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+  })
+})
+
+describe('admin port selection', () => {
+  it('uses the development mock only with VITE_ADMIN_MOCK=1, and labels it', async () => {
+    vi.stubEnv('VITE_ADMIN_MOCK', '1')
+    const fetchMock = stubApi(routesFor(ADMIN))
+    open('/admin/cities')
+
+    expect(await screen.findByRole('note')).toHaveTextContent('mock')
+    expect(calls(fetchMock).filter((call) => call.includes('/admin'))).toEqual([])
+  })
+
+  it('uses the real API outside development even with VITE_ADMIN_MOCK=1', async () => {
+    vi.stubEnv('DEV', false)
+    vi.stubEnv('VITE_ADMIN_MOCK', '1')
+    const fetchMock = stubApi(routesFor(ADMIN, { [ADMIN_CITIES]: json(ADMIN_CITY_LIST) }))
+    open('/admin/cities')
+
+    expect(await screen.findByRole('table', { name: 'قائمة المدن وأسماؤها البديلة' })).toBeInTheDocument()
+    expect(calls(fetchMock)).toContain(ADMIN_CITIES)
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })

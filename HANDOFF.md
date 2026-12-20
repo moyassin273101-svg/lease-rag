@@ -111,6 +111,24 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-19F — Frontend: admin screens on the real admin API — 2026-12-20
+- Branch `feat/frontend-admin-real` from `origin/main`. Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` ("Used by the frontend (P-19F)") and this entry. No new
+  dependency.
+- Admin port now returns `ApiResult`; the real client `src/api/admin.ts` serves every build, the
+  mock only `VITE_ADMIN_MOCK=1` in development (bundle check green). `ApiResult` gained
+  `forbidden` (403) and `conflict` (409).
+- Screens: confirmation queue (city and number in one request, suggestion and number reading with
+  page and confidence, refresh after success, neutral 409), needs-attention tab, cities (create,
+  rename, add variants, activate/deactivate with a confirmation step; UNASSIGNED read-only),
+  users (activate/deactivate with a confirmation step, set cities; 409 last manager), contract
+  detail status badge with the renewing contract linked only when `renewed_by` is returned, and
+  the version list for `contract:assign_city`.
+- Verification: see the PR. E2E scenarios 11 (confirm flow) and 12 (city deactivation) on the
+  separate compose project `lease-rag-e2e` (port 55432), stopped afterwards.
+- New: F-121, F-122 (first numbered F-119, F-120, which main already used; renumbered).
+- Update 2026-12-20: merged main (#26); optional «يجدد عقد رقم» field (`renews_contract_id`) on the confirm form; images built under the compose project tag (`lease-rag-e2e-api:local`), never `lease-rag-api:local`.
+
 ### P-16 — local embeddings, hybrid search, renewal links, concurrency harness — 2026-12-17
 - Three stacked pull requests. Plan and results: `docs/design/phase6-plan.md`; model choice
   [ADR-0013](docs/adr/0013-local-embedding-model.md).
@@ -1032,3 +1050,5 @@ Newest first. One entry per executed prompt.
 | F-118 | Low | P-16 PR-2: hybrid p95 at 50,010 chunks was within target in two of four runs on one laptop; in the others single query kinds reached 641 ms (city user, target 300) and 815 ms (read_all, target 800) while other work ran on the machine. Parts: embedding about 30 ms, vector statement 25 ms (city) / 91 ms (read_all), keyword statement 85 / 207 ms (p50) | Open — proposal: embed the query concurrently with the keyword statement (about 30 ms), and measure on the target host (OPEN-12) |
 | F-119 | Info | P-16 PR-3: migration 0027 adds a unique partial index on `contracts.renews_contract_id`; the non-unique partial index of 0004 on the same column and predicate is now redundant (it costs writes only on the rare rows with a renewal) | Open — drop it in a `*.destructive.sql` migration when convenient, for approval |
 | F-120 | Info | P-16 PR-3: ADR-0006, `docs/security/rbac-authorization.md`, `docs/security/database-security.md` and the rbac-authorization and database-security skills name the permission `contract:link_renewal` for `authz.link_renewal`; it is built with `contract:assign_city`, as decided on 2026-12-16 (§4, F-105) and asked by P-16. No `contract:link_renewal` permission exists in the catalogue | Open — Architect: confirm `contract:assign_city`, then the documents and skills follow (not edited here) |
+| F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Open — decided 2026-12-20 (Architect): the backend lets `user:manage_cities` read the active city list (id + name) in P-17; until then the frontend keeps the removal-only behaviour |
+| F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |

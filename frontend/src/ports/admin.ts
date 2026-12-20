@@ -1,61 +1,123 @@
-// The admin data port. The admin endpoints do not exist yet (docs/design/frontend-api-needs.md),
-// so the only implementation is the typed mock in `src/mocks/admin.ts`. That module is loaded
-// only in development: in a production build `import.meta.env.DEV` is the constant `false`, the
-// import below is dead code, and no mock module or synthetic record reaches `dist/` (F-70).
+// The admin port: the routes of src/lease_rag/api/admin.py (P-15 PR-2; the "As built by the
+// backend" table in docs/design/frontend-api-needs.md). Every build uses the real client
+// (`src/api/admin.ts`). A development server started with VITE_ADMIN_MOCK=1 uses the typed mock
+// in `src/mocks/admin.ts` instead; that import sits behind `import.meta.env.DEV`, so in a
+// production build it is dead code and no mock module or synthetic record reaches `dist/` (F-70).
+//
+// Nothing here sends the acting user, a role, or a permission: the server takes them from the
+// session and checks every route again.
+import type { ApiResult } from '../api/client'
+import type { City } from '../api/session'
 
-export interface AdminCityRef {
-  readonly id: string
-  readonly code: string
-  readonly nameAr: string
+export interface Page<T> {
+  readonly items: readonly T[]
+  /** Opaque; passed back as `cursor` for the next page. `null` on the last page. */
+  readonly nextCursor: string | null
 }
 
 export interface CitySuggestion {
-  readonly city: AdminCityRef
+  readonly city: City
   /** 0 to 1, as the extraction method estimates it. */
   readonly confidence: number
+  /** The stored method code, for example `label_anchor`. */
   readonly method: string
+}
+
+/** The contract number as read from the document, for the administrator to confirm or fix. */
+export interface NumberReading {
+  readonly value: string
+  readonly page: number
+  readonly confidence: number
 }
 
 export interface PendingContract {
   readonly id: string
+  /** The provisional `DOC-…` number until the confirmation replaces it. */
   readonly contractNumber: string
   readonly pageCount: number
   readonly receivedAt: string
   readonly suggestion: CitySuggestion | null
+  readonly numberReading: NumberReading | null
 }
 
-export interface AdminCity extends AdminCityRef {
-  readonly name: string
+export interface ConfirmPending {
+  readonly cityId: string
+  readonly contractNumber: string
+  /** The contract this one renews (#26). Sent only when given. */
+  readonly renewsContractId?: string
+}
+
+export interface AttentionItem {
+  readonly contractId: string
+  readonly contractNumber: string
+  readonly city: City
+  readonly version: number
+  /** A code: `no_searchable_text`, or the error class of the last attempt. */
+  readonly reason: string
+  readonly since: string
+}
+
+export interface AdminCity extends City {
   readonly isSystem: boolean
+  readonly isActive: boolean
   readonly variants: readonly string[]
-  readonly contractCount: number
+}
+
+export interface NewCity {
+  readonly code: string
+  readonly name: string
+  readonly nameAr: string
+}
+
+/** Only the given fields are sent. Variants are only added (OPEN-5). */
+export interface CityChange {
+  readonly name?: string
+  readonly nameAr?: string
+  readonly isActive?: boolean
+  readonly addVariants?: readonly string[]
 }
 
 export interface AdminUser {
   readonly id: string
   readonly displayName: string
-  readonly username: string
   readonly isActive: boolean
-  readonly cities: readonly AdminCityRef[]
+  readonly cities: readonly City[]
+  /** Display names. Access is decided by permissions on the server. */
   readonly roles: readonly string[]
 }
 
-export interface AdminPort {
-  readonly loadPendingCityQueue: () => Promise<PendingContract[]>
-  readonly loadAssignableCities: () => Promise<AdminCityRef[]>
-  readonly loadAdminCities: () => Promise<AdminCity[]>
-  readonly loadAdminUsers: () => Promise<AdminUser[]>
-  readonly confirmCity: (
-    contractId: string,
-    cityId: string,
-  ) => Promise<{ contractId: string; city: AdminCityRef }>
+/** `isActive` needs user:manage; `cityIds` (the full set after the change) user:manage_cities. */
+export interface UserChange {
+  readonly isActive?: boolean
+  readonly cityIds?: readonly string[]
 }
 
-/** The admin port, or `null` when no implementation is available (production, for now). */
+export interface AdminPort {
+  /** True for the development mock: the screens then label their data as sample data. */
+  readonly mock: boolean
+  readonly listPending: (
+    cursor: string | null,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<Page<PendingContract>>>
+  readonly confirmPending: (contractId: string, body: ConfirmPending) => Promise<ApiResult<true>>
+  readonly listAttention: (
+    cursor: string | null,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<Page<AttentionItem>>>
+  /** Active cities a contract can be confirmed into, without the reserved one. */
+  readonly listAssignableCities: (signal?: AbortSignal) => Promise<ApiResult<City[]>>
+  readonly listAdminCities: (signal?: AbortSignal) => Promise<ApiResult<AdminCity[]>>
+  readonly createCity: (city: NewCity) => Promise<ApiResult<AdminCity>>
+  readonly updateCity: (cityId: string, change: CityChange) => Promise<ApiResult<AdminCity>>
+  readonly listUsers: (signal?: AbortSignal) => Promise<ApiResult<AdminUser[]>>
+  readonly updateUser: (userId: string, change: UserChange) => Promise<ApiResult<AdminUser>>
+}
+
 export async function loadAdminPort(): Promise<AdminPort | null> {
-  if (!import.meta.env.DEV) {
-    return null
+  if (import.meta.env.DEV && import.meta.env.VITE_ADMIN_MOCK === '1') {
+    const mock = await import('../mocks/admin')
+    return mock.mockAdminPort
   }
-  const mock = await import('../mocks/admin')
-  return mock.mockAdminPort
+  const real = await import('../api/admin')
+  return real.realAdminPort
 }

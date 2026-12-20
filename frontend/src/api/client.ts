@@ -8,7 +8,11 @@ export type ApiResult<T> =
   | { kind: 'ok'; data: T }
   | { kind: 'unauthorized' }
   | { kind: 'limited' }
+  /** 403: the server refused the action (no permission, or a change to oneself). */
+  | { kind: 'forbidden' }
   | { kind: 'notFound'; requestId?: string }
+  /** 409: a duplicate or a conflict. The body names nothing and is never shown. */
+  | { kind: 'conflict' }
   /** 422: the server rejected the request body. Its details are never shown. */
   | { kind: 'invalid' }
   | { kind: 'error'; requestId?: string }
@@ -47,7 +51,7 @@ function errorOf(requestId: string | undefined): { kind: 'error'; requestId?: st
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH'
   body?: unknown
   signal?: AbortSignal
 }
@@ -80,6 +84,12 @@ export async function request<T>(
     }
     if (response.status === 429) {
       return { kind: 'limited' }
+    }
+    if (response.status === 403) {
+      return { kind: 'forbidden' }
+    }
+    if (response.status === 409) {
+      return { kind: 'conflict' }
     }
     if (response.status === 404) {
       const requestId = await requestIdOf(response)

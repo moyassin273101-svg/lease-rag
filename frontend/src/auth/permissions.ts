@@ -42,6 +42,11 @@ export const ADMIN_TABS: readonly AdminTab[] = [
     label: 'العقود بانتظار المدينة',
     permissions: [PERMISSION.contractAssignCity],
   },
+  {
+    path: '/admin/attention',
+    label: 'بحاجة إلى متابعة',
+    permissions: [PERMISSION.contractAssignCity],
+  },
   { path: '/admin/cities', label: 'المدن', permissions: [PERMISSION.cityManage] },
   {
     path: '/admin/users',
