@@ -137,8 +137,9 @@ def test_the_seed_can_be_repeated(job_environment: pytest.MonkeyPatch, owner: Ow
 
     before = counts()
     # 6 dev users + the service principal; 6 + the administrator's reader_all (OPEN-16) + the
-    # service role; 10 contracts with one document, job, run, field and chunk each.
-    assert before == [7, 8, 4, 11, 10, 23, 10, 10, 10, 10, 10]
+    # service role; 10 contracts with one document, job, run and field each; 13 chunks (one
+    # each, plus the known search phrase of SYN-0002, SYN-0004 and SYN-0006, P-16 item F).
+    assert before == [7, 8, 4, 11, 10, 23, 10, 10, 10, 10, 13]
     assert seed.main() == 0
     assert seed.main() == 0
     assert counts() == before

@@ -79,6 +79,8 @@ async def main(out: Path) -> None:
     from lease_rag.config import Settings
     from lease_rag.dev.data import dev_id
     from lease_rag.infrastructure.db import Database
+    from lease_rag.api.search import tuning
+    from lease_rag.config import Settings
     from lease_rag.infrastructure.repositories import load_principal, search_chunks
     from lease_rag.search.text import query_terms
 
@@ -100,7 +102,7 @@ async def main(out: Path) -> None:
                 principal = await load_principal(tx)
                 assert principal is not None
                 hits = await search_chunks(
-                    tx, principal, query_terms(str(question["text"])), LIMIT
+                    tx, principal, query_terms(str(question["text"])), LIMIT, tuning(Settings())
                 )
             question["keyword"] = [[hit.contract_number, hit.page] for hit in hits]
             question["number"] = numbers[str(question["key"])]

@@ -122,9 +122,10 @@ def test_t31_a_running_job_opens_exactly_its_contract(ingest_sql: Sql, owner: Ow
     claim(ingest_sql)
     assert seen_contracts(ingest_sql) == {contract_id("SYN-0006")}
     with ingest_sql.transaction(SERVICE_FOLDER_SYNC):
-        # The contract row, its document, 3 pages, one run, one field, one chunk.
+        # The contract row, its document, 3 pages, one run, one field, two chunks (the seed gives
+        # SYN-0006 a known search phrase, P-16 item F).
         counts = [ingest_sql.fetchval(_COUNT[table]) for table in DERIVED]
-    assert counts == [1, 1, 3, 0, 1, 1, 1]
+    assert counts == [1, 1, 3, 0, 1, 1, 2]
     with ingest_sql.transaction(SERVICE_FOLDER_SYNC, commit=True):
         insert_chunk(ingest_sql, "SYN-0006", city_id("DAMMAM"))
     # A row for another contract is refused, whatever its city.
@@ -272,7 +273,8 @@ def test_t36_a_move_during_a_running_job_keeps_access_and_new_rows_take_the_new_
             == 2
         )
     with app_sql.transaction(user_id("city_b")):  # Dammam
-        assert app_sql.fetchval("SELECT count(*) FROM app.contract_chunks") == 2  # SYN-0006/7
+        # SYN-0006 (two: its known search phrase, P-16 item F) and SYN-0007.
+        assert app_sql.fetchval("SELECT count(*) FROM app.contract_chunks") == 3
     assert ingest_sql.call(SERVICE_FOLDER_SYNC, "SELECT ingest.finish_job($1, $2)", job, WORKER)
     assert seen_contracts(ingest_sql) == set()
 

@@ -124,8 +124,9 @@ def make_client(owner: Owner) -> ClientFactory:
     """Build an API instance on the real database. ``owner`` first, so the state is seeded."""
 
     @contextmanager
-    def _make(**overrides: Any) -> Iterator[TestClient]:
-        app = create_app(api_settings(**overrides))
+    def _make(embedder: Any = None, **overrides: Any) -> Iterator[TestClient]:
+        # embedder: the query embedder of hybrid search; None (the default) is keyword search.
+        app = create_app(api_settings(**overrides), embedder)
         with TestClient(app, raise_server_exceptions=False) as client:
             yield client
 

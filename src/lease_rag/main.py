@@ -5,6 +5,7 @@ Run with: ``uvicorn lease_rag.main:create_app --factory --no-access-log --ws non
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Final
 
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
@@ -21,6 +22,8 @@ from lease_rag.api.middleware import (
 from lease_rag.config import Settings
 from lease_rag.infrastructure.db import Database
 from lease_rag.log import configure_logging
+from lease_rag.ports.llm import EmbeddingProvider
+from lease_rag.providers.embedding import EmbeddingSettings, build_embedder
 from lease_rag.services.auth import DevAuthenticator, SessionService
 
 
@@ -40,10 +43,21 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         await database.close()
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build the API application from settings (read from the environment when not given)."""
+_FROM_ENVIRONMENT: Final = object()
+
+
+def create_app(
+    settings: Settings | None = None,
+    embedder: EmbeddingProvider | object | None = _FROM_ENVIRONMENT,
+) -> FastAPI:
+    """Build the API application from settings (read from the environment when not given).
+
+    ``embedder``: the query embedder of hybrid search; by default the one the ``LEASE_EMBEDDING_*``
+    settings name (none: keyword search only)."""
     settings = settings or Settings()
     configure_logging(settings.log_level)
+    if embedder is _FROM_ENVIRONMENT:
+        embedder = build_embedder(EmbeddingSettings())
 
     app = FastAPI(
         title="Lease-RAG API",
@@ -56,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=_lifespan,
     )
     app.state.settings = settings
+    app.state.embedder = embedder
 
     # Middleware added last runs first (outermost).
     if settings.cors_allowed_origins:

@@ -173,3 +173,15 @@ def test_the_repository_migrations_never_weaken_rls() -> None:
             forbidden_here = (*forbidden_here, "no force row level security")
         for forbidden in forbidden_here:
             assert forbidden not in text, (migration.name, forbidden)
+
+
+def test_two_migrations_with_one_number_are_refused(tmp_path: Path) -> None:
+    """Two stacked branches can each add the same number (P-16: 0027 twice); the runner refuses
+    the folder, and the repository's own folder has every number once."""
+    write(tmp_path, "0001_first.sql")
+    write(tmp_path, "0002_one.sql")
+    write(tmp_path, "0002_other.sql")
+    with pytest.raises(MigrationError, match="duplicates"):
+        load_migrations(tmp_path)
+    numbers = [path.name[:4] for path in REPOSITORY_MIGRATIONS.glob("*.sql")]
+    assert len(numbers) == len(set(numbers))

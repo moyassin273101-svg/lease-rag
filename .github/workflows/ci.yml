@@ -439,7 +439,7 @@ jobs:
           node-version: "24"
           # No dependency cache: a shared cache is a way for one run to influence another.
           package-manager-cache: false
-      - name: Start the development stack (db, migrate, seed, api)
+      - name: Start the development stack (db, migrate, seed, api, embeddings of the seed)
         run: |
           set -euo pipefail
           sh scripts/dev/init-env.sh
@@ -449,6 +449,7 @@ jobs:
           docker compose --env-file .env.dev run --rm migrate
           docker compose --env-file .env.dev run --rm seed
           docker compose --env-file .env.dev --profile api up --detach --wait api
+          docker compose --env-file .env.dev --profile api run --rm backfill-embeddings
       - name: Install locked frontend dependencies
         working-directory: frontend
         run: npm ci --ignore-scripts --no-fund --no-audit

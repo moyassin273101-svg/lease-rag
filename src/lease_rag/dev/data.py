@@ -62,6 +62,9 @@ class DevContract:
     renews: str | None = None
     suggested_city: str | None = None
     archived: bool = False
+    # A known searchable phrase (P-16 item F, frontend/e2e/README.md): a second chunk on page 2
+    # holds it, without the contract number, so a search for it has exactly one expected match.
+    phrase: str | None = None
 
 
 # Spelling variants are not seeded: the administrator adds them with authz.add_city_variant.
@@ -99,13 +102,46 @@ USERS: Final = (
     DevUser("inactive", "Inactive user (dev)", ("reader_all",), ("RIYADH",), is_active=False),
 )
 
+# Known searchable phrases of the seed (frontend/e2e/README.md lists them). Synthetic wording;
+# every word of a phrase occurs in no other seeded chunk.
+SEARCH_PHRASES: Final = {
+    "SYN-0002": "صيانة المصاعد الكهربائية على المؤجر طوال مدة الإيجار",
+    "SYN-0004": "تسليم مفاتيح المستودع الشمالي قبل نهاية الشهر",
+    "SYN-0006": "تأمين المبنى ضد الحريق يدفعه المستأجر سنويا",
+}
+
 CONTRACTS: Final = (
     DevContract("SYN-0001", "RIYADH", "renewed", "2023-01-01", "2023-12-31", 3),
-    DevContract("SYN-0002", "RIYADH", "active", "2024-01-01", "2034-12-31", 3, renews="SYN-0001"),
+    DevContract(
+        "SYN-0002",
+        "RIYADH",
+        "active",
+        "2024-01-01",
+        "2034-12-31",
+        3,
+        renews="SYN-0001",
+        phrase=SEARCH_PHRASES["SYN-0002"],
+    ),
     DevContract("SYN-0003", "RIYADH", "active", "2024-03-01", "2026-02-28", 2, ocr_pages=(2,)),
-    DevContract("SYN-0004", "JEDDAH", "active", "2024-06-01", "2025-05-31", 2),
+    DevContract(
+        "SYN-0004",
+        "JEDDAH",
+        "active",
+        "2024-06-01",
+        "2025-05-31",
+        2,
+        phrase=SEARCH_PHRASES["SYN-0004"],
+    ),
     DevContract("SYN-0005", "JEDDAH", "expired", "2022-06-01", "2023-05-31", 2),
-    DevContract("SYN-0006", "DAMMAM", "active", "2024-02-01", "2035-01-31", 3),
+    DevContract(
+        "SYN-0006",
+        "DAMMAM",
+        "active",
+        "2024-02-01",
+        "2035-01-31",
+        3,
+        phrase=SEARCH_PHRASES["SYN-0006"],
+    ),
     DevContract("SYN-0007", "DAMMAM", "active", "2024-09-01", "2025-08-31", 2, ocr_pages=(1, 2)),
     DevContract("SYN-0008", "MAKKAH", "active", "2024-04-01", "2025-03-31", 2),
     DevContract("SYN-0009", None, "active", "2024-10-01", "2025-09-30", 2, suggested_city="JEDDAH"),

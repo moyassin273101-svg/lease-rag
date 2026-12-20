@@ -73,7 +73,15 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
     assert not any(
         row["public_execute"] or row["prosecdef"] for row in rows if row["name"] in triggers
     )
-    functions = [row for row in rows if row["name"] not in triggers]
+    # app.search_keys (0026) feeds a generated column: plain IMMUTABLE, not SECURITY DEFINER,
+    # executable by its owner and the ingest role only.
+    helpers = {"app.search_keys"}
+    assert not any(
+        row["public_execute"] or row["prosecdef"] or row["app_execute"]
+        for row in rows
+        if row["name"] in helpers
+    )
+    functions = [row for row in rows if row["name"] not in triggers | helpers]
     assert len(functions) == 53
     for row in functions:
         assert not row["public_execute"], row["name"]
