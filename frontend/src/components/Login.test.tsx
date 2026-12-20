@@ -224,3 +224,49 @@ describe('change-password step (P-18) in the branded shell', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
   })
 })
+
+describe('session checks', () => {
+  it('ignores a /me answer that arrives after logout', async () => {
+    window.history.replaceState(null, '', '/contracts')
+    let release: (response: Response) => void = () => undefined
+    let meCalls = 0
+    stubApi({
+      [LIVE]: json({ status: 'ok' }),
+      [ME]: () => {
+        meCalls += 1
+        if (meCalls === 1) {
+          return jsonResponse({ ...ME_BODY, must_change_password: true })
+        }
+        // The check after the password change: held until after the logout.
+        return new Promise<Response>((resolve) => {
+          release = resolve
+        })
+      },
+      'POST /api/auth/password': () => new Response(null, { status: 204 }),
+      'POST /api/auth/logout': () => new Response(null, { status: 204 }),
+      [DEV_USERS]: json(DEV_USERS_BODY),
+    })
+    render(<App />)
+
+    fireEvent.change(await screen.findByLabelText('كلمة المرور الحالية'), {
+      target: { value: 'temporary-value-1' },
+    })
+    fireEvent.change(screen.getByLabelText('كلمة المرور الجديدة'), {
+      target: { value: 'a-new-long-password' },
+    })
+    fireEvent.change(screen.getByLabelText('تأكيد كلمة المرور الجديدة'), {
+      target: { value: 'a-new-long-password' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    await waitFor(() => {
+      expect(meCalls).toBe(2)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'تسجيل الخروج' }))
+    expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+
+    release(jsonResponse(ME_BODY))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.getByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'قارئ تجريبي' })).not.toBeInTheDocument()
+  })
+})

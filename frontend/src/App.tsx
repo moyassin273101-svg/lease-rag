@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 
 import { fetchMe, type Me } from './api/session'
@@ -51,12 +51,15 @@ function AppShell() {
   const [session, setSession] = useState<Session>({ state: 'loading' })
   // Raised after a login to ask the server again who is signed in.
   const [check, setCheck] = useState(0)
+  // Raised by logout: a /me answer from before it must not bring the signed-in shell back.
+  const generation = useRef(0)
 
   useEffect(() => {
     const controller = new AbortController()
+    const mine = generation.current
     let active = true
     void fetchMe(controller.signal).then((result) => {
-      if (!active) {
+      if (!active || mine !== generation.current) {
         return
       }
       if (result.kind === 'ok') {
@@ -77,6 +80,7 @@ function AppShell() {
     setCheck((count) => count + 1)
   }, [])
   const signedOut = useCallback(() => {
+    generation.current += 1
     setSession({ state: 'anonymous' })
   }, [])
 
