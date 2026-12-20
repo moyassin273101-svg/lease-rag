@@ -131,3 +131,15 @@ def test_embedder_image_matches_the_api_base_is_offline_and_not_root() -> None:
     assert service["read_only"] is True
     assert service["cap_drop"] == ["ALL"]
     assert "ports" not in service
+
+
+def test_f126_the_chat_model_of_compose_is_none_or_a_development_fake() -> None:
+    """F-126: compose passes LEASE_LLM_PROVIDER through (default none) only to an API that runs
+    as development, where the settings allow the fake; no other service gets a chat model."""
+    for name, service in services().items():
+        env = environment(service)
+        if name == "api":
+            assert env["LEASE_LLM_PROVIDER"] == "${LEASE_LLM_PROVIDER:-none}"
+            assert env["LEASE_ENVIRONMENT"] == "development"
+        else:
+            assert "LEASE_LLM_PROVIDER" not in env, name

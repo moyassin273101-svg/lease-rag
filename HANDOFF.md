@@ -116,6 +116,14 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### F-126 — e2e chat on the FakeProvider — 2026-12-20
+- Branch `fix/e2e-fake-llm` from `main`. `compose.yaml` `api`: `LEASE_LLM_PROVIDER: ${LEASE_LLM_PROVIDER:-none}`.
+  CI e2e: `LEASE_LLM_PROVIDER=fake` when starting `api`, `E2E_CHAT_MODEL=fake` for Playwright;
+  scenarios 8 and 17 fail on a 503 when `E2E_CHAT_MODEL` is set, and still skip locally without it.
+- Guard: `Settings` and `ChatModelSettings` refuse `fake` unless `LEASE_ENVIRONMENT` is development
+  or test (existing tests); new `test_f126_…` pins the passthrough to the development `api` only.
+- `frontend/e2e/README.md` §Chat. Verified by the CI e2e run (not run locally).
+
 ### P-17 — grounded chat with a hosted model (OpenAI-compatible), streaming, citations — 2026-12-20
 - Three stacked pull requests. Plan and results: `docs/design/phase7-plan.md`; decision
   [ADR-0014](docs/adr/0014-chat-model.md).
@@ -1163,4 +1171,4 @@ Newest first. One entry per executed prompt.
 | F-123 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |
 | F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | **Resolved (decision)** 2026-12-20, Architect: keep the direct grants on both limit tables; `.coderabbit.yaml` rule narrowed; `database-security.md` updated (§4 row) |
 | F-125 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered F-125 after F-123/F-124 on main | Open — backend decides whether to add the page endpoint |
-| F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | Open — backend/CI: set `LEASE_LLM_PROVIDER: fake` for the e2e stack (outside frontend/) |
+| F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | **Fixed** (2026-12-20, `fix/e2e-fake-llm`): compose passes `LEASE_LLM_PROVIDER` to the development `api` only (default `none`); the CI e2e job sets `fake` and `E2E_CHAT_MODEL`, so a 503 fails scenarios 8 and 17; the settings refuse `fake` outside development and test (tests) |
