@@ -25,8 +25,9 @@ answer, and a tool could mix an expired contract into an answer about the curren
 3. **Linking is suggested, then confirmed.** The system suggests a link when extracted fields
    point to the same property or unit and the same tenant. The link is written only when an
    authorized user confirms it through `authz.link_renewal` (a `SECURITY DEFINER` function like the
-   other `authz` functions: actor from the transaction context, permission re-checked, for example
-   `contract:link_renewal`, audit row in the same transaction). There is no automatic linking.
+   other `authz` functions: actor from the transaction context, permission re-checked
+   (`contract:assign_city`, decided 2026-12-16, F-120), audit row in the same transaction).
+   There is no automatic linking.
 4. **Tools default to active contracts.** A history mode follows the renewal chain. Every
    citation shows contract number, status, and page.
 5. **Access is per contract, also inside a chain.** RLS applies to each contract row on its own
