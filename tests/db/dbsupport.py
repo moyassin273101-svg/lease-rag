@@ -4,12 +4,13 @@ import asyncio
 import datetime
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
+import pytest
 from fastapi.testclient import TestClient
 
 from lease_rag.config import Settings
@@ -26,15 +27,43 @@ ORIGIN: Final = "http://testserver"
 TEST_DATABASE_SETTING: Final = "lease.test_database"
 
 
-def refusal_for_marker(value: str | None) -> str | None:
+# Only the database-level setting counts: setrole = 0 is "this database, any role". A role-level
+# setting (ALTER ROLE ... SET, or ALTER ROLE ... IN DATABASE ... SET) also changes
+# current_setting() for that role's sessions, so the session value is not read.
+DATABASE_SETTINGS_QUERY: Final = (
+    "SELECT s.setrole, s.setconfig FROM pg_catalog.pg_db_role_setting AS s"
+    " JOIN pg_catalog.pg_database AS d ON d.oid = s.setdatabase"
+    " WHERE d.datname = pg_catalog.current_database()"
+)
+_MARKER_ENTRY: Final = f"{TEST_DATABASE_SETTING}=on"
+
+
+def database_is_marked(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """True when the rows of DATABASE_SETTINGS_QUERY hold the marker at database level."""
+    return any(row["setrole"] == 0 and _MARKER_ENTRY in (row["setconfig"] or ()) for row in rows)
+
+
+def refusal_for_marker(marked: bool) -> str | None:
     """Why the suite refuses this database, or None when it is marked as a test database."""
-    if value == "on":
+    if marked:
         return None
     return (
         f"refusing to run: the database is not marked as a test database ({TEST_DATABASE_SETTING}"
-        " is not 'on'). The database tests wipe sessions and grants after every test. Mark a"
-        " TEST database with scripts/dev/mark-test-db.sh; never mark a demo database."
+        " is not 'on' at database level). The database tests wipe sessions and grants after every"
+        " test. Mark a TEST database with scripts/dev/mark-test-db.sh; never mark a demo database."
     )
+
+
+def refuse_unmarked_database(
+    fetch: Callable[[str], Sequence[Mapping[str, Any]]],
+    close: Callable[[], None],
+    stop: Callable[..., Any] = pytest.exit,
+) -> None:
+    """On the first connection, before any reset: stop the whole run on an unmarked database."""
+    refusal = refusal_for_marker(database_is_marked(fetch(DATABASE_SETTINGS_QUERY)))
+    if refusal:
+        close()
+        stop(refusal, returncode=4)
 
 
 LOGINS: Final = {

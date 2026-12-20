@@ -27,23 +27,65 @@ def dbsupport() -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("value", [None, "", "off", "true", "ON "])
-def test_an_unmarked_database_is_refused(value: str | None) -> None:
-    refusal = dbsupport().refusal_for_marker(value)
-    assert refusal is not None
-    assert "mark-test-db.sh" in refusal
+ROLE_OID: Final = 16384  # any role: a role-level setting has setrole <> 0
 
 
-def test_a_marked_database_is_accepted() -> None:
-    assert dbsupport().refusal_for_marker("on") is None
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [{"setrole": 0, "setconfig": ["lease.test_database=off"]}],
+        [{"setrole": 0, "setconfig": ["lease.test_database=true"]}],
+        [{"setrole": 0, "setconfig": None}],
+        # ALTER ROLE ... SET or ALTER ROLE ... IN DATABASE ... SET: current_setting() would say
+        # "on" in that role's sessions, but the database itself is not marked.
+        [{"setrole": ROLE_OID, "setconfig": ["lease.test_database=on"]}],
+    ],
+    ids=["no-settings", "off", "not-on", "null-config", "role-level-only"],
+)
+def test_an_unmarked_database_stops_the_run_before_anything_else(rows: list[dict]) -> None:
+    support = dbsupport()
+    calls: list[str] = []
+
+    def fetch(statement: str) -> list[dict]:
+        assert statement == support.DATABASE_SETTINGS_QUERY
+        calls.append("fetch")
+        return rows
+
+    def close() -> None:
+        calls.append("close")
+
+    # The real pytest.exit: it raises, so nothing after the guard (the owner's reset) can run.
+    with pytest.raises(pytest.exit.Exception) as stopped:
+        support.refuse_unmarked_database(fetch, close)
+    assert stopped.value.returncode == 4
+    assert "mark-test-db.sh" in str(stopped.value)
+    assert calls == ["fetch", "close"]
 
 
-def test_the_check_runs_on_the_first_connection_before_any_reset() -> None:
+def test_a_database_level_marker_is_accepted() -> None:
+    support = dbsupport()
+    rows = [
+        {"setrole": ROLE_OID, "setconfig": ["search_path=x"]},
+        {"setrole": 0, "setconfig": ["lease.other=1", "lease.test_database=on"]},
+    ]
+    calls: list[str] = []
+    support.refuse_unmarked_database(lambda _statement: rows, lambda: calls.append("close"))
+    assert calls == []
+
+
+def test_the_guard_reads_the_database_setting_not_the_session_value() -> None:
+    query = dbsupport().DATABASE_SETTINGS_QUERY
+    assert "pg_db_role_setting" in query
+    assert "current_database()" in query
+    assert "current_setting" not in query
+
+
+def test_extra_the_check_runs_on_the_first_connection_before_any_reset() -> None:
     conftest = (ROOT / "tests/db/conftest.py").read_text(encoding="utf-8")
     connect = conftest.index("def _connect(")
-    check = conftest.index("refusal_for_marker(", connect)
+    check = conftest.index("refuse_unmarked_database(sql.fetch", connect)
     assert check < conftest.index("def owner(")  # the owner's reset needs a connection first
-    assert "pytest.exit(refusal" in conftest
 
 
 def test_ci_marks_its_database_before_pytest_and_the_e2e_stack_is_not_marked() -> None:

@@ -296,7 +296,8 @@ services:
       # be the model of a staging or production deployment.
       LEASE_LLM_PROVIDER: ${LEASE_LLM_PROVIDER:-none}
     ports:
-      - "127.0.0.1:8000:8000"
+      # Loopback only. LEASE_API_PORT moves the host port, e.g. for a demo next to the dev stack.
+      - "127.0.0.1:${LEASE_API_PORT:-8000}:8000"
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]

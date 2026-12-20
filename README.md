@@ -324,10 +324,18 @@ cd frontend && npm run dev
 ```
 
 Open **http://127.0.0.1:5173** (http://localhost:5173 works too; both are trusted origins in
-development only). Stop it with
-`docker compose -p lease-rag-demo --env-file .env.dev --profile api down`. A demo and the test
-database of "Run it locally" cannot run at the same time with the default ports (5432, 8000):
-stop one first, or set `LEASE_DB_PORT` for one of them.
+development only). Stop it from the repository root (`npm run dev` left you in `frontend`):
+
+```sh
+cd ..
+docker compose -p lease-rag-demo --env-file .env.dev --profile api down
+```
+
+A demo and the stack of "Run it locally" both bind `127.0.0.1:5432` (database) and
+`127.0.0.1:8000` (API) by default. Either stop the other stack first, or give the demo its own
+host ports: put `LEASE_DB_PORT=55433` and `LEASE_API_PORT=8001` in front of **every** demo
+`docker compose` command above, and start the page with
+`LEASE_DEV_API_TARGET=http://127.0.0.1:8001 npm run dev`.
 
 On **Windows**, always use the container form below: the lock files are compiled for Linux and
 Python 3.12, so `pip install --require-hashes` on Windows is not supported. In Git Bash, prefix the
