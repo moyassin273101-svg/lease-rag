@@ -266,7 +266,7 @@ test('8. keyboard: login, menu, citation chip, Escape returns focus', async ({ p
   // message is the whole check; the chip part needs the FakeProvider (F-126).
   if ((await answered).status() === 503) {
     await expect(page.getByRole('alert')).toHaveText('المساعد غير متاح حالياً.')
-    return
+    test.skip(true, 'no chat model configured (LEASE_LLM_PROVIDER); the chip part needs the FakeProvider')
   }
 
   const chip = page.getByRole('button', { name: /^عرض العقد / }).first()
@@ -565,6 +565,8 @@ test('17. chat on the real API: a cited answer streams, the chip opens the passa
   const answers = page.locator('.message--assistant')
   await expect(answers).toHaveCount(2)
   await expect(answers.nth(1).locator('.message__cursor')).toHaveCount(0)
-  await expect(answers.nth(1).locator('.message__text')).not.toBeEmpty()
+  // The exact sentence of NO_INFORMATION (src/lease_rag/chat/grounding.py), with no citation.
+  await expect(answers.nth(1).locator('.message__text')).toHaveText('لا توجد معلومات كافية في العقود المتاحة لك.')
+  await expect(answers.nth(1).getByRole('button', { name: /^عرض العقد / })).toHaveCount(0)
   await expect(page.getByRole('alert')).toHaveCount(0)
 })

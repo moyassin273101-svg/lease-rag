@@ -20,7 +20,16 @@ interface UsersData {
   readonly cities: readonly City[]
 }
 
-async function readUsers(port: AdminPort, signal: AbortSignal): Promise<ApiResult<UsersData>> {
+/** Without user:manage_cities there is no city editor, so the city list is not asked for. */
+async function readUsersOnly(port: AdminPort, signal: AbortSignal): Promise<ApiResult<UsersData>> {
+  const users = await port.listUsers(signal)
+  return users.kind === 'ok' ? { kind: 'ok', data: { users: users.data, cities: [] } } : users
+}
+
+async function readUsersAndCities(
+  port: AdminPort,
+  signal: AbortSignal,
+): Promise<ApiResult<UsersData>> {
   const [users, cities] = await Promise.all([
     port.listUsers(signal),
     port.listAssignableCities(signal),
@@ -225,11 +234,14 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
  * `user:manage_cities`; the buttons follow /me, and the server checks each field again.
  */
 export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly onSessionEnded: () => void }) {
-  const { data, reload } = useAdminData(readUsers, onSessionEnded)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [noticeRound, setNoticeRound] = useState(0)
   const canSwitch = hasAnyPermission(me, [PERMISSION.userManage])
   const canSetCities = hasAnyPermission(me, [PERMISSION.userManageCities])
+  const { data, reload } = useAdminData(
+    canSetCities ? readUsersAndCities : readUsersOnly,
+    onSessionEnded,
+  )
+  const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRound, setNoticeRound] = useState(0)
 
   function done(message: string) {
     setNoticeRound((count) => count + 1)

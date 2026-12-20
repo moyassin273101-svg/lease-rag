@@ -203,6 +203,25 @@ describe('chat on POST /api/chat', () => {
     expect(chip).toHaveFocus()
   })
 
+  it('closes a panel opened from an answer that is then rejected', async () => {
+    const live = openStream()
+    stubApi(routesFor(READER, live.handler))
+    render(<App />)
+    await ask('سؤال')
+    act(() => {
+      live.send(sse('delta', { text: 'نص [1]' }) + sse('citations', [CITATION]))
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض العقد SYN-2001، صفحة ٤' }))
+    expect(screen.getByRole('region', { name: 'صفحة العقد' })).toBeInTheDocument()
+    act(() => {
+      live.send(sse('done', { request_id: 1 }))
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر إنشاء الإجابة')
+    expect(screen.queryByRole('region', { name: 'صفحة العقد' })).not.toBeInTheDocument()
+    expect(screen.queryByText(CITATION.snippet)).not.toBeInTheDocument()
+  })
+
   it('stops an answer: the request is aborted and the text kept as incomplete', async () => {
     const live = openStream()
     const fetchMock = stubApi(routesFor(READER, live.handler))
@@ -434,6 +453,15 @@ describe('trimHistory', () => {
 })
 
 describe('splitEvents', () => {
+  it('keeps a CR at a chunk end until the next chunk: a split CRLF loses nothing', () => {
+    const whole = 'event: delta\r\ndata: {"text":"x"}\r\n\r\n'
+    const first = splitEvents('event: delta\r')
+    expect(first.events).toEqual([])
+    const second = splitEvents(first.rest + '\ndata: {"text":"x"}\r\n\r\n')
+    expect(second.events).toEqual(splitEvents(whole).events)
+    expect(second.events).toEqual([{ event: 'delta', data: '{"text":"x"}' }])
+  })
+
   it('handles CRLF, multi-line data and an unfinished tail', () => {
     const { events, rest } = splitEvents('event: delta\r\ndata: {"text":\r\ndata: "x"}\r\n\r\nevent: done\ndata: {')
     expect(events).toEqual([{ event: 'delta', data: '{"text":\n"x"}' }])

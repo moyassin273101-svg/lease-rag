@@ -767,6 +767,15 @@ describe('users', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
   })
 
+  it('with user:manage only, the city list is not requested and the users stay manageable', async () => {
+    const fetchMock = stubApi(userRoutes(meWith(['user:manage']), { [CITIES]: json(ERROR_BODY, 403) }))
+    open('/admin/users')
+
+    expect(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(CITIES)
+  })
+
   it('a refused city list is a failed load, not a removal-only editor', async () => {
     stubApi(userRoutes(meWith(['user:manage_cities']), { [CITIES]: json(ERROR_BODY, 403) }))
     open('/admin/users')

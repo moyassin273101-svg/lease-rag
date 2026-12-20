@@ -106,7 +106,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const panelTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [question, setQuestion] = useState('')
-  const [selected, setSelected] = useState<Citation | null>(null)
+  const [selected, setSelected] = useState<{ answerId: string; citation: Citation } | null>(null)
   const chat = usePort(loadChatPort)
   const port = chat.state === 'ready' ? chat.port : null
   const inFlight = messages.filter(
@@ -191,6 +191,10 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     updateAnswer(answerId, (message) =>
       settle(message, controller.signal.aborted ? { kind: 'aborted' } : outcome),
     )
+    if (!controller.signal.aborted && outcome.kind !== 'done' && outcome.kind !== 'interrupted') {
+      // The answer was rejected: a panel opened from it must not keep showing its passage.
+      setSelected((current) => (current?.answerId === answerId ? null : current))
+    }
   }
 
   return (
@@ -218,7 +222,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
                     onStop={() => controllers.current.get(message.id)?.abort()}
                     onOpen={(citation, trigger) => {
                       panelTrigger.current = trigger
-                      setSelected(citation)
+                      setSelected({ answerId: message.id, citation })
                     }}
                   />
                 )}
@@ -263,7 +267,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         </button>
       </form>
 
-      {selected !== null && <CitationPanel citation={selected} onClose={closePanel} />}
+      {selected !== null && <CitationPanel citation={selected.citation} onClose={closePanel} />}
     </section>
   )
 }

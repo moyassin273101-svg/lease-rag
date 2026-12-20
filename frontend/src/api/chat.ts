@@ -95,9 +95,11 @@ interface RawEvent {
 
 /** Splits a Server-Sent Events text into events; returns them and the unfinished rest. */
 export function splitEvents(buffer: string): { events: RawEvent[]; rest: string } {
-  const normalized = buffer.replace(/\r\n?/g, '\n')
+  // A CR at the very end may be the first half of a CRLF split across chunks: keep it back.
+  const held = buffer.endsWith('\r') ? '\r' : ''
+  const normalized = buffer.slice(0, buffer.length - held.length).replace(/\r\n?/g, '\n')
   const blocks = normalized.split('\n\n')
-  const rest = blocks.pop() ?? ''
+  const rest = (blocks.pop() ?? '') + held
   const events: RawEvent[] = []
   for (const block of blocks) {
     let event = 'message'
