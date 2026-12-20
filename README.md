@@ -277,6 +277,13 @@ Settings are environment variables with the `LEASE_` prefix; `.env.example` list
 application does not read a `.env` file by itself. Without `LEASE_DB_HOST` the API starts with the
 health endpoints only.
 
+**Password login (P-18, interim).** With `LEASE_PASSWORD_LOGIN=true` the API serves
+`POST /api/auth/login` and `POST /api/auth/password`, and the development login is not mounted.
+An administrator gives a user a temporary password with
+`docker compose --env-file .env.dev run --rm bootstrap set-password --email <address> --login-name <name>`
+(it prints the password once, to the terminal only) or with `POST /api/admin/users/{id}/password`.
+The user must change it at first sign-in. Plan: `docs/design/p18-password-login-plan.md`.
+
 ## How the page reaches the API
 
 The page calls the API on its own origin under `/api`. The development server forwards `/api` to

@@ -24,11 +24,16 @@ class MeOut(BaseModel):
     display_name: str
     cities: list[CityOut]
     permissions: list[str]
+    # P-18: a temporary password must be replaced before anything else is allowed.
+    must_change_password: bool = False
 
 
 @router.get("/me")
 async def me(
-    context: Annotated[RequestContext, Depends(require_session(), scope="function")],
+    context: Annotated[
+        RequestContext,
+        Depends(require_session(while_password_change_pending=True), scope="function"),
+    ],
 ) -> MeOut:
     cities = await list_user_cities(context.tx)
     return MeOut(
@@ -40,4 +45,5 @@ async def me(
         ],
         # Shown so the UI can hide what the user cannot do. The server decides again each time.
         permissions=sorted(context.principal.permissions),
+        must_change_password=context.password_change_required,
     )

@@ -117,6 +117,19 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-18 — interim username and password login — 2026-12-20
+- Branch `feat/p18-password-login`. Plan `docs/design/p18-password-login-plan.md`; ADR-0012
+  addendum (Entra ID still required before real data).
+- Migration `0030_password_login.sql`: `app.user_credentials` (RLS ENABLE+FORCE, 6 policies),
+  `authz.*` definer functions for login, rehash, set, change. argon2-cffi 25.1.0 (MIT) added to the
+  lock files with its three dependencies (MIT, MIT-0, BSD-3-Clause).
+- API: `POST /api/auth/login`, `POST /api/auth/password`, `POST /api/admin/users/{id}/password`;
+  a user with a temporary password reaches only `/me`, logout and the change endpoint (403
+  otherwise). Bootstrap `set-password`. Frontend login form and change screen; E2E
+  `e2e/password.spec.ts` (runs when `E2E_PASSWORD_USER` and `E2E_PASSWORD_TEMP` are set).
+- Verification: ruff, mypy, unit and DB suites, frontend lint, typecheck, Vitest (see PR).
+- Not done: breached-password list (optional later); password E2E is not in CI yet.
+
 ### P-17 — grounded chat with a hosted model (OpenAI-compatible), streaming, citations — 2026-12-20
 - Three stacked pull requests. Plan and results: `docs/design/phase7-plan.md`; decision
   [ADR-0014](docs/adr/0014-chat-model.md).

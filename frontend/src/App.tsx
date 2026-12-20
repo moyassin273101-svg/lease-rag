@@ -11,6 +11,7 @@ import {
   PERMISSION,
 } from './auth/permissions'
 import { Account } from './components/Account'
+import { ChangePasswordScreen } from './components/ChangePasswordScreen'
 import { ContractsList } from './components/ContractsList'
 import { Header } from './components/Header'
 import { LoginScreen } from './components/LoginScreen'
@@ -80,7 +81,14 @@ function AppShell() {
   return (
     <div className="shell">
       <Header />
-      {session.state === 'signed-in' ? (
+      {session.state === 'signed-in' && session.me.mustChangePassword ? (
+        // P-18: a temporary password. The server refuses everything but /me, the change and
+        // logout until it is replaced, so nothing else is shown.
+        <main className="shell__main">
+          <Account me={session.me} onSignedOut={signedOut} />
+          <ChangePasswordScreen required onChanged={signedIn} onSessionEnded={signedOut} />
+        </main>
+      ) : session.state === 'signed-in' ? (
         <div className="shell__body">
           <MainNav me={session.me} />
           <main className="shell__main">
@@ -114,6 +122,16 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
       <Route path="/" element={<Navigate to="/contracts" replace />} />
       <Route path="/login" element={<Navigate to="/contracts" replace />} />
       <Route
+        path="/account/password"
+        element={
+          <ChangePasswordScreen
+            required={false}
+            onChanged={() => {}}
+            onSessionEnded={onSessionEnded}
+          />
+        }
+      />
+      <Route
         path="/contracts"
         element={
           canReadContracts(me) ? (
@@ -142,11 +160,11 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           canSearch(me) ? <SearchScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
         }
       />
-      <Route path="/chat" element={canUseChat(me) ? <ChatScreen onSessionEnded={onSessionEnded} /> : <NoPermission />} />
       <Route
-        path="/admin"
-        element={canManageAdmin(me) ? <AdminPage me={me} /> : <NoPermission />}
-      >
+        path="/chat"
+        element={canUseChat(me) ? <ChatScreen onSessionEnded={onSessionEnded} /> : <NoPermission />}
+      />
+      <Route path="/admin" element={canManageAdmin(me) ? <AdminPage me={me} /> : <NoPermission />}>
         <Route index element={<AdminIndex me={me} />} />
         <Route
           path="pending"
@@ -171,7 +189,11 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
         <Route
           path="cities"
           element={
-            hasAnyPermission(me, [PERMISSION.cityManage]) ? <CityListScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
+            hasAnyPermission(me, [PERMISSION.cityManage]) ? (
+              <CityListScreen onSessionEnded={onSessionEnded} />
+            ) : (
+              <NoPermission />
+            )
           }
         />
         <Route

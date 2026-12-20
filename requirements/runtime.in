@@ -7,3 +7,5 @@ pydantic
 pydantic-settings
 # Database driver (approved by name in P-12; Apache-2.0).
 asyncpg
+# Password hashing, argon2id (approved by name in P-18; MIT, see docs/design/p18-password-login-plan.md).
+argon2-cffi

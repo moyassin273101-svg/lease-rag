@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 
 import { logout, type Me } from '../api/session'
 
@@ -24,9 +25,12 @@ export function Account({ me, onSignedOut }: AccountProps) {
         <h2 id="account-title" className="panel__title">
           <bdi>{me.displayName}</bdi>
         </h2>
-        <button type="button" className="button" disabled={busy} onClick={() => void signOut()}>
-          تسجيل الخروج
-        </button>
+        <div className="account__actions">
+          {!me.mustChangePassword && <Link to="/account/password">تغيير كلمة المرور</Link>}
+          <button type="button" className="button" disabled={busy} onClick={() => void signOut()}>
+            تسجيل الخروج
+          </button>
+        </div>
       </div>
       {me.cities.length === 0 ? (
         <p className="muted">لا توجد مدن مسندة إليك.</p>

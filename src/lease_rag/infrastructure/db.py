@@ -18,6 +18,7 @@ transaction-local context.
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -124,6 +125,32 @@ class AuthGateway:
 
     async def end_session(self, token_hash: bytes) -> None:
         await self._call("SELECT authz.end_session($1)", token_hash)
+
+    async def password_credentials(self, login_name: str) -> "PasswordCredentials | None":
+        """The stored hash of an active person's login name; None for every other case."""
+        async with self._pool.acquire() as connection, connection.transaction():
+            row = await connection.fetchrow(
+                "SELECT user_id, password_hash, must_change FROM authz.password_credentials($1)",
+                login_name,
+            )
+        if row is None:
+            return None
+        return PasswordCredentials(row["user_id"], row["password_hash"], row["must_change"])
+
+    async def complete_password_login(self, user_id: UUID) -> bool:
+        return bool(await self._call("SELECT authz.complete_password_login($1)", user_id))
+
+    async def rehash_password(self, user_id: UUID, old_hash: str, new_hash: str) -> None:
+        await self._call("SELECT authz.rehash_password($1, $2, $3)", user_id, old_hash, new_hash)
+
+
+@dataclass(frozen=True)
+class PasswordCredentials:
+    """What the login needs from ``app.user_credentials``. Never logged."""
+
+    user_id: UUID
+    password_hash: str
+    must_change: bool
 
 
 class Database:

@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type SyntheticEvent } from 'react'
 
-import { devLogin, fetchDevUsers, type DevUser } from '../api/session'
+import { devLogin, fetchDevUsers, passwordLogin, type DevUser } from '../api/session'
 
-type Users = { state: 'loading' } | { state: 'unavailable' } | { state: 'ready'; users: DevUser[] }
+type Mode =
+  | { state: 'loading' }
+  | { state: 'unavailable' }
+  | { state: 'password' }
+  | { state: 'dev'; users: DevUser[] }
 type Problem = 'failed' | 'limited' | null
 
 const PROBLEMS: Record<Exclude<Problem, null>, string> = {
@@ -15,23 +19,30 @@ interface LoginScreenProps {
 }
 
 /**
- * Development login (ADR-0012): pick one of the synthetic users. The list comes from the API and
- * exists only where the development login is switched on; anywhere else this screen says that
- * signing in is not available.
+ * The login. Where the development login is switched on, the API lists synthetic users to pick
+ * (ADR-0012); where it is not (404), the interim username and password form (P-18). Every
+ * refusal shows the same message: the screen never says whether the name exists.
  */
 export function LoginScreen({ onSignedIn }: LoginScreenProps) {
-  const [users, setUsers] = useState<Users>({ state: 'loading' })
+  const [mode, setMode] = useState<Mode>({ state: 'loading' })
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<Problem>(null)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
     let active = true
     void fetchDevUsers(controller.signal).then((result) => {
-      if (active) {
-        setUsers(
-          result.kind === 'ok' ? { state: 'ready', users: result.data } : { state: 'unavailable' },
-        )
+      if (!active) {
+        return
+      }
+      if (result.kind === 'ok') {
+        setMode({ state: 'dev', users: result.data })
+      } else if (result.kind === 'notFound') {
+        setMode({ state: 'password' })
+      } else {
+        setMode({ state: 'unavailable' })
       }
     })
     return () => {
@@ -40,11 +51,26 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
     }
   }, [])
 
-  async function signIn(username: string) {
+  async function signInAs(name: string) {
     setBusy(true)
     setProblem(null)
-    const result = await devLogin(username)
+    const result = await devLogin(name)
     setBusy(false)
+    if (result.kind === 'ok') {
+      onSignedIn()
+    } else {
+      setProblem(result.kind === 'limited' ? 'limited' : 'failed')
+    }
+  }
+
+  async function submit(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setProblem(null)
+    const result = await passwordLogin(username.trim(), password)
+    setBusy(false)
+    // The password never stays in the page's memory longer than the request.
+    setPassword('')
     if (result.kind === 'ok') {
       onSignedIn()
     } else {
@@ -57,21 +83,60 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
       <h2 id="login-title" className="panel__title">
         تسجيل الدخول
       </h2>
-      {users.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
-      {users.state === 'unavailable' && (
+      {mode.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
+      {mode.state === 'unavailable' && (
         <p className="muted">تسجيل الدخول غير متاح في هذه البيئة.</p>
       )}
-      {users.state === 'ready' && (
+      {mode.state === 'password' && (
+        <form className="login__form" onSubmit={(event) => void submit(event)}>
+          <p className="login__note">بيانات تجريبية غير حقيقية.</p>
+          <label className="field">
+            <span className="form__label">اسم المستخدم</span>
+            <input
+              className="form__input"
+              name="username"
+              autoComplete="username"
+              dir="ltr"
+              required
+              maxLength={64}
+              value={username}
+              onChange={(event) => {
+                setUsername(event.target.value)
+              }}
+            />
+          </label>
+          <label className="field">
+            <span className="form__label">كلمة المرور</span>
+            <input
+              className="form__input"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              dir="ltr"
+              required
+              maxLength={128}
+              value={password}
+              onChange={(event) => {
+                setPassword(event.target.value)
+              }}
+            />
+          </label>
+          <button type="submit" className="button" disabled={busy}>
+            دخول
+          </button>
+        </form>
+      )}
+      {mode.state === 'dev' && (
         <>
           <p className="login__note">بيئة التطوير فقط: مستخدمون تجريبيون وبيانات غير حقيقية.</p>
           <ul className="login__users">
-            {users.users.map((user) => (
+            {mode.users.map((user) => (
               <li key={user.username}>
                 <button
                   type="button"
                   className="button"
                   disabled={busy}
-                  onClick={() => void signIn(user.username)}
+                  onClick={() => void signInAs(user.username)}
                 >
                   <bdi>{user.displayName}</bdi>
                 </button>
