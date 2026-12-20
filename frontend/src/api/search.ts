@@ -142,6 +142,9 @@ export class RealSearchClient implements SearchClient {
         return { kind: 'invalid' }
       // No route (a stack without PR #17) or an unexpected 404: a generic error that keeps the
       // server's request ID for support.
+      case 'forbidden':
+      case 'conflict':
+        return { kind: 'error' }
       case 'notFound':
       case 'error':
         return result.requestId === undefined

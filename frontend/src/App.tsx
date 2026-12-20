@@ -20,6 +20,7 @@ import { ChatScreen } from './screens/ChatScreen'
 import { CityListScreen } from './screens/CityListScreen'
 import { ContractDetailScreen } from './screens/ContractDetail'
 import { NoPermission, NotFound } from './screens/Messages'
+import { NeedsAttention } from './screens/NeedsAttention'
 import { PendingCityQueue } from './screens/PendingCityQueue'
 import { SearchScreen } from './screens/SearchScreen'
 import { UsersScreen } from './screens/UsersScreen'
@@ -126,7 +127,10 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
         path="/contracts/:id"
         element={
           canReadContracts(me) ? (
-            <ContractDetailScreen onSessionEnded={onSessionEnded} />
+            <ContractDetailScreen
+              onSessionEnded={onSessionEnded}
+              showVersions={hasAnyPermission(me, [PERMISSION.contractAssignCity])}
+            />
           ) : (
             <NoPermission />
           )
@@ -148,7 +152,17 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           path="pending"
           element={
             hasAnyPermission(me, [PERMISSION.contractAssignCity]) ? (
-              <PendingCityQueue />
+              <PendingCityQueue onSessionEnded={onSessionEnded} />
+            ) : (
+              <NoPermission />
+            )
+          }
+        />
+        <Route
+          path="attention"
+          element={
+            hasAnyPermission(me, [PERMISSION.contractAssignCity]) ? (
+              <NeedsAttention onSessionEnded={onSessionEnded} />
             ) : (
               <NoPermission />
             )
@@ -157,14 +171,14 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
         <Route
           path="cities"
           element={
-            hasAnyPermission(me, [PERMISSION.cityManage]) ? <CityListScreen /> : <NoPermission />
+            hasAnyPermission(me, [PERMISSION.cityManage]) ? <CityListScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
           }
         />
         <Route
           path="users"
           element={
             hasAnyPermission(me, [PERMISSION.userManage, PERMISSION.userManageCities]) ? (
-              <UsersScreen />
+              <UsersScreen me={me} onSessionEnded={onSessionEnded} />
             ) : (
               <NoPermission />
             )

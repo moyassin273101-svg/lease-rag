@@ -175,3 +175,91 @@ describe('contract detail', () => {
     expect(await screen.findByRole('heading', { name: /SYN-3001/ })).toBeInTheDocument()
   })
 })
+
+describe('contract status and versions', () => {
+  const VERSIONS = `GET /api/contracts/${ID}/versions`
+  const ASSIGNER = { ...READER, permissions: ['contract:read', 'contract:assign_city'] }
+
+  it.each([
+    ['active', 'ساري'],
+    ['expired', 'منتهي'],
+  ])('shows the %s status as a badge', async (status, label) => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, status, renewed_by: null }) }))
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    expect(screen.getByText(label, { selector: '.badge' })).toBeInTheDocument()
+  })
+
+  it('links the renewing contract only when the API returns renewed_by', async () => {
+    stubApi(
+      base({
+        [DETAIL]: json({
+          ...CONTRACT,
+          status: 'renewed',
+          renewed_by: { contract_id: OTHER_ID, contract_number: 'SYN-3002' },
+        }),
+      }),
+    )
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    expect(screen.getByText(/منتهي — تم تجديده بعقد رقم/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'SYN-3002' })).toHaveAttribute(
+      'href',
+      `/contracts/${OTHER_ID}`,
+    )
+  })
+
+  it('names no renewing contract when renewed_by is null', async () => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, status: 'renewed', renewed_by: null }) }))
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    expect(screen.getByText('منتهي — تم تجديده')).toBeInTheDocument()
+    expect(screen.queryByText(/بعقد رقم/)).not.toBeInTheDocument()
+  })
+
+  it('lists previous versions for a holder of contract:assign_city', async () => {
+    stubApi({
+      ...base({ [DETAIL]: json(CONTRACT) }),
+      [ME]: json(ASSIGNER),
+      [VERSIONS]: json({
+        items: [
+          { version: 2, received_at: '2026-12-01T10:00:00Z', page_count: 14, state: 'current' },
+          { version: 1, received_at: '2026-06-01T10:00:00Z', page_count: 12, state: 'previous' },
+        ],
+      }),
+    })
+    open(`/contracts/${ID}`)
+
+    const list = await screen.findByRole('list', { name: 'نسخ المستند' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('النسخة ٢: النسخة الحالية')
+    expect(items[1]).toHaveTextContent('النسخة ١: نسخة سابقة')
+    expect(items[1]).toHaveTextContent('١ يونيو ٢٠٢٦')
+  })
+
+  it('does not ask for versions without contract:assign_city', async () => {
+    const fetchMock = stubApi(base({ [DETAIL]: json(CONTRACT) }))
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    expect(calls(fetchMock)).not.toContain(VERSIONS)
+    expect(screen.queryByRole('heading', { name: 'نسخ المستند' })).not.toBeInTheDocument()
+  })
+
+  it('hides the versions section when the server refuses it', async () => {
+    stubApi({
+      ...base({ [DETAIL]: json(CONTRACT) }),
+      [ME]: json(ASSIGNER),
+      [VERSIONS]: json(NOT_FOUND_BODY, 404),
+    })
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    await screen.findByText('بداية السريان')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByRole('heading', { name: 'نسخ المستند' })).not.toBeInTheDocument()
+  })
+})
