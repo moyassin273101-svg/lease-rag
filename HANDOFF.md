@@ -127,8 +127,8 @@ Newest first. One entry per executed prompt.
 - **PR-2, branch `feat/phase7-chat-api`**: `POST /api/chat` (SSE: `delta`, `citations`, `done`,
   `error`; stateless; `contract:read` or `contract:read_all`); hybrid search in the caller's
   transaction with the `read_all` audit of `/search`; no passage → no model call; streamed
-  citation check (nothing sent before a valid citation, invalid ones removed, none → «لا توجد
-  معلومات كافية…»); limits in the new table `app.chat_limit_state` (migration 0028: 10/min,
+  citation check per sentence (since the #29 review: an uncited sentence is dropped, invalid
+  indexes removed, none cited → «لا توجد معلومات كافية…»); limits in the new table `app.chat_limit_state` (migration 0028: 10/min,
   2 in flight, 200k tokens/day, 60 s, disconnect stops the model; 429 audited); F-118 (query
   embedding runs in parallel with the keyword candidates); `GET /api/cities` for
   `user:manage_cities` through the new function `authz.list_active_cities()` (migration 0029).
@@ -137,6 +137,14 @@ Newest first. One entry per executed prompt.
 - Images and downloads: `ghcr.io/ggml-org/llama.cpp:server-v1.2.0@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca`
   and the two Qwen3 GGUF files (7.53 GB), approved 2026-12-20, used for the spike and removed.
 - Compose project `lease-rag-p17` (port 55435).
+- Review history: #30 (PR-2) was merged into its base `feat/phase7-llm`, not `main`, so its code
+  reached #29 without its own CodeRabbit review (rule added to §4). The 11 CodeRabbit threads of
+  #29 were fixed in `e6bcff4` and resolved.
+- **#29 merged without CodeRabbit full review** (the review limit was reached when it was
+  requested); post-merge review done in PR-3, branch `docs/phase7-eval-docs`, covering
+  `src/lease_rag/api/chat.py`, the chat limits, migrations 0028/0029 and
+  `authz.list_active_cities()` (result: pending — the CodeRabbit CLI is not installed here, so
+  the review is requested on PR-3).
 
 ### P-19F — Frontend: admin screens on the real admin API — 2026-12-20
 - Branch `feat/frontend-admin-real` from `origin/main`. Changed only `frontend/`,
