@@ -11,14 +11,16 @@ shell), whose only privilege is to execute the three ``authz.bootstrap_*`` funct
 ``grant-read-all`` only for the administrator (OPEN-16). Every call is audited by the database.
 
 Prints and logs the result code only, never the address or the name. ``set-password`` makes a
-temporary password, hashes it here (argon2id), and prints it once to the terminal (standard
-output, not the log) after the database accepted it; it must be changed at the first login.
+temporary password, hashes it here (argon2id), and writes it once to the controlling terminal
+(``/dev/tty``; never standard output, a file or the log) after the database accepted it; it must
+be changed at the first login. Without an interactive terminal it refuses before any change.
 Exit code 0 for ``ok``, 1 for any refusal, 2 for a usage error.
 """
 
 import argparse
 import asyncio
 import logging
+import os
 import sys
 from collections.abc import Sequence
 
@@ -84,23 +86,42 @@ async def run(
     return str(result)
 
 
+def _open_terminal() -> int | None:
+    """The controlling terminal, write-only, when standard output is an interactive terminal;
+    else None. The temporary password goes there, not to standard output."""
+    if not sys.stdout.isatty():
+        return None
+    try:
+        return os.open("/dev/tty", os.O_WRONLY | os.O_NOCTTY)
+    except OSError:
+        return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     configure_logging("INFO")
     arguments = parse_arguments(sys.argv[1:] if argv is None else argv)
-    if arguments.command == "set-password" and not sys.stdout.isatty():
-        # The temporary password is shown once, to a person at a terminal: never to a pipe, a
-        # file or a CI log. Refuse before anything changes in the database.
-        sys.stderr.write(
-            "set-password shows the temporary password only on an interactive terminal; "
-            "run it in a terminal (docker compose run with a TTY), not with its output redirected\n"
-        )
-        return 2
-    temporary = temporary_password() if arguments.command == "set-password" else None
-    result = asyncio.run(run(BootstrapSettings(), arguments, temporary))
-    logger.info("bootstrap %s: %s", arguments.command, result)
-    if result == "ok" and temporary is not None:
-        # To the operator's terminal only; never to the log.
-        sys.stdout.write(f"temporary password (shown once; change it at login): {temporary}\n")
+    terminal: int | None = None
+    if arguments.command == "set-password":
+        terminal = _open_terminal()
+        if terminal is None:
+            # The temporary password is shown once, to a person at a terminal: never to a pipe,
+            # a file or a CI log. Refuse before anything changes in the database.
+            sys.stderr.write(
+                "set-password shows the temporary password only on an interactive terminal; "
+                "run it in a terminal (docker compose run with a TTY), "
+                "not with its output redirected\n"
+            )
+            return 2
+    try:
+        temporary = temporary_password() if terminal is not None else None
+        result = asyncio.run(run(BootstrapSettings(), arguments, temporary))
+        logger.info("bootstrap %s: %s", arguments.command, result)
+        if result == "ok" and terminal is not None and temporary is not None:
+            notice = f"temporary password (shown once; change it at login): {temporary}\n"
+            os.write(terminal, notice.encode())
+    finally:
+        if terminal is not None:
+            os.close(terminal)
     return 0 if result == "ok" else 1
 
 

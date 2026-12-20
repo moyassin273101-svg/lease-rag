@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import logging
+import os
 
 import pytest
 
@@ -67,15 +68,18 @@ def test_set_password_prints_the_temporary_password_once_and_logs_only_the_code(
 
     monkeypatch.setattr(bootstrap, "run", fake_run)
     monkeypatch.setattr(bootstrap, "BootstrapSettings", lambda: None)
-    monkeypatch.setattr(bootstrap.sys.stdout, "isatty", lambda: True)
+    read_end, write_end = os.pipe()  # stands in for /dev/tty
+    monkeypatch.setattr(bootstrap, "_open_terminal", lambda: write_end)
     argv = ["set-password", "--email", ADDRESS, "--login-name", "first.admin"]
     with caplog.at_level(logging.INFO):
         assert bootstrap.main(argv) == 0
     temporary = received[0]
     assert temporary is not None
     assert len(temporary) == 20
-    out = capsys.readouterr().out
-    assert out.count(temporary) == 1
+    with os.fdopen(read_end) as terminal:  # main closed the write end
+        shown = terminal.read()
+    assert shown.count(temporary) == 1
+    assert temporary not in "".join(capsys.readouterr())
     for secret in (temporary, ADDRESS, "first.admin"):
         assert secret not in caplog.text
 
