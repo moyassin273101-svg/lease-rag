@@ -104,7 +104,9 @@ export async function request<T>(
     let body: unknown = null
     if (response.status !== 204) {
       try {
-        body = await response.json()
+        // An empty success body is `null` for the parser (a 200 with only a cookie, for example).
+        const text = await response.text()
+        body = text.trim() === '' ? null : JSON.parse(text)
       } catch {
         // A body that is not JSON: an error, but keep the server's request ID for support.
         return errorOf(await requestIdOf(response))

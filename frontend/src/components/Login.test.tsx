@@ -83,6 +83,26 @@ describe('login form', () => {
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0)
   })
 
+  it.each([
+    ['an empty 200', () => new Response('', { status: 200 })],
+    ['a 200 with {must_change_password: false}', () => jsonResponse({ must_change_password: false })],
+  ])('accepts %s as a successful login', async (_name, answer) => {
+    let signedIn = false
+    stubApi({
+      ...anonymous(),
+      [ME]: () => (signedIn ? jsonResponse(ME_BODY) : jsonResponse({}, 401)),
+      [LOGIN]: () => {
+        signedIn = true
+        return answer()
+      },
+      'GET /api/contracts?limit=20': json({ items: [], next_cursor: null }),
+    })
+    render(<App />)
+    await fillAndSubmit('m.ahmed', 'secret-pass')
+    expect(await screen.findByRole('heading', { name: 'قارئ تجريبي' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it.each([401, 422])(
     'a %i says the same thing for an unknown user and a wrong password, and clears the password',
     async (status) => {

@@ -106,8 +106,28 @@ export function devLogin(username: string): Promise<ApiResult<true>> {
  * session cookie on success; one 401 for an unknown user and a wrong password alike; 429 when
  * limited. The password is never kept by the frontend beyond the form field.
  */
-export function passwordLogin(username: string, password: string): Promise<ApiResult<true>> {
-  return request('/auth/login', done, { method: 'POST', body: { username, password } })
+export interface LoginOutcome {
+  /** True when the server asks for a new password before anything else (#37). */
+  readonly mustChangePassword: boolean
+}
+
+/** No body (204, or 200 with an empty body), or `{must_change_password: boolean}`. */
+export function parseLoginOutcome(body: unknown): LoginOutcome | null {
+  if (body === null) {
+    return { mustChangePassword: false }
+  }
+  if (!isRecord(body)) {
+    return null
+  }
+  const flag = body['must_change_password']
+  if (flag === undefined) {
+    return { mustChangePassword: false }
+  }
+  return typeof flag === 'boolean' ? { mustChangePassword: flag } : null
+}
+
+export function passwordLogin(username: string, password: string): Promise<ApiResult<LoginOutcome>> {
+  return request('/auth/login', parseLoginOutcome, { method: 'POST', body: { username, password } })
 }
 
 export function logout(): Promise<ApiResult<true>> {
