@@ -7,8 +7,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import pytest
-from concurrency import Call, blocked_on_lock, connections, interleave
+from concurrency import Call, begin, blocked_on_lock, connections, interleave
 from dbsupport import Owner, Sql, city_id, contract_id, user_id
 from test_ingest_pipeline import (
     ITEM,
@@ -73,36 +74,64 @@ def test_two_links_that_close_a_cycle_together_cannot_both_commit(
 CONFIRM_RENEWAL = "SELECT authz.confirm_renewal($1, $2, 'SYN-9009', $3)"
 
 
-def test_a_confirmation_with_a_renewal_and_a_link_to_the_same_old_contract(
+ADVISORY = "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('contract.link_renewal'))"
+PROBE = "SELECT authz.confirm_contract($1, $2, 'SYN-9008')"
+
+
+async def _confirmation_waits_on_the_advisory_lock(holder: Call, old: Any) -> tuple[Any, Any]:
+    """``holder`` keeps the links' advisory lock; a confirmation with a renewal then waits.
+    While it waits, a third connection asks for the pending row (``authz.confirm_contract``
+    takes no advisory lock) with a short lock timeout: the row must be free, because every path
+    takes the advisory lock before any row (review of #26). With the old order (row, then
+    advisory lock) the waiting confirmation already holds the row and the probe times out.
+    Returns the holder's answer and the confirmation's answer."""
+    admin = user_id("admin")
+    async with contextlib.AsyncExitStack() as stack:
+        h, c, probe, observer = await connections(stack, "app", 4)
+        th = await begin(h, holder.user)
+        held = await h.fetchval(holder.statement, *holder.arguments)
+        tc = await begin(c, admin)
+        pending = asyncio.ensure_future(
+            c.fetchval(CONFIRM_RENEWAL, PENDING, city_id("JEDDAH"), old)
+        )
+        assert await blocked_on_lock(observer, c.get_server_pid(), pending)
+        tp = await begin(probe, admin)
+        await probe.execute("SELECT set_config('lock_timeout', '500ms', true)")
+        try:
+            row_free = await probe.fetchval(PROBE, PENDING, city_id("JEDDAH")) == "ok"
+        except asyncpg.exceptions.LockNotAvailableError:
+            row_free = False
+        await tp.rollback()
+        await th.commit()
+        answer = await pending
+        await tc.commit()
+        assert row_free, "the waiting confirmation held the contract row: old lock order"
+        return held, answer
+
+
+def test_a_confirmation_with_a_renewal_waits_for_the_advisory_lock_before_any_row(
     loop: asyncio.AbstractEventLoop, owner: Owner
 ) -> None:
-    """Both paths take the links' advisory lock before any row lock (review of #26): the link
-    waits for the confirmation and finds the old contract renewed; no deadlock."""
-    admin = user_id("admin")
     old = contract_id("SYN-0005")
-    result = interleave(
-        run_on(loop),
-        Call(admin, CONFIRM_RENEWAL, (PENDING, city_id("JEDDAH"), old)),
-        Call(admin, LINK, (contract_id("SYN-0004"), old)),
+    _, answer = run_on(loop)(
+        _confirmation_waits_on_the_advisory_lock(Call(user_id("admin"), ADVISORY), old)
     )
-    assert result.second_waited
-    assert (result.first, result.second) == ("ok", "rejected:already_renewed")
+    assert answer == "ok"
     assert contract(owner, "SYN-0009")["renews_contract_id"] == old
 
 
 def test_a_link_and_then_a_confirmation_with_a_renewal_of_the_same_old_contract(
     loop: asyncio.AbstractEventLoop, owner: Owner
 ) -> None:
-    """The other order: the confirmation waits for the link, is refused, and confirms nothing."""
-    admin = user_id("admin")
+    """The confirmation waits for the link without holding its row, is refused, and confirms
+    nothing."""
     old = contract_id("SYN-0005")
-    result = interleave(
-        run_on(loop),
-        Call(admin, LINK, (contract_id("SYN-0004"), old)),
-        Call(admin, CONFIRM_RENEWAL, (PENDING, city_id("JEDDAH"), old)),
+    held, answer = run_on(loop)(
+        _confirmation_waits_on_the_advisory_lock(
+            Call(user_id("admin"), LINK, (contract_id("SYN-0004"), old)), old
+        )
     )
-    assert result.second_waited
-    assert (result.first, result.second) == ("ok", "rejected:already_renewed")
+    assert (held, answer) == ("ok", "rejected:already_renewed")
     row = contract(owner, "SYN-0009")
     assert (row["city_id"], row["number_confirmed_at"]) == (UNASSIGNED_CITY_ID, None)
 

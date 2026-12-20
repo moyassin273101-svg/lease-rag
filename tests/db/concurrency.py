@@ -69,7 +69,7 @@ async def blocked_on_lock(observer: Any, pid: int, task: Awaitable[Any] | None =
     return False
 
 
-async def _begin(connection: Any, user: UUID | None) -> Any:
+async def begin(connection: Any, user: UUID | None) -> Any:
     transaction = connection.transaction()
     await transaction.start()
     await connection.execute(
@@ -92,9 +92,9 @@ async def connections(stack: contextlib.AsyncExitStack, login: str, count: int) 
 async def _interleave(login: str, first: Call, second: Call) -> Interleaving:
     async with contextlib.AsyncExitStack() as stack:
         a, b, observer = await connections(stack, login, 3)
-        ta = await _begin(a, first.user)
+        ta = await begin(a, first.user)
         first_result = await a.fetchval(first.statement, *first.arguments)
-        tb = await _begin(b, second.user)
+        tb = await begin(b, second.user)
         pending = asyncio.ensure_future(b.fetchval(second.statement, *second.arguments))
         waited = await blocked_on_lock(observer, b.get_server_pid(), pending)
         await ta.commit()

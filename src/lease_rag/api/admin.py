@@ -131,8 +131,10 @@ class ConfirmIn(BaseModel):
         return value
 
     # The confirmed contract this one renews (ADR-0006, F-105): linked in the same transaction,
-    # or nothing is confirmed. Unreadable or missing: 404; a conflict: a neutral 409.
-    renews_contract_id: UUID | None = None
+    # or nothing is confirmed. Unreadable, missing or malformed: the same 404 (a string here,
+    # parsed by the route, so a value that is not a UUID is not a 422 with details: review of
+    # #26); a conflict: a neutral 409.
+    renews_contract_id: str | None = None
 
 
 class AttentionOut(BaseModel):
@@ -340,10 +342,11 @@ async def confirm_pending_contract(
 ) -> Response:
     """Confirm or correct the city and the number of a waiting contract, in one transaction."""
     parsed = _uuid(contract_id)
-    if parsed is None:
+    renews = None if body.renews_contract_id is None else _uuid(body.renews_contract_id)
+    if parsed is None or (body.renews_contract_id is not None and renews is None):
         raise HTTPException(HTTPStatus.NOT_FOUND)
     result = await store.confirm_contract(
-        context.tx, parsed, body.city_id, body.contract_number, body.renews_contract_id
+        context.tx, parsed, body.city_id, body.contract_number, renews
     )
     return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
 

@@ -179,7 +179,28 @@ def test_a_target_the_caller_cannot_read_is_404(client: TestClient, owner: Owner
     assert still_waiting(owner)
 
 
-def test_the_field_must_be_a_uuid(client: TestClient, owner: Owner) -> None:
+def test_a_malformed_target_is_the_same_404_as_a_missing_one(
+    client: TestClient, owner: Owner
+) -> None:
+    """Missing, forbidden and malformed give one 404 with one body (review of #26)."""
     login(client, "admin")
-    assert confirm(client, "SYN-0005").status_code == 422
+    malformed = confirm(client, "SYN-0005")
+    missing = confirm(client, uuid4())
+    assert malformed.status_code == missing.status_code == 404
+    assert error_without_request_id(malformed.json()) == error_without_request_id(missing.json())
+    assert "details" not in malformed.json()["error"]
+    assert still_waiting(owner)
+
+
+def test_other_field_errors_and_extra_fields_stay_422(client: TestClient, owner: Owner) -> None:
+    login(client, "admin")
+    bad_city = {"city_id": "x", "contract_number": "SYN-9009", "renews_contract_id": "x"}
+    extra = {"city_id": str(city_id("JEDDAH")), "contract_number": "SYN-9009", "role": "x"}
+    as_number = {
+        "city_id": str(city_id("JEDDAH")),
+        "contract_number": "SYN-9009",
+        "renews_contract_id": 5,
+    }
+    for body in (bad_city, extra, as_number):
+        assert client.post(CONFIRM, json=body, headers=HEAD).status_code == 422
     assert still_waiting(owner)
