@@ -107,9 +107,10 @@ class Settings(BaseSettings):
     # The query embedding runs inside the user's open transaction; it must end well before the
     # runtime role's idle-in-transaction limit (10 s), else the keyword fallback fails too.
     search_embed_timeout_seconds: float = Field(default=2.0, gt=0, le=5)
-    # Language-model and embedding provider. Only the built-in fake exists (development and
-    # tests); a hosted provider needs OPEN-7 and its own approval.
-    llm_provider: Literal["none", "fake"] = "none"
+    # Chat model (P-17, ADR-0014): none, fake (development and tests) or openai_compatible (one
+    # hosted endpoint; its settings are read by providers.chat_model). Hosted: synthetic data only
+    # until OPEN-7 is approved in writing.
+    llm_provider: Literal["none", "fake", "openai_compatible"] = "none"
 
     # Automatic city assignment (ADR-0008) is disabled. The capability is not built yet, so the
     # only accepted value is False.

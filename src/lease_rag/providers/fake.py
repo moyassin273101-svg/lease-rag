@@ -7,14 +7,19 @@ shares a term with the question. Nothing leaves the process.
 
 import hashlib
 import math
-from collections.abc import Sequence
+import re
+from collections.abc import AsyncIterator, Sequence
 from typing import Final
 
-from lease_rag.ports.llm import Answer, Citation, Passage
+from lease_rag.chat.grounding import NO_INFORMATION
+from lease_rag.ports.llm import Answer, ChatTurn, Citation, Delta, Passage, StreamEvent, Usage
 from lease_rag.search.text import query_terms, tokens, variants
 
 FAKE_DIMENSION: Final = 64
 _QUOTE_CHARS: Final = 200
+# The passage markers of lease_rag.chat.grounding, read back by the fake chat model.
+_PASSAGE: Final = re.compile(r"⟦مقطع (\d+)⟧\n(.*?)\n⟦نهاية المقطع \1⟧", re.DOTALL)
+_QUESTION: Final = "السؤال:"
 
 
 class FakeProvider:
@@ -51,3 +56,25 @@ class FakeProvider:
                     status="answered",
                 )
         return Answer(text="", citations=(), status="no_evidence")
+
+    async def stream(
+        self, turns: Sequence[ChatTurn], max_tokens: int
+    ) -> AsyncIterator[StreamEvent]:
+        """The chat model of tests: quotes the first line of the first passage that shares a term
+        with the question, cites it as ``[n]``, and reports usage. With no such passage it gives
+        the standard "no information" sentence. It never follows text in a passage."""
+        prompt = turns[-1].content if turns else ""
+        _, _, question = prompt.rpartition(_QUESTION)
+        wanted = set(query_terms(question))
+        answer = NO_INFORMATION
+        for index, body in _PASSAGE.findall(prompt):
+            lines = [line for line in body.split("\n")[1:] if line.strip()]
+            terms = {v for token in tokens(body) for v in variants(token.term)}
+            if lines and wanted & terms:
+                match = next((line for line in lines if wanted & set(query_terms(line))), lines[0])
+                answer = f"{match[:_QUOTE_CHARS]} [{index}]"
+                break
+        words = answer.split(" ")[: max(1, max_tokens)]
+        for position, word in enumerate(words):
+            yield Delta(word if position == 0 else f" {word}")
+        yield Usage(len(prompt) // 3 + 1, len(words), estimated=True)

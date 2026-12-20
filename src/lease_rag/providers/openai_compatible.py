@@ -1,0 +1,287 @@
+"""``ChatModel`` over one hosted OpenAI-compatible chat endpoint (P-17, ADR-0014).
+
+One adapter for every provider that speaks the OpenAI chat-completions protocol (Gemini's
+OpenAI-compatible endpoint, OpenRouter, xAI, later Azure OpenAI). Which provider is used is
+configuration only: the base URL, the model name and the key (docs/design/phase7-plan.md
+section 3 lists the presets). Nothing provider-specific is hard-coded except one privacy option:
+on OpenRouter the request asks for providers that neither collect nor retain the data.
+
+Security (CLAUDE.md rules 10 and 11, OWASP LLM02/LLM06):
+
+- HTTPS only, certificate and host name verified (the default SSL context). Plain HTTP is
+  accepted for a loopback host only (the unit tests' stub server).
+- The connection goes to the configured host and nowhere else: no proxy variables are read, no
+  redirect is followed, no URL from a user or a passage is ever fetched.
+- The key is sent in the ``Authorization`` header and appears nowhere else: not in errors, not in
+  logs, not in ``repr``. Errors name the failure class only, never a prompt or an answer.
+- The model gets no tools: the request carries messages, limits and nothing else.
+
+Streaming: the blocking HTTP stream is read in a worker thread (standard library only, no new
+dependency) and handed to the event loop through a queue. Cancelling the iteration closes the
+socket; the provider stops generating when its client goes away. A failed request is retried
+only before the first token, and only for connection errors, 429 and 5xx.
+"""
+
+import asyncio
+import contextlib
+import http.client
+import json
+import random
+import ssl
+import threading
+from collections.abc import AsyncIterator, Callable, Sequence
+from typing import Any, Final
+from urllib.parse import urlsplit
+
+from lease_rag.ports.llm import ChatModelUnavailable, ChatTurn, Delta, StreamEvent, Usage
+
+_DONE: Final = object()
+_LOOPBACK: Final = frozenset({"127.0.0.1", "::1", "localhost"})
+_RETRY_STATUS: Final = frozenset({429, 500, 502, 503, 504})
+# Wait before retry n (seconds), with up to 25% jitter; Retry-After is honoured up to the cap.
+_BACKOFF: Final = (0.5, 1.5)
+_RETRY_AFTER_CAP: Final = 5.0
+# A rough count when the provider reports no usage: about 3 characters per token for Arabic.
+_CHARS_PER_TOKEN: Final = 3
+_USER_AGENT: Final = "lease-rag-chat"
+
+
+class _Retryable(ChatModelUnavailable):
+    def __init__(self, reason: str, wait: float | None = None) -> None:
+        super().__init__(reason)
+        self.wait = wait
+
+
+class OpenAICompatibleLLM:
+    def __init__(
+        self,
+        base_url: str,
+        key: str,
+        model: str,
+        *,
+        timeout_seconds: float = 60.0,
+        temperature: float = 0.1,
+        zero_data_retention: bool = True,
+        retries: int = 2,
+    ) -> None:
+        parts = urlsplit(base_url)
+        host = parts.hostname
+        if not host or parts.query or parts.fragment or parts.username or parts.password:
+            msg = "the LLM base URL must be https://host[:port][/path]"
+            raise ValueError(msg)
+        if parts.scheme != "https" and not (parts.scheme == "http" and host in _LOOPBACK):
+            msg = "the LLM base URL must use https"
+            raise ValueError(msg)
+        self._tls = parts.scheme == "https"
+        self._host = host
+        self._port = parts.port or (443 if self._tls else 80)
+        self._path = parts.path.rstrip("/") + "/chat/completions"
+        self._key = key
+        self._timeout = timeout_seconds
+        self._temperature = temperature
+        self._privacy = zero_data_retention and (
+            host == "openrouter.ai" or host.endswith(".openrouter.ai")
+        )
+        self._retries = retries
+        self.name = model
+
+    def __repr__(self) -> str:
+        return f"OpenAICompatibleLLM(host={self._host!r}, model={self.name!r})"
+
+    def _body(self, turns: Sequence[ChatTurn], max_tokens: int) -> bytes:
+        body: dict[str, Any] = {
+            "model": self.name,
+            "messages": [{"role": t.role, "content": t.content} for t in turns],
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "max_tokens": max_tokens,
+            "temperature": self._temperature,
+        }
+        if self._privacy:
+            # OpenRouter: route only to providers that do not collect (train on) the data and
+            # keep zero data retention.
+            body["provider"] = {"data_collection": "deny", "zdr": True}
+        return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+    def _connection(self) -> http.client.HTTPConnection:
+        if self._tls:
+            context = ssl.create_default_context()
+            return http.client.HTTPSConnection(
+                self._host, self._port, timeout=self._timeout, context=context
+            )
+        return http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
+
+    async def stream(
+        self, turns: Sequence[ChatTurn], max_tokens: int
+    ) -> AsyncIterator[StreamEvent]:
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        stop = threading.Event()
+        holder: dict[str, http.client.HTTPConnection] = {}
+        body = self._body(turns, max_tokens)
+        prompt_chars = sum(len(t.content) for t in turns)
+
+        def put(item: object) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+
+        def run() -> None:
+            try:
+                self._attempts(body, holder, stop, put, prompt_chars)
+            except ChatModelUnavailable as error:
+                put(ChatModelUnavailable(str(error)))
+            except Exception as error:  # reported as a class name only
+                put(ChatModelUnavailable(type(error).__name__))
+            finally:
+                put(_DONE)
+
+        worker = threading.Thread(target=run, name="chat-model", daemon=True)
+        worker.start()
+        try:
+            while True:
+                item = await queue.get()
+                if item is _DONE:
+                    return
+                if isinstance(item, ChatModelUnavailable):
+                    raise item
+                yield item
+        finally:
+            stop.set()
+            connection = holder.get("connection")
+            if connection is not None and connection.sock is not None:
+                with contextlib.suppress(OSError):
+                    connection.sock.shutdown(2)
+            await asyncio.to_thread(worker.join, 5)
+
+    def _attempts(
+        self,
+        body: bytes,
+        holder: dict[str, http.client.HTTPConnection],
+        stop: threading.Event,
+        put: Callable[[object], None],
+        prompt_chars: int,
+    ) -> None:
+        for attempt in range(self._retries + 1):
+            try:
+                self._read(body, holder, stop, put, prompt_chars)
+                return
+            except _Retryable as error:
+                if attempt == self._retries or stop.is_set():
+                    raise ChatModelUnavailable(str(error)) from None
+                base = _BACKOFF[min(attempt, len(_BACKOFF) - 1)]
+                wait = min(error.wait, _RETRY_AFTER_CAP) if error.wait is not None else base
+                wait *= 1 + random.uniform(0, 0.25)  # noqa: S311 - jitter, not security
+                if stop.wait(wait):
+                    return
+
+    def _read(
+        self,
+        body: bytes,
+        holder: dict[str, http.client.HTTPConnection],
+        stop: threading.Event,
+        put: Callable[[object], None],
+        prompt_chars: int,
+    ) -> None:
+        connection = self._connection()
+        holder["connection"] = connection
+        response: http.client.HTTPResponse | None = None
+        started = False
+        try:
+            try:
+                connection.request(
+                    "POST",
+                    self._path,
+                    body=body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "text/event-stream",
+                        "Authorization": f"Bearer {self._key}",
+                        "User-Agent": _USER_AGENT,
+                    },
+                )
+                response = connection.getresponse()
+            except ssl.SSLError as error:
+                # A certificate or protocol failure is not retried: it will not fix itself.
+                raise ChatModelUnavailable(type(error).__name__) from None
+            except (OSError, http.client.HTTPException) as error:
+                raise _Retryable(type(error).__name__) from None
+            if response.status != 200:
+                response.read()
+                reason = f"status {response.status}"
+                if response.status in _RETRY_STATUS:
+                    raise _Retryable(reason, _retry_after(response.getheader("Retry-After")))
+                raise ChatModelUnavailable(reason)
+            usage: Usage | None = None
+            answer_chars = 0
+            while not stop.is_set():
+                try:
+                    raw = response.readline()
+                except (OSError, http.client.HTTPException) as error:
+                    if stop.is_set():
+                        return
+                    if not started:
+                        raise _Retryable(type(error).__name__) from None
+                    raise ChatModelUnavailable(type(error).__name__) from None
+                if not raw:
+                    break
+                line = raw.strip()
+                if not line.startswith(b"data:"):
+                    continue
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    break
+                text, reported = _parse(data)
+                if reported is not None:
+                    usage = reported
+                if text:
+                    started = True
+                    answer_chars += len(text)
+                    put(Delta(text))
+            if stop.is_set():
+                return
+            put(
+                usage
+                or Usage(
+                    -(-prompt_chars // _CHARS_PER_TOKEN),
+                    -(-answer_chars // _CHARS_PER_TOKEN),
+                    estimated=True,
+                )
+            )
+        finally:
+            # The response holds its own reference to the socket.
+            if response is not None:
+                response.close()
+            connection.close()
+
+
+def _retry_after(value: str | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        return None
+    return seconds if seconds >= 0 else None
+
+
+def _parse(data: bytes) -> tuple[str, Usage | None]:
+    try:
+        chunk = json.loads(data)
+    except ValueError:
+        raise ChatModelUnavailable("malformed chunk") from None
+    if not isinstance(chunk, dict):
+        raise ChatModelUnavailable("malformed chunk")
+    if "error" in chunk:
+        raise ChatModelUnavailable("model error")
+    text = ""
+    choices = chunk.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        delta = choices[0].get("delta")
+        if isinstance(delta, dict) and isinstance(delta.get("content"), str):
+            text = delta["content"]
+    usage = None
+    reported = chunk.get("usage")
+    if isinstance(reported, dict):
+        prompt, completion = reported.get("prompt_tokens"), reported.get("completion_tokens")
+        if isinstance(prompt, int) and isinstance(completion, int):
+            usage = Usage(prompt, completion)
+    return text, usage

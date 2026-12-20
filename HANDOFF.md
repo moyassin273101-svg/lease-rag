@@ -93,6 +93,9 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-16 | F-108 (search cost): "candidates by rarest terms" approved for P-16; targets at 50,000 passages: p95 ≤ 300 ms for a city user, ≤ 800 ms for a read-all user. The GIN index (F-93) is kept or dropped after that measurement | Accepted (Architect, P-15 follow-up) | phase5b-plan.md §14, HANDOFF §6 F-93, F-108 |
 | 2026-12-16 | F-110: a two-connection concurrency test harness is built in P-16 | Accepted (Architect, P-15 follow-up) | HANDOFF §6 F-110 |
 | 2026-12-16 | F-112 (CVE-2026-76642, util-linux, HIGH, no fix published): accepted for development with synthetic data only; blocks real data; the base image digest is bumped when a fix is published | Accepted with a blocker (Architect, P-15 follow-up) | HANDOFF §6 F-112 |
+| 2026-12-20 | P-17 chat model: first a local LLM (llama.cpp, Qwen3-4B/8B spike); the same day changed to **a hosted model through one OpenAI-compatible adapter** (Gemini, OpenRouter or xAI by configuration, project key from an environment secret). Local LLM rejected for now on latency and memory on the development laptop; its artefacts removed. Embeddings stay local (ADR-0013) | Accepted (project lead; Architect spike rules) | [ADR-0014](docs/adr/0014-chat-model.md), phase7-plan.md §2–3 |
+| 2026-12-20 | **Data rule for the hosted model:** synthetic data only until OPEN-7 is approved in writing; legal also to answer data residency under the PDPL; free tiers that train on inputs are not allowed. CI and tests use the fake provider only (no key, no network); the live smoke test is opt-in and never runs in CI | Accepted (project lead) | ADR-0014 "Data rule", `.env.example` |
+| 2026-12-20 | `GET /api/cities` readable with `user:manage_cities` (active cities, id and name only), built in P-17 PR-2 | Accepted (Architect, P-17) | phase7-plan.md §5 |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -107,6 +110,19 @@ Newest first. One entry per executed prompt.
 - Not done / deferred:
 - Questions for the Architect:
 -->
+
+### P-17 — grounded chat with a hosted model (OpenAI-compatible), streaming, citations — 2026-12-20
+- Three stacked pull requests. Plan and results: `docs/design/phase7-plan.md`; decision
+  [ADR-0014](docs/adr/0014-chat-model.md).
+- **PR-1, branch `feat/phase7-llm`**: local spike (Qwen3-4B, Qwen3-8B on llama.cpp, CPU; numbers in
+  ADR-0014), then the direction change; `ChatModel` port (streaming); grounding module (system
+  prompt in code, delimited passages, neutralization, trimming, citation check);
+  `OpenAICompatibleLLM` (HTTPS only, verified TLS, retries before the first token, usage for the
+  budget); settings (`LEASE_LLM_*`, key from the environment only); fake streaming chat model;
+  30 synthetic chat questions; opt-in live smoke test.
+- Images and downloads: `ghcr.io/ggml-org/llama.cpp:server-v1.2.0@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca`
+  and the two Qwen3 GGUF files (7.53 GB), approved 2026-12-20, used for the spike and removed.
+- Compose project `lease-rag-p17` (port 55435).
 
 ### P-16 — local embeddings, hybrid search, renewal links, concurrency harness — 2026-12-17
 - Three stacked pull requests. Plan and results: `docs/design/phase6-plan.md`; model choice
@@ -1023,3 +1039,4 @@ Newest first. One entry per executed prompt.
 | F-116 | Info | P-16 PR-1: the spike's evidence is synthetic: 12 contracts of one template, 117 chunks. The hybrid recall and the weights (keyword 1.0, vector 0.7) can only be confirmed on real wording after OPEN-7; e5-base meets the limits too and is the measured fallback | Open — re-run `spikes/embeddings` on real text when OPEN-7 allows |
 | F-117 | Info | P-16 PR-2: the keyword statement counts at most 16 distinct terms of a query (one bit each in the term mask); later terms are ignored, not refused. Search input is limited to 500 characters, and the evaluation questions have fewer than 16 terms | Open — information; raise the mask to 32 bits if real queries need it |
 | F-118 | Low | P-16 PR-2: hybrid p95 at 50,010 chunks was within target in two of four runs on one laptop; in the others single query kinds reached 641 ms (city user, target 300) and 815 ms (read_all, target 800) while other work ran on the machine. Parts: embedding about 30 ms, vector statement 25 ms (city) / 91 ms (read_all), keyword statement 85 / 207 ms (p50) | Open — proposal: embed the query concurrently with the keyword statement (about 30 ms), and measure on the target host (OPEN-12) |
+| F-121 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |
