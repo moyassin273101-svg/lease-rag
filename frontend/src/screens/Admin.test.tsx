@@ -80,6 +80,13 @@ const USER = {
   roles: ['city_reader'],
 }
 
+function userRoutesFor(): Routes {
+  return routesFor(ADMIN, {
+    [USERS]: json({ items: [USER] }),
+    [CITIES]: json({ items: [RIYADH, JEDDAH] }),
+  })
+}
+
 const ERROR_BODY = { error: { code: 'x', message: 'neutral', request_id: 'req-1' } }
 
 function routesFor(me: unknown, extra: Routes = {}): Routes {
@@ -492,6 +499,37 @@ describe('cities', () => {
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
     expect(await screen.findByText('أُوقفت مدينة الرياض.')).toBeInTheDocument()
     expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ is_active: false })
+    // The row is rebuilt by the reload: focus goes to the outcome message, not to the page.
+    expect(screen.getByText('أُوقفت مدينة الرياض.')).toHaveFocus()
+  })
+
+  it('the confirmation step keeps focus inside and returns it to its button on cancel', async () => {
+    stubApi(cityRoutes())
+    open('/admin/cities')
+
+    const off = await screen.findByRole('button', { name: 'إيقاف مدينة الرياض' })
+    fireEvent.click(off)
+    const dialog = screen.getByRole('alertdialog')
+    const confirm = within(dialog).getByRole('button', { name: 'تأكيد الإيقاف' })
+    const cancel = within(dialog).getByRole('button', { name: 'إلغاء' })
+    expect(confirm).toHaveFocus()
+    cancel.focus()
+    fireEvent.keyDown(cancel, { key: 'Tab' })
+    expect(confirm).toHaveFocus()
+    fireEvent.keyDown(confirm, { key: 'Tab', shiftKey: true })
+    expect(cancel).toHaveFocus()
+
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'إيقاف مدينة الرياض' })).toHaveFocus()
+  })
+
+  it('cancelling an edit form returns focus to the button that opened it', async () => {
+    stubApi(userRoutesFor())
+    open('/admin/users')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل مدن قارئ تجريبي' }))
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }))
+    expect(screen.getByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).toHaveFocus()
   })
 
   it('activates an inactive city without a confirmation step', async () => {

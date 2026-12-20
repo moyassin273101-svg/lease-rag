@@ -396,3 +396,122 @@ test('12. admin adds a city and deactivates it after a confirmation step', async
   }
   expect(assignable.items.map((item) => item.code)).not.toContain(code)
 })
+
+// P-20F. Scenario 13 changes a seeded user and puts it back; run it on a disposable stack.
+test('13. users: deactivate needs a confirmation; cities are granted and removed', async ({ page }) => {
+  await signIn(page, userFrom('E2E_ADMIN'))
+  const permissions = (await me(page)).permissions
+  test.skip(!permissions.includes('user:manage') || !permissions.includes('user:manage_cities'), 'the admin user lacks user:manage or user:manage_cities')
+  await page.goto('/admin/users')
+  const table = page.getByRole('table', { name: 'المستخدمون والمدن المسندة إليهم' })
+  await expect(table).toBeVisible()
+
+  // A user with no city and no management permission (seed: "No-city user (dev)").
+  const target = (await table.locator('tbody tr').filter({ hasText: 'لا توجد مدن' }).first().locator('td').first().innerText()).trim()
+  const row = () => table.locator('tr', { hasText: target })
+
+  // Grant a city, then remove it: the body is the full set of city IDs.
+  await row().getByRole('button', { name: `تعديل مدن ${target}` }).click()
+  const group = row().getByRole('group', { name: `مدن ${target}` })
+  const first = group.getByRole('checkbox').first()
+  const cityName = (await group.locator('label').first().innerText()).trim()
+  await first.check()
+  const grant = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().includes('/api/admin/users/'))
+  await row().getByRole('button', { name: 'حفظ المدن' }).click()
+  const granted = (await grant).postDataJSON() as { city_ids: string[] }
+  expect(Object.keys(granted)).toEqual(['city_ids'])
+  expect(granted.city_ids).toHaveLength(1)
+  await expect(row().getByRole('list', { name: `مدن ${target}` })).toContainText(cityName)
+
+  await row().getByRole('button', { name: `تعديل مدن ${target}` }).click()
+  await row().getByRole('group', { name: `مدن ${target}` }).getByRole('checkbox', { name: cityName }).uncheck()
+  const remove = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().includes('/api/admin/users/'))
+  await row().getByRole('button', { name: 'حفظ المدن' }).click()
+  expect((await remove).postDataJSON()).toEqual({ city_ids: [] })
+  await expect(row()).toContainText('لا توجد مدن')
+
+  // Deactivate after the confirmation step (focus moves into it, Escape returns it), then
+  // switch the user on again.
+  const off = row().getByRole('button', { name: `إيقاف ${target}` })
+  await off.click()
+  await expect(row().getByRole('button', { name: 'تأكيد الإيقاف' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(off).toBeFocused()
+  await off.click()
+  const deactivate = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/admin/users/'))
+  await row().getByRole('button', { name: 'تأكيد الإيقاف' }).click()
+  // The target holds no management permission, so it is never the last user manager.
+  expect((await deactivate).status()).toBe(200)
+  // Focus moves to the outcome message: the row it was in is rebuilt by the reload.
+  await expect(page.getByRole('status').filter({ hasText: `أُوقف ${target}.` })).toBeFocused()
+  await expect(row().locator('td').nth(1)).toHaveText('غير نشط')
+  await row().getByRole('button', { name: `تفعيل ${target}` }).click()
+  await expect(row().locator('td').nth(1)).toHaveText('نشط')
+})
+
+test('14. the admin cannot switch themself off: one neutral message', async ({ page }) => {
+  await signIn(page, userFrom('E2E_ADMIN'))
+  const name = (await page.request.get('/api/me').then((r) => r.json()) as { display_name: string }).display_name
+  await page.goto('/admin/users')
+  const table = page.getByRole('table', { name: 'المستخدمون والمدن المسندة إليهم' })
+  // Wait for the list itself before deciding to skip: the table appears only once it is loaded.
+  await expect(table).toBeVisible()
+  const row = table.locator('tr', { hasText: name })
+  test.skip((await row.count()) === 0, 'the admin is not in the user list')
+  await row.getByRole('button', { name: `إيقاف ${name}` }).click()
+  const answer = page.waitForResponse((r) => r.request().method() === 'PATCH')
+  await row.getByRole('button', { name: 'تأكيد الإيقاف' }).click()
+  // The server refuses a change to oneself (403); a last-manager conflict would be a 409.
+  const status = (await answer).status()
+  expect([403, 409]).toContain(status)
+  await expect(row.getByRole('alert')).toHaveText(
+    status === 403
+      ? 'لا تملك صلاحية تنفيذ هذا الإجراء.'
+      : 'لا يمكن تنفيذ التغيير: لن يبقى أي مستخدم نشط يستطيع إدارة المستخدمين.',
+  )
+  await expect(row.locator('td').nth(1)).toHaveText('نشط')
+})
+
+test('15. needs-attention renders a table or the empty state', async ({ page }) => {
+  await signIn(page, userFrom('E2E_ADMIN'))
+  const answer = page.waitForResponse((r) => r.url().includes('/api/admin/needs-attention'))
+  await page.goto('/admin/attention')
+  const response = await answer
+  expect(response.status()).toBe(200)
+  const body = (await response.json()) as { items: { contract_number: string }[] }
+  const region = page.getByRole('region', { name: 'نسخ بحاجة إلى متابعة' })
+  if (body.items.length === 0) {
+    await expect(region.getByText('لا توجد نسخ بحاجة إلى متابعة.')).toBeVisible()
+  } else {
+    const table = region.getByRole('table', { name: 'نسخ بحاجة إلى متابعة' })
+    await expect(table.locator('tbody tr')).toHaveCount(body.items.length)
+    await expect(table.getByRole('columnheader')).toHaveCount(5)
+  }
+})
+
+test('16. previous versions are shown only with contract:assign_city', async ({ page, browser }) => {
+  await signIn(page, userFrom('E2E_USER_A'))
+  expect((await me(page)).permissions).not.toContain('contract:assign_city')
+  await page.goto('/contracts')
+  const link = page.locator('table tbody tr a').first()
+  const href = (await link.getAttribute('href')) ?? ''
+  const versionsCalls: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/versions')) versionsCalls.push(r.url())
+  })
+  await link.click()
+  await expect(page.getByText('بداية السريان')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'نسخ المستند' })).toHaveCount(0)
+  expect(versionsCalls).toEqual([])
+  // The server is the gate: asked directly, it refuses user A.
+  expect([403, 404]).toContain((await page.request.get(`/api${href}/versions`)).status())
+
+  const adminContext = await browser.newContext()
+  const admin = await adminContext.newPage()
+  await signIn(admin, userFrom('E2E_ADMIN'))
+  test.skip(!(await me(admin)).permissions.includes('contract:assign_city'), 'the admin lacks contract:assign_city')
+  await admin.goto(href)
+  await expect(admin.getByRole('heading', { name: 'نسخ المستند' })).toBeVisible()
+  await expect(admin.getByRole('list', { name: 'نسخ المستند' }).getByRole('listitem').first()).toContainText('النسخة الحالية')
+  await adminContext.close()
+})

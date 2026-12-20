@@ -7,6 +7,7 @@ import type { AdminPort, Page, PendingContract } from '../ports/admin'
 import { formatDate, formatNumber } from '../utils/format'
 import {
   AdminLoadStatus,
+  DoneNotice,
   SampleBadge,
   failureText,
   useAdminData,
@@ -239,6 +240,7 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
   const pageRound = useRef(0)
   const pageBusy = useRef(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRound, setNoticeRound] = useState(0)
 
   const ready = data.state === 'ready' ? data : null
   const items = ready === null ? [] : [...ready.data.page.items, ...(more?.items ?? [])]
@@ -279,6 +281,7 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
   }
 
   function handleConfirmed(contract: PendingContract, city: City, number: string) {
+    setNoticeRound((count) => count + 1)
     setNotice(`تم تأكيد العقد ${contract.contractNumber}: المدينة ${city.nameAr}، الرقم ${number}.`)
     refresh()
   }
@@ -295,11 +298,7 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
         كل عقد جديد يبدأ في المدينة المحجوزة «غير مسندة» برقم مؤقت. يؤكد المدير المدينة ورقم العقد
         المستخرج أو يصححهما معًا؛ الاقتراح لا يمنح وصولًا بحد ذاته.
       </p>
-      {notice !== null && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
+      <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة العقود بانتظار المدينة" />
       {ready !== null && items.length === 0 && (
         <p className="muted">لا توجد عقود بانتظار المدينة.</p>

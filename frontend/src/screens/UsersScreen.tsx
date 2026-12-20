@@ -6,10 +6,12 @@ import { hasAnyPermission, PERMISSION } from '../auth/permissions'
 import type { AdminPort, AdminUser, UserChange } from '../ports/admin'
 import {
   AdminLoadStatus,
+  DoneNotice,
   ConfirmStep,
   SampleBadge,
   failureText,
   useAdminData,
+  useFocusReturn,
 } from './admin/common'
 
 interface UsersData {
@@ -55,6 +57,7 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
   const [chosen, setChosen] = useState<readonly string[]>(user.cities.map((city) => city.id))
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const { container, remember } = useFocusReturn<HTMLTableCellElement>(mode === 'idle')
 
   // The user's own cities stay in the list even when the catalogue does not offer them
   // (an inactive city, or no permission to list cities): they can still be removed.
@@ -117,7 +120,7 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
           ))}
         </ul>
       </td>
-      <td>
+      <td ref={container}>
         {mode === 'idle' && (
           <div className="row-actions">
             {canSwitch &&
@@ -127,7 +130,8 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
                   className="button"
                   aria-label={`إيقاف ${user.displayName}`}
                   disabled={busy}
-                  onClick={() => {
+                  onClick={(event) => {
+                    remember(event)
                     setProblem(null)
                     setMode('confirm-off')
                   }}
@@ -150,7 +154,8 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
                 type="button"
                 className="button"
                 aria-label={`تعديل مدن ${user.displayName}`}
-                onClick={() => {
+                onClick={(event) => {
+                  remember(event)
                   setProblem(null)
                   setChosen(user.cities.map((city) => city.id))
                   setMode('cities')
@@ -227,10 +232,12 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
 export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly onSessionEnded: () => void }) {
   const { data, reload } = useAdminData(readUsers, onSessionEnded)
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRound, setNoticeRound] = useState(0)
   const canSwitch = hasAnyPermission(me, [PERMISSION.userManage])
   const canSetCities = hasAnyPermission(me, [PERMISSION.userManageCities])
 
   function done(message: string) {
+    setNoticeRound((count) => count + 1)
     setNotice(message)
     reload()
   }
@@ -246,11 +253,7 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
       <p className="muted">
         تظهر المدن المسندة إلى كل مستخدم؛ لا يمنح الدور وحده رؤية أي عقد. لا يمكنك تعديل حسابك.
       </p>
-      {notice !== null && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
+      <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة المستخدمين" />
       {data.state === 'ready' && data.data.users.length === 0 && (
         <p className="muted">لا يوجد مستخدمون.</p>
