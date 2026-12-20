@@ -1,10 +1,18 @@
 import { isRecord, isString, request, type ApiResult } from './client'
 import { parseCity, parseList, type City } from './session'
 
+export interface RenewedBy {
+  contractId: string
+  contractNumber: string
+}
+
 export interface Contract {
   id: string
   contractNumber: string
+  /** `active`, `expired` or `renewed` (derived on the server, OPEN-24); unknown codes pass through. */
   status: string
+  /** The renewing contract, only when the caller can read it too; otherwise null. */
+  renewedBy: RenewedBy | null
   effectiveFrom: string | null
   effectiveTo: string | null
   city: City
@@ -45,10 +53,20 @@ function parseContract(value: unknown): Contract | null {
   if (city === null) {
     return null
   }
+  // A missing or malformed renewed_by shows no link: the safe reading of "cannot be named".
+  const rawRenewed = value['renewed_by']
+  const renewedBy =
+    isRecord(rawRenewed) &&
+    isString(rawRenewed['contract_id']) &&
+    isContractId(rawRenewed['contract_id']) &&
+    isString(rawRenewed['contract_number'])
+      ? { contractId: rawRenewed['contract_id'], contractNumber: rawRenewed['contract_number'] }
+      : null
   return {
     id: value['id'],
     contractNumber: value['contract_number'],
     status: value['status'],
+    renewedBy,
     effectiveFrom: value['effective_from'],
     effectiveTo: value['effective_to'],
     city,
@@ -108,4 +126,52 @@ export function fetchContracts(
     query.set('cursor', cursor)
   }
   return request(`/contracts?${query.toString()}`, parsePage, signal ? { signal } : {})
+}
+
+export type VersionState = 'current' | 'previous' | 'pending' | 'needs_attention'
+
+export interface ContractVersion {
+  version: number
+  receivedAt: string
+  /** Null until the version has been processed. */
+  pageCount: number | null
+  state: VersionState
+}
+
+const VERSION_STATES: readonly string[] = ['current', 'previous', 'pending', 'needs_attention']
+
+function parseVersion(value: unknown): ContractVersion | null {
+  if (
+    !isRecord(value) ||
+    typeof value['version'] !== 'number' ||
+    !Number.isInteger(value['version']) ||
+    !isString(value['received_at']) ||
+    !(value['page_count'] === null || Number.isInteger(value['page_count'])) ||
+    !isString(value['state']) ||
+    !VERSION_STATES.includes(value['state'])
+  ) {
+    return null
+  }
+  return {
+    version: value['version'],
+    receivedAt: value['received_at'],
+    pageCount: value['page_count'] as number | null,
+    state: value['state'] as VersionState,
+  }
+}
+
+function parseVersions(body: unknown): ContractVersion[] | null {
+  return isRecord(body) ? parseList(body['items'], parseVersion) : null
+}
+
+/** The document versions of one contract, newest first (contract:assign_city). */
+export function fetchVersions(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<ContractVersion[]>> {
+  return request(
+    `/contracts/${encodeURIComponent(id)}/versions`,
+    parseVersions,
+    signal ? { signal } : {},
+  )
 }

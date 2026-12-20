@@ -1,152 +1,148 @@
-// Typed stand-ins for admin endpoints that do not exist yet. Every value here is synthetic:
-// no real contract number, name, e-mail, phone number, or contract text (CLAUDE.md rule 15).
-// The screens that read these mocks show a "mock" badge. The endpoints the backend still has to
-// provide are listed in docs/design/frontend-api-needs.md.
-//
-// The functions keep the eventual shape of the API client (async, returning plain data) and implement
-// `AdminPort`, which is loaded only in development (src/ports/admin.ts).
-
+// A development stand-in for the admin API, used only by `npm run dev` with VITE_ADMIN_MOCK=1
+// (src/ports/admin.ts). Every value is synthetic: no real contract number, name, or contract text
+// (CLAUDE.md rule 15). It keeps the shapes and status codes of the real routes, so the screens
+// can be tried without a backend; the screens label its data as sample data.
+import type { ApiResult } from '../api/client'
+import type { City } from '../api/session'
 import type {
   AdminCity,
-  AdminCityRef,
   AdminPort,
   AdminUser,
+  AttentionItem,
   PendingContract,
 } from '../ports/admin'
 
-const RIYADH: AdminCityRef = { id: 'city-riyadh', code: 'RIYADH', nameAr: 'الرياض' }
-const JEDDAH: AdminCityRef = { id: 'city-jeddah', code: 'JEDDAH', nameAr: 'جدة' }
-const DAMMAM: AdminCityRef = { id: 'city-dammam', code: 'DAMMAM', nameAr: 'الدمام' }
-const MAKKAH: AdminCityRef = { id: 'city-makkah', code: 'MAKKAH', nameAr: 'مكة المكرمة' }
-const MADINAH: AdminCityRef = { id: 'city-madinah', code: 'MADINAH', nameAr: 'المدينة المنورة' }
+const city = (id: string, code: string, name: string, nameAr: string): City => ({
+  id,
+  code,
+  name,
+  nameAr,
+})
 
-/** Cities an administrator may assign. The reserved UNASSIGNED city is never among them. */
-const MOCK_ASSIGNABLE_CITIES: readonly AdminCityRef[] = [
-  RIYADH,
-  JEDDAH,
-  DAMMAM,
-  MAKKAH,
-  MADINAH,
+const RIYADH = city('00000000-0000-4000-8000-000000000001', 'RIYADH', 'Riyadh', 'الرياض')
+const JEDDAH = city('00000000-0000-4000-8000-000000000002', 'JEDDAH', 'Jeddah', 'جدة')
+const DAMMAM = city('00000000-0000-4000-8000-000000000003', 'DAMMAM', 'Dammam', 'الدمام')
+const UNASSIGNED = city('00000000-0000-4000-8000-000000000009', 'UNASSIGNED', 'Unassigned', 'غير مسندة')
+
+let cities: AdminCity[] = [
+  { ...DAMMAM, isSystem: false, isActive: true, variants: ['دمام'] },
+  { ...JEDDAH, isSystem: false, isActive: true, variants: ['جده'] },
+  { ...RIYADH, isSystem: false, isActive: true, variants: [] },
+  { ...UNASSIGNED, isSystem: true, isActive: true, variants: [] },
 ]
 
-const MOCK_PENDING: readonly PendingContract[] = [
+let pending: PendingContract[] = [
   {
-    id: 'contract-mock-1',
-    contractNumber: 'SYN-1001',
+    id: '00000000-0000-4000-8000-000000000101',
+    contractNumber: 'DOC-MOCK-1',
     pageCount: 12,
     receivedAt: '2026-12-10',
-    suggestion: { city: RIYADH, confidence: 0.82, method: 'label_match' },
+    suggestion: { city: RIYADH, confidence: 0.82, method: 'label_anchor' },
+    numberReading: { value: 'SYN-1001', page: 1, confidence: 0.9 },
   },
   {
-    id: 'contract-mock-2',
-    contractNumber: 'SYN-1002',
+    id: '00000000-0000-4000-8000-000000000102',
+    contractNumber: 'DOC-MOCK-2',
     pageCount: 8,
     receivedAt: '2026-12-11',
-    suggestion: { city: JEDDAH, confidence: 0.64, method: 'text_mentions' },
-  },
-  {
-    id: 'contract-mock-3',
-    contractNumber: 'SYN-1003',
-    pageCount: 21,
-    receivedAt: '2026-12-12',
     suggestion: null,
+    numberReading: null,
   },
 ]
 
-const MOCK_CITY_LIST: readonly AdminCity[] = [
-  { ...DAMMAM, name: 'Dammam', isSystem: false, variants: ['الدمام', 'دمام'], contractCount: 2 },
-  { ...JEDDAH, name: 'Jeddah', isSystem: false, variants: ['جدة', 'جده'], contractCount: 3 },
-  { ...MADINAH, name: 'Madinah', isSystem: false, variants: ['المدينة المنورة'], contractCount: 0 },
-  { ...MAKKAH, name: 'Makkah', isSystem: false, variants: ['مكة المكرمة', 'مكة'], contractCount: 1 },
-  { ...RIYADH, name: 'Riyadh', isSystem: false, variants: ['الرياض'], contractCount: 4 },
+const attention: AttentionItem[] = [
   {
-    id: 'city-unassigned',
-    code: 'UNASSIGNED',
-    nameAr: 'غير مسندة',
-    name: 'Unassigned',
-    isSystem: true,
-    variants: [],
-    contractCount: 3,
+    contractId: '00000000-0000-4000-8000-000000000201',
+    contractNumber: 'SYN-2001',
+    city: JEDDAH,
+    version: 2,
+    reason: 'no_searchable_text',
+    since: '2026-12-12T08:00:00Z',
   },
 ]
 
-const MOCK_USER_LIST: readonly AdminUser[] = [
+let users: AdminUser[] = [
   {
-    id: 'user-mock-1',
-    displayName: 'مدير الدائرة (تجريبي)',
-    username: 'admin_mock',
-    isActive: true,
-    cities: [RIYADH, JEDDAH, DAMMAM, MAKKAH, MADINAH],
-    roles: ['administrator'],
-  },
-  {
-    id: 'user-mock-2',
+    id: '00000000-0000-4000-8000-000000000301',
     displayName: 'قارئ الرياض (تجريبي)',
-    username: 'riyadh_mock',
     isActive: true,
     cities: [RIYADH],
     roles: ['city_reader'],
   },
   {
-    id: 'user-mock-3',
+    id: '00000000-0000-4000-8000-000000000302',
     displayName: 'قارئ غير نشط (تجريبي)',
-    username: 'inactive_mock',
     isActive: false,
     cities: [JEDDAH],
     roles: ['city_reader'],
   },
-  {
-    id: 'user-mock-4',
-    displayName: 'قارئ كل العقود (تجريبي)',
-    username: 'reader_all_mock',
-    isActive: true,
-    cities: [],
-    roles: ['reader_all'],
-  },
 ]
 
-async function loadPendingCityQueue(): Promise<PendingContract[]> {
-  await Promise.resolve()
-  return MOCK_PENDING.map((contract) => ({ ...contract }))
-}
-
-async function loadAdminCities(): Promise<AdminCity[]> {
-  await Promise.resolve()
-  return MOCK_CITY_LIST.map((city) => ({ ...city }))
-}
-
-async function loadAdminUsers(): Promise<AdminUser[]> {
-  await Promise.resolve()
-  return MOCK_USER_LIST.map((user) => ({ ...user }))
-}
-
-/**
- * Stands in for `authz.assign_contract_city`, which the API does not expose yet. A real call
- * would send the contract ID in the path and the city ID in the request body; the server checks
- * `contract:assign_city` and the contract's city again.
- */
-async function confirmMockCity(
-  contractId: string,
-  cityId: string,
-): Promise<{ contractId: string; city: AdminCityRef }> {
-  await Promise.resolve()
-  const contract = MOCK_PENDING.find((item) => item.id === contractId)
-  const city = MOCK_ASSIGNABLE_CITIES.find((item) => item.id === cityId)
-  if (contract === undefined || city === undefined) {
-    throw new Error('unknown mock contract or city')
-  }
-  return { contractId, city }
-}
-
-async function loadAssignableCities(): Promise<AdminCityRef[]> {
-  await Promise.resolve()
-  return [...MOCK_ASSIGNABLE_CITIES]
-}
+const ok = <T>(data: T): Promise<ApiResult<T>> => Promise.resolve({ kind: 'ok', data })
+const fail = <T>(kind: 'notFound' | 'conflict' | 'invalid'): Promise<ApiResult<T>> =>
+  Promise.resolve({ kind })
 
 export const mockAdminPort: AdminPort = {
-  loadPendingCityQueue,
-  loadAssignableCities,
-  loadAdminCities,
-  loadAdminUsers,
-  confirmCity: confirmMockCity,
+  mock: true,
+  listPending: () => ok({ items: [...pending], nextCursor: null }),
+  confirmPending: (contractId, body) => {
+    const target = cities.find((item) => item.id === body.cityId && item.isActive && !item.isSystem)
+    if (!pending.some((item) => item.id === contractId) || target === undefined) {
+      return fail('notFound')
+    }
+    if (body.contractNumber.startsWith('DOC-')) {
+      return fail('invalid')
+    }
+    pending = pending.filter((item) => item.id !== contractId)
+    return ok(true)
+  },
+  listAttention: () => ok({ items: [...attention], nextCursor: null }),
+  listAssignableCities: () =>
+    ok(cities.filter((item) => item.isActive && !item.isSystem).map(({ id, code, name, nameAr }) => ({ id, code, name, nameAr }))),
+  listAdminCities: () => ok([...cities]),
+  createCity: (created) => {
+    if (cities.some((item) => item.code === created.code)) {
+      return fail('conflict')
+    }
+    const added: AdminCity = {
+      id: `00000000-0000-4000-8000-${String(400 + cities.length).padStart(12, '0')}`,
+      ...created,
+      isSystem: false,
+      isActive: true,
+      variants: [],
+    }
+    cities = [...cities, added]
+    return ok(added)
+  },
+  updateCity: (cityId, change) => {
+    const current = cities.find((item) => item.id === cityId && !item.isSystem)
+    if (current === undefined) {
+      return fail('notFound')
+    }
+    const updated: AdminCity = {
+      ...current,
+      ...(change.name === undefined ? {} : { name: change.name }),
+      ...(change.nameAr === undefined ? {} : { nameAr: change.nameAr }),
+      ...(change.isActive === undefined ? {} : { isActive: change.isActive }),
+      variants: [...current.variants, ...(change.addVariants ?? [])],
+    }
+    cities = cities.map((item) => (item.id === cityId ? updated : item))
+    return ok(updated)
+  },
+  listUsers: () => ok([...users]),
+  updateUser: (userId, change) => {
+    const current = users.find((item) => item.id === userId)
+    if (current === undefined) {
+      return fail('notFound')
+    }
+    const updated: AdminUser = {
+      ...current,
+      ...(change.isActive === undefined ? {} : { isActive: change.isActive }),
+      ...(change.cityIds === undefined
+        ? {}
+        : { cities: cities.filter((item) => change.cityIds?.includes(item.id)) }),
+    }
+    users = users.map((item) => (item.id === userId ? updated : item))
+    return ok(updated)
+  },
 }

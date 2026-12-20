@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
-import { fetchContract, isContractId, type ContractDetail } from '../api/contracts'
-import { STATUS_LABELS } from '../components/contractStatus'
+import {
+  fetchContract,
+  fetchVersions,
+  isContractId,
+  type ContractDetail,
+  type ContractVersion,
+} from '../api/contracts'
+import { ContractStatus } from '../components/ContractStatusBadge'
 import { NewerVersionNotice } from '../components/NewerVersionNotice'
 import { formatDate, formatNumber } from '../utils/format'
 
@@ -15,6 +21,8 @@ type DetailState =
 
 interface ContractDetailScreenProps {
   readonly onSessionEnded: () => void
+  /** The caller holds contract:assign_city (from /me; presentation only, the server decides). */
+  readonly showVersions?: boolean
 }
 
 /**
@@ -22,7 +30,10 @@ interface ContractDetailScreenProps {
  * ID is never sent; it shows the same view as a missing or forbidden contract, because the
  * server answers all three with the same 404 (CLAUDE.md rule 4).
  */
-export function ContractDetailScreen({ onSessionEnded }: ContractDetailScreenProps) {
+export function ContractDetailScreen({
+  onSessionEnded,
+  showVersions = false,
+}: ContractDetailScreenProps) {
   const { id = '' } = useParams()
   const valid = isContractId(id)
   const [detail, setDetail] = useState<DetailState>({ state: 'loading' })
@@ -47,12 +58,14 @@ export function ContractDetailScreen({ onSessionEnded }: ContractDetailScreenPro
           onSessionEnded()
           break
         case 'notFound':
+        case 'forbidden':
           setDetail({ state: 'notFound' })
           break
         case 'limited':
           setDetail({ state: 'limited' })
           break
         case 'invalid':
+        case 'conflict':
           setDetail({ state: 'error', requestId: null })
           break
         case 'error':
@@ -124,6 +137,9 @@ export function ContractDetailScreen({ onSessionEnded }: ContractDetailScreenPro
         </div>
       )}
       {shown.state === 'ready' && <ContractFields contract={shown.contract} />}
+      {shown.state === 'ready' && showVersions && (
+        <VersionList contractId={shown.contract.id} onSessionEnded={onSessionEnded} />
+      )}
       <p>
         <Link to="/contracts">العودة إلى العقود</Link>
       </p>
@@ -141,7 +157,9 @@ function ContractFields({ contract }: { readonly contract: ContractDetail }) {
       <dt>المدينة</dt>
       <dd>{contract.city.nameAr}</dd>
       <dt>الحالة</dt>
-      <dd>{STATUS_LABELS[contract.status] ?? contract.status}</dd>
+      <dd>
+        <ContractStatus contract={contract} />
+      </dd>
       <dt>بداية السريان</dt>
       <dd>{formatDate(contract.effectiveFrom)}</dd>
       <dt>نهاية السريان</dt>
@@ -155,5 +173,96 @@ function ContractFields({ contract }: { readonly contract: ContractDetail }) {
         </>
       )}
     </dl>
+  )
+}
+
+const VERSION_LABELS: Readonly<Record<ContractVersion['state'], string>> = {
+  current: 'النسخة الحالية',
+  previous: 'نسخة سابقة',
+  pending: 'بانتظار المعالجة',
+  needs_attention: 'بحاجة إلى متابعة',
+}
+
+type VersionsState =
+  | { readonly state: 'loading' }
+  | { readonly state: 'ready'; readonly items: readonly ContractVersion[] }
+  | { readonly state: 'hidden' }
+  | { readonly state: 'limited' }
+  | { readonly state: 'error' }
+
+/** The document versions, newest first, for holders of contract:assign_city. */
+function VersionList({
+  contractId,
+  onSessionEnded,
+}: {
+  readonly contractId: string
+  readonly onSessionEnded: () => void
+}) {
+  const [versions, setVersions] = useState<VersionsState>({ state: 'loading' })
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    void fetchVersions(contractId, controller.signal).then((result) => {
+      if (!active) {
+        return
+      }
+      if (result.kind === 'ok') {
+        setVersions({ state: 'ready', items: result.data })
+      } else if (result.kind === 'unauthorized') {
+        onSessionEnded()
+      } else if (result.kind === 'forbidden' || result.kind === 'notFound') {
+        // Not for this caller after all: the section is simply not shown.
+        setVersions({ state: 'hidden' })
+      } else if (result.kind === 'limited') {
+        setVersions({ state: 'limited' })
+      } else {
+        setVersions({ state: 'error' })
+      }
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [contractId, onSessionEnded])
+
+  if (versions.state === 'hidden') {
+    return null
+  }
+  return (
+    <section aria-labelledby="versions-title" aria-busy={versions.state === 'loading'}>
+      <h3 id="versions-title" className="admin__subtitle">
+        نسخ المستند
+      </h3>
+      {versions.state === 'loading' && (
+        <p className="muted" role="status">
+          جارٍ التحميل…
+        </p>
+      )}
+      {versions.state === 'limited' && (
+        <p className="problem" role="alert">
+          حاولت كثيرًا، انتظر قليلًا
+        </p>
+      )}
+      {versions.state === 'error' && (
+        <p className="problem" role="alert">
+          تعذّر تحميل نسخ المستند.
+        </p>
+      )}
+      {versions.state === 'ready' && versions.items.length === 0 && (
+        <p className="muted">لا توجد نسخ.</p>
+      )}
+      {versions.state === 'ready' && versions.items.length > 0 && (
+        <ul className="versions" aria-label="نسخ المستند">
+          {versions.items.map((item) => (
+            <li key={item.version}>
+              النسخة {formatNumber(item.version)}: {VERSION_LABELS[item.state]} · استُلمت{' '}
+              {formatDate(item.receivedAt.slice(0, 10))}
+              {item.pageCount !== null && <> · {formatNumber(item.pageCount)} صفحة</>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

@@ -230,7 +230,7 @@ describe('signed-in user', () => {
     expect(rows[0]).toHaveTextContent('١ يناير ٢٠٢٤ – ٣١ ديسمبر ٢٠٢٤')
     expect(rows[1]).toHaveTextContent('SYN-0004')
     expect(rows[1]).toHaveTextContent('جدة')
-    expect(rows[1]).toHaveTextContent('منتهٍ')
+    expect(rows[1]).toHaveTextContent('منتهي')
     expect(within(table).getByText('SYN-0001')).toHaveAttribute('dir', 'ltr')
     expect(screen.queryByRole('button', { name: 'عرض المزيد' })).not.toBeInTheDocument()
     // The client asks for "my contracts" and sends no user, role, or city of its own.
