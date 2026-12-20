@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 
 import { fetchMe, type Me } from './api/session'
@@ -14,7 +14,9 @@ import { Account } from './components/Account'
 import { ChangePasswordScreen } from './components/ChangePasswordScreen'
 import { ContractsList } from './components/ContractsList'
 import { Header } from './components/Header'
+import { HealthIndicator } from './components/HealthIndicator'
 import { LoginScreen } from './components/LoginScreen'
+import { Logo } from './components/Logo'
 import { MainNav } from './components/MainNav'
 import { AdminIndex, AdminPage } from './screens/AdminPage'
 import { ChatScreen } from './screens/ChatScreen'
@@ -49,12 +51,15 @@ function AppShell() {
   const [session, setSession] = useState<Session>({ state: 'loading' })
   // Raised after a login to ask the server again who is signed in.
   const [check, setCheck] = useState(0)
+  // Raised by logout: a /me answer from before it must not bring the signed-in shell back.
+  const generation = useRef(0)
 
   useEffect(() => {
     const controller = new AbortController()
+    const mine = generation.current
     let active = true
     void fetchMe(controller.signal).then((result) => {
-      if (!active) {
+      if (!active || mine !== generation.current) {
         return
       }
       if (result.kind === 'ok') {
@@ -75,43 +80,74 @@ function AppShell() {
     setCheck((count) => count + 1)
   }, [])
   const signedOut = useCallback(() => {
+    generation.current += 1
     setSession({ state: 'anonymous' })
   }, [])
 
-  return (
-    <div className="shell">
-      <Header />
-      {session.state === 'signed-in' && session.me.mustChangePassword ? (
-        // P-18: a temporary password. The server refuses everything but /me, the change and
-        // logout until it is replaced, so nothing else is shown.
-        <main className="shell__main">
+  return session.state === 'signed-in' && session.me.mustChangePassword ? (
+    // P-18: a temporary password. The server refuses everything but /me, the change and logout
+    // until it is replaced, so no menu and no other screen are shown.
+    <div className="shell shell--app">
+      <aside className="sidebar">
+        <Logo size="sm" />
+      </aside>
+      <div className="shell__content">
+        <Header>
           <Account me={session.me} onSignedOut={signedOut} />
+        </Header>
+        <main className="shell__main login-main">
           <ChangePasswordScreen required onChanged={signedIn} onSessionEnded={signedOut} />
         </main>
-      ) : session.state === 'signed-in' ? (
-        <div className="shell__body">
-          <MainNav me={session.me} />
-          <main className="shell__main">
-            <Account me={session.me} onSignedOut={signedOut} />
-            <SignedInRoutes me={session.me} onSessionEnded={signedOut} />
-          </main>
-        </div>
-      ) : (
+      </div>
+    </div>
+  ) : session.state === 'signed-in' ? (
+    <div className="shell shell--app">
+      <aside className="sidebar">
+        <Logo size="sm" />
+        <MainNav me={session.me} />
+      </aside>
+      <div className="shell__content">
+        <Header>
+          <Account me={session.me} onSignedOut={signedOut} />
+        </Header>
         <main className="shell__main">
-          {session.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
-          {session.state === 'error' && (
-            <p className="problem" role="alert">
-              تعذّر الاتصال بالخادم.
-            </p>
-          )}
-          {session.state === 'anonymous' && (
-            <Routes>
-              <Route path="/login" element={<LoginScreen onSignedIn={signedIn} />} />
-              <Route path="*" element={<Navigate to="/login" replace />} />
-            </Routes>
-          )}
+          <SignedInRoutes me={session.me} onSessionEnded={signedOut} />
         </main>
-      )}
+      </div>
+    </div>
+  ) : session.state === 'loading' ? (
+    // A neutral frame while the session is asked for: no login panel flashes for a signed-in user.
+    <div className="shell">
+      <header className="topbar">
+        <h1 className="visually-hidden">مساعد عقود الإيجار</h1>
+      </header>
+      <main className="shell__main">
+        <p className="muted">جارٍ التحميل…</p>
+      </main>
+    </div>
+  ) : (
+    <div className="shell shell--login">
+      <header className="login-hero">
+        <Logo size="lg" />
+        <h1 className="login-hero__title">مساعد عقود الإيجار</h1>
+        <p className="login-hero__tagline">
+          ابحث في عقود مدينتك واسأل عنها، وكل إجابة معها رقم العقد والصفحة.
+        </p>
+        <HealthIndicator />
+      </header>
+      <main className="shell__main login-main">
+        {session.state === 'error' && (
+          <p className="problem" role="alert">
+            تعذّر الاتصال بالخادم.
+          </p>
+        )}
+        {session.state === 'anonymous' && (
+          <Routes>
+            <Route path="/login" element={<LoginScreen onSignedIn={signedIn} />} />
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        )}
+      </main>
     </div>
   )
 }
@@ -160,11 +196,11 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           canSearch(me) ? <SearchScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
         }
       />
+      <Route path="/chat" element={canUseChat(me) ? <ChatScreen onSessionEnded={onSessionEnded} /> : <NoPermission />} />
       <Route
-        path="/chat"
-        element={canUseChat(me) ? <ChatScreen onSessionEnded={onSessionEnded} /> : <NoPermission />}
-      />
-      <Route path="/admin" element={canManageAdmin(me) ? <AdminPage me={me} /> : <NoPermission />}>
+        path="/admin"
+        element={canManageAdmin(me) ? <AdminPage me={me} /> : <NoPermission />}
+      >
         <Route index element={<AdminIndex me={me} />} />
         <Route
           path="pending"
@@ -189,11 +225,7 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
         <Route
           path="cities"
           element={
-            hasAnyPermission(me, [PERMISSION.cityManage]) ? (
-              <CityListScreen onSessionEnded={onSessionEnded} />
-            ) : (
-              <NoPermission />
-            )
+            hasAnyPermission(me, [PERMISSION.cityManage]) ? <CityListScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
           }
         />
         <Route

@@ -195,7 +195,7 @@ function CityActions({
           <button
             type="button"
             className="button"
-            aria-label={`تعديل اسم مدينة ${city.nameAr}`}
+            aria-label={`تعديل الاسم لمدينة ${city.nameAr}`}
             onClick={(event) => {
               remember(event)
               setProblem(null)

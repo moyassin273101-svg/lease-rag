@@ -162,7 +162,7 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
               <button
                 type="button"
                 className="button"
-                aria-label={`تعديل مدن ${user.displayName}`}
+                aria-label={`تعديل المدن للمستخدم ${user.displayName}`}
                 onClick={(event) => {
                   remember(event)
                   setProblem(null)

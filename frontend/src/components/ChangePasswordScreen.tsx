@@ -1,6 +1,7 @@
 import { useState, type SyntheticEvent } from 'react'
 
 import { changePassword } from '../api/session'
+import { Logo } from './Logo'
 
 const MIN_LENGTH = 12
 const MAX_LENGTH = 128
@@ -85,15 +86,16 @@ export function ChangePasswordScreen({
   }
 
   return (
-    <section className="panel login" aria-labelledby="password-title">
-      <h2 id="password-title" className="panel__title">
+    <section className="login-card" aria-labelledby="password-title">
+      {required && <Logo size="md" />}
+      <h2 id="password-title" className="login-card__title">
         تغيير كلمة المرور
       </h2>
       {required && <p className="login__note">كلمة المرور الحالية مؤقتة: غيّرها للمتابعة.</p>}
       {done ? (
         <p role="status">تم تغيير كلمة المرور.</p>
       ) : (
-        <form className="password-form" onSubmit={(event) => void submit(event)}>
+        <form className="login-card__form" onSubmit={(event) => void submit(event)}>
           <label className="field">
             <span className="form__label">كلمة المرور الحالية</span>
             <input
@@ -141,8 +143,8 @@ export function ChangePasswordScreen({
               }}
             />
           </label>
-          <p className="form__hint">12 حرفًا على الأقل.</p>
-          <button type="submit" className="button" disabled={busy}>
+          <p className="muted form__hint">12 حرفًا على الأقل، ولا تكون اسم المستخدم ولا الحالية.</p>
+          <button type="submit" className="button button--primary button--block" disabled={busy}>
             حفظ
           </button>
         </form>
