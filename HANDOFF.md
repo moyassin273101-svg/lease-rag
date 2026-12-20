@@ -100,6 +100,7 @@ ADRs start with the first real decision in Phase 1; the rows below are not backf
 | 2026-12-20 | **Data rule for the hosted model:** synthetic data only until OPEN-7 is approved in writing; legal also to answer data residency under the PDPL; free tiers that train on inputs are not allowed. CI and tests use the fake provider only (no key, no network); the live smoke test is opt-in and never runs in CI | Accepted (project lead) | ADR-0014 "Data rule", `.env.example` |
 | 2026-12-20 | `GET /api/cities` readable with `user:manage_cities` (active cities, id and name only), built in P-17 PR-2 | Accepted (Architect, P-17) | phase7-plan.md §5 |
 | 2026-12-20 | **Stacked pull requests:** a PR is never merged into a feature-branch base. When the lower PR has merged into `main`, the upper PR is retargeted (`gh pr edit N --base main`), reviewed there (CodeRabbit, CI, branch protection) and only then merged. Reason: #30 was merged into `feat/phase7-llm` and its code reached #29 without a CodeRabbit review; branch protection guards `main` only | Accepted (Architect, P-17 follow-up) | HANDOFF §5 P-17 |
+| 2026-12-20 | **Direct grants on per-user counter tables (F-124):** `SECURITY DEFINER` functions are required for writes to tables with contract-derived data or cross-user effects; per-user counter tables with own-rows RLS (`ENABLE` and `FORCE`), no contract-derived data and no `DELETE` for `lease_app_rw` may use direct grants. Applies to `app.rate_limit_state` (0006) and `app.chat_limit_state` (0028), which stay as built | Accepted (Architect) | `.coderabbit.yaml`, `database-security.md` "Where the implementation refined this document" |
 | 2026-12-13 | **Exception (one-time bootstrap):** `main` created locally from `docs/database-security` (`git branch main docs/database-security`) and pushed without a PR, because the repository had no commits and no `main`. All later changes reach `main` only by reviewed PR | Accepted (P-03 prompt) | HANDOFF §4 |
 
 ## 5. Session log
@@ -127,8 +128,8 @@ Newest first. One entry per executed prompt.
 - **PR-2, branch `feat/phase7-chat-api`**: `POST /api/chat` (SSE: `delta`, `citations`, `done`,
   `error`; stateless; `contract:read` or `contract:read_all`); hybrid search in the caller's
   transaction with the `read_all` audit of `/search`; no passage → no model call; streamed
-  citation check (nothing sent before a valid citation, invalid ones removed, none → «لا توجد
-  معلومات كافية…»); limits in the new table `app.chat_limit_state` (migration 0028: 10/min,
+  citation check per sentence (since the #29 review: an uncited sentence is dropped, invalid
+  indexes removed, none cited → «لا توجد معلومات كافية…»); limits in the new table `app.chat_limit_state` (migration 0028: 10/min,
   2 in flight, 200k tokens/day, 60 s, disconnect stops the model; 429 audited); F-118 (query
   embedding runs in parallel with the keyword candidates); `GET /api/cities` for
   `user:manage_cities` through the new function `authz.list_active_cities()` (migration 0029).
@@ -137,6 +138,37 @@ Newest first. One entry per executed prompt.
 - Images and downloads: `ghcr.io/ggml-org/llama.cpp:server-v1.2.0@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca`
   and the two Qwen3 GGUF files (7.53 GB), approved 2026-12-20, used for the spike and removed.
 - Compose project `lease-rag-p17` (port 55435).
+- Review history: #30 (PR-2) was merged into its base `feat/phase7-llm`, not `main`, so its code
+  reached #29 without its own CodeRabbit review (rule added to §4). The 11 CodeRabbit threads of
+  #29 were fixed in `e6bcff4` and resolved.
+- **#29 merged without CodeRabbit full review** (the review limit was reached when it was
+  requested); post-merge review requested in PR-3 (#32), branch `docs/phase7-eval-docs`, covering
+  `src/lease_rag/api/chat.py`, the chat limits, migrations 0028/0029 and
+  `authz.list_active_cities()`. First run (2026-12-20, CodeRabbit app on #32) reviewed only the
+  PR's diff: 2 findings, both fixed in #32, one of them a real gap in the per-sentence citation
+  check (a full stop without a space).
+- **Post-merge review of #29: done with CodeRabbit CLI v1.0.0** (approved by the Architect;
+  `docs/devsecops/ci-cd.md` §3) on `37d14e2..21370fd`, all 40 files of #29 including
+  `api/chat.py`, the chat-limit functions, migrations 0028/0029 and `GET /cities`.
+  **7 findings** (5 Minor, 2 marked unverified by the CLI), all handled in #32:
+  1. `chat.py` cleanup: a second cancel during the stream's close skipped the settlement (slot
+     left taken, tokens not counted) — fixed: the settlement is its own task, scheduled before
+     any await; test fails on the old code, passes now.
+  2. (unverified) same path through AnyIO's cancel scope — covered by the fix of 1.
+  3. (unverified) a client that stops reading could keep an answer past the 120 s stale
+     window, so its late release would lower another answer's count — recorded, not changed
+     (accepted by the Architect, 2026-12-20):
+     an answer is at most `LEASE_LLM_MAX_TOKENS` (600) tokens, a few KB of events, below the
+     server's write buffer, so a send does not block on a slow reader; the model wait has its
+     60 s deadline; the release never goes below zero.
+  4. `trim_passage`: a matching line longer than the limit was skipped for a short footer —
+     fixed: a window of that line around the match; test.
+  5. `chat_eval`: 48000 matched in 48000.5 — fixed (decimal part excluded); test.
+  6. `test_openai_compatible`: the connect-cancel test depended on timing — fixed with events.
+  7. Migration 0028 grants `lease_app_rw` SELECT/INSERT/UPDATE on `app.chat_limit_state`,
+     against the `.coderabbit.yaml` rule "changes go through SECURITY DEFINER functions" —
+     recorded as F-124, not changed: it is the design of `app.rate_limit_state` (0006,
+     Phase 3a), own-rows RLS, no contract data. Architect decision 2026-12-20: keep (§4).
 
 ### P-19F — Frontend: admin screens on the real admin API — 2026-12-20
 - Branch `feat/frontend-admin-real` from `origin/main`. Changed only `frontend/`,
@@ -1100,3 +1132,4 @@ Newest first. One entry per executed prompt.
 | F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Fixed in the backend by P-17 PR-2 (migration 0029, `authz.list_active_cities()`; `GET /api/cities` now allows `user:manage_cities`). Open for the frontend: drop the removal-only fallback |
 | F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |
 | F-123 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |
+| F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | **Resolved (decision)** 2026-12-20, Architect: keep the direct grants on both limit tables; `.coderabbit.yaml` rule narrowed; `database-security.md` updated (§4 row) |

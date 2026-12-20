@@ -133,3 +133,36 @@ def test_every_sentence_needs_its_own_citation() -> None:
     checked = check_citations("الأول [1]. الثاني بلا استشهاد", [source(1)])
     assert checked.text == "الأول [1]."
     assert not checked.replaced
+
+
+def test_a_full_stop_without_a_space_still_ends_a_sentence() -> None:
+    """CodeRabbit #32: the second, uncited sentence is not sent with the first."""
+    checked = check_citations("الأجرة 100 [1].التجديد تلقائي.", [source(1)])
+    assert checked.text == "الأجرة 100 [1]."
+    assert check_citations("الأجرة 48.500 ريال [1].", [source(1)]).text == "الأجرة 48.500 ريال [1]."
+
+
+def test_a_matching_line_longer_than_the_limit_is_cut_not_skipped() -> None:
+    """CodeRabbit CLI review of #29: the long line with the value wins over a short footer."""
+    long_line = "مقدمة " * 150 + "قيمة الإيجار 48000 ريال " + "تفاصيل " * 50
+    trimmed = trim_passage("\n".join([long_line, "نهاية"]), ["الإيجار"], 600)
+    assert "قيمة الإيجار 48000" in trimmed
+    assert len(trimmed) == 600
+
+
+@pytest.mark.parametrize("ending", ["...", "؟!", "!!", ".؟", "…", "…!"])
+def test_a_run_of_terminators_is_one_sentence_end(ending: str) -> None:
+    """CodeRabbit #32: the citation after "...", "؟!" or "…" stays with its sentence."""
+    text = f"الأجرة 48000 ريال{ending} [1]"
+    assert check_citations(text, [source(1)]).text == text
+    assert check_citations(f"بلا مصدر{ending} [9]", [source(1)]).text == NO_INFORMATION
+
+
+def test_runs_of_terminators_keep_the_number_and_no_space_rules() -> None:
+    """CodeRabbit #32: 48.500 is not an end; "[1].التجديد" still splits; a run then a sentence."""
+    checked = check_citations("الأجرة 48.500 ريال... [1] التجديد تلقائي.", [source(1)])
+    assert checked.text == "الأجرة 48.500 ريال... [1]"
+    checked = check_citations("الأجرة 100 [1].التجديد تلقائي... [1]", [source(1)])
+    assert checked.text == "الأجرة 100 [1].التجديد تلقائي... [1]"
+    checked = check_citations("الأجرة 100 [1].التجديد بلا مصدر…", [source(1)])
+    assert checked.text == "الأجرة 100 [1]."

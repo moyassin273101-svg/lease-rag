@@ -108,6 +108,13 @@ def trim_passage(text: str, terms: Sequence[str], limit: int = PASSAGE_CHARS) ->
         return sum(term in line for term in wanted)
 
     order = sorted(range(len(lines)), key=lambda i: (-hits(lines[i]), i))
+    best = lines[order[0]]
+    if hits(best) and len(best) > limit:
+        # The best line alone is too long: a window of it around the first match, rather than
+        # skipping it for weaker lines (CodeRabbit CLI review of #29).
+        first = min(best.find(term) for term in wanted if term in best)
+        start = max(0, min(first - limit // 3, len(best) - limit))
+        return best[start : start + limit]
     keep: set[int] = set()
     size = 0
     for index in order:
@@ -159,9 +166,12 @@ def check_citations(answer: str, sources: Sequence[Source]) -> Checked:
     return Checked(_SPACES.sub(" ", sent + rest).strip(), cited, replaced=False)
 
 
-# A sentence ends at . ! ? or ؟ followed by white space (so "48.5" is not an end), or at a line
-# break. The citations written right after the end belong to that sentence ("…ريال. [1]").
-_SENTENCE_END: Final = re.compile(r"[.!?؟](?=\s)|\n")
+# A sentence ends at ! ? ؟, at a line break, or at a full stop that is not between two digits:
+# "48.5" is a number, "[1].التجديد" (no space) is two sentences (CodeRabbit #32). The citations
+# written right after the end belong to that sentence ("…ريال. [1]").
+# A run of terminators ("...", "؟!") is one end, so the citation after it stays with the sentence
+# (CodeRabbit #32). A run at the end of the buffer waits for more, like a possible citation.
+_SENTENCE_END: Final = re.compile(r"(?:[!?؟…]|(?<!\d)\.|\.(?!\d))[.!?؟…]*|\n")
 _TRAILING_CITATIONS: Final = re.compile(r"(?:[ \t]*\[\d+\])+")
 # What may still turn into a citation of the sentence just ended: spaces, "[", "[12".
 _MAYBE_CITATION: Final = re.compile(r"[ \t]*(?:\[\d*)?")

@@ -293,12 +293,22 @@ async def _answer(
         # Also on a client disconnect (Starlette cancels this task): stop the generation, which
         # closes the provider's request, then release the slot and count the tokens. Without a
         # usage report (cut short) they are estimated, so a disconnect does not spend for free.
-        if stream is not None:
-            await _close(stream)
+        # The settlement is scheduled as its own task BEFORE any await: the cancel scope of a
+        # disconnect re-delivers the cancellation at every await in this block, and an await that
+        # raises must not skip the release (CodeRabbit CLI review of #29).
         if tokens is None:
             prompt_chars = sum(len(turn.content) for turn in turns) if stream is not None else 0
             tokens = (prompt_chars + sent_chars) // _CHARS_PER_TOKEN
-        await asyncio.shield(_settle(database, user_id, tokens))
+        settle = asyncio.ensure_future(_settle(database, user_id, tokens))
+        _SETTLING.add(settle)
+        settle.add_done_callback(_SETTLING.discard)
+        if stream is not None:
+            await _close(stream)
+        await asyncio.shield(settle)
+
+
+# Settlement tasks in progress: a reference keeps each task alive until it is done.
+_SETTLING: set[asyncio.Future[None]] = set()
 
 
 async def _close(stream: AsyncIterator[StreamEvent]) -> None:

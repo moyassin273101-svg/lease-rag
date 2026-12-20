@@ -179,7 +179,9 @@ def _digits(text: str) -> str:
 def _holds(plain: str, value: str) -> bool:
     """`value` appears in `plain` as a whole: not as part of a longer number (48000 is not
     found in 480000, CodeRabbit #29). Both sides are normalized by `_digits`."""
-    return re.search(rf"(?<!\d){re.escape(_digits(value))}(?!\d)", plain) is not None
+    # Also not the whole part of a decimal: 48000 is not found in 48000.5 (CodeRabbit CLI).
+    pattern = rf"(?<!\d)(?<!\d[.\u066b]){re.escape(_digits(value))}(?!\d)(?![.\u066b]\d)"
+    return re.search(pattern, plain) is not None
 
 
 @dataclass(frozen=True)
