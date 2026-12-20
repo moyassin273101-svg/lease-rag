@@ -1,9 +1,9 @@
-# Ingestion image (Stage A sandboxes and the Stage B loader): the runtime set plus the PDF
+# Ingestion image (Stage A sandboxes and the Stage B loader): the shared base set plus the PDF
 # libraries decided in ADR-0009 and approved by name in P-14 (pypdf: A0; pypdfium2 and
 # pdfminer.six: A1). Tesseract is a Debian package in the image, not a Python dependency.
 # Compile on Linux with Python 3.12 (see README.md):
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/ingest.txt requirements/ingest.in
--r runtime.in
+-r base.in
 -c runtime.txt
 pypdf
 pypdfium2

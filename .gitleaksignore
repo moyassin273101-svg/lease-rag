@@ -6,3 +6,9 @@
 # Sec-WebSocket-Key header from RFC 6455, used in a test request. The test now generates the
 # value at run time; this entry covers the one commit in history that held the literal.
 ff07747ad3c5ec8758451600191f242f1ab19e9f:tests/unit/test_server_logging.py:generic-api-key:31
+
+# 2026-12-20 (P-18, allowed by the Architect's review of PR #37 when unavoidable): a synthetic
+# wrong-password literal in a test that checks secrets stay out of the logs. The test now
+# generates the value at run time; this entry covers the one commit in history that held it
+# (history is not rewritten: no force-push).
+a193fde14cdcf87c78aaa29acc5e13c1d24789ce:tests/db/test_api_password_login.py:generic-api-key:334

@@ -318,12 +318,14 @@ def test_no_password_hash_or_login_name_reaches_the_logs(
     make_client: Any,
     owner: Owner,
 ) -> None:
-    give_password(owner, "city_a", "user.secretname", must_change=True)
+    login_name = f"user.{secrets.token_hex(6)}"
+    wrong_guess = secrets.token_urlsafe(16)
+    give_password(owner, "city_a", login_name, must_change=True)
     stored = owner.run(("app.user_credentials",), "SELECT password_hash FROM app.user_credentials")
     marker = owner.audit_marker()
     with caplog.at_level(logging.DEBUG), make_client(password_login=True) as client:
-        assert password_login(client, "user.secretname", "a-wrong-guess-123").status_code == 401
-        assert password_login(client, "user.secretname", PASSWORD).status_code == 200
+        assert password_login(client, login_name, wrong_guess).status_code == 401
+        assert password_login(client, login_name, PASSWORD).status_code == 200
         client.post(
             "/auth/password",
             json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
@@ -331,6 +333,6 @@ def test_no_password_hash_or_login_name_reaches_the_logs(
         )
     everything = repr(owner.audit_since(marker)) + caplog.text + "".join(capsys.readouterr())
     assert '"path": "/auth/login"' in everything  # the request log is part of what is searched
-    for secret in (PASSWORD, NEW_PASSWORD, "a-wrong-guess-123", "user.secretname", stored[0][0]):
+    for secret in (PASSWORD, NEW_PASSWORD, wrong_guess, login_name, stored[0][0]):
         assert secret not in everything
     assert ENV["LEASE_AUTH_HMAC_KEY"] not in everything

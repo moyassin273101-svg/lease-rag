@@ -2,7 +2,9 @@
 # Compile on Linux with Python 3.12 (see README.md):
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/dev.txt requirements/dev.in
 -r ingest.in
+-r runtime.in
 -c ingest.txt
+-c runtime.txt
 pytest
 pytest-cov
 httpx

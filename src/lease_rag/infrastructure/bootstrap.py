@@ -87,6 +87,14 @@ async def run(
 def main(argv: Sequence[str] | None = None) -> int:
     configure_logging("INFO")
     arguments = parse_arguments(sys.argv[1:] if argv is None else argv)
+    if arguments.command == "set-password" and not sys.stdout.isatty():
+        # The temporary password is shown once, to a person at a terminal: never to a pipe, a
+        # file or a CI log. Refuse before anything changes in the database.
+        sys.stderr.write(
+            "set-password shows the temporary password only on an interactive terminal; "
+            "run it in a terminal (docker compose run with a TTY), not with its output redirected\n"
+        )
+        return 2
     temporary = temporary_password() if arguments.command == "set-password" else None
     result = asyncio.run(run(BootstrapSettings(), arguments, temporary))
     logger.info("bootstrap %s: %s", arguments.command, result)

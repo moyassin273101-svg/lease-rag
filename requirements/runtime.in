@@ -1,11 +1,7 @@
 # Runtime dependencies of the API (approved by name in P-11; see docs/adr/0011).
 # Compile on Linux with Python 3.12 (see README.md):
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements/runtime.txt requirements/runtime.in
-fastapi
-uvicorn[standard]
-pydantic
-pydantic-settings
-# Database driver (approved by name in P-12; Apache-2.0).
-asyncpg
-# Password hashing, argon2id (approved by name in P-18; MIT, see docs/design/p18-password-login-plan.md).
+-r base.in
+# Password hashing, argon2id, API only (approved by name in P-18; MIT, see
+# docs/design/p18-password-login-plan.md). The ingestion image does not include it.
 argon2-cffi

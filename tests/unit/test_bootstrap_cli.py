@@ -67,6 +67,7 @@ def test_set_password_prints_the_temporary_password_once_and_logs_only_the_code(
 
     monkeypatch.setattr(bootstrap, "run", fake_run)
     monkeypatch.setattr(bootstrap, "BootstrapSettings", lambda: None)
+    monkeypatch.setattr(bootstrap.sys.stdout, "isatty", lambda: True)
     argv = ["set-password", "--email", ADDRESS, "--login-name", "first.admin"]
     with caplog.at_level(logging.INFO):
         assert bootstrap.main(argv) == 0
@@ -77,6 +78,30 @@ def test_set_password_prints_the_temporary_password_once_and_logs_only_the_code(
     assert out.count(temporary) == 1
     for secret in (temporary, ADDRESS, "first.admin"):
         assert secret not in caplog.text
+
+
+def test_set_password_refuses_without_a_terminal_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    called: list[object] = []
+
+    async def fake_run(*args: object) -> str:
+        called.append(args)
+        return "ok"
+
+    monkeypatch.setattr(bootstrap, "run", fake_run)
+    monkeypatch.setattr(bootstrap, "BootstrapSettings", lambda: None)
+    monkeypatch.setattr(bootstrap.sys.stdout, "isatty", lambda: False)
+    argv = ["set-password", "--email", ADDRESS, "--login-name", "first.admin"]
+    with caplog.at_level(logging.DEBUG):
+        assert bootstrap.main(argv) == 2
+    assert called == []
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "terminal" in captured.err
+    assert "password" not in caplog.text.replace("set-password", "")
 
 
 def test_set_password_sends_only_a_hash_to_the_database(monkeypatch: pytest.MonkeyPatch) -> None:
