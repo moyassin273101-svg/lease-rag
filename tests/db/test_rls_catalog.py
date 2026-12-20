@@ -74,6 +74,31 @@ POLICIES: Final = (
         "VIA_MAINT_OLDER_THAN_15_MINUTES",
         None,
     ),
+    # P-17 (0028): the chat's per-user counters, own rows only, like app.rate_limit_state.
+    (
+        "app.chat_limit_state",
+        "chat_limit_state_app_insert",
+        "INSERT",
+        "lease_app_rw",
+        None,
+        "OWN_ROWS",
+    ),
+    (
+        "app.chat_limit_state",
+        "chat_limit_state_app_select",
+        "SELECT",
+        "lease_app_rw",
+        "OWN_ROWS",
+        None,
+    ),
+    (
+        "app.chat_limit_state",
+        "chat_limit_state_app_update",
+        "UPDATE",
+        "lease_app_rw",
+        "OWN_ROWS",
+        "OWN_ROWS",
+    ),
     (
         "app.chunk_embeddings",
         "chunk_embeddings_app_select",
@@ -729,7 +754,7 @@ def test_t3_every_table_has_rls_enabled_and_forced(app_sql: Sql) -> None:
         "WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('app', "
         "'authz', 'maint', 'migrate', 'ext', 'public')"
     )
-    assert len(tables) == 22
+    assert len(tables) == 23
     for table in tables:
         assert table["relrowsecurity"], table["name"]
         assert table["relforcerowsecurity"], table["name"]

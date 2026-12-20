@@ -167,5 +167,63 @@ def check_citations(answer: str, sources: Sequence[Source]) -> Checked:
     return Checked(text, tuple(cited.values()), replaced=False)
 
 
+_PARTIAL_CITATION: Final = re.compile(r"\[\d{0,3}$")
+
+
+class CitationStream:
+    """The citation check of ``check_citations``, applied to a stream of text pieces.
+
+    Nothing is released until the first valid citation has arrived: then the text so far, and
+    every later piece, go out with citations outside the retrieved set removed. A citation split
+    across two pieces (``[`` then ``2]``) is held back until it is complete. If the stream ends
+    without a valid citation, only the "no information" sentence is released: no uncited claim
+    reaches the client."""
+
+    def __init__(self, sources: Sequence[Source]) -> None:
+        self._by_index = {source.index: source for source in sources}
+        self._cited: dict[int, Source] = {}
+        self._pending = ""
+        self._open = False
+
+    def _clean(self, text: str) -> str:
+        def keep(match: re.Match[str]) -> str:
+            source = self._by_index.get(int(match.group(1)))
+            if source is None:
+                return ""
+            self._cited.setdefault(source.index, source)
+            return match.group(0)
+
+        return _CITATION.sub(keep, text)
+
+    def feed(self, piece: str) -> str:
+        """The text that may be sent now (possibly empty)."""
+        self._pending += piece
+        tail = _PARTIAL_CITATION.search(self._pending)
+        cut = tail.start() if tail else len(self._pending)
+        ready, self._pending = self._pending[:cut], self._pending[cut:]
+        if self._open:
+            return self._clean(ready)
+        cleaned = self._clean(ready)
+        if self._cited:
+            self._open = True
+            return cleaned
+        # Still nothing valid: keep everything (cleaned once more later is harmless).
+        self._pending = ready + self._pending
+        return ""
+
+    def finish(self) -> tuple[str, tuple[Source, ...]]:
+        """The rest to send, and the sources cited. With no valid citation the rest is the "no
+        information" sentence and nothing is cited."""
+        rest = self._clean(self._pending)
+        self._pending = ""
+        if not self._cited:
+            return NO_INFORMATION, ()
+        return rest, tuple(self._cited.values())
+
+    @property
+    def released(self) -> bool:
+        return self._open
+
+
 def says_no_information(text: str) -> bool:
     return NO_INFORMATION.rstrip(".") in text

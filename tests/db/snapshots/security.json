@@ -417,6 +417,16 @@
    "acl": []
   },
   {
+   "name": "app.chat_limit_state",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=arw/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.chunk_embeddings",
    "owner": "lease_db_owner",
    "rls": true,
@@ -1254,6 +1264,39 @@
    "cmd": "SELECT",
    "using": "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (occurred_at < (now() - '00:15:00'::interval)))",
    "with_check": null
+  },
+  {
+   "table": "app.chat_limit_state",
+   "name": "chat_limit_state_app_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+  },
+  {
+   "table": "app.chat_limit_state",
+   "name": "chat_limit_state_app_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_limit_state",
+   "name": "chat_limit_state_app_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "UPDATE",
+   "using": "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
   },
   {
    "table": "app.chunk_embeddings",
@@ -2664,6 +2707,19 @@
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.list_active_cities()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],

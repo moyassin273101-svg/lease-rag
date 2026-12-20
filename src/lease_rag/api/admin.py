@@ -74,7 +74,9 @@ _USERS = Depends(
     require_any_permission(Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES), scope="function"
 )
 _CITY_LIST = Depends(
-    require_any_permission(Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE),
+    require_any_permission(
+        Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE, Permission.USER_MANAGE_CITIES
+    ),
     scope="function",
 )
 
@@ -384,11 +386,9 @@ async def list_versions_needing_attention(
 # ---------------------------------------------------------------------------- cities
 @router.get("/cities")
 async def list_assignable_cities(context: Annotated[RequestContext, _CITY_LIST]) -> CityListOut:
-    """The cities a contract can be confirmed into: active ones, without the reserved city."""
-    rows = await store.list_cities(context.tx)
-    return CityListOut(
-        items=[_city(row.city) for row in rows if row.is_active and not row.is_system]
-    )
+    """The active cities without the reserved city: those a contract can be confirmed into, and
+    those a user can be granted (``user:manage_cities``, HANDOFF §4 2026-12-20)."""
+    return CityListOut(items=[_city(row) for row in await store.list_active_cities(context.tx)])
 
 
 def _only[T](rows: list[T]) -> T:

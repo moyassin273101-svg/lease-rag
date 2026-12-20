@@ -283,6 +283,13 @@ async def confirm_contract(
     return linked
 
 
+async def list_active_cities(tx: UserTransaction) -> list[CityRow]:
+    """The active cities without the reserved city (migration 0029); none without a permission
+    that may read them."""
+    rows = await tx.fetch("SELECT id, code, name, name_ar FROM authz.list_active_cities()")
+    return [CityRow(row["id"], row["code"], row["name"], row["name_ar"]) for row in rows]
+
+
 async def list_cities(tx: UserTransaction) -> list[AdminCityRow]:
     """Every city with its spelling variants, the reserved city first."""
     rows = await tx.fetch(

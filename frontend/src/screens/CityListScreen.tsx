@@ -4,10 +4,12 @@ import type { ApiResult } from '../api/client'
 import type { AdminCity, AdminPort, CityChange } from '../ports/admin'
 import {
   AdminLoadStatus,
+  DoneNotice,
   ConfirmStep,
   SampleBadge,
   failureText,
   useAdminData,
+  useFocusReturn,
 } from './admin/common'
 
 const readCities = (port: AdminPort, signal: AbortSignal): Promise<ApiResult<AdminCity[]>> =>
@@ -139,6 +141,7 @@ function CityActions({
   const [variant, setVariant] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const { container, remember } = useFocusReturn<HTMLDivElement>(mode === 'idle')
 
   async function change(body: CityChange, message: string) {
     setBusy(true)
@@ -186,14 +189,15 @@ function CityActions({
   }
 
   return (
-    <div className="city-actions">
+    <div className="city-actions" ref={container}>
       {mode === 'idle' && (
         <div className="row-actions">
           <button
             type="button"
             className="button"
             aria-label={`تعديل اسم مدينة ${city.nameAr}`}
-            onClick={() => {
+            onClick={(event) => {
+              remember(event)
               setProblem(null)
               // Start from the current names, never from a cancelled draft.
               setName(city.name)
@@ -207,7 +211,8 @@ function CityActions({
             type="button"
             className="button"
             aria-label={`إضافة اسم بديل لمدينة ${city.nameAr}`}
-            onClick={() => {
+            onClick={(event) => {
+              remember(event)
               setProblem(null)
               setMode('variant')
             }}
@@ -220,7 +225,8 @@ function CityActions({
               className="button"
               aria-label={`إيقاف مدينة ${city.nameAr}`}
               disabled={busy}
-              onClick={() => {
+              onClick={(event) => {
+                remember(event)
                 setProblem(null)
                 setMode('confirm-off')
               }}
@@ -335,9 +341,11 @@ function CityActions({
 export function CityListScreen({ onSessionEnded }: { readonly onSessionEnded: () => void }) {
   const { data, reload } = useAdminData(readCities, onSessionEnded)
   const [notice, setNotice] = useState<string | null>(null)
+  const [noticeRound, setNoticeRound] = useState(0)
   const cities = data.state === 'ready' ? data.data : null
 
   function done(message: string) {
+    setNoticeRound((count) => count + 1)
     setNotice(message)
     reload()
   }
@@ -354,11 +362,7 @@ export function CityListScreen({ onSessionEnded }: { readonly onSessionEnded: ()
         المدينة المحجوزة «غير مسندة» نظامية للقراءة فقط. المدينة الموقوفة لا تُسند إليها عقود جديدة.
         الأسماء البديلة تُضاف فقط ولا تُحذف.
       </p>
-      {notice !== null && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
+      <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة المدن" />
       {data.state === 'ready' && (
         <CreateCityForm port={data.port} onDone={done} onSessionEnded={onSessionEnded} />
