@@ -111,6 +111,15 @@ class Settings(BaseSettings):
     # hosted endpoint; its settings are read by providers.chat_model). Hosted: synthetic data only
     # until OPEN-7 is approved in writing.
     llm_provider: Literal["none", "fake", "openai_compatible"] = "none"
+    # Chat limits (ADR-0010): 10 requests per minute, 2 answers at a time and about 200,000
+    # model tokens per day per user; the passages given to the model; the total time of one
+    # answer (the model's own timeout is LEASE_LLM_TIMEOUT_SECONDS).
+    rate_limit_chat_per_minute: int = Field(default=10, ge=1, le=1_000)
+    chat_max_in_flight: int = Field(default=2, ge=1, le=10)
+    chat_daily_token_budget: int = Field(default=200_000, ge=1_000, le=10_000_000)
+    chat_passages: int = Field(default=4, ge=1, le=10)
+    chat_answer_timeout_seconds: float = Field(default=60.0, gt=0, le=60)
+    chat_history_turns: int = Field(default=4, ge=0, le=9)
 
     # Automatic city assignment (ADR-0008) is disabled. The capability is not built yet, so the
     # only accepted value is False.

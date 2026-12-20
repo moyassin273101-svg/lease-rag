@@ -33,7 +33,12 @@ EXPECTED: dict[str, Permission | tuple[Permission, ...]] = {
     "/admin/pending": Permission.CONTRACT_ASSIGN_CITY,
     "/admin/pending/{contract_id}/confirm": Permission.CONTRACT_ASSIGN_CITY,
     "/admin/needs-attention": Permission.CONTRACT_ASSIGN_CITY,
-    "/cities": (Permission.CONTRACT_ASSIGN_CITY, Permission.CITY_MANAGE),
+    "/chat": (Permission.CONTRACT_READ, Permission.CONTRACT_READ_ALL),
+    "/cities": (
+        Permission.CONTRACT_ASSIGN_CITY,
+        Permission.CITY_MANAGE,
+        Permission.USER_MANAGE_CITIES,
+    ),
     "/admin/cities": Permission.CITY_MANAGE,
     "/admin/cities/{city_id}": Permission.CITY_MANAGE,
     "/admin/users": (Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES),

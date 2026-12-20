@@ -123,6 +123,16 @@ Newest first. One entry per executed prompt.
   `OpenAICompatibleLLM` (HTTPS only, verified TLS, retries before the first token, usage for the
   budget); settings (`LEASE_LLM_*`, key from the environment only); fake streaming chat model;
   30 synthetic chat questions; opt-in live smoke test.
+- **PR-2, branch `feat/phase7-chat-api`**: `POST /api/chat` (SSE: `delta`, `citations`, `done`,
+  `error`; stateless; `contract:read` or `contract:read_all`); hybrid search in the caller's
+  transaction with the `read_all` audit of `/search`; no passage → no model call; streamed
+  citation check (nothing sent before a valid citation, invalid ones removed, none → «لا توجد
+  معلومات كافية…»); limits in the new table `app.chat_limit_state` (migration 0028: 10/min,
+  2 in flight, 200k tokens/day, 60 s, disconnect stops the model; 429 audited); F-118 (query
+  embedding runs in parallel with the keyword candidates); `GET /api/cities` for
+  `user:manage_cities` through the new function `authz.list_active_cities()` (migration 0029).
+  It returns `id, code, name, name_ar` — the same four fields as before, no flags or variants —
+  because the frontend's city parser requires `code`; the §4 row says "id and name only".
 - Images and downloads: `ghcr.io/ggml-org/llama.cpp:server-v1.2.0@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca`
   and the two Qwen3 GGUF files (7.53 GB), approved 2026-12-20, used for the spike and removed.
 - Compose project `lease-rag-p17` (port 55435).
@@ -1066,6 +1076,6 @@ Newest first. One entry per executed prompt.
 | F-118 | Low | P-16 PR-2: hybrid p95 at 50,010 chunks was within target in two of four runs on one laptop; in the others single query kinds reached 641 ms (city user, target 300) and 815 ms (read_all, target 800) while other work ran on the machine. Parts: embedding about 30 ms, vector statement 25 ms (city) / 91 ms (read_all), keyword statement 85 / 207 ms (p50) | Open — proposal: embed the query concurrently with the keyword statement (about 30 ms), and measure on the target host (OPEN-12) |
 | F-119 | Info | P-16 PR-3: migration 0027 adds a unique partial index on `contracts.renews_contract_id`; the non-unique partial index of 0004 on the same column and predicate is now redundant (it costs writes only on the rare rows with a renewal) | Open — drop it in a `*.destructive.sql` migration when convenient, for approval |
 | F-120 | Info | P-16 PR-3: ADR-0006, `docs/security/rbac-authorization.md`, `docs/security/database-security.md` and the rbac-authorization and database-security skills name the permission `contract:link_renewal` for `authz.link_renewal`; it is built with `contract:assign_city`, as decided on 2026-12-16 (§4, F-105) and asked by P-16. No `contract:link_renewal` permission exists in the catalogue | Open — Architect: confirm `contract:assign_city`, then the documents and skills follow (not edited here) |
-| F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Open — decided 2026-12-20 (Architect): the backend lets `user:manage_cities` read the active city list (id + name) in P-17; until then the frontend keeps the removal-only behaviour |
+| F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Fixed in the backend by P-17 PR-2 (migration 0029, `authz.list_active_cities()`; `GET /api/cities` now allows `user:manage_cities`). Open for the frontend: drop the removal-only fallback |
 | F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |
 | F-123 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |

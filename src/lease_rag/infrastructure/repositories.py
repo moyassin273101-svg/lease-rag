@@ -6,7 +6,9 @@ see is simply not there (so "missing" and "forbidden" cannot differ).
 """
 
 import datetime
+from collections.abc import Awaitable
 from dataclasses import dataclass
+from typing import Final
 from uuid import UUID
 
 from lease_rag.domain.permissions import Permission
@@ -112,6 +114,92 @@ async def hit_rate_limit(tx: UserTransaction, limit_name: str, limit: int, windo
     if row is None or int(row["request_count"]) <= limit:
         return 0
     return max(1, int(row["seconds_left"]))
+
+
+# ---------------------------------------------------------------- chat limits (P-17, 0028)
+# One row per user and kind in app.chat_limit_state (own rows only, RLS). The key is always the
+# session's user (tx.user_id), never a value from the request.
+CHAT_IN_FLIGHT_STALE_SECONDS: Final = 120
+_DAY_SECONDS: Final = 86_400
+
+
+async def hit_chat_requests(tx: UserTransaction, limit: int, window: int = 60) -> int:
+    """Count one chat request in the user's fixed window. Returns 0, or the seconds to wait."""
+    row = await tx.fetchrow(
+        "INSERT INTO app.chat_limit_state AS r (user_id, kind, window_start, amount, updated_at) "
+        "VALUES ($1, 'requests', now(), 1, now()) "
+        "ON CONFLICT (user_id, kind) DO UPDATE SET "
+        "  window_start = CASE WHEN r.window_start <= now() - make_interval(secs => $2) "
+        "                      THEN now() ELSE r.window_start END, "
+        "  amount = CASE WHEN r.window_start <= now() - make_interval(secs => $2) "
+        "                THEN 1 ELSE r.amount + 1 END, "
+        "  updated_at = now() "
+        "RETURNING amount, "
+        "  ceil(extract(epoch FROM window_start + make_interval(secs => $2) - now()))::integer "
+        "    AS seconds_left",
+        tx.user_id,
+        float(window),
+    )
+    if row is None or int(row["amount"]) <= limit:
+        return 0
+    return max(1, int(row["seconds_left"]))
+
+
+async def acquire_chat_slot(tx: UserTransaction, maximum: int) -> bool:
+    """Take one of the user's ``maximum`` concurrent answers; False when all are taken.
+
+    The count is reset when the row was not touched for 120 s: an answer lasts at most 60 s, so
+    an older count can only be left over by an instance that died before releasing it."""
+    row = await tx.fetchrow(
+        "INSERT INTO app.chat_limit_state AS r (user_id, kind, window_start, amount, updated_at) "
+        "VALUES ($1, 'in_flight', now(), 1, now()) "
+        "ON CONFLICT (user_id, kind) DO UPDATE SET "
+        "  amount = CASE WHEN r.updated_at <= now() - make_interval(secs => $3) "
+        "                THEN 1 ELSE r.amount + 1 END, "
+        "  window_start = now(), updated_at = now() "
+        "  WHERE r.updated_at <= now() - make_interval(secs => $3) OR r.amount < $2 "
+        "RETURNING amount",
+        tx.user_id,
+        maximum,
+        float(CHAT_IN_FLIGHT_STALE_SECONDS),
+    )
+    return row is not None
+
+
+async def release_chat_slot(tx: UserTransaction) -> None:
+    await tx.execute(
+        "UPDATE app.chat_limit_state SET amount = greatest(amount - 1, 0), updated_at = now() "
+        "WHERE user_id = $1 AND kind = 'in_flight'",
+        tx.user_id,
+    )
+
+
+async def chat_tokens_used(tx: UserTransaction) -> int:
+    """The user's model tokens in the current day (0 when the day's window has passed)."""
+    value = await tx.fetchval(
+        "SELECT CASE WHEN window_start > now() - make_interval(secs => $2) THEN amount ELSE 0 END "
+        "FROM app.chat_limit_state WHERE user_id = $1 AND kind = 'tokens'",
+        tx.user_id,
+        float(_DAY_SECONDS),
+    )
+    return int(value or 0)
+
+
+async def add_chat_tokens(tx: UserTransaction, tokens: int) -> None:
+    """Add the tokens of one answer to the user's day (a new day starts a new window)."""
+    await tx.execute(
+        "INSERT INTO app.chat_limit_state AS r (user_id, kind, window_start, amount, updated_at) "
+        "VALUES ($1, 'tokens', now(), least($2, 2147483647), now()) "
+        "ON CONFLICT (user_id, kind) DO UPDATE SET "
+        "  window_start = CASE WHEN r.window_start <= now() - make_interval(secs => $3) "
+        "                      THEN now() ELSE r.window_start END, "
+        "  amount = least(CASE WHEN r.window_start <= now() - make_interval(secs => $3) "
+        "                      THEN $2 ELSE r.amount::bigint + $2 END, 2147483647), "
+        "  updated_at = now()",
+        tx.user_id,
+        max(0, tokens),
+        float(_DAY_SECONDS),
+    )
 
 
 async def audit(
@@ -522,13 +610,18 @@ async def search_chunks(
     terms: list[str],
     limit: int,
     tuning: SearchTuning,
-    vector_literal: str | None = None,
+    vector_literal: str | Awaitable[str | None] | None = None,
 ) -> list[ChunkHit]:
     """The best-matching chunks the current user may read: keyword candidates alone, or fused
-    with vector candidates when a query vector is given (Reciprocal Rank Fusion)."""
+    with vector candidates when a query vector is given (Reciprocal Rank Fusion).
+
+    ``vector_literal`` may be a pending task (F-118): the query embedding then runs while the
+    keyword statement runs, and is awaited only after it."""
     keyword = await keyword_candidates(
         tx, terms, max(limit, tuning.depth), tuning.keyword_candidates
     )
+    if vector_literal is not None and not isinstance(vector_literal, str):
+        vector_literal = await vector_literal
     if vector_literal is None:
         return await chunk_hits(tx, principal, keyword[:limit])
     vector = await vector_candidates(tx, vector_literal, max(limit, tuning.depth), tuning.ef_search)
