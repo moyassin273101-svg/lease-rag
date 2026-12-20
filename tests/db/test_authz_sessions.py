@@ -83,7 +83,7 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
         if row["name"] in helpers
     )
     functions = [row for row in rows if row["name"] not in triggers | helpers]
-    assert len(functions) == 55
+    assert len(functions) == 56
     for row in functions:
         assert not row["public_execute"], row["name"]
         assert row["prosecdef"], row["name"]
