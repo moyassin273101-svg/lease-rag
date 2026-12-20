@@ -118,6 +118,28 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-19 PR-B — agentic tools (the model chooses the tool) — 2026-12-21
+- Branch `feat/p19-agentic-tools`, stacked on PR-A (`feat/p19-live-model`). Plan: `docs/design/p19-plan.md` §B ("As built").
+- Native tool calling in the OpenAI-compatible adapter (`tools`, streamed `tool_calls`,
+  `ToolCalls` event; the provider's per-call `extra_content` — Gemini's thought signature — is
+  sent back unchanged, else the provider answers 400). Five tools in `lease_rag.chat.tools`
+  (search_passages, list_contracts, count_contracts, aggregate_rent, get_contract): strict
+  pydantic schemas (`extra="forbid"`), city names matched against the user's cities only, Hijri
+  and Arabic-digit dates, refs `cN` per question (no database ID reaches the model), at most 4
+  calls, each call in the caller's own transaction under RLS, read_all audited (`chat`).
+  One literal parameterized statement gives rows and totals (window aggregates).
+- SSE: new `results` event; `done` carries `ungrounded_numbers` (frontend-api-needs.md §5).
+  A model without `supports_tools` (CI `FakeProvider`) keeps the P-17 path; E2E unchanged.
+- Tests: `tests/db/test_api_chat_tools.py` (10: cross-city, foreign refs, read_all audit, call
+  limit, schema rejection, injection asking for tool calls, ungrounded number flag),
+  `tests/unit/test_chat_tools.py`, adapter tool-call tests. Unit 527 passed; DB suite passed
+  (one password-login test timed out on a pool connection once, passed on rerun).
+- Live (opt-in `tests/db/test_chat_agent_eval_live.py`, 30 free-form questions, gemini-2.5-flash,
+  current small seed): count 7/8 correct, list 8/8, content 5/5, no-answer 5/5, injection 4/4;
+  no leak 30/30; grounded numbers 29/30; completed 29/30 (one question failed 5 provider
+  attempts); first token median 3.9 s, max 11.4 s; median 3,584 prompt / 41 completion tokens,
+  2 model rounds per question; 5 provider errors retried. The richer before/after comes with PR-C.
+
 ### P-19 PR-A — live chat model (compose settings, live smoke test, full chat eval) — 2026-12-21
 - Branch `feat/p19-live-model` from `main`. Plan: `docs/design/p19-plan.md` (A, B, C; three
   stacked PRs).

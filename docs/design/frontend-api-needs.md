@@ -287,6 +287,26 @@ escaped by JSON, so a data line never ends an event early). Events, in this orde
 - Closing the connection stops the generation; the in-flight slot is released and the tokens
   used so far are counted.
 
+### Agentic chat (P-19 PR-B) — additions to the contract above
+
+When the configured model supports tool calling, the model chooses tools (passage search, list,
+count, rent aggregate, contract fields). The stream keeps every event above and adds:
+
+| Event | Data | Notes |
+|---|---|---|
+| `results` | `{"tool": "list_contracts" \| "count_contracts" \| "aggregate_rent", "rows": [...], "summary"?: {...}}` | zero or more, before `delta`s of the answer, one per list/count/aggregate tool call |
+| `done` | `{"request_id", "ungrounded_numbers": ["48000", ...]}` | the list is empty when every number of the answer appears in a tool result or the question |
+
+- `rows[]`: `{"ref", "index", "contract_id", "contract_number", "city_name", "status",
+  "start_date", "end_date", "annual_rent"}` — at most 50; only contracts the caller may read.
+  `index` is the `[n]` the answer uses to cite that row; `status` is `active`, `expired` or
+  `renewed`; dates ISO or `null`; `annual_rent` a number or `null`.
+- `summary`: count → `{"count"}`; aggregate → `{"op", "value", "contracts_with_rent"}`. The
+  count covers every matching contract, also when `rows` holds only the first 50.
+- `citations` entries may have `page: null` (a row of a list, not a page of a passage).
+- The client shows each number of `ungrounded_numbers` as not verified. Unknown events stay
+  ignored, so the P-21F client keeps working without change.
+
 ## 6. Contract page panel (citations)
 
 **`GET /api/contracts/{contract_id}/pages/{page_number}`** — permission `contract:read`.

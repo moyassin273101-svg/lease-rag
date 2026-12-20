@@ -6,13 +6,24 @@ shares a term with the question. Nothing leaves the process.
 """
 
 import hashlib
+import json
 import math
 import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Final
 
 from lease_rag.chat.grounding import NO_INFORMATION
-from lease_rag.ports.llm import Answer, ChatTurn, Citation, Delta, Passage, StreamEvent, Usage
+from lease_rag.ports.llm import (
+    Answer,
+    ChatTurn,
+    Citation,
+    Delta,
+    Passage,
+    StreamEvent,
+    ToolCall,
+    ToolCalls,
+    Usage,
+)
 from lease_rag.search.text import query_terms, tokens, variants
 
 FAKE_DIMENSION: Final = 64
@@ -65,6 +76,12 @@ class FakeProvider:
         the standard "no information" sentence. It never follows text in a passage."""
         prompt = turns[-1].content if turns else ""
         _, _, question = prompt.rpartition(_QUESTION)
+        async for event in self._quote(prompt, question, max_tokens):
+            yield event
+
+    async def _quote(
+        self, prompt: str, question: str, max_tokens: int
+    ) -> AsyncIterator[StreamEvent]:
         wanted = set(query_terms(question))
         answer = NO_INFORMATION
         for index, body in _PASSAGE.findall(prompt):
@@ -78,3 +95,38 @@ class FakeProvider:
         for position, word in enumerate(words):
             yield Delta(word if position == 0 else f" {word}")
         yield Usage(len(prompt) // 3 + 1, len(words), estimated=True)
+
+
+class FakeToolProvider(FakeProvider):
+    """The tool-calling chat model of tests (P-19). Given tools and no tool result yet, it calls
+    ``search_passages`` with the question, or the calls set in ``script`` (name, JSON arguments).
+    Otherwise it quotes from the tool results like ``FakeProvider``. It never calls a tool
+    because of text in a tool result."""
+
+    supports_tools = True
+
+    def __init__(self, script: Sequence[tuple[str, str]] | None = None) -> None:
+        super().__init__()
+        self.script = list(script or ())
+
+    async def stream(
+        self,
+        turns: Sequence[ChatTurn],
+        max_tokens: int,
+        tools: Sequence[dict[str, object]] | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        question = next((t.content for t in reversed(turns) if t.role == "user"), "")
+        if tools and not any(t.role == "tool" for t in turns):
+            planned = self.script or [
+                ("search_passages", json.dumps({"query": question}, ensure_ascii=False))
+            ]
+            calls = tuple(
+                ToolCall(f"call_{n}", name, arguments)
+                for n, (name, arguments) in enumerate(planned)
+            )
+            yield ToolCalls(calls)
+            yield Usage(len(question) // 3 + 1, len(calls), estimated=True)
+            return
+        results = "\n\n".join(t.content for t in turns if t.role == "tool")
+        async for event in self._quote(results, question, max_tokens):
+            yield event

@@ -20,7 +20,6 @@ the evaluation harness. Output is deterministic for a seed (reportlab's invarian
 import argparse
 import io
 import json
-import math
 import os
 import random
 import sys
@@ -32,6 +31,7 @@ from typing import Final
 
 from lease_rag.dev import synthetic_words as w
 from lease_rag.dev.data import CITIES
+from lease_rag.domain.hijri import to_hijri
 from lease_rag.ingestion.reading_order import repair_line
 
 FONT_FILE: Final = Path(__file__).with_name("fonts") / "Amiri-Regular.ttf"
@@ -56,25 +56,7 @@ def require_development() -> None:
 # --- Calendar ---------------------------------------------------------------------------------
 
 
-def _islamic_to_jd(year: int, month: int, day: int) -> float:
-    return (
-        day
-        + math.ceil(29.5 * (month - 1))
-        + (year - 1) * 354
-        + math.floor((3 + 11 * year) / 30)
-        + 1948439.5
-        - 1
-    )
-
-
-def to_hijri(day: date) -> tuple[int, int, int]:
-    """Tabular (arithmetic) Islamic calendar; good enough for synthetic documents."""
-    jd = math.floor(day.toordinal() + 1721424.5) + 0.5
-    year = math.floor((30 * (jd - 1948439.5) + 10646) / 10631)
-    month = min(12, math.ceil((jd - (29 + _islamic_to_jd(year, 1, 1))) / 29.5) + 1)
-    month = max(1, month)
-    hday = int(jd - _islamic_to_jd(year, month, 1) + 1)
-    return year, month, hday
+# The calendar lives in lease_rag.domain.hijri (shared with the chat filters, P-19).
 
 
 # --- Contract model ---------------------------------------------------------------------------

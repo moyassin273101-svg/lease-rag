@@ -665,3 +665,193 @@ async def set_password(
             "SELECT authz.set_password($1, $2, $3)", user_id, login_name, password_hash
         )
     )
+
+
+# ---------------------------------------------------------------- chat tools (P-19)
+# The facts the chat tools filter on: one row per contract the caller may read (RLS), not
+# archived, with the derived status (as _LIST_CONTRACTS), the city, the term, and three fields of
+# the CURRENT document version: annual rent (parsed to a number), lessee, unit number. Every
+# filter is a parameter ($1-$10); NULL means "no filter". own_access as _LIST_CONTRACTS ($11:
+# user, $12: holds contract:assign_city). No SQL text depends on the request.
+# One statement: the matching rows (sorted by $14 among fixed CASE branches, unknown values by
+# number; at most $13) and, as window aggregates computed before the LIMIT, the count and rent
+# totals over EVERY matching row.
+_FACTS = (
+    "WITH f AS ("
+    " SELECT c.id, c.contract_number, c.effective_from, c.effective_to, "
+    "  ci.id AS city_id, ci.name_ar AS city_name_ar, "
+    "  CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "       WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "  (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $11) "
+    "   OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $12::boolean)) "
+    "    AS own_access, "
+    "  (SELECT substring(translate(replace(replace(cf.value_text, ',', ''), '٬', ''), "
+    "                              '٠١٢٣٤٥٦٧٨٩', '0123456789') "
+    "                    FROM '[0-9]+(?:\\.[0-9]+)?')::numeric "
+    "   FROM app.contract_fields cf JOIN app.contract_documents d "
+    "     ON d.id = cf.document_id AND d.is_current "
+    "   WHERE cf.contract_id = c.id AND cf.field_name = 'annual_rent' "
+    "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS annual_rent, "
+    "  (SELECT cf.value_text FROM app.contract_fields cf JOIN app.contract_documents d "
+    "     ON d.id = cf.document_id AND d.is_current "
+    "   WHERE cf.contract_id = c.id AND cf.field_name = 'lessee_name' "
+    "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS lessee_name, "
+    "  (SELECT cf.value_text FROM app.contract_fields cf JOIN app.contract_documents d "
+    "     ON d.id = cf.document_id AND d.is_current "
+    "   WHERE cf.contract_id = c.id AND cf.field_name = 'unit_number' "
+    "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS unit_number "
+    " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    " WHERE NOT c.archived"
+    "), m AS ("
+    " SELECT * FROM f "
+    " WHERE ($1::text IS NULL OR f.status = $1) "
+    "   AND ($2::uuid[] IS NULL OR f.city_id = ANY ($2)) "
+    "   AND ($3::date IS NULL OR f.effective_from >= $3) "
+    "   AND ($4::date IS NULL OR f.effective_from <= $4) "
+    "   AND ($5::date IS NULL OR f.effective_to >= $5) "
+    "   AND ($6::date IS NULL OR f.effective_to <= $6) "
+    "   AND ($7::numeric IS NULL OR f.annual_rent >= $7) "
+    "   AND ($8::numeric IS NULL OR f.annual_rent <= $8) "
+    "   AND ($9::text IS NULL OR f.lessee_name ILIKE '%' || $9 || '%' ESCAPE '\\') "
+    "   AND ($10::text IS NULL OR f.unit_number ILIKE '%' || $10 || '%' ESCAPE '\\')"
+    ") "
+    "SELECT m.*, count(*) OVER () AS total_n, count(m.annual_rent) OVER () AS total_with_rent, "
+    "  min(m.annual_rent) OVER () AS total_min, max(m.annual_rent) OVER () AS total_max, "
+    "  round(avg(m.annual_rent) OVER (), 2) AS total_avg, sum(m.annual_rent) OVER () AS total_sum "
+    "FROM m ORDER BY "
+    "  CASE WHEN $14 = 'end_date_asc' THEN m.effective_to END ASC NULLS LAST, "
+    "  CASE WHEN $14 = 'end_date_desc' THEN m.effective_to END DESC NULLS LAST, "
+    "  CASE WHEN $14 = 'start_date_asc' THEN m.effective_from END ASC NULLS LAST, "
+    "  CASE WHEN $14 = 'start_date_desc' THEN m.effective_from END DESC NULLS LAST, "
+    "  CASE WHEN $14 = 'rent_asc' THEN m.annual_rent END ASC NULLS LAST, "
+    "  CASE WHEN $14 = 'rent_desc' THEN m.annual_rent END DESC NULLS LAST, "
+    "  CASE WHEN $14 = 'contract_number_desc' THEN m.contract_number END DESC, "
+    "  m.contract_number ASC "
+    "LIMIT $13"
+)
+FACT_ROWS_CAP: Final = 50
+
+
+@dataclass(frozen=True)
+class FactFilters:
+    """Validated, normalized filters of the chat tools (``lease_rag.chat.tools``)."""
+
+    status: str | None = None
+    city_ids: list[UUID] | None = None
+    start_from: datetime.date | None = None
+    start_to: datetime.date | None = None
+    end_from: datetime.date | None = None
+    end_to: datetime.date | None = None
+    rent_min: float | None = None
+    rent_max: float | None = None
+    tenant: str | None = None  # already escaped for ILIKE
+    property: str | None = None  # already escaped for ILIKE
+
+
+@dataclass(frozen=True)
+class FactRow:
+    contract_id: UUID
+    contract_number: str
+    city_name_ar: str
+    status: str
+    effective_from: datetime.date | None
+    effective_to: datetime.date | None
+    annual_rent: float | None
+    lessee_name: str | None
+    unit_number: str | None
+    own_access: bool
+
+
+def _fact_arguments(
+    tx: UserTransaction, principal: Principal, filters: FactFilters
+) -> tuple[object, ...]:
+    return (
+        filters.status,
+        filters.city_ids,
+        filters.start_from,
+        filters.start_to,
+        filters.end_from,
+        filters.end_to,
+        filters.rent_min,
+        filters.rent_max,
+        filters.tenant,
+        filters.property,
+        tx.user_id,
+        Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
+    )
+
+
+@dataclass(frozen=True)
+class FactTotals:
+    """Over every matching contract the caller may read, not only the rows returned."""
+
+    count: int
+    with_rent: int
+    min: float | None
+    max: float | None
+    avg: float | None
+    sum: float | None
+
+
+async def contract_facts(
+    tx: UserTransaction, principal: Principal, filters: FactFilters, sort: str, limit: int
+) -> tuple[list[FactRow], FactTotals]:
+    """Up to ``limit`` (at most 50) contracts the caller may read that match the filters, and
+    the totals over all matching ones. Audits the returned rows that only contract:read_all
+    allowed (operation ``chat``)."""
+    rows = await tx.fetch(
+        _FACTS, *_fact_arguments(tx, principal, filters), min(limit, FACT_ROWS_CAP), sort
+    )
+    facts = [
+        FactRow(
+            row["id"],
+            row["contract_number"],
+            row["city_name_ar"],
+            row["status"],
+            row["effective_from"],
+            row["effective_to"],
+            None if row["annual_rent"] is None else float(row["annual_rent"]),
+            row["lessee_name"],
+            row["unit_number"],
+            row["own_access"],
+        )
+        for row in rows
+    ]
+    only_read_all = sorted({f.contract_id for f in facts if not f.own_access})
+    if only_read_all:
+        await tx.execute(_AUDIT_READ_ALL, tx.user_id, only_read_all, "chat")
+    if not rows:
+        return facts, FactTotals(0, 0, None, None, None, None)
+    first = rows[0]
+
+    def number(key: str) -> float | None:
+        return None if first[key] is None else float(first[key])
+
+    totals = FactTotals(
+        int(first["total_n"]),
+        int(first["total_with_rent"]),
+        number("total_min"),
+        number("total_max"),
+        number("total_avg"),
+        number("total_sum"),
+    )
+    return facts, totals
+
+
+async def contract_field_values(
+    tx: UserTransaction, principal: Principal, contract_id: UUID
+) -> list[tuple[str, str, int]]:
+    """The extracted fields (name, value, page) of the current version of one contract the
+    caller may read; empty when it may not (or has none). Audited like get_contract."""
+    contract = await get_contract(tx, principal, contract_id)
+    if contract is None or contract.archived:
+        return []
+    rows = await tx.fetch(
+        "SELECT DISTINCT ON (cf.field_name) cf.field_name, cf.value_text, cf.page_number "
+        "FROM app.contract_fields cf JOIN app.contract_documents d "
+        "  ON d.id = cf.document_id AND d.is_current "
+        "WHERE cf.contract_id = $1 "
+        "ORDER BY cf.field_name, cf.confidence DESC, cf.id",
+        contract_id,
+    )
+    return [(row["field_name"], row["value_text"], int(row["page_number"])) for row in rows]
