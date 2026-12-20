@@ -169,7 +169,9 @@ def check_citations(answer: str, sources: Sequence[Source]) -> Checked:
 # A sentence ends at ! ? ؟, at a line break, or at a full stop that is not between two digits:
 # "48.5" is a number, "[1].التجديد" (no space) is two sentences (CodeRabbit #32). The citations
 # written right after the end belong to that sentence ("…ريال. [1]").
-_SENTENCE_END: Final = re.compile(r"[!?؟\n]|(?<!\d)\.|\.(?!\d)")
+# A run of terminators ("...", "؟!") is one end, so the citation after it stays with the sentence
+# (CodeRabbit #32). A run at the end of the buffer waits for more, like a possible citation.
+_SENTENCE_END: Final = re.compile(r"(?:[!?؟…]|(?<!\d)\.|\.(?!\d))[.!?؟…]*|\n")
 _TRAILING_CITATIONS: Final = re.compile(r"(?:[ \t]*\[\d+\])+")
 # What may still turn into a citation of the sentence just ended: spaces, "[", "[12".
 _MAYBE_CITATION: Final = re.compile(r"[ \t]*(?:\[\d*)?")

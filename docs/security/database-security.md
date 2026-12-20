@@ -52,6 +52,7 @@ the only controls verified are those the tests check in the local container and 
 | Results of `authz` functions | Not addressed | A result code (`ok`, `denied:…`, `rejected:…`) instead of an exception, so the audit row of a refusal commits with the caller's transaction |
 | Sessions | Server-side | `sessions` holds the SHA-256 of the cookie value; `lease_app` has no privilege on the table and reaches it only through `authz` functions |
 | Rate limits (ADR-0010) | Table in PostgreSQL | Failed logins: 5 in 15 minutes per subject (HMAC), in `auth_failures`. API requests per user: fixed one-minute window in `rate_limit_state`; the default of 120 per minute is a development assumption, **not** an ADR-0010 value |
+| Writes through `SECURITY DEFINER` functions or direct grants (F-124, Architect decision 2026-12-20) | Not addressed | `SECURITY DEFINER` functions are required for writes to tables with contract-derived data or with cross-user effects. Per-user counter tables with own-rows RLS (`ENABLE` and `FORCE`) may use direct grants: `rate_limit_state` (0006) and `chat_limit_state` (0028) hold per-user counters only, no contract-derived data; `lease_app_rw` has `SELECT, INSERT, UPDATE` on its own rows and no `DELETE` |
 | Grants and policies | In the migration that creates the table | All in one migration (`0006`), after the tables: one place to review. Tables are created with RLS enabled and forced, so no table is ever open in between |
 
 ## Implementation status (Phase 3b)

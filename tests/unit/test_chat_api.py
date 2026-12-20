@@ -274,3 +274,8 @@ def test_a_second_cancel_while_closing_still_settles(monkeypatch: pytest.MonkeyP
 
     settled = _run_answer(monkeypatch, SlowToClose(), 30.0, consume)
     assert len(settled) == 1
+
+
+def test_terminators_split_across_pieces_stay_one_end() -> None:
+    text, cited = run(CitationStream([source(1)]), ["الأجرة 48000 ريال.", "..", " [1]"])
+    assert (text, cited) == ("الأجرة 48000 ريال... [1]", [1])
