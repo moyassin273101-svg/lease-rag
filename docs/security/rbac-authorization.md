@@ -65,7 +65,7 @@ Notes:
 ### Example permission codes (not final)
 
 `contract:read`, `contract:delete`, `contract:read_all`, `contract:assign_city`,
-`contract:change_city`, `contract:link_renewal`, `contract:reprocess`, `contract:ingest`
+`contract:change_city`, `contract:reprocess`, `contract:ingest`
 (service principal only),
 `chat:query`, `user:manage`, `user:manage_cities`, `role:manage`, `audit:read`.
 
@@ -135,7 +135,7 @@ Decided in [ADR-0008](../adr/0008-city-based-access.md).
    contract.
 6. **Renewals** ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)). A renewal is a new
    contract with its own city assignment. The link to its predecessor is suggested by the system
-   and written only through `authz.link_renewal` by an actor holding `contract:link_renewal` who
+   and written only through `authz.link_renewal` by an actor holding `contract:assign_city` (F-120) who
    may access both contracts. Access is per contract: a user may see only part of a chain.
 7. **Deactivation.** An inactive user sees nothing, whatever their cities or permissions.
 8. **`contract:read_all`** lets an active user read every contract and its derived data, including
@@ -181,7 +181,7 @@ pinned `search_path` and `EXECUTE` granted only to `lease_app_rw`. Each function
 | `authz.assign_contract_city(contract_id, city_id)` | give an unassigned contract its city (`UNASSIGNED` → city) | `contract:assign_city` | inactive actor, unknown city, inactive city (F-104), system city as target, a contract that is not in the reserved city, a contract whose number is not confirmed |
 | `authz.confirm_contract(contract_id, city_id, contract_number)` | confirm the city and number of a contract in the confirmation queue (`UNASSIGNED` → city) | `contract:assign_city` | inactive actor, invalid or provisional number, a number used by another contract, unknown, inactive or system city, a contract that is not in the reserved city, an archived contract |
 | `authz.move_contract(contract_id, target_city_id)` (decided P-04, F-08; city scope per ADR-0008) | move a contract between cities | `contract:change_city` | inactive actor, unknown target city, inactive target city (F-104; moving out of one is allowed), system city as source or target |
-| `authz.link_renewal(contract_id, predecessor_contract_id)` | write `contracts.renews_contract_id` | `contract:link_renewal` | inactive actor, an actor without access to both contracts |
+| `authz.link_renewal(contract_id, predecessor_contract_id)` | write `contracts.renews_contract_id` | `contract:assign_city` (F-120) | inactive actor, an actor without access to both contracts |
 | `authz.request_reprocess(contract_id, reason)` (decided P-09) | open an ingestion job by a person; a bulk re-run is a batch of these | `contract:reprocess` | inactive actor, an actor without access to the contract |
 
 For moves and assignments, derived rows change in the same transaction through the composite

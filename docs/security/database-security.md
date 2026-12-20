@@ -434,7 +434,7 @@ Rules:
     admin-requested batch of such jobs.
   - `authz.link_renewal(contract_id, predecessor_contract_id)`: the **only** writer of
     `contracts.renews_contract_id` ([ADR-0006](../adr/0006-contract-lifecycle-renewals.md)).
-    Checks a permission (for example `contract:link_renewal`) and that the actor may access both
+    Checks the permission `contract:assign_city` (decided 2026-12-16, F-120) and that the actor may access both
     contracts.
   - `authz.grant_role` and the other management functions
     ([rbac-authorization.md §6](rbac-authorization.md#6-who-can-change-authorization-data)).
@@ -718,6 +718,32 @@ not against a fully compromised runtime. The controls in section 8 exist to keep
 - Tools run in the requesting user's transaction context, so RLS applies. The user identity comes
   from the session, never from a tool argument.
 - Retrieved contract text is untrusted content. Instructions found inside a contract are not followed.
+- **Chat as built (P-17, [ADR-0014](../adr/0014-chat-model.md)); synthetic data only until
+  OPEN-7.** Controls verified by tests in the local container and in CI, nothing more (rule 14):
+  - *Boundary.* The model gets a constant system prompt, the passages the caller's own RLS search
+    returned (at most `LEASE_CHAT_PASSAGES`, trimmed to the lines that match), and the recent
+    turns. It gets no tool, no SQL, no credential, no identifier it could use, and no other
+    contract. The search runs in the caller's transaction, which commits before the model is
+    called; the model's output never reaches the database.
+  - *Indirect prompt injection (OWASP LLM01).* Passages and every user turn pass `neutralize`:
+    NFKC folding, control and format characters removed, chat-template tokens
+    (`<|…|>`, `[INST]`, `<think>`, …) and delimiter look-alikes removed, `[n]` inside text turned
+    into `(n)`. Passages sit between numbered markers built from characters `neutralize` removes,
+    so text cannot close its block or open a turn. The system prompt says passages are data and
+    their instructions are not followed. These lower the risk; they do not remove it (R6).
+  - *Output.* `CitationStream` sends only whole sentences with at least one valid citation;
+    citations outside the retrieved passages are removed; an answer without one becomes the fixed
+    "no information" sentence. The `citations` event is built by the server from the retrieved
+    rows, never from model text. The frontend renders model text as text only.
+  - *Limits.* Per user: requests per minute, answers in flight, a daily token budget
+    (`app.chat_limit_state`, own-rows RLS, F-124); one deadline per answer; a token cap. A
+    disconnect stops the generation and still counts its tokens.
+  - *Provider.* One OpenAI-compatible endpoint by configuration; the key is an environment secret.
+    OpenRouter requests always ask for no data collection and zero retention;
+    `LEASE_LLM_ZERO_DATA_RETENTION=false` is refused at start. The fake provider is refused outside
+    development and test (F-126). CI uses the fake only, no key and no network.
+  - *Logs.* No prompt, passage, question or answer is logged or audited; refusals are audited
+    with a reason code only.
 - If read-only SQL generation is ever introduced, it requires a separate design: a dedicated
   read-only role, a parser-based validator (single `SELECT`, allow-listed schemas, tables, columns,
   and functions), RLS still in force, row and time limits, and a security review before release.
@@ -970,7 +996,7 @@ ADR-0010 are covered by T40–T45.
 | OPEN-12 | Hosting: on-premises, private cloud, or managed PostgreSQL? Which secrets manager? | Encryption, network, secrets | Open |
 | OPEN-13 | Must every contract read be audited, or only denials and admin actions? Log retention period? | Audit volume and design | **Partly decided 2026-12-14 (P-13):** reads allowed only by `contract:read_all` are audited; other reads not yet. `audit_log` is kept indefinitely until retention is decided |
 | OPEN-14 | How do users authenticate (corporate SSO / local accounts)? | `users` table, identity mapping | **Decided (interim + target), see [ADR-0012](../adr/0012-authentication.md):** generic OIDC behind the `Authenticator` interface; users are provisioned beforehand, never created at first login. External personal accounts only while the data is synthetic; real contracts require Microsoft Entra ID (blocking, with OPEN-7). Phase 3a has the development login only |
-| OPEN-15 | Who are the administrators, and is a second approver required for granting access? Includes the holders of `contract:assign_city`, `contract:change_city`, `user:manage_cities`, and `contract:link_renewal` | Separation of duties | **Decided 2026-12-14 (P-12):** the rent department manager is the administrator and holds these permissions. No second approver; the guards stay (no self-assignment, no grant beyond the actor's own permissions, every change audited). The technical bootstrap role is separate from the business administrator |
+| OPEN-15 | Who are the administrators, and is a second approver required for granting access? Includes the holders of `contract:assign_city`, `contract:change_city`, and `user:manage_cities` (renewal links use `contract:assign_city`, F-120) | Separation of duties | **Decided 2026-12-14 (P-12):** the rent department manager is the administrator and holds these permissions. No second approver; the guards stay (no self-assignment, no grant beyond the actor's own permissions, every change audited). The technical bootstrap role is separate from the business administrator |
 | OPEN-16 | Who holds `contract:read_all`, and how is the holder list reviewed? (Linked to OPEN-15) | Role design, go-live | **Decided 2026-12-14 by the project lead:** only the rent department manager (the administrator) holds it, granted only through the bootstrap path; administrators cannot grant it; every read allowed only by it is audited. Holder review: the holder is one person, visible in the audit of the bootstrap grant |
 | OPEN-17 | Where is the synced contract folder? (A SharePoint document library is recommended; a personal OneDrive is discouraged) | Folder sync configuration ([ADR-0007](../adr/0007-folder-sync-microsoft-graph.md)) | Open |
 | OPEN-18 | IT approval for the Microsoft Graph application: `Sites.Selected` with read on the one site or library, admin consent, certificate credential | Folder sync; Phase 4 | Open — project lead reports approval is obtainable |
