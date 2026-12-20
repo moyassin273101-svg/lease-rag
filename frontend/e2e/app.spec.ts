@@ -570,3 +570,57 @@ test('17. chat on the real API: a cited answer streams, the chip opens the passa
   await expect(answers.nth(1).getByRole('button', { name: /^عرض العقد / })).toHaveCount(0)
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
+
+test('18. a session survives clicks across screens and a chat question (no logout)', async ({ page }) => {
+  // The project lead's local test (2026-12-20): every click led back to the login page. The cause
+  // was the database test suite wiping sessions on the same database; the suite now refuses an
+  // unmarked database. This scenario keeps the user journey itself covered.
+  await signIn(page, userFrom('E2E_USER_A'))
+  // From here on (the anonymous /api/me before the login is expected), no request may be 401.
+  const unauthorized: string[] = []
+  page.on('response', (response) => {
+    if (response.url().includes('/api/') && response.status() === 401) {
+      unauthorized.push(new URL(response.url()).pathname)
+    }
+  })
+  const nav = page.getByRole('navigation', { name: NAV })
+  const signedIn = async () => {
+    await expect(page.getByRole('button', { name: 'تسجيل الخروج' })).toBeVisible()
+    expect(new URL(page.url()).pathname).not.toBe('/login')
+  }
+
+  await nav.getByRole('link', { name: 'العقود' }).click()
+  const link = page.locator('table tbody tr a').first()
+  await expect(link).toBeVisible()
+  await signedIn()
+  await link.click()
+  await expect(page.locator('dl.fields')).toBeVisible()
+  await signedIn()
+  await nav.getByRole('link', { name: 'العقود' }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+  await signedIn()
+  await nav.getByRole('link', { name: 'البحث' }).click()
+  await signedIn()
+
+  await nav.getByRole('link', { name: 'المحادثة' }).click()
+  const question = page.getByLabel('سؤالك')
+  await expect(question).toBeEnabled()
+  const answered = page.waitForResponse(
+    (response) => response.url().endsWith('/api/chat') && response.request().method() === 'POST',
+  )
+  await question.fill('من يتحمل صيانة المصاعد في العقد؟')
+  await page.getByRole('button', { name: 'إرسال' }).click()
+  const status = (await answered).status()
+  if (status === 503) {
+    // No chat model on this stack; CI runs the FakeProvider and sets E2E_CHAT_MODEL (F-126).
+    expect(process.env['E2E_CHAT_MODEL'], 'the stack should have a chat model').toBeUndefined()
+  } else {
+    expect(status).toBe(200)
+    await expect(page.getByRole('button', { name: /^عرض العقد / }).first()).toBeVisible()
+  }
+  await signedIn()
+  await nav.getByRole('link', { name: 'العقود' }).click()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
+  await signedIn()
+  expect(unauthorized, 'no request was answered 401').toEqual([])
+})

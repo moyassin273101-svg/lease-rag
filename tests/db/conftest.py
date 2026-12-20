@@ -12,6 +12,10 @@ The suite needs ``LEASE_DB_HOST``, ``LEASE_DB_APP_PASSWORD``, ``LEASE_DB_MIGRATO
 ``LEASE_DB_MAINT_PASSWORD``, ``LEASE_DB_INGEST_PASSWORD``, ``LEASE_DB_BOOTSTRAP_PASSWORD``,
 ``LEASE_DB_FETCH_PASSWORD`` and ``LEASE_AUTH_HMAC_KEY`` (``.env.dev``). Without a database it
 is skipped, unless ``LEASE_REQUIRE_DB_TESTS=1`` (CI), where a missing database is a failure.
+- The suite runs only against a database marked as a test database (``lease.test_database``
+  is ``on``, set by ``scripts/dev/mark-test-db.sh`` as the superuser). Otherwise it stops before
+  the first test: it deletes sessions and grants after every test, so a demo database must never
+  be its target.
 """
 
 import asyncio
@@ -21,7 +25,15 @@ from typing import Any
 
 import asyncpg
 import pytest
-from dbsupport import ENV, LOGINS, Owner, Sql, api_settings
+from dbsupport import (
+    ENV,
+    LOGINS,
+    TEST_DATABASE_SETTING,
+    Owner,
+    Sql,
+    api_settings,
+    refusal_for_marker,
+)
 from fastapi.testclient import TestClient
 
 from lease_rag.main import create_app
@@ -42,6 +54,8 @@ def connect(loop: asyncio.AbstractEventLoop) -> Callable[[str], Sql]:
             pytest.fail("LEASE_REQUIRE_DB_TESTS=1 but LEASE_DB_HOST is not set")
         pytest.skip("no database configured (LEASE_DB_HOST)")
 
+    checked: list[bool] = []
+
     def _connect(login: str) -> Sql:
         user, password_variable = LOGINS[login]
         connection = loop.run_until_complete(
@@ -56,7 +70,16 @@ def connect(loop: asyncio.AbstractEventLoop) -> Callable[[str], Sql]:
                 server_settings={"application_name": "lease-tests"},
             )
         )
-        return Sql(loop, connection)
+        sql = Sql(loop, connection)
+        if not checked:
+            # Before any test, and so before the first reset: refuse an unmarked database.
+            rows = sql.fetch("SELECT current_setting($1, true) AS marker", TEST_DATABASE_SETTING)
+            refusal = refusal_for_marker(rows[0]["marker"])
+            if refusal:
+                sql.close()
+                pytest.exit(refusal, returncode=4)
+            checked.append(True)
+        return sql
 
     return _connect
 

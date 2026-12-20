@@ -19,6 +19,24 @@ from lease_rag.domain.permissions import ROLE_INGESTION_SERVICE, SERVICE_FOLDER_
 
 ENV: Final = {name: value for name, value in os.environ.items() if name.startswith("LEASE_")}
 ORIGIN: Final = "http://testserver"
+
+# The marker of a test database (tests/README or scripts/dev/mark-test-db.sh): a database-level
+# setting only the PostgreSQL superuser sets, by an explicit command. The suite deletes sessions,
+# grants and other rows after every test, so it must never run against a demo database.
+TEST_DATABASE_SETTING: Final = "lease.test_database"
+
+
+def refusal_for_marker(value: str | None) -> str | None:
+    """Why the suite refuses this database, or None when it is marked as a test database."""
+    if value == "on":
+        return None
+    return (
+        f"refusing to run: the database is not marked as a test database ({TEST_DATABASE_SETTING}"
+        " is not 'on'). The database tests wipe sessions and grants after every test. Mark a"
+        " TEST database with scripts/dev/mark-test-db.sh; never mark a demo database."
+    )
+
+
 LOGINS: Final = {
     "app": ("lease_app", "LEASE_DB_APP_PASSWORD"),
     "maint": ("lease_maint", "LEASE_DB_MAINT_PASSWORD"),
