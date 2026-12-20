@@ -55,6 +55,19 @@ The Vite dev server uses the real search client too. To work on the search scree
 backend endpoint, start it with the mock: `VITE_SEARCH_MOCK=1 npm run dev`. The production build
 never contains the mock (`npm run check:bundle`).
 
+## Chat
+
+Scenarios 8 and 17 check the real `POST /api/chat`. The compose `api` has no chat model unless
+`LEASE_LLM_PROVIDER` is set (then the chat answers 503 and both scenarios check only the neutral
+message, then skip). For a streamed, cited answer, start the API with the deterministic fake:
+
+```sh
+LEASE_LLM_PROVIDER=fake docker compose --env-file .env.dev --profile api up --detach --wait api
+```
+
+The settings refuse `fake` outside `LEASE_ENVIRONMENT` development or test. CI runs the fake and
+sets `E2E_CHAT_MODEL=fake`, so there a 503 fails both scenarios instead of skipping (F-126).
+
 ## Limits
 
 - One worker, no retries. At most **one** failed login in the whole suite (the login rate limit is
