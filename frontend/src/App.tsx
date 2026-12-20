@@ -13,7 +13,9 @@ import {
 import { Account } from './components/Account'
 import { ContractsList } from './components/ContractsList'
 import { Header } from './components/Header'
+import { HealthIndicator } from './components/HealthIndicator'
 import { LoginScreen } from './components/LoginScreen'
+import { Logo } from './components/Logo'
 import { MainNav } from './components/MainNav'
 import { AdminIndex, AdminPage } from './screens/AdminPage'
 import { ChatScreen } from './screens/ChatScreen'
@@ -77,33 +79,54 @@ function AppShell() {
     setSession({ state: 'anonymous' })
   }, [])
 
-  return (
-    <div className="shell">
-      <Header />
-      {session.state === 'signed-in' ? (
-        <div className="shell__body">
-          <MainNav me={session.me} />
-          <main className="shell__main">
-            <Account me={session.me} onSignedOut={signedOut} />
-            <SignedInRoutes me={session.me} onSessionEnded={signedOut} />
-          </main>
-        </div>
-      ) : (
+  return session.state === 'signed-in' ? (
+    <div className="shell shell--app">
+      <aside className="sidebar">
+        <Logo size="sm" />
+        <MainNav me={session.me} />
+      </aside>
+      <div className="shell__content">
+        <Header>
+          <Account me={session.me} onSignedOut={signedOut} />
+        </Header>
         <main className="shell__main">
-          {session.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
-          {session.state === 'error' && (
-            <p className="problem" role="alert">
-              تعذّر الاتصال بالخادم.
-            </p>
-          )}
-          {session.state === 'anonymous' && (
-            <Routes>
-              <Route path="/login" element={<LoginScreen onSignedIn={signedIn} />} />
-              <Route path="*" element={<Navigate to="/login" replace />} />
-            </Routes>
-          )}
+          <SignedInRoutes me={session.me} onSessionEnded={signedOut} />
         </main>
-      )}
+      </div>
+    </div>
+  ) : session.state === 'loading' ? (
+    // A neutral frame while the session is asked for: no login panel flashes for a signed-in user.
+    <div className="shell">
+      <header className="topbar">
+        <h1 className="visually-hidden">مساعد عقود الإيجار</h1>
+      </header>
+      <main className="shell__main">
+        <p className="muted">جارٍ التحميل…</p>
+      </main>
+    </div>
+  ) : (
+    <div className="shell shell--login">
+      <header className="login-hero">
+        <Logo size="lg" />
+        <h1 className="login-hero__title">مساعد عقود الإيجار</h1>
+        <p className="login-hero__tagline">
+          ابحث في عقود مدينتك واسأل عنها، وكل إجابة معها رقم العقد والصفحة.
+        </p>
+        <HealthIndicator />
+      </header>
+      <main className="shell__main login-main">
+        {session.state === 'error' && (
+          <p className="problem" role="alert">
+            تعذّر الاتصال بالخادم.
+          </p>
+        )}
+        {session.state === 'anonymous' && (
+          <Routes>
+            <Route path="/login" element={<LoginScreen onSignedIn={signedIn} />} />
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        )}
+      </main>
     </div>
   )
 }

@@ -19,26 +19,29 @@ export function Account({ me, onSignedOut }: AccountProps) {
   }
 
   return (
-    <section className="panel account" aria-labelledby="account-title">
-      <div className="account__row">
-        <h2 id="account-title" className="panel__title">
-          <bdi>{me.displayName}</bdi>
-        </h2>
-        <button type="button" className="button" disabled={busy} onClick={() => void signOut()}>
-          تسجيل الخروج
-        </button>
-      </div>
+    <section className="account" aria-labelledby="account-title">
+      <h2 id="account-title" className="account__name">
+        <bdi>{me.displayName}</bdi>
+      </h2>
       {me.cities.length === 0 ? (
         <p className="muted">لا توجد مدن مسندة إليك.</p>
       ) : (
         <ul className="account__cities" aria-label="المدن المسندة إليك">
           {me.cities.map((city) => (
-            <li key={city.id} className="chip">
+            <li key={city.id} className="chip chip--city">
               {city.nameAr}
             </li>
           ))}
         </ul>
       )}
+      <button
+        type="button"
+        className="button button--outline"
+        disabled={busy}
+        onClick={() => void signOut()}
+      >
+        تسجيل الخروج
+      </button>
     </section>
   )
 }

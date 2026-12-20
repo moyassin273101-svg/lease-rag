@@ -188,6 +188,30 @@ Newest first. One entry per executed prompt.
 - New: F-121, F-122 (first numbered F-119, F-120, which main already used; renumbered).
 - Update 2026-12-20: merged main (#26); optional «يجدد عقد رقم» field (`renews_contract_id`) on the confirm form; images built under the compose project tag (`lease-rag-e2e-api:local`), never `lease-rag-api:local`.
 
+### P-22F — Frontend: Deraah branding — 2026-12-20
+- Branch `feat/frontend-branding` from `origin/main`. Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` §1 and this entry. Design read from the Figma file
+  (frames 01 login, 02 chat) with the Figma MCP.
+- Brand colours as CSS variables (`--brand` … `--white`); the old accent maps onto them. Every text
+  pair ≥ 4.5:1 (lowest 4.9:1); axe colour-contrast passes on every screen.
+- Cairo self-hosted (F-128). Shell: black sidebar on the right with logo and menu; top bar with
+  name, city chips, outlined logout and server status; pink primary buttons; citation chips with a
+  pink outline.
+- Login (frame 01): black panel with logo and tagline, card with logo, user name, password, pink
+  «دخول». Posts to `POST /api/auth/login` (assumed contract, F-127); one message for unknown user
+  and wrong password; the password field is cleared after a failure and never stored. The
+  development picker is shown only on a Vite development server, without "No-city user" (kept
+  for the API and tests).
+- Logo never committed: loaded from `/branding/logo.svg` (`frontend/public/branding/`, git-ignored;
+  how to place it: `frontend/BRANDING.md`); missing file → text «درعة · DERAAH» in the same block.
+- axe (now run with the Cairo font) flagged WCAG 2.5.3 label-in-name on two admin buttons: the
+  visible text «تعديل الاسم» / «تعديل المدن» was not inside the accessible name. Names now start
+  with the visible text («تعديل الاسم لمدينة …», «تعديل المدن للمستخدم …»).
+- Verification: Vitest 183 passed; ESLint, tsc, check:bundle, check_docs OK; E2E 20/20 on
+  compose project `lease-rag-e2e` (image `lease-rag-e2e-api:local`), axe 0 violations on every
+  screen. Stack and Vite stopped.
+- New: F-127, F-128.
+
 ### P-21F — Frontend: chat on the real API (POST /api/chat, SSE) — 2026-12-20
 - Branch `feat/frontend-chat-real` from `origin/main`; merge after PR #30 (the backend chat).
   Changed only `frontend/`, `docs/design/frontend-api-needs.md` §5 and this entry.
@@ -1164,3 +1188,5 @@ Newest first. One entry per executed prompt.
 | F-124 | Low | P-17 (CodeRabbit CLI review of #29): migration 0028 grants `lease_app_rw` SELECT, INSERT and UPDATE on `app.chat_limit_state` (own-rows RLS, ENABLE and FORCE). `.coderabbit.yaml` says the runtime role must not gain table privileges and changes go through SECURITY DEFINER functions. The table holds counters only (user, kind, amount, times), no contract data, and copies the approved design of `app.rate_limit_state` (0006) | **Resolved (decision)** 2026-12-20, Architect: keep the direct grants on both limit tables; `.coderabbit.yaml` rule narrowed; `database-security.md` updated (§4 row) |
 | F-125 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered F-125 after F-123/F-124 on main | Open — backend decides whether to add the page endpoint |
 | F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | Open — backend/CI: set `LEASE_LLM_PROVIDER: fake` for the e2e stack (outside frontend/) |
+| F-127 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Open — align with the backend PR when it lands |
+| F-128 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |

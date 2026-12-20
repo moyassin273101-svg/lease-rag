@@ -26,7 +26,14 @@ async function scan(page: Page, screen: string): Promise<void> {
 test('a11y: login screen', async ({ page }) => {
   await page.goto('/login')
   await expect(page.getByRole('heading', { name: 'تسجيل الدخول' })).toBeVisible()
-  await expect(page.getByRole('button').first()).toBeVisible()
+  await expect(page.getByLabel('اسم المستخدم')).toBeVisible()
+  await expect(page.getByLabel('كلمة المرور')).toHaveAttribute('type', 'password')
+  // The logo file is not in the repository: on this stack the text fallback stands in its place.
+  await expect(page.getByRole('img', { name: 'درعة · DERAAH' }).first()).toBeVisible()
+  // The development picker offers the synthetic users, but never the no-city user.
+  await expect(page.getByRole('button', { name: /\(dev\)/ }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'No-city user (dev)' })).toHaveCount(0)
+  // Contrast is part of the WCAG 2 AA tags scanned here (color-contrast).
   await scan(page, 'login')
 })
 
@@ -80,7 +87,7 @@ test('a11y: admin tabs and contract detail with versions (admin)', async ({ page
   await expect(off).toBeFocused()
 
   await page.goto('/admin/users')
-  const edit = page.getByRole('button', { name: /^تعديل مدن / }).first()
+  const edit = page.getByRole('button', { name: /^تعديل المدن للمستخدم / }).first()
   await edit.click()
   await expect(page.getByRole('group').first()).toBeVisible()
   await scan(page, 'admin users (city editor open)')

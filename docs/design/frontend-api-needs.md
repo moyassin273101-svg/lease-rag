@@ -24,6 +24,7 @@ the same `404` body.
 | GET | `/api/contracts` | `contract:read` | Contracts screen; keyset cursor |
 | GET | `/api/contracts/{contract_id}` | `contract:read` | Not used by a screen yet |
 | POST | `/api/auth/dev-login`, `/api/auth/logout` | development / session | Login screen, logout |
+| POST | `/api/auth/login` | none (password) | Login form (P-22F). **Assumed contract** until the backend PR exists (F-127): body `{username, password}`; `204`/`200` with the session cookie; one `401` for unknown user and wrong password alike; `422` treated the same; `429` when limited; `404` (no route yet) shows «غير متاح بعد». The development picker below the form is shown only on a Vite development server |
 
 ## 2. Admin — pending city queue
 

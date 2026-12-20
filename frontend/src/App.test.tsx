@@ -104,7 +104,8 @@ describe('health indicator', () => {
     const fetchMock = stubApi(ANONYMOUS)
     render(<App />)
 
-    expect(screen.getByRole('status')).toHaveAttribute('data-state', 'checking')
+    // The indicator appears with the login panel or the top bar, once the session is known.
+    expect(await screen.findByRole('status')).toHaveAttribute('data-state', expect.stringMatching(/^(checking|ok)$/))
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveAttribute('data-state', 'ok')
     })
@@ -204,8 +205,13 @@ describe('development login', () => {
   it('offers no login where the development login does not exist', async () => {
     stubApi({ ...ANONYMOUS, [DEV_USERS]: json({ error: { code: 'not_found' } }, 404) })
     render(<App />)
-    expect(await screen.findByText('تسجيل الدخول غير متاح في هذه البيئة.')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    // The password form stays; no development user is offered.
+    expect(await screen.findByLabelText('اسم المستخدم')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'دخول' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByText(/بيئة التطوير فقط/)).not.toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /\(dev\)/ })).not.toBeInTheDocument()
   })
 })
 
