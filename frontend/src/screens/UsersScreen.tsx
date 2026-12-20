@@ -14,7 +14,7 @@ import {
 
 interface UsersData {
   readonly users: readonly AdminUser[]
-  /** Cities that can be granted, or `null` when the caller may not list them (see F-119). */
+  /** Cities that can be granted, or `null` when the caller may not list them (see F-121). */
   readonly cities: readonly City[] | null
 }
 

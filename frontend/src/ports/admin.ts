@@ -43,6 +43,8 @@ export interface PendingContract {
 export interface ConfirmPending {
   readonly cityId: string
   readonly contractNumber: string
+  /** The contract this one renews (#26). Sent only when given. */
+  readonly renewsContractId?: string
 }
 
 export interface AttentionItem {

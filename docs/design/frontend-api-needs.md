@@ -177,11 +177,13 @@ development server started with `VITE_ADMIN_MOCK=1` and never reaches the produc
 - Status mapping: `401` ends the session; `403` and `404` give one neutral message; `409` a
   neutral text per screen (contract number used, duplicate city or variant, last user manager);
   `422` a field message that never repeats the input; `429` a wait message.
-- The confirmation form does not offer "renews contract": `ConfirmIn` has no
-  `renews_contract_id` (F-120).
+- The confirmation form has an optional «يجدد عقد رقم» field (#26): a contract ID, sent as
+  `renews_contract_id` only when filled and well formed. A `404` (unknown, unreadable or malformed
+  ID) and a `409` give neutral messages (F-122).
 - `GET /api/cities` needs `contract:assign_city` or `city:manage`. A holder of only
   `user:manage_cities` cannot list the cities to grant; the screen then offers only removal of
-  the user's present cities (F-119).
+  the user's present cities (F-121). Decided 2026-12-20: the backend opens the active city list
+  (id + name) to `user:manage_cities` in P-17; the frontend keeps this behaviour until then.
 - A `needs-attention` reason other than `no_searchable_text` is shown as its code only when it is
   a plain identifier; anything else shows a generic text.
 - Contract detail: `status` and `renewed_by` as above (a link only when `renewed_by` is given);

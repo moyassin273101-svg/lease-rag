@@ -186,7 +186,14 @@ function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
 const NOT_FOUND = Promise.resolve({ kind: 'notFound' } as const)
 
 export function confirmBody(body: ConfirmPending): Record<string, string> {
-  return { city_id: body.cityId, contract_number: body.contractNumber }
+  const payload: Record<string, string> = {
+    city_id: body.cityId,
+    contract_number: body.contractNumber,
+  }
+  if (body.renewsContractId !== undefined) {
+    payload['renews_contract_id'] = body.renewsContractId
+  }
+  return payload
 }
 
 export function cityChangeBody(change: CityChange): Record<string, unknown> {

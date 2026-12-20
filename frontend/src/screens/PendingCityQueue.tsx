@@ -1,6 +1,7 @@
 import { useId, useState, type SyntheticEvent } from 'react'
 
 import type { ApiResult } from '../api/client'
+import { isContractId } from '../api/contracts'
 import type { City } from '../api/session'
 import type { AdminPort, Page, PendingContract } from '../ports/admin'
 import { formatDate, formatNumber } from '../utils/format'
@@ -67,7 +68,9 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
   const problemId = useId()
   const suggested = contract.suggestion?.city.id ?? ''
   const [choice, setChoice] = useState(cities.some((city) => city.id === suggested) ? suggested : '')
+  const renewsId = useId()
   const [number, setNumber] = useState(contract.numberReading?.value ?? '')
+  const [renews, setRenews] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
@@ -83,10 +86,20 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
       setProblem(local)
       return
     }
+    const renewsValue = renews.trim()
+    if (renewsValue !== '' && !isContractId(renewsValue)) {
+      setProblem('معرّف العقد المجدَّد غير صالح.')
+      return
+    }
     setBusy(true)
     setProblem(null)
     const contractNumber = number.trim()
-    const result = await port.confirmPending(contract.id, { cityId: city.id, contractNumber })
+    const result = await port.confirmPending(
+      contract.id,
+      renewsValue === ''
+        ? { cityId: city.id, contractNumber }
+        : { cityId: city.id, contractNumber, renewsContractId: renewsValue },
+    )
     if (result.kind === 'ok') {
       onConfirmed(contract, city, contractNumber)
       return
@@ -98,12 +111,15 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
     }
     setProblem(
       failureText(result, {
-        conflict: 'رقم العقد مستخدم لعقد آخر.',
+        conflict: renewsValue === '' ? 'رقم العقد مستخدم لعقد آخر.' : 'تعارض: رقم العقد مستخدم، أو العقد المجدَّد مرتبط بتجديد آخر.',
         invalid: 'رقم العقد أو المدينة غير صالحة.',
-        notFound: 'لم يعد هذا العقد بانتظار التأكيد. حُدّثت القائمة.',
+        notFound:
+          renewsValue === ''
+            ? 'لم يعد هذا العقد بانتظار التأكيد. حُدّثت القائمة.'
+            : 'العقد لم يعد بانتظار التأكيد، أو العقد المجدَّد غير موجود أو خارج صلاحيتك.',
       }),
     )
-    if (result.kind === 'notFound') {
+    if (result.kind === 'notFound' && renewsValue === '') {
       onGone()
     }
   }
@@ -177,6 +193,23 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
             aria-describedby={problem === null ? undefined : problemId}
             onChange={(event) => {
               setNumber(event.target.value)
+            }}
+          />
+          <label className="form__label" htmlFor={renewsId}>
+            يجدد عقد رقم (اختياري)
+          </label>
+          <input
+            id={renewsId}
+            className="form__input"
+            dir="ltr"
+            autoComplete="off"
+            maxLength={36}
+            placeholder="معرّف العقد"
+            value={renews}
+            disabled={busy}
+            aria-describedby={problem === null ? undefined : problemId}
+            onChange={(event) => {
+              setRenews(event.target.value)
             }}
           />
           <button type="submit" className="button button--primary" disabled={busy}>

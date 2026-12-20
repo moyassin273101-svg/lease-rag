@@ -229,6 +229,63 @@ describe('pending confirmation queue', () => {
     expect(calls(fetchMock).filter((call) => call === PENDING)).toHaveLength(2)
   })
 
+  describe('renews contract (optional, #26)', () => {
+    const RENEWED = '66666666-6666-4666-8666-666666666666'
+
+    async function confirmRenewing(renews: string) {
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      fireEvent.change(within(row).getByLabelText('يجدد عقد رقم (اختياري)'), {
+        target: { value: renews },
+      })
+      fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+      return row
+    }
+
+    it('sends renews_contract_id when given', async () => {
+      const fetchMock = stubApi(pendingRoutes({ [CONFIRM]: empty(204) }))
+      open('/admin/pending')
+
+      await confirmRenewing(` ${RENEWED} `)
+      expect(await screen.findByText(/تم تأكيد العقد DOC-0001/)).toBeInTheDocument()
+      expect(bodyOf(fetchMock, CONFIRM)).toEqual({
+        city_id: RIYADH_ID,
+        contract_number: 'SYN-1001',
+        renews_contract_id: RENEWED,
+      })
+    })
+
+    it('omits the field when empty', async () => {
+      const fetchMock = stubApi(pendingRoutes({ [CONFIRM]: empty(204) }))
+      open('/admin/pending')
+
+      await confirmRenewing('')
+      expect(await screen.findByText(/تم تأكيد العقد DOC-0001/)).toBeInTheDocument()
+      expect(bodyOf(fetchMock, CONFIRM)).toEqual({ city_id: RIYADH_ID, contract_number: 'SYN-1001' })
+    })
+
+    it('refuses a malformed ID without calling the server', async () => {
+      const fetchMock = stubApi(pendingRoutes())
+      open('/admin/pending')
+
+      const row = await confirmRenewing('not-an-id')
+      expect(await within(row).findByRole('alert')).toHaveTextContent('معرّف العقد المجدَّد غير صالح.')
+      expect(calls(fetchMock)).not.toContain(CONFIRM)
+    })
+
+    it.each([
+      [404, 'العقد المجدَّد غير موجود أو خارج صلاحيتك'],
+      [409, 'تعارض: رقم العقد مستخدم، أو العقد المجدَّد مرتبط بتجديد آخر.'],
+    ])('a %i shows a neutral message without the ID', async (status, text) => {
+      stubApi(pendingRoutes({ [CONFIRM]: json(ERROR_BODY, status) }))
+      open('/admin/pending')
+
+      const row = await confirmRenewing(RENEWED)
+      const alert = await within(row).findByRole('alert')
+      expect(alert).toHaveTextContent(text)
+      expect(alert).not.toHaveTextContent(RENEWED)
+    })
+  })
+
   it('refuses a provisional DOC- number without calling the server', async () => {
     const fetchMock = stubApi(pendingRoutes())
     open('/admin/pending')
