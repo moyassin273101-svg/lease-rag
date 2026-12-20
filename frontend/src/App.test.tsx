@@ -98,7 +98,8 @@ describe('health indicator', () => {
     const fetchMock = stubApi(ANONYMOUS)
     render(<App />)
 
-    expect(screen.getByRole('status')).toHaveAttribute('data-state', 'checking')
+    // The indicator appears with the login panel or the top bar, once the session is known.
+    expect(await screen.findByRole('status')).toHaveAttribute('data-state', expect.stringMatching(/^(checking|ok)$/))
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveAttribute('data-state', 'ok')
     })
@@ -212,8 +213,13 @@ describe('development login', () => {
       [DEV_USERS]: json({ error: { code: 'internal_error' } }, 500),
     })
     render(<App />)
-    expect(await screen.findByText('تسجيل الدخول غير متاح في هذه البيئة.')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    // The password form stays; no development user is offered.
+    expect(await screen.findByLabelText('اسم المستخدم')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'دخول' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByText(/بيئة التطوير فقط/)).not.toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /\(dev\)/ })).not.toBeInTheDocument()
   })
 })
 
@@ -281,7 +287,8 @@ describe('password login (P-18)', () => {
     render(<App />)
     await screen.findByLabelText('اسم المستخدم')
     fillLogin('user.a', 'wrong-password-value')
-    expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر تسجيل الدخول.')
+    // The branded form (P-22F): one sentence that never says whether the name exists.
+    expect(await screen.findByRole('alert')).toHaveTextContent('اسم المستخدم أو كلمة المرور غير صحيحة.')
     expect(screen.getByLabelText('كلمة المرور')).toHaveValue('')
   })
 

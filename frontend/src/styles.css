@@ -1,20 +1,84 @@
-/* RTL-first. System fonts only: no font files, no downloads (ADR-0010, ADR-0011). */
+/* RTL-first. Deraah brand (P-22F, Figma frames 01 and 02). The Cairo font is self-hosted
+   (SIL OFL, src/assets/fonts/); nothing is loaded from a CDN. */
+/* Cairo 5.3.1 (SIL OFL 1.1, src/assets/fonts/OFL.txt), from the npm package @fontsource/cairo:
+   Arabic and Latin subsets, weights 400/600/700, bundled by Vite (no CDN). */
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/cairo-arabic-400-normal.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('./assets/fonts/cairo-arabic-600-normal.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/fonts/cairo-arabic-700-normal.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/cairo-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('./assets/fonts/cairo-latin-600-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/fonts/cairo-latin-700-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
+  --brand: #b4135f;
+  --brand-dark: #8c0d4a;
+  --brand-light: #fcecf3;
+  --ink: #121214;
+  --muted: #6b6b73;
+  --line: #e6e6eb;
+  --bg: #f9f9fa;
+  --white: #ffffff;
   --font-arabic:
-    'Segoe UI', Tahoma, 'Geeza Pro', 'Noto Naskh Arabic', 'Noto Sans Arabic', 'Dubai', Arial,
-    sans-serif;
-  --color-bg: #f6f7f9;
-  --color-surface: #ffffff;
-  --color-text: #1b1f24;
-  --color-muted: #5b6470;
-  --color-border: #d9dee5;
+    'Cairo', 'Segoe UI', Tahoma, 'Geeza Pro', 'Noto Sans Arabic', 'Dubai', Arial, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--white);
+  --color-text: var(--ink);
+  --color-muted: var(--muted);
+  --color-border: var(--line);
   /* Form control edges: at least 3:1 against the surface (WCAG 1.4.11); #737b86 is 4.2:1. */
   --color-control-border: #737b86;
   --color-ok: #1a7f37;
   --color-down: #b42318;
   --color-checking: #8a6d00;
-  --color-accent: #0b5cad;
-  --color-accent-soft: #e8f0fa;
+  --color-accent: var(--brand);
+  --color-accent-soft: var(--brand-light);
   --color-warning-bg: #fff4ce;
   --color-warning-text: #6b4e00;
   --color-danger-bg: #fdecea;
@@ -492,8 +556,8 @@ input:focus-visible,
 
 .button--primary:hover:not(:disabled),
 .button--primary:focus-visible {
-  background: #094a8c;
-  border-color: #094a8c;
+  background: var(--brand-dark);
+  border-color: var(--brand-dark);
   color: #ffffff;
 }
 
@@ -791,4 +855,279 @@ input:focus-visible,
 .form__textarea,
 .select {
   border-color: var(--color-control-border);
+}
+
+/* P-22F: Deraah shell. Signed in: black sidebar on the right (first in RTL), top bar, content. */
+.shell--app {
+  flex-direction: row;
+}
+
+.sidebar {
+  display: flex;
+  flex: 0 0 16rem;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1.5rem 1.25rem;
+  background: var(--ink);
+  color: var(--white);
+}
+
+.sidebar .nav {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.sidebar .nav__link {
+  color: #d9d9de;
+  font-weight: 600;
+}
+
+.sidebar .nav__link:hover {
+  background: #26262b;
+  color: var(--white);
+}
+
+.sidebar .nav__link--active,
+.sidebar .nav__link--active:hover {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--white);
+}
+
+.sidebar .nav__link:focus-visible {
+  outline: 2px solid var(--white);
+  outline-offset: 2px;
+}
+
+.shell__content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.6rem;
+  padding-inline: 2rem;
+  background: var(--white);
+  border-block-end: 1px solid var(--line);
+}
+
+.account {
+  display: flex;
+  flex: 1;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.account__name {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.account .button--outline {
+  margin-inline-start: auto;
+}
+
+.chip--city {
+  padding-block: 0.1rem;
+  padding-inline: 0.75rem;
+  background: var(--brand-light);
+  border-color: var(--brand-light);
+  color: var(--brand-dark);
+  font-size: 0.85rem;
+}
+
+.button--outline {
+  padding-block: 0.5rem;
+  padding-inline: 1.25rem;
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.button--outline:hover:not(:disabled),
+.button--outline:focus-visible {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+.button--block {
+  inline-size: 100%;
+  padding-block: 0.65rem;
+}
+
+.citation {
+  border-color: var(--brand);
+  border-radius: 0.4rem;
+  color: var(--brand-dark);
+}
+
+.message--user .message__text {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+/* The logo block: the runtime file, or the text fallback in the same place and size. */
+.logo {
+  display: block;
+  align-self: flex-start;
+  object-fit: contain;
+}
+
+.logo--sm {
+  inline-size: 5.25rem;
+  block-size: 5.75rem;
+}
+
+.logo--md {
+  inline-size: 6rem;
+  block-size: 6.5rem;
+}
+
+.logo--lg {
+  inline-size: 10.25rem;
+  block-size: 11rem;
+}
+
+.logo--text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  background: var(--brand);
+  border-radius: 0.75rem;
+  color: var(--white);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.logo__ar {
+  font-size: 1.4em;
+}
+
+.logo__en {
+  font-size: 0.6em;
+  letter-spacing: 0.12em;
+}
+
+.logo--sm.logo--text {
+  font-size: 1rem;
+}
+
+.logo--md.logo--text {
+  font-size: 1.15rem;
+}
+
+.logo--lg.logo--text {
+  font-size: 2rem;
+}
+
+/* Login: black panel with logo and tagline, then the card. */
+.shell--login {
+  flex-direction: row;
+}
+
+.login-hero {
+  display: flex;
+  flex: 0 0 39%;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1rem;
+  padding: 3.75rem;
+  background: var(--ink);
+  color: var(--white);
+}
+
+.login-hero__title {
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: 700;
+}
+
+.login-hero__tagline {
+  margin: 0;
+  max-inline-size: 28rem;
+  color: #d9d9de;
+  font-size: 1.1rem;
+}
+
+.login-hero .status {
+  color: #d9d9de;
+}
+
+.login-main {
+  align-items: center;
+  justify-content: center;
+}
+
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  inline-size: min(100%, 27.5rem);
+  padding: 2.5rem;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+
+.login-card__title {
+  margin: 0.5rem 0 0;
+  font-size: 1.75rem;
+  font-weight: 700;
+}
+
+.login-card__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.login-card__form .button--block {
+  margin-block-start: 0.75rem;
+}
+
+.login-card__help {
+  font-size: 0.85rem;
+}
+
+.login-card__dev {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--line);
+}
+
+@media (max-width: 48rem) {
+  .shell--app,
+  .shell--login {
+    flex-direction: column;
+  }
+
+  .sidebar,
+  .login-hero {
+    flex-basis: auto;
+    padding: 1.25rem;
+  }
+
+  .sidebar .nav__list {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .topbar {
+    padding-inline: 1rem;
+  }
 }

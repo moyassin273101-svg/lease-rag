@@ -527,9 +527,9 @@ describe('cities', () => {
     stubApi(userRoutesFor())
     open('/admin/users')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'تعديل مدن قارئ تجريبي' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' }))
     fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }))
-    expect(screen.getByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' })).toHaveFocus()
   })
 
   it('activates an inactive city without a confirmation step', async () => {
@@ -553,7 +553,7 @@ describe('cities', () => {
     expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ add_variants: ['الرياض العاصمة'] })
 
     fetchMock.mockClear()
-    fireEvent.click(await screen.findByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل الاسم لمدينة الرياض' }))
     fireEvent.change(screen.getByLabelText('الاسم بالإنجليزية', { selector: 'td input' }), {
       target: { value: 'Ar Riyadh' },
     })
@@ -566,12 +566,12 @@ describe('cities', () => {
     const fetchMock = stubApi(cityRoutes({ [PATCH_RIYADH]: json(ADMIN_CITY_LIST.items[0]) }))
     open('/admin/cities')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل الاسم لمدينة الرياض' }))
     fireEvent.change(screen.getByLabelText('الاسم بالعربية', { selector: 'td input' }), {
       target: { value: 'مسودة ملغاة' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }))
-    fireEvent.click(screen.getByRole('button', { name: 'تعديل اسم مدينة الرياض' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تعديل الاسم لمدينة الرياض' }))
     expect(screen.getByLabelText('الاسم بالعربية', { selector: 'td input' })).toHaveValue('الرياض')
     fireEvent.change(screen.getByLabelText('الاسم بالإنجليزية', { selector: 'td input' }), {
       target: { value: 'Ar Riyadh' },
@@ -725,7 +725,7 @@ describe('users', () => {
     const fetchMock = stubApi(userRoutes(ADMIN, { [PATCH_USER]: json({ ...USER, cities: [JEDDAH] }) }))
     open('/admin/users')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'تعديل مدن قارئ تجريبي' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' }))
     const group = screen.getByRole('group', { name: 'مدن قارئ تجريبي' })
     fireEvent.click(within(group).getByLabelText('الرياض'))
     fireEvent.click(within(group).getByLabelText('جدة'))
@@ -738,10 +738,10 @@ describe('users', () => {
     stubApi(userRoutes(meWith(['user:manage_cities'])))
     open('/admin/users')
 
-    expect(await screen.findByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'إيقاف قارئ تجريبي' })).not.toBeInTheDocument()
     // F-121: user:manage_cities reads GET /api/cities, so every active city can be granted.
-    fireEvent.click(screen.getByRole('button', { name: 'تعديل مدن قارئ تجريبي' }))
+    fireEvent.click(screen.getByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' }))
     expect(screen.getByLabelText('الرياض')).toBeChecked()
     expect(screen.getByLabelText('جدة')).not.toBeChecked()
     expect(screen.queryByText(/يمكنك إزالة مدن هذا المستخدم فقط/)).not.toBeInTheDocument()
@@ -750,7 +750,7 @@ describe('users', () => {
     stubApi(userRoutes(meWith(['user:manage'])))
     open('/admin/users')
     expect(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' })).not.toBeInTheDocument()
   })
 
   it.each([
@@ -781,7 +781,7 @@ describe('users', () => {
     open('/admin/users')
 
     expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'تعديل مدن قارئ تجريبي' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' })).not.toBeInTheDocument()
   })
 
   it('a 401 on the city list ends the session instead of falling back', async () => {

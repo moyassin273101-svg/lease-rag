@@ -4,3 +4,5 @@
 /blob-report/
 /playwright/.cache/
 *.zip
+# Deraah logo: never committed (public repository). Place it locally; see frontend/BRANDING.md.
+/public/branding/

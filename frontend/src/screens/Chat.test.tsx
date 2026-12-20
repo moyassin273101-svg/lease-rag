@@ -167,7 +167,7 @@ describe('chat on POST /api/chat', () => {
 
     expect(await screen.findByText(evil)).toBeInTheDocument()
     expect(container.querySelector('script')).toBeNull()
-    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('img:not(.logo)')).toBeNull()
   })
 
   it('shows the "no information" answer as a normal answer', async () => {

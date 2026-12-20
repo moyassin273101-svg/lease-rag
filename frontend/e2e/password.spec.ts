@@ -26,7 +26,7 @@ test('P-18: password login, forced change at the first login, then the normal sc
   await page.getByLabel('اسم المستخدم', { exact: true }).fill(user)
   await page.getByLabel('كلمة المرور', { exact: true }).fill('definitely-not-the-password')
   await page.getByRole('button', { name: 'دخول' }).click()
-  await expect(page.getByRole('alert')).toHaveText('تعذّر تسجيل الدخول.')
+  await expect(page.getByRole('alert')).toHaveText('اسم المستخدم أو كلمة المرور غير صحيحة.')
 
   await page.getByLabel('اسم المستخدم', { exact: true }).fill(user)
   await page.getByLabel('كلمة المرور', { exact: true }).fill(TEMPORARY ?? '')
@@ -54,7 +54,7 @@ test('P-18: password login, forced change at the first login, then the normal sc
   await page.getByLabel('اسم المستخدم', { exact: true }).fill(user)
   await page.getByLabel('كلمة المرور', { exact: true }).fill(TEMPORARY ?? '')
   await page.getByRole('button', { name: 'دخول' }).click()
-  await expect(page.getByRole('alert')).toHaveText('تعذّر تسجيل الدخول.')
+  await expect(page.getByRole('alert')).toHaveText('اسم المستخدم أو كلمة المرور غير صحيحة.')
   await page.getByLabel('كلمة المرور', { exact: true }).fill(replacement)
   await page.getByRole('button', { name: 'دخول' }).click()
   await expect(page.getByRole('navigation', { name: NAV })).toBeVisible()

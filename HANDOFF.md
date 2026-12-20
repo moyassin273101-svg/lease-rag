@@ -260,6 +260,41 @@ Newest first. One entry per executed prompt.
 - New: F-121, F-122 (first numbered F-119, F-120, which main already used; renumbered).
 - Update 2026-12-20: merged main (#26); optional «يجدد عقد رقم» field (`renews_contract_id`) on the confirm form; images built under the compose project tag (`lease-rag-e2e-api:local`), never `lease-rag-api:local`.
 
+### P-22F — Frontend: Deraah branding — 2026-12-20
+- Branch `feat/frontend-branding` from `origin/main`. Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` §1 and this entry. Design read from the Figma file
+  (frames 01 login, 02 chat) with the Figma MCP.
+- Brand colours as CSS variables (`--brand` … `--white`); the old accent maps onto them. Every text
+  pair ≥ 4.5:1 (lowest 4.9:1); axe colour-contrast passes on every screen.
+- Cairo self-hosted (F-129). Shell: black sidebar on the right with logo and menu; top bar with
+  name, city chips, outlined logout and server status; pink primary buttons; citation chips with a
+  pink outline.
+- Login (frame 01): black panel with logo and tagline, card with logo, user name, password, pink
+  «دخول». Posts to `POST /api/auth/login` (assumed contract, F-128); one message for unknown user
+  and wrong password; the password field is cleared after a failure and never stored. The
+  development picker is shown only on a Vite development server, without "No-city user" (kept
+  for the API and tests).
+- Logo never committed: loaded from `/branding/logo.svg` (`frontend/public/branding/`, git-ignored;
+  how to place it: `frontend/BRANDING.md`); missing file → text «درعة · DERAAH» in the same block.
+- axe (now run with the Cairo font) flagged WCAG 2.5.3 label-in-name on two admin buttons: the
+  visible text «تعديل الاسم» / «تعديل المدن» was not inside the accessible name. Names now start
+  with the visible text («تعديل الاسم لمدينة …», «تعديل المدن للمستخدم …»).
+- Verification: Vitest 183 passed; ESLint, tsc, check:bundle, check_docs OK; E2E 20/20 on
+  compose project `lease-rag-e2e` (image `lease-rag-e2e-api:local`), axe 0 violations on every
+  screen. Stack and Vite stopped.
+- New: F-128 (resolved by #37), F-129 (first F-127 and F-128; #35 uses F-127).
+- Update 2026-12-20: merged main (#34, #35, #37). Kept the branded login and took #37's
+  change-password step into the branded shell: with `must_change_password` only the step (no
+  menu, no other screen) is shown; a wrong current password keeps the session; lockout (429) and
+  policy (422) messages; the «تغيير كلمة المرور» link in the top bar. One `passwordLogin` (empty
+  200 accepted).
+  Vitest 193 passed. E2E on compose project `lease-rag-e2e` (API on 127.0.0.1:8010, because 8000
+  was held by a process this session did not start): development-login stack 21 passed (password
+  spec skipped there); then the same stack with `LEASE_PASSWORD_LOGIN=true` (local override file)
+  and a temporary password set through the admin API for the synthetic `city_b`: #37's
+  `password.spec.ts` passed (its label lookups made exact: «كلمة المرور الجديدة» also matched the
+  confirm field). Stack, Vite and the temporary-password file removed.
+
 ### P-21F — Frontend: chat on the real API (POST /api/chat, SSE) — 2026-12-20
 - Branch `feat/frontend-chat-real` from `origin/main`; merge after PR #30 (the backend chat).
   Changed only `frontend/`, `docs/design/frontend-api-needs.md` §5 and this entry.
@@ -1237,3 +1272,5 @@ Newest first. One entry per executed prompt.
 | F-125 | Low | P-21F: a citation chip opens a panel with the cited passage (`snippet`, city, page) from the `citations` event, and a link to the contract; there is no `GET /api/contracts/{id}/pages/{page}` (frontend-api-needs.md §6), so the full page text cannot be shown. Numbered F-125 after F-123/F-124 on main | Open — backend decides whether to add the page endpoint |
 | F-126 | Low | P-21F: the CI `e2e` job starts the compose `api` without `LEASE_LLM_PROVIDER` (compose.yaml passes none), so `POST /api/chat` answers 503 there and the chat answer path (stream, citations, panel) is never exercised in CI. Steps: run the e2e job; scenario 17 logs the skip «no chat model configured». E2E 8 and 17 now accept the 503 and assert the neutral message. The first CI failure on #31 was a 404 (main had no /chat before #29) | **Fixed** (2026-12-20, `fix/e2e-fake-llm`): compose passes `LEASE_LLM_PROVIDER` to the development `api` only (default `none`); the CI e2e job sets `fake` and `E2E_CHAT_MODEL`, so a 503 fails scenarios 8 and 17; the settings refuse `fake` outside development and test (tests) |
 | F-127 | Medium | Local test 2026-12-20: the database test suite deletes sessions and grants after every test and ran against the same database as a running demo, so the project lead was sent to the login page at every click. Nothing stopped the suite from running against any database it could reach | **Fixed** (`fix/test-db-guard`): the suite refuses a database without the superuser-set marker `lease.test_database = on` (`scripts/dev/mark-test-db.sh`), checked on the first connection before any reset; CI marks its own database; README "Run a demo" (own compose project); E2E 18 |
+| F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Resolved 2026-12-20 — #37 built the route as assumed (200 `{must_change_password}`, one 401, 429 with Retry-After); the form uses it, and the change-password step of #37 is in the branded shell |
+| F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |

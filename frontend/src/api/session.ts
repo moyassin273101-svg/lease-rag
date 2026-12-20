@@ -16,10 +16,6 @@ export interface Me {
   mustChangePassword: boolean
 }
 
-export interface PasswordLogin {
-  mustChangePassword: boolean
-}
-
 export interface DevUser {
   username: string
   displayName: string
@@ -121,23 +117,6 @@ export function devLogin(username: string): Promise<ApiResult<true>> {
   })
 }
 
-function parsePasswordLogin(body: unknown): PasswordLogin | null {
-  return isRecord(body) && typeof body['must_change_password'] === 'boolean'
-    ? { mustChangePassword: body['must_change_password'] }
-    : null
-}
-
-/** Username and password login (P-18). Both travel in the body only, never in the address. */
-export function passwordLogin(
-  username: string,
-  password: string,
-): Promise<ApiResult<PasswordLogin>> {
-  return request('/auth/login', parsePasswordLogin, {
-    method: 'POST',
-    body: { username, password },
-  })
-}
-
 /** Replace one's own password. The server ends every session and sets a new cookie. */
 export function changePassword(
   currentPassword: string,
@@ -147,6 +126,36 @@ export function changePassword(
     method: 'POST',
     body: { current_password: currentPassword, new_password: newPassword },
   })
+}
+
+/**
+ * Username and password login (P-18, #37): `POST /api/auth/login` with `{username, password}` in
+ * the JSON body only. 200 `{must_change_password}` and the session cookie on success; one 401 for
+ * an unknown user, a wrong password and an inactive user alike; 429 with Retry-After when locked
+ * out. The password is never kept by the frontend beyond the form field.
+ */
+export interface LoginOutcome {
+  /** True when the server asks for a new password before anything else (#37). */
+  readonly mustChangePassword: boolean
+}
+
+/** No body (204, or 200 with an empty body), or `{must_change_password: boolean}`. */
+export function parseLoginOutcome(body: unknown): LoginOutcome | null {
+  if (body === null) {
+    return { mustChangePassword: false }
+  }
+  if (!isRecord(body)) {
+    return null
+  }
+  const flag = body['must_change_password']
+  if (flag === undefined) {
+    return { mustChangePassword: false }
+  }
+  return typeof flag === 'boolean' ? { mustChangePassword: flag } : null
+}
+
+export function passwordLogin(username: string, password: string): Promise<ApiResult<LoginOutcome>> {
+  return request('/auth/login', parseLoginOutcome, { method: 'POST', body: { username, password } })
 }
 
 export function logout(): Promise<ApiResult<true>> {

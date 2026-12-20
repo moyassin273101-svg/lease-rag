@@ -421,7 +421,7 @@ test('13. users: deactivate needs a confirmation; cities are granted and removed
   const row = () => table.locator('tr', { hasText: target })
 
   // Grant a city, then remove it: the body is the full set of city IDs.
-  await row().getByRole('button', { name: `تعديل مدن ${target}` }).click()
+  await row().getByRole('button', { name: `تعديل المدن للمستخدم ${target}` }).click()
   const group = row().getByRole('group', { name: `مدن ${target}` })
   const first = group.getByRole('checkbox').first()
   const cityName = (await group.locator('label').first().innerText()).trim()
@@ -433,7 +433,7 @@ test('13. users: deactivate needs a confirmation; cities are granted and removed
   expect(granted.city_ids).toHaveLength(1)
   await expect(row().getByRole('list', { name: `مدن ${target}` })).toContainText(cityName)
 
-  await row().getByRole('button', { name: `تعديل مدن ${target}` }).click()
+  await row().getByRole('button', { name: `تعديل المدن للمستخدم ${target}` }).click()
   await row().getByRole('group', { name: `مدن ${target}` }).getByRole('checkbox', { name: cityName }).uncheck()
   const remove = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().includes('/api/admin/users/'))
   await row().getByRole('button', { name: 'حفظ المدن' }).click()
