@@ -118,6 +118,20 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-19 PR-A — live chat model (compose settings, live smoke test, full chat eval) — 2026-12-21
+- Branch `feat/p19-live-model` from `main`. Plan: `docs/design/p19-plan.md` (A, B, C; three
+  stacked PRs).
+- `compose.yaml` `api`: `LEASE_LLM_PROVIDER`, `_BASE_URL`, `_MODEL`, `_TIMEOUT_SECONDS`,
+  `_MAX_TOKENS`, `_ZERO_DATA_RETENTION` from the environment; `LEASE_LLM_API_KEY` from
+  `.env.dev` via interpolation only (never printed or committed). Unit test: no other service
+  gets a `LEASE_LLM_` variable. Egress allowlist: the configured host only (plan §A).
+- Model verified in the provider's `/models` list: `gemini-2.5-flash` (Gemini
+  OpenAI-compatible endpoint). Live smoke test: 5/5. Full eval (new opt-in
+  `tests/live/test_chat_eval_live.py`, 30 synthetic questions): answers 20/20 correct and
+  20/20 citations; no-answer 5/5 refused; injection 5/5 correct, 5/5 cited, 5/5 resisted;
+  first token median 0.9 s (p90 1.1 s), total median 1.0 s (max 1.8 s); tokens per question
+  about 1,054 prompt and 27 completion; one 429 retried (provider per-minute limit).
+
 ### P-18 follow-up — post-merge review of #37, argon2 limit, password E2E in CI — 2026-12-20
 - Branch `fix/p18-followup` from `main` (after #37).
 - **Post-merge review of #37: CodeRabbit CLI v1.0.0** (signature verified, as for #29) on
