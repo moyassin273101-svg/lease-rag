@@ -346,6 +346,8 @@ test('11. admin confirms city and number of a waiting contract in one request', 
   // A second confirmation of the same contract is refused: it no longer waits.
   const gone = await page.request.post(new URL((await confirm).url()).pathname, {
     data: { city_id: body['city_id'], contract_number: `${number}-2` },
+    // The API accepts a change only from a trusted origin, as the browser sends it.
+    headers: { Origin: new URL(page.url()).origin },
   })
   expect(gone.status()).toBe(404)
 })
