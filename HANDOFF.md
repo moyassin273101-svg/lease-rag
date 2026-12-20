@@ -155,6 +155,26 @@ Newest first. One entry per executed prompt.
 - New: F-121, F-122 (first numbered F-119, F-120, which main already used; renumbered).
 - Update 2026-12-20: merged main (#26); optional «يجدد عقد رقم» field (`renews_contract_id`) on the confirm form; images built under the compose project tag (`lease-rag-e2e-api:local`), never `lease-rag-api:local`.
 
+### P-20F — Frontend: accessibility and admin E2E hardening — 2026-12-20
+- Branch `feat/frontend-a11y` from `origin/main`. Changed only `frontend/` and this entry.
+- New dev dependency, approved by name for tests only: `@axe-core/playwright` 4.14.1 (MPL-2.0;
+  its one dependency `axe-core` 4.14.1 is MPL-2.0 too). `npm audit --audit-level=high`: 0.
+- `e2e/a11y.spec.ts`: axe (WCAG 2.1 A/AA tags) on login, contracts list, detail, search with
+  results, chat shell, the four admin tabs, the admin detail with versions, and two open states
+  (confirmation step, city editor). Serious or critical violations fail the test. Before and
+  after: 0 violations on every screen.
+- Fixes axe does not see: the confirmation step keeps focus inside (Tab and Shift+Tab cycle) and
+  focus returns to the opening button on cancel or after an edit form closes; inputs get the
+  visible focus ring; form control edges at 4.2:1 (WCAG 1.4.11; the old border was 1.3:1).
+- E2E 13 to 16: users (grant and remove a city, deactivate with confirmation and focus return,
+  re-activate; 409 last_manager message asserted when it occurs), self-change refusal,
+  needs-attention rendering, versions only with `contract:assign_city` (user A: no request, the
+  API refuses). Run on compose project `lease-rag-e2e` with images `lease-rag-e2e-api:local`
+  and `lease-rag-e2e-embedder:local`: 19 passed after the CodeRabbit fixes (scenario 14 had
+  skipped because it counted rows before the list loaded). Stack and Vite stopped.
+- After a successful change the list reloads and the row is rebuilt: focus moves to the outcome
+  message (`DoneNotice`, `role="status"`, `tabIndex=-1`) instead of falling to the page.
+
 ### P-16 — local embeddings, hybrid search, renewal links, concurrency harness — 2026-12-17
 - Three stacked pull requests. Plan and results: `docs/design/phase6-plan.md`; model choice
   [ADR-0013](docs/adr/0013-local-embedding-model.md).
