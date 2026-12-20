@@ -130,6 +130,16 @@ Newest first. One entry per executed prompt.
 - Verification: ruff, mypy, unit and DB suites, frontend lint, typecheck, Vitest (see PR).
 - Not done: breached-password list (optional later); password E2E is not in CI yet.
 
+### P-17 PR-3 part 2 — chat contract, chat security, F-120 documents — 2026-12-20
+- Branch `docs/phase7-chat-docs` from `main`. Documents only.
+- `frontend-api-needs.md` §5 "As built by the backend (P-17, final)": request rules, refusals
+  with codes, SSE framing and event order, citation mapping, "no information", limits.
+- `database-security.md` §"LLM and query execution": chat as built (boundary, indirect prompt
+  injection handling, output check, limits, provider privacy, logs).
+- F-120: documents and the rbac-authorization skill now name `contract:assign_city`.
+- **Not done:** the chat evaluation against the hosted model waits for a key (synthetic data
+  only; `lease_rag.dev.chat_eval`); its result goes in its own PR.
+
 ### F-126 — e2e chat on the FakeProvider — 2026-12-20
 - Branch `fix/e2e-fake-llm` from `main`. `compose.yaml` `api`: `LEASE_LLM_PROVIDER: ${LEASE_LLM_PROVIDER:-none}`.
   CI e2e: `LEASE_LLM_PROVIDER=fake` when starting `api`, `E2E_CHAT_MODEL=fake` for Playwright;
@@ -1179,7 +1189,7 @@ Newest first. One entry per executed prompt.
 | F-117 | Info | P-16 PR-2: the keyword statement counts at most 16 distinct terms of a query (one bit each in the term mask); later terms are ignored, not refused. Search input is limited to 500 characters, and the evaluation questions have fewer than 16 terms | Open — information; raise the mask to 32 bits if real queries need it |
 | F-118 | Low | P-16 PR-2: hybrid p95 at 50,010 chunks was within target in two of four runs on one laptop; in the others single query kinds reached 641 ms (city user, target 300) and 815 ms (read_all, target 800) while other work ran on the machine. Parts: embedding about 30 ms, vector statement 25 ms (city) / 91 ms (read_all), keyword statement 85 / 207 ms (p50) | Open — proposal: embed the query concurrently with the keyword statement (about 30 ms), and measure on the target host (OPEN-12) |
 | F-119 | Info | P-16 PR-3: migration 0027 adds a unique partial index on `contracts.renews_contract_id`; the non-unique partial index of 0004 on the same column and predicate is now redundant (it costs writes only on the rare rows with a renewal) | Open — drop it in a `*.destructive.sql` migration when convenient, for approval |
-| F-120 | Info | P-16 PR-3: ADR-0006, `docs/security/rbac-authorization.md`, `docs/security/database-security.md` and the rbac-authorization and database-security skills name the permission `contract:link_renewal` for `authz.link_renewal`; it is built with `contract:assign_city`, as decided on 2026-12-16 (§4, F-105) and asked by P-16. No `contract:link_renewal` permission exists in the catalogue | Open — Architect: confirm `contract:assign_city`, then the documents and skills follow (not edited here) |
+| F-120 | Info | P-16 PR-3: ADR-0006, `docs/security/rbac-authorization.md`, `docs/security/database-security.md` and the rbac-authorization and database-security skills name the permission `contract:link_renewal` for `authz.link_renewal`; it is built with `contract:assign_city`, as decided on 2026-12-16 (§4, F-105) and asked by P-16. No `contract:link_renewal` permission exists in the catalogue | **Fixed (documents)** 2026-12-20, P-17 PR-3 part 2: ADR-0006, `rbac-authorization.md`, `database-security.md` and the rbac-authorization skill name `contract:assign_city`, per the Architect's PR-3 scope |
 | F-121 | Low | P-19F: `GET /api/cities` needs `contract:assign_city` or `city:manage`. A user who holds only `user:manage_cities` cannot list the cities to grant; the users screen then offers only removing the user's present cities | Fixed in the backend by P-17 PR-2 (migration 0029, `authz.list_active_cities()`; `GET /api/cities` now allows `user:manage_cities`). Open for the frontend: drop the removal-only fallback |
 | F-122 | Info | P-19F: the prompt asks for an optional "renews contract" field on confirmation "when the backend offers it". `ConfirmIn` has no `renews_contract_id`, so the field is not shown | Resolved (P-19F update): #26 added optional `renews_contract_id`; the confirm form has the optional field «يجدد عقد رقم» |
 | F-123 | Info | P-17 PR-1: the egress allowlist of the hosted chat model (the API reaches the configured host on port 443 and nothing else) is documented (ADR-0014, phase7-plan.md §3) but not enforced in the development compose stack: the API container sits on the default network with an unrestricted route out. The adapter itself connects only to the configured host (no proxy, no redirects) | Open — enforce with a firewall or egress proxy in the first deployed environment |
