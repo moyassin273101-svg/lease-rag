@@ -195,6 +195,10 @@ Newest first. One entry per executed prompt.
   test only, refused like `fake`): the tool-calling fake with three scripted e2e questions;
   `frontend/e2e/agentic.spec.ts` checks one `results` event per kind (list, count, aggregate)
   in its own CI step (DB twin: `test_the_e2e_fake_answers_its_three_questions_with_results`).
+- Architect decision 2 on #41: numbers of the question are no longer known; each list, count
+  and aggregate result starts with the normalized filters it applied («المرشحات المطبقة: …»),
+  so an echoed filter value is grounded by the tool result. Tests: «هل الإيجار 50,000؟» →
+  the 50,000 sentence is dropped; «بعد 2030» passes via the echoed `النهاية من: 2030-01-01`.
 - CI fixes: Semgrep `lease-rag-role-name-check` matched `ChatTurn.role == "tool"` (a message
   speaker, not an access role) — now `ChatTurn.is_tool` / `from_user`. The e2e API refused to
   start since #40: compose passes `LEASE_LLM_MODEL=""` when unset; empty `LEASE_LLM_*` now mean
@@ -1372,3 +1376,4 @@ Newest first. One entry per executed prompt.
 | F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |
 | F-131 | Low | P-19 PR-C: on the realistic synthetic set, hybrid recall@1 falls from 0.94 to 0.75 (paraphrase 0.85 → 0.50) and one scanned contract's vacating clause (page 3) is found at no k. Varied wording, shuffled sections and OCR of rougher scans; the extractor needed two fixes (Hijri-first dates, `أولا:` headings) | Open — a ranking and OCR follow-up; real wording only after OPEN-7 |
 | F-132 | Info | P-19 PR-C: the prompt asks to "regenerate the dev seed". The fixed seed `lease_rag.dev.data` (SYN-0001..0010, no extracted fields) is what the DB tests assert on, so it is unchanged; the realistic set reaches the development database through the evaluation (ingested, city unassigned), so city users do not see it and the agentic chat has no rents to aggregate there | Open — Architect: should a dev command ingest the realistic set and assign each contract its city for demos? |
+| F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Open — next prompt: normalize Arabic number words before comparing |

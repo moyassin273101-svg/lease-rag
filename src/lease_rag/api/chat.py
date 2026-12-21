@@ -389,8 +389,9 @@ async def _agent_answer(
     open_chars: int | None = None
     stream: AsyncIterator[StreamEvent] | None = None
     try:
+        # Tool results only, not the question (Architect, #41): "هل الإيجار 50,000؟" must not
+        # ground a 50,000 the contract does not hold. Filters are echoed in the results instead.
         known: list[str] = session.outputs
-        known.append(question)
         check = CitationStream(session.sources, known)
         deadline = asyncio.get_running_loop().time() + timeout
         shown_results = 0

@@ -339,3 +339,32 @@ def test_the_e2e_fake_answers_its_three_questions_with_results(make_client: Any)
     assert sorted(r["contract_number"] for r in listing["rows"]) == sorted(CITY_A)
     assert count["summary"] == {"count": len(CITY_A)}
     assert aggregate["summary"] == {"op": "avg", "value": None, "contracts_with_rent": 0}
+
+
+def test_a_number_from_the_question_alone_is_not_grounded(make_client: Any) -> None:
+    # Architect (#41): "is the rent 50,000?" must not ground "yes, 50,000" by itself.
+    model = Answers([("count_contracts", {})], "نعم، الإيجار 50,000 ريال [1].")
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        response = ask(client, "هل الإيجار 50,000؟")
+    assert _text(response) == NO_INFORMATION
+    assert named(response, "done")[0]["ungrounded_numbers"] == 1
+
+
+def test_a_filter_value_is_grounded_by_its_echo_in_the_tool_result(make_client: Any) -> None:
+    # The applied filters lead the tool result: "after 2030" may be repeated in the answer.
+    model = Answers(
+        [("list_contracts", {"filters": {"status": "any", "end_from": "2030-01-01"}})],
+        "ينتهي بعد 2030 العقد SYN-0002 [1].",
+    )
+    recorded = Recording(model)
+    with make_client(chat_model=recorded) as client:
+        login(client, "city_a")
+        response = ask(client, "ما العقود التي تنتهي بعد 2030؟")
+    (result,) = named(response, "results")
+    assert [r["contract_number"] for r in result["rows"]] == ["SYN-0002"]
+    assert "2030" in _text(response)
+    assert named(response, "done")[0]["ungrounded_numbers"] == 0
+    (output,) = tool_outputs(recorded)
+    assert output.startswith("المرشحات المطبقة: ")
+    assert "النهاية من: 2030-01-01" in output
