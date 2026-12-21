@@ -342,8 +342,12 @@ _SCALES: Final = {
 
 
 def _scaled(match: re.Match[str]) -> str:
-    value = float(match.group(1).replace("\u066b", ".")) * _SCALES[match.group(2)]
-    return f"{value:.2f}"
+    # Exact, as text (no float: a long number stays whole, «1.2 مليون» stays 1200000).
+    zeros = len(str(_SCALES[match.group(2)])) - 1
+    whole, _, fraction = match.group(1).replace("\u066b", ".").partition(".")
+    fraction = fraction.ljust(zeros, "0")
+    rest = fraction[zeros:]
+    return whole + fraction[:zeros] + (f".{rest}" if rest else "")
 
 
 def numbers_in(text: str) -> set[str]:

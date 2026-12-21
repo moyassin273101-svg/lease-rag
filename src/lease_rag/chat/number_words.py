@@ -229,9 +229,12 @@ def spell_digits(text: str) -> str:
     plain = normalize(text)
 
     def run(match: re.Match[str]) -> str:
-        digits = match.group(1)
+        digits: str | None = match.group(1)
+        kept = ""
         if digits is not None and len(digits) > _MAX_DIGITS:
-            digits = None  # left to the digit rule of numbers_in, like any long number
+            # Not converted (int() limits); kept in the text for the digit rule of numbers_in.
+            kept = digits + " "
+            digits = None
         after = _AFTER_DIGITS.search(plain, 0, match.start(2)) is not None
         words: list[str] = []
         for word in match.group(2).split():
@@ -240,6 +243,6 @@ def spell_digits(text: str) -> str:
                 words[-1] += word
             else:
                 words.append(word)
-        return " ".join(_spell_run(words, after, digits))
+        return kept + " ".join(_spell_run(words, after, digits))
 
     return _RUN.sub(run, plain)

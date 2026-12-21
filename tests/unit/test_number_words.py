@@ -122,4 +122,8 @@ def test_compound_words_match_the_tool_value() -> None:
 
 def test_a_very_long_number_before_a_scale_does_not_fail() -> None:
     # CodeRabbit round 2: int() refuses more than 4300 digits; the answer stream must go on.
-    assert isinstance(numbers_in("1" * 5000 + " ألف ريال"), set)
+    assert numbers_in("1" * 5000 + " ألف ريال")  # read (not dropped), and no ValueError
+    # Round 3: a long number before a scale is still found, so an invented one is dropped.
+    assert numbers_in("1234567890123456 ألف ريال")
+    known = ["الإيجار السنوي: 48000"]
+    assert _answer("الإيجار 1234567890123456 ألف ريال [1].", known) == NO_INFORMATION
