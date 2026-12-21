@@ -496,7 +496,11 @@ jobs:
           set -euo pipefail
           (cd .. && LEASE_LLM_PROVIDER=fake_tools \
             docker compose --env-file .env.dev --profile api up --detach --wait api)
-          npx playwright test e2e/agentic.spec.ts e2e/agentic-ui.spec.ts
+          npx playwright test e2e/agentic.spec.ts
+          # The chat limit is 10 requests a minute per user and both specs ask as city_a: wait
+          # out the window so the second spec never meets a 429.
+          sleep 61
+          npx playwright test e2e/agentic-ui.spec.ts
       - name: Playwright, password login (e2e/password.spec.ts)
         # One step, so the temporary password stays in a shell variable: never printed, never a
         # step output. It is synthetic and lives only in this runner's throwaway database.
