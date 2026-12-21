@@ -233,14 +233,9 @@ export function parseEnd(event: 'done' | 'error', data: unknown): { requestId?: 
   if (!isRecord(data)) {
     return null
   }
-  // `done.ungrounded_numbers` (P-19) is checked but internal: never shown, never kept.
+  // `done.ungrounded_numbers` (P-19, #41): an internal count, never shown or kept. Its value is
+  // not checked: a count of any shape is ignored and never fails the answer.
   const agentic = event === 'done' && Object.hasOwn(data, 'ungrounded_numbers')
-  if (agentic) {
-    const numbers = data['ungrounded_numbers']
-    if (!Array.isArray(numbers) || !numbers.every((item) => isString(item))) {
-      return null
-    }
-  }
   const keys = event === 'done' ? ['request_id'] : ['code', 'message', 'request_id']
   const allowed = agentic ? [...keys, 'ungrounded_numbers'] : keys
   if (!hasExactKeys(data, allowed) || !keys.every((key) => isString(data[key]))) {

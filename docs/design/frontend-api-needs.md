@@ -293,7 +293,8 @@ Built against PR #41's contract (merge after #41). `src/api/chat.ts` checks each
 field by field; a malformed one is dropped with a neutral note and does not fail the text answer.
 List → table (≤ 50 rows, «يُعرض أول N» when `summary.count` is larger), count → a number,
 aggregate → riyals. Citations with `page: null` open the contract page. `done.ungrounded_numbers`
-is accepted and not shown (HANDOFF F-130: §5 of #41 says it would be shown).
+(an internal count since #41's update) is accepted with any value, ignored and never shown; a bad
+value does not fail the answer (HANDOFF F-130).
 
 ## 6. Contract page panel (citations)
 

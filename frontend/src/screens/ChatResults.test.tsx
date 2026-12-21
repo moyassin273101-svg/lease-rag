@@ -49,7 +49,7 @@ function row(n: number, extra: Record<string, unknown> = {}) {
   }
 }
 
-const DONE = sse('done', { request_id: 'req-1', ungrounded_numbers: ['999999'] })
+const DONE = sse('done', { request_id: 'req-1', ungrounded_numbers: 2 })
 
 function answer(...parts: string[]) {
   stubApi({
@@ -192,12 +192,26 @@ describe('chat results (P-19 results event)', () => {
     expect(document.querySelector('.chat-result img, .chat-result b')).toBeNull()
   })
 
-  it('never shows done.ungrounded_numbers', async () => {
-    answer(sse('delta', { text: 'إجابة [1].' }), DONE)
+  it.each([
+    ['a count', 7],
+    ['zero', 0],
+    ['a negative number', -1],
+    ['a fraction', 1.5],
+    ['a list', ['48000']],
+    ['a string', 'x'],
+    ['null', null],
+  ])('ignores done.ungrounded_numbers as %s: answer complete, nothing shown', async (_name, value) => {
+    answer(
+      sse('delta', { text: 'إجابة [1].' }),
+      sse('done', { request_id: 'req-1', ungrounded_numbers: value }),
+    )
     await ask()
     expect(await screen.findByText('إجابة [1].')).toBeInTheDocument()
-    expect(screen.queryByText(/999999/)).not.toBeInTheDocument()
+    await vi.waitFor(() => {
+      expect(screen.queryByText('▍')).not.toBeInTheDocument()
+    })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/48000|٧/)).not.toBeInTheDocument()
   })
 
   it('a citation without a page opens the contract page, not the panel', async () => {
