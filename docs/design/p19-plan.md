@@ -85,7 +85,7 @@ city name), `start_date` and `end_date` ranges (`from`, `to`, ISO or Hijri `YYYY
   (Architect, #41: "هل الإيجار 50,000؟" must not ground 50,000); instead every list, count and
   aggregate result starts with the normalized filters it applied («المرشحات المطبقة: النهاية
   من: 2030-01-01 …»), so a filter value the user named is grounded by the tool result. Numbers
-  written as words are not checked yet (F-133).
+  written as words are checked since P-20 ([p20-plan.md](p20-plan.md), F-133).
 
 ### As built (PR-B)
 

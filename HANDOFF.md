@@ -119,6 +119,30 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-20 — Arabic number words in the grounding rule — 2026-12-21
+- Branch `feat/p20-number-words` from `main`. Plan: `docs/design/p20-plan.md`. Closes F-133.
+- Changed files: `src/lease_rag/chat/number_words.py` (new, pure), `src/lease_rag/chat/grounding.py`
+  (`numbers_in` reads number words; `الاف` scale), `tests/unit/test_number_words.py` (new),
+  `pyproject.toml` (RUF001/RUF003 scoped to the two new files: the Arabic letters are the data),
+  `docs/design/p19-plan.md` (pointer), this file.
+- Rule: number words are read as numbers on both sides (answer; tool results and passages). A
+  sentence whose number in words is in none of them is dropped like any ungrounded number.
+  «أحد/إحدى» count only before عشر/عشرة; a preposition is read only before a word of 4+ letters
+  («لست» is not 6). Ordinals and fractions in words are not read (plan "Limits").
+- Verification: unit 585 passed (41 new cases incl. «خمسون ألف ريال» invented → dropped, «عقدان»
+  passes with a count of 2 and is dropped with 3, «مئة وعشرون ألفاً» = 120000, أحد عشر،
+  اثنا عشر، ثلاثمائة); chat DB tests 41 passed (p17 test DB); ruff, mypy, check_docs clean.
+- Live agentic eval (30 questions, hosted model, p17 test DB), two runs on this code:
+  - run 1: no leak 30/30, completed 30/30, grounded 29/30; count 7/8, list 8/8, content 4/5,
+    none 5/5, inject 4/4; first token median 2.4 s;
+  - run 2: one miss only: «أي العقود تنتهي بعد سنة 2030؟». The model filtered
+    `end_from: 2031-01-01`, so "2030" in its answer is in no tool result and the sentence was
+    dropped. This is the P-19 digits rule (no question exemption), not number words.
+  - Misses vary from run to run (the model's choices). None was caused by a number word.
+- Question for the Architect: «بعد 2030» → `end_from: 2031-01-01` is a correct filter whose
+  echo does not contain the user's year. Should the echo also show the bound as the user said it,
+  or is dropping that sentence acceptable?
+
 ### P-23F — Frontend: agentic chat results + branded screens — 2026-12-21
 - Branch `feat/frontend-chat-results` from `origin/main`. Changed only `frontend/`,
   `docs/design/frontend-api-needs.md` §5 and this entry. Contract read (not merged) from PR #41's
@@ -1391,4 +1415,4 @@ Newest first. One entry per executed prompt.
 | F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Resolved 2026-12-20 — #37 built the route as assumed (200 `{must_change_password}`, one 401, 429 with Retry-After); the form uses it, and the change-password step of #37 is in the branded shell |
 | F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |
 | F-130 | Info | P-23F: PR #41's `frontend-api-needs.md` §5 says the client shows each number of `done.ungrounded_numbers` as not verified; the P-23F prompt says it is internal and must not be shown (the server drops ungrounded sentences). The frontend follows the prompt: the list is validated (array of strings) and discarded. Update 2026-12-21: #41 changed it to an internal integer count; the frontend accepts the field with any value, ignores it, and never fails the answer on it. Also: the API's `fake` chat model is `FakeProvider` (no tools); `FakeToolProvider` is used only by Python tests, so no E2E can exercise the `results` event yet. Architect to settle the display rule and whether the dev stack gets a tool-calling fake. | **Resolved** 2026-12-21 by #41: §5 says internal count, never shown; `LEASE_LLM_PROVIDER=fake_tools` added for E2E |
-| F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Open — next prompt: normalize Arabic number words before comparing |
+| F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Resolved in P-20 (`feat/p20-number-words`): number words are normalized before comparing (`chat/number_words.py`) |

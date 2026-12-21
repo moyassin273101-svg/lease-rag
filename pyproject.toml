@@ -35,6 +35,8 @@ select = [
 "src/lease_rag/dev/synthetic*.py" = ["RUF001"]
 "tests/unit/test_ingestion_*.py" = ["RUF001"]
 "tests/unit/test_search_*.py" = ["RUF001"]
+"src/lease_rag/chat/number_words.py" = ["RUF001", "RUF003"]
+"tests/unit/test_number_words.py" = ["RUF001", "RUF003"]
 
 [tool.mypy]
 python_version = "3.12"
