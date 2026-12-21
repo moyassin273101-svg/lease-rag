@@ -1,49 +1,60 @@
 {
   "key": "syn-003",
   "kind": "scanned",
-  "contract_number": "RC-100146",
-  "city_code": "MADINAH",
+  "template": "classic",
+  "contract_number": "RC-100122",
+  "city_code": "BURAIDAH",
   "previous_contract_number": null,
   "page_count": 3,
+  "topic_pages": {
+    "rent": 2,
+    "duration": 2,
+    "disputes": 2,
+    "maintenance": 2,
+    "renewal": 3,
+    "deposit": 3,
+    "vacating": 3,
+    "use": 3
+  },
   "fields": [
     {
       "name": "contract_number",
-      "value": "RC-100146",
+      "value": "RC-100122",
       "page": 1
     },
     {
       "name": "lessor_name",
-      "value": "شركة النموذج للتطوير",
+      "value": "شركة المثال للعقارات",
       "page": 1
     },
     {
       "name": "lessee_name",
-      "value": "هند الاختباري",
+      "value": "ريم الوهمي",
       "page": 1
     },
     {
       "name": "unit_number",
-      "value": "A-37",
+      "value": "D-21",
       "page": 1
     },
     {
       "name": "start_date_gregorian",
-      "value": "2024-02-20",
+      "value": "2026-01-31",
       "page": 2
     },
     {
       "name": "end_date_gregorian",
-      "value": "2025-02-18",
+      "value": "2029-01-29",
       "page": 2
     },
     {
       "name": "start_date_hijri",
-      "value": "1445-08-10",
+      "value": "1447-08-12",
       "page": 2
     },
     {
       "name": "annual_rent",
-      "value": "80000",
+      "value": "203000",
       "page": 2
     }
   ]

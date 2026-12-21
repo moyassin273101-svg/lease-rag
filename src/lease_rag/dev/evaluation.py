@@ -47,6 +47,7 @@ from lease_rag.dev.synthetic import (
     SyntheticContract,
     build_set,
     require_development,
+    scan_kind,
     scanned_pdf,
     text_layer_pdf,
 )
@@ -55,15 +56,16 @@ KS: Final = (1, 3, 5, 10)
 Search = Callable[[str, int], Awaitable[list[tuple[str, int]]]]  # -> (contract number, page)
 
 
-# (question template, page of the clause). No contract number and none of the clause's words.
+# (question template, clause that answers it). No contract number and none of the clause's
+# words. The page comes from the contract's template (P-19 C: section order varies).
 PARAPHRASES: Final = (
-    ("هل يسترد {lessee} المبلغ الذي دفعه ضمانا عند المغادرة؟", 2),
-    ("من يدفع تكاليف إصلاح الأعطال في المكان الذي استأجره {lessee}؟", 2),
-    ("على كم قسط يسدد {lessee} الأجرة كل سنة؟", 2),
-    ("كيف يمدد {lessee} اتفاقه مع المالك لسنة أخرى؟", 3),
-    ("أين ينظر الخلاف إذا اختلف {lessee} مع المالك؟", 3),
-    ("ماذا يجب على {lessee} عند مغادرة العقار نهائيا؟", 3),
-    ("هل يحق لـ{lessee} أن يحول المكان إلى نشاط مختلف؟", 3),
+    ("هل يسترد {lessee} المبلغ الذي دفعه ضمانا عند المغادرة؟", "deposit"),
+    ("من يدفع تكاليف إصلاح الأعطال في المكان الذي استأجره {lessee}؟", "maintenance"),
+    ("على كم قسط يسدد {lessee} الأجرة كل سنة؟", "rent"),
+    ("كيف يمدد {lessee} اتفاقه مع المالك لسنة أخرى؟", "renewal"),
+    ("أين ينظر الخلاف إذا اختلف {lessee} مع المالك؟", "disputes"),
+    ("ماذا يجب على {lessee} عند مغادرة العقار نهائيا؟", "vacating"),
+    ("هل يحق لـ{lessee} أن يحول المكان إلى نشاط مختلف؟", "use"),
 )
 PARAPHRASE_COUNT: Final = 20
 
@@ -88,7 +90,7 @@ def build_questions(contracts: Sequence[SyntheticContract], scanned_every: int) 
     # contracts, so its question names the contract by number instead.
     pairs = Counter((_field(c, "lessee_name"), _field(c, "unit_number")) for c in contracts)
     for position, contract in enumerate(contracts, start=1):
-        kind = "scanned" if scanned_every > 0 and position % scanned_every == 0 else "text"
+        kind = scan_kind(contract, position, scanned_every)
         number = contract.contract_number
         lessee = _field(contract, "lessee_name")
         unit = _field(contract, "unit_number")
@@ -98,10 +100,18 @@ def build_questions(contracts: Sequence[SyntheticContract], scanned_every: int) 
             else f"العقد رقم {number}"
         )
         for family, text, page in (
-            ("lookup", f"ما رقم الوحدة في العقد رقم {number}؟", 1),
-            ("lookup", f"كم قيمة الإيجار السنوية في العقد رقم {number}؟", 2),
-            ("clause", f"من يتحمل الصيانة في {named}؟", 2),
-            ("clause", f"ما شروط إخلاء الوحدة في العقد رقم {number}؟", 3),
+            ("lookup", f"ما رقم الوحدة في العقد رقم {number}؟", contract.page_of("unit_number")),
+            (
+                "lookup",
+                f"كم قيمة الإيجار السنوية في العقد رقم {number}؟",
+                contract.page_of("annual_rent"),
+            ),
+            ("clause", f"من يتحمل الصيانة في {named}؟", contract.page_of("maintenance")),
+            (
+                "clause",
+                f"ما شروط إخلاء الوحدة في العقد رقم {number}؟",
+                contract.page_of("vacating"),
+            ),
         ):
             questions.append(Question(family, kind, text, contract.key, page))
     return questions
@@ -121,8 +131,9 @@ def paraphrase_questions(
     questions: list[Question] = []
     for index in range(count if unique else 0):
         position, contract = unique[index % len(unique)]
-        template, page = PARAPHRASES[index % len(PARAPHRASES)]
-        kind = "scanned" if scanned_every > 0 and position % scanned_every == 0 else "text"
+        template, topic = PARAPHRASES[index % len(PARAPHRASES)]
+        page = contract.page_of(topic)
+        kind = scan_kind(contract, position, scanned_every)
         text = template.format(lessee=_field(contract, "lessee_name"))
         questions.append(Question("paraphrase", kind, text, contract.key, page))
     return questions
@@ -187,12 +198,13 @@ def write_contracts(
     paths: dict[str, Path] = {}
     for position, contract in enumerate(contracts, start=1):
         data = text_layer_pdf(contract)
-        if scanned_every > 0 and position % scanned_every == 0:
-            data = scanned_pdf(data, seed * 1000 + position)
-        # The source item is the file name: seed and kind are part of it, so a name always
-        # carries the same bytes and a second run is a duplicate, never a new version.
-        kind = "scanned" if scanned_every > 0 and position % scanned_every == 0 else "text"
-        paths[contract.key] = out / f"{contract.key}-s{seed}-{kind}.pdf"
+        kind = scan_kind(contract, position, scanned_every)
+        if kind == "scanned":
+            data = scanned_pdf(data, seed * 1000 + position, contract.handwritten)
+        # The source item is the file name: seed, generator version and kind are part of it,
+        # so a name always carries the same bytes and a second run is a duplicate, never a new
+        # version. v2: the P-19 templates.
+        paths[contract.key] = out / f"{contract.key}-s{seed}-v2-{kind}.pdf"
         paths[contract.key].write_bytes(data)
     return paths
 

@@ -116,3 +116,24 @@ image for OCR), Hijri and Gregorian dates, amounts in words and in digits, varie
 statuses, dates and rents, renewals linked, some contracts near expiry. All names and numbers are
 invented (rule 15). The dev seed and the eval sets are regenerated; recall (search measurement)
 and the chat eval are rerun and reported before/after.
+
+### As built (PR-C)
+
+- Templates (`TEMPLATES`): `classic`, `table` (page 1 in bordered label/value rows, a payment
+  table), `two_column` (the clauses page in two columns, right then left), `hijri_first` (the
+  start line gives the Hijri date first). Per contract: title, heading style (`البند الأول`,
+  `المادة الأولى`, `المادة (1)`, `أولا:`), clause order (term and rent first in either order,
+  the rest shuffled), one of two wordings per clause (same facts), the rent in digits and half
+  the time also in words. Every fifth contract is scanned "handwritten-style" (larger tilt,
+  wavy lines, thicker strokes, blur) with a handwritten note.
+- Values: terms of 1-3 years spread over 2021-2026 against a fixed reference date
+  (2026-12-01); one contract in six ends within 90 days (near expiry); rents 18,000-450,000;
+  every fourth contract renews the one before it (next day, higher rent).
+- `SyntheticContract.page_of(topic)` gives the page of a clause or field: the evaluation and
+  the chat eval no longer assume fixed pages. Evaluation file names carry `v2` (new bytes,
+  new names). Fixtures regenerated.
+- Ingestion fixes found by the new data (separate commit): a date line is read whole and the
+  first date of the right calendar taken (Hijri-first lines); `أولا:` … `عاشرا:` start a chunk
+  like `البند`/`المادة`.
+- Not changed: `lease_rag.dev.data` (the fixed SYN-nnnn seed the DB tests rely on).
+

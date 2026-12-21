@@ -119,6 +119,26 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-19 PR-C — realistic synthetic data (templates, layouts, values) — 2026-12-21
+- Branch `feat/p19-realistic-data`, stacked on PR-B (#41). Plan: `docs/design/p19-plan.md`
+  §C ("As built (PR-C)").
+- Generator: four templates (classic, table, two-column, Hijri-first), four heading styles,
+  shuffled clause order, two wordings per clause, rent in words, handwritten-style scans, terms
+  of 1-3 years over 2021-2026, near-expiry contracts, linked renewals, varied rents.
+  Evaluation and chat eval read pages from the template (`page_of`).
+- Recall (`python -m lease_rag.dev.evaluation`, 12 contracts, 68 questions, local embedder,
+  own compose project `lease-rag-p19c`), hybrid recall@1 / @3 / @5 / @10:
+  - before (old generator): 0.94 / 1.00 / 1.00 / 1.00 (paraphrase 0.85 / 1.00);
+  - new data, code unchanged: 0.71 / 0.91 / 0.94 / 0.94 (paraphrase 0.50 / 0.90);
+  - new data, with the two ingestion fixes: 0.75 / 0.96 / 0.99 / 0.99 (lookup 0.92 / 1.00,
+    clause 0.79 / 0.96, paraphrase 0.50 / 0.90; keyword alone 0.56 / 0.88, vector 0.69 / 0.94).
+- Ingestion fixes found by the data: Hijri-first date lines (the start date was not
+  extracted), `أولا:` headings (the whole contract was one chunk over three pages).
+- Chat eval before/after: not rerun — the provider's quota answered 429 on every request on
+  2026-12-21 (see PR-B). Before = PR-A's run (20/20, 5/5, 5/5). Rerun:
+  `tests/live/test_chat_eval_live.py` (new questions follow the templates).
+- `lease_rag.dev.data` (the SYN-nnnn seed of the DB tests) is unchanged; see F-132.
+
 ### P-19 PR-B — agentic tools (the model chooses the tool) — 2026-12-21
 - Branch `feat/p19-agentic-tools`, stacked on PR-A (`feat/p19-live-model`). Plan: `docs/design/p19-plan.md` §B ("As built").
 - Native tool calling in the OpenAI-compatible adapter (`tools`, streamed `tool_calls`,
@@ -1341,3 +1361,5 @@ Newest first. One entry per executed prompt.
 | F-127 | Medium | Local test 2026-12-20: the database test suite deletes sessions and grants after every test and ran against the same database as a running demo, so the project lead was sent to the login page at every click. Nothing stopped the suite from running against any database it could reach | **Fixed** (`fix/test-db-guard`): the suite refuses a database without the superuser-set marker `lease.test_database = on` (`scripts/dev/mark-test-db.sh`), checked on the first connection before any reset; CI marks its own database; README "Run a demo" (own compose project); E2E 18 |
 | F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Resolved 2026-12-20 — #37 built the route as assumed (200 `{must_change_password}`, one 401, 429 with Retry-After); the form uses it, and the change-password step of #37 is in the branded shell |
 | F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |
+| F-131 | Low | P-19 PR-C: on the realistic synthetic set, hybrid recall@1 falls from 0.94 to 0.75 (paraphrase 0.85 → 0.50) and one scanned contract's vacating clause (page 3) is found at no k. Varied wording, shuffled sections and OCR of rougher scans; the extractor needed two fixes (Hijri-first dates, `أولا:` headings) | Open — a ranking and OCR follow-up; real wording only after OPEN-7 |
+| F-132 | Info | P-19 PR-C: the prompt asks to "regenerate the dev seed". The fixed seed `lease_rag.dev.data` (SYN-0001..0010, no extracted fields) is what the DB tests assert on, so it is unchanged; the realistic set reaches the development database through the evaluation (ingested, city unassigned), so city users do not see it and the agentic chat has no rents to aggregate there | Open — Architect: should a dev command ingest the realistic set and assign each contract its city for demos? |
