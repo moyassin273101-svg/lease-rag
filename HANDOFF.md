@@ -164,6 +164,7 @@ Newest first. One entry per executed prompt.
   `lease-rag-e2e` with `LEASE_LLM_PROVIDER=fake_tools`, `E2E_CHAT_MODEL=fake_tools`: 6 passed.
   `agentic-ui.spec.ts` allows extra `SYN-E2E-` contracts like `agentic.spec.ts`. CI runs only
   `agentic.spec.ts` in the fake_tools step (`.github/` is outside this prompt's scope).
+  Update 2026-12-21 (`chore/ci-agentic-ui-e2e`): the CI fake_tools step runs both specs.
 - `Admin.test.tsx` «the confirmation step keeps focus inside…» failed once in CI: each focus
   check now awaits the focus change (`findByRole`, `vi.waitFor`); 10/10 local runs passed.
 - `frontend/e2e/agentic-ui.spec.ts` (skipped unless `E2E_CHAT_MODEL=fake_tools`): list table with
