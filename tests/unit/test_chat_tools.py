@@ -1,22 +1,28 @@
 """P-19 PR-B: the tool schemas, argument validation and value normalization (no database)."""
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
-from lease_rag.chat.grounding import numbers_in, ungrounded_numbers
+from lease_rag.chat.grounding import Source, numbers_in, passages_block, ungrounded_numbers
 from lease_rag.chat.tools import (
     TOOL_SPECS,
     AggregateArgs,
     ListArgs,
     ToolInputError,
+    ToolSession,
+    _exact,
     match_cities,
     parse_date,
 )
 from lease_rag.domain.hijri import from_hijri, to_hijri
-from lease_rag.infrastructure.repositories import CityRow
+from lease_rag.domain.permissions import Permission
+from lease_rag.infrastructure.repositories import CityRow, Principal
 
 
 def test_every_tool_schema_is_strict() -> None:
@@ -106,3 +112,56 @@ def test_currency_words_and_scales_are_normalized() -> None:
     assert numbers_in("48 ألف ريال") == {"48000"}
     assert numbers_in("1.2 مليون ر.س") == {"1200000"}
     assert numbers_in("48000ريال") == {"48000"}  # noqa: RUF001 (Arabic text is the input under test)
+
+
+def test_currency_glued_to_grouped_digits_is_normalized() -> None:
+    # CodeRabbit #41: the glued form read as 48 and 0 before the currency moved first.
+    glued = "48,000ريال"  # noqa: RUF001 (Arabic text is the input under test)
+    assert numbers_in(glued) == numbers_in("48,000 ريال") == numbers_in("48000") == {"48000"}
+    assert ungrounded_numbers(f"الإيجار {glued} [1]", ["الإيجار السنوي: 48000"]) == set()
+
+
+def test_a_page_passage_shows_its_ref_for_get_contract() -> None:
+    page = Source(3, uuid4(), "SYN-0001", "الرياض", 2, "نص")
+    assert "المرجع c3" in passages_block([page])
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [(1234.567, "1234.567"), (0.004, "0.004"), (1234.5, "1234.5"), (50000.0, "50000")],
+)
+def test_a_rent_filter_is_echoed_as_applied(value: float, shown: str) -> None:
+    assert _exact(value) == shown
+
+
+class _CommitFails:
+    """A database whose COMMIT fails after the reads ran (audit rows lost with it)."""
+
+    @asynccontextmanager
+    async def user_transaction(self, _user_id: object) -> AsyncIterator[object]:
+        yield object()
+        raise ConnectionError("commit failed")
+
+
+def test_a_failed_commit_sends_nothing_of_that_call() -> None:
+    session = ToolSession(
+        database=_CommitFails(),  # type: ignore[arg-type]
+        principal=Principal(uuid4(), "مستخدم", frozenset({Permission.CONTRACT_READ_ALL})),
+        embedder_query=None,
+        tuning=None,  # type: ignore[arg-type]
+        passages=5,
+    )
+    contract = uuid4()
+
+    async def dispatch(_tx: object, _args: object) -> str:
+        # What a list call does before its transaction ends: sources, refs, a results row.
+        source = session._source(contract, "SYN-0001", "الرياض", None, "الإيجار السنوي: 48000")
+        session.results.append({"tool": "list_contracts", "rows": [{"ref": "c1"}]})
+        return passages_block([source])
+
+    session._dispatch = dispatch  # type: ignore[method-assign]
+    output = asyncio.run(session.run("list_contracts", "{}"))
+    assert output == "خطأ: تعذر تنفيذ الأداة الآن."
+    assert "48000" not in output
+    assert (session.sources, session.results, session.refs, session.outputs) == ([], [], {}, [])
+    assert session._by_contract == {}
