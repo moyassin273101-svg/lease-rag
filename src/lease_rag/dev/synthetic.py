@@ -20,6 +20,7 @@ the evaluation harness. Output is deterministic for a seed (reportlab's invarian
 import argparse
 import io
 import json
+import math
 import os
 import random
 import sys

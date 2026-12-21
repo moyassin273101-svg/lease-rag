@@ -493,7 +493,9 @@ jobs:
           E2E_CHAT_MODEL: fake_tools
         run: |
           set -euo pipefail
-          (cd .. && LEASE_LLM_PROVIDER=fake_tools \
+          # Both specs ask as E2E_USER_A within a minute: more than the 10 chat requests per
+          # minute of ADR-0010, so this fake-model stack allows 60 (HTTP 429 otherwise).
+          (cd .. && LEASE_LLM_PROVIDER=fake_tools LEASE_RATE_LIMIT_CHAT_PER_MINUTE=60 \
             docker compose --env-file .env.dev --profile api up --detach --wait api)
           npx playwright test e2e/agentic.spec.ts e2e/agentic-ui.spec.ts
       - name: Playwright, password login (e2e/password.spec.ts)

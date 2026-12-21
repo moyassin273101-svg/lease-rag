@@ -294,6 +294,9 @@ services:
       LEASE_DB_APP_PASSWORD: ${LEASE_DB_APP_PASSWORD:?}
       LEASE_AUTH_HMAC_KEY: ${LEASE_AUTH_HMAC_KEY:?}
       LEASE_RATE_LIMIT_SEARCH_PER_MINUTE: ${LEASE_RATE_LIMIT_SEARCH_PER_MINUTE:-30}
+      # Chat requests per user per minute (ADR-0010: 10). The e2e fake_tools step raises it for
+      # its one test user; a real model is never used there.
+      LEASE_RATE_LIMIT_CHAT_PER_MINUTE: ${LEASE_RATE_LIMIT_CHAT_PER_MINUTE:-10}
       # Chat model (F-126, P-19): none by default (POST /api/chat answers 503). The e2e job sets
       # fake; the settings refuse fake outside LEASE_ENVIRONMENT development or test, so it can
       # never be the model of a staging or production deployment. openai_compatible: the hosted
