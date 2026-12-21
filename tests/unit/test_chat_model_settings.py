@@ -90,3 +90,14 @@ def test_empty_values_from_compose_mean_unset(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("LEASE_LLM_PROVIDER", "fake")
     settings = ChatModelSettings()
     assert (settings.llm_base_url, settings.llm_model, settings.llm_api_key) == (None, None, None)
+
+
+def test_fake_tools_only_in_development_and_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEASE_LLM_PROVIDER", "fake_tools")
+    for environment in ("staging", "production"):
+        monkeypatch.setenv("LEASE_ENVIRONMENT", environment)
+        with pytest.raises(ValueError, match="fake_tools"):
+            ChatModelSettings()
+    monkeypatch.setenv("LEASE_ENVIRONMENT", "test")
+    model = build_chat_model(ChatModelSettings())
+    assert getattr(model, "supports_tools", False) is True

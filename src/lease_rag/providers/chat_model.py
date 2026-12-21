@@ -25,7 +25,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lease_rag.ports.llm import ChatModel
-from lease_rag.providers.fake import FakeProvider
+from lease_rag.providers.fake import E2E_TOOL_QUESTIONS, FakeProvider, FakeToolProvider
 from lease_rag.providers.openai_compatible import OpenAICompatibleLLM
 
 
@@ -33,7 +33,8 @@ class ChatModelSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="LEASE_", extra="ignore", frozen=True)
 
     environment: Literal["development", "test", "staging", "production"] = "production"
-    llm_provider: Literal["none", "fake", "openai_compatible"] = "none"
+    # fake_tools (P-19): the tool-calling double of the e2e stack; development and test only.
+    llm_provider: Literal["none", "fake", "fake_tools", "openai_compatible"] = "none"
     llm_base_url: str | None = Field(default=None, max_length=300)
     llm_model: str | None = Field(default=None, min_length=1, max_length=200)
     llm_api_key: SecretStr | None = None
@@ -56,8 +57,9 @@ class ChatModelSettings(BaseSettings):
         if not self.llm_zero_data_retention:
             msg = "llm_zero_data_retention cannot be switched off"
             raise ValueError(msg)
-        if self.llm_provider == "fake" and self.environment not in ("development", "test"):
-            msg = "llm_provider 'fake' is allowed only in development and test"
+        fakes = ("fake", "fake_tools")
+        if self.llm_provider in fakes and self.environment not in ("development", "test"):
+            msg = f"llm_provider '{self.llm_provider}' is allowed only in development and test"
             raise ValueError(msg)
         if self.llm_provider == "openai_compatible":
             if self.llm_base_url is None or self.llm_model is None or self.llm_api_key is None:
@@ -73,6 +75,8 @@ def build_chat_model(settings: ChatModelSettings) -> ChatModel | None:
     """The configured chat model, or None when the chat is switched off."""
     if settings.llm_provider == "fake":
         return FakeProvider()
+    if settings.llm_provider == "fake_tools":
+        return FakeToolProvider(by_question=E2E_TOOL_QUESTIONS)
     if settings.llm_provider == "openai_compatible":
         assert settings.llm_base_url is not None  # noqa: S101 (checked by the validator)
         assert settings.llm_model is not None  # noqa: S101

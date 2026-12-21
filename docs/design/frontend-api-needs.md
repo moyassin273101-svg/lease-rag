@@ -306,7 +306,8 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
 - `citations` entries may have `page: null` (a row of a list, not a page of a passage).
 - A sentence with a number found in no tool result (nor the question) is dropped before it
   streams, like an uncited sentence; with nothing left the answer is the "no information"
-  sentence. The client needs no handling; `ungrounded_numbers` is for evaluation and audit.
+  sentence. `ungrounded_numbers` is an internal count for evaluation and audit: the client
+  validates it as an integer and never shows it (F-130).
   Unknown events stay ignored, so the P-21F client keeps working without change.
 
 ## 6. Contract page panel (citations)

@@ -9,7 +9,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Final
 
 from lease_rag.chat.grounding import NO_INFORMATION
@@ -105,9 +105,14 @@ class FakeToolProvider(FakeProvider):
 
     supports_tools = True
 
-    def __init__(self, script: Sequence[tuple[str, str]] | None = None) -> None:
+    def __init__(
+        self,
+        script: Sequence[tuple[str, str]] | None = None,
+        by_question: Mapping[str, Sequence[tuple[str, str]]] | None = None,
+    ) -> None:
         super().__init__()
         self.script = list(script or ())
+        self.by_question = dict(by_question or {})
 
     async def stream(
         self,
@@ -115,11 +120,13 @@ class FakeToolProvider(FakeProvider):
         max_tokens: int,
         tools: Sequence[dict[str, object]] | None = None,
     ) -> AsyncIterator[StreamEvent]:
-        question = next((t.content for t in reversed(turns) if t.role == "user"), "")
-        if tools and not any(t.role == "tool" for t in turns):
-            planned = self.script or [
-                ("search_passages", json.dumps({"query": question}, ensure_ascii=False))
-            ]
+        question = next((t.content for t in reversed(turns) if t.from_user), "")
+        if tools and not any(t.is_tool for t in turns):
+            planned = (
+                self.script
+                or list(self.by_question.get(question.strip(), ()))
+                or [("search_passages", json.dumps({"query": question}, ensure_ascii=False))]
+            )
             calls = tuple(
                 ToolCall(f"call_{n}", name, arguments)
                 for n, (name, arguments) in enumerate(planned)
@@ -127,6 +134,24 @@ class FakeToolProvider(FakeProvider):
             yield ToolCalls(calls)
             yield Usage(len(question) // 3 + 1, len(calls), estimated=True)
             return
-        results = "\n\n".join(t.content for t in turns if t.role == "tool")
+        if question.strip() in self.by_question:
+            # A scripted e2e question: the rows are in the results event; cite the first source.
+            for word in E2E_ANSWER.split(" "):
+                yield Delta(word if word == E2E_ANSWER.split(" ")[0] else f" {word}")
+            yield Usage(len(question) // 3 + 1, 4, estimated=True)
+            return
+        results = "\n\n".join(t.content for t in turns if t.is_tool)
         async for event in self._quote(results, question, max_tokens):
             yield event
+
+
+# The e2e questions of LEASE_LLM_PROVIDER=fake_tools (frontend/e2e/README.md): one per kind of
+# `results` event. Any other question searches passages.
+E2E_TOOL_QUESTIONS: Final = {
+    "اعرض كل عقودي": (("list_contracts", '{"filters":{"status":"any"},"limit":50}'),),
+    "كم عدد عقودي؟": (("count_contracts", '{"filters":{"status":"any"}}'),),
+    "ما متوسط الإيجار السنوي لعقودي؟": (
+        ("aggregate_rent", '{"filters":{"status":"any"},"op":"avg"}'),
+    ),
+}
+E2E_ANSWER: Final = "النتائج معروضة في الجدول [1]."

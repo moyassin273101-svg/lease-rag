@@ -114,7 +114,7 @@ def _call(call: ToolCall) -> dict[str, Any]:
 
 
 def _message(turn: ChatTurn) -> dict[str, Any]:
-    if turn.role == "tool":
+    if turn.is_tool:
         return {"role": "tool", "tool_call_id": turn.tool_call_id, "content": turn.content}
     message: dict[str, Any] = {"role": turn.role, "content": turn.content}
     if turn.tool_calls:

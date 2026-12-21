@@ -170,6 +170,15 @@ Newest first. One entry per executed prompt.
   fixes) was 30/30 on every measure.
 - For #43 (P-23F): `done.ungrounded_numbers` is now an integer count, not a list of strings;
   #43's parser expects a list and would reject the event. To be aligned in #43.
+- Follow-up (Architect): F-130 — frontend-api-needs.md §5 states `ungrounded_numbers` is an
+  internal count, validated and never shown. `LEASE_LLM_PROVIDER=fake_tools` (development and
+  test only, refused like `fake`): the tool-calling fake with three scripted e2e questions;
+  `frontend/e2e/agentic.spec.ts` checks one `results` event per kind (list, count, aggregate)
+  in its own CI step (DB twin: `test_the_e2e_fake_answers_its_three_questions_with_results`).
+- CI fixes: Semgrep `lease-rag-role-name-check` matched `ChatTurn.role == "tool"` (a message
+  speaker, not an access role) — now `ChatTurn.is_tool` / `from_user`. The e2e API refused to
+  start since #40: compose passes `LEASE_LLM_MODEL=""` when unset; empty `LEASE_LLM_*` now mean
+  unset (fixed on #40, merged forward).
 
 ### P-19 PR-A — live chat model (compose settings, live smoke test, full chat eval) — 2026-12-21
 - Branch `feat/p19-live-model` from `main`. Plan: `docs/design/p19-plan.md` (A, B, C; three
