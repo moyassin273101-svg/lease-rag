@@ -68,16 +68,22 @@ test.describe('P-19: agentic chat results', () => {
   }) => {
     const [list] = results(await ask(request, 'اعرض كل عقودي'))
     expect(list?.tool).toBe('list_contracts')
-    expect(list?.rows.map((row) => row.contract_number).sort()).toEqual(CITY_A)
+    const numbers = list?.rows.map((row) => row.contract_number) ?? []
+    // The seeded city-A contracts, plus any contract an earlier e2e step registered (SYN-E2E-…,
+    // also city A); never a contract of another city.
+    expect(numbers.filter((n) => !n.startsWith('SYN-E2E-')).sort()).toEqual(CITY_A)
     for (const row of list?.rows ?? []) {
       expect(row.ref).toBe(`c${String(row.index)}`)
     }
   })
 
   test('count: the summary counts every matching contract', async ({ request }) => {
+    const [list] = results(await ask(request, 'اعرض كل عقودي'))
     const [count] = results(await ask(request, 'كم عدد عقودي؟'))
     expect(count?.tool).toBe('count_contracts')
-    expect(count?.summary).toEqual({ count: CITY_A.length })
+    // Same filters as the list question (status any): the count is every listed contract.
+    expect(count?.summary).toEqual({ count: list?.rows.length })
+    expect(list?.rows.length ?? 0).toBeGreaterThanOrEqual(CITY_A.length)
   })
 
   test('aggregate: the operation, the value and the contracts with a rent', async ({ request }) => {
