@@ -115,8 +115,10 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const panelTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [question, setQuestion] = useState('')
-  // Each result gets its own node, so the same text twice is still announced twice.
-  const [announcement, setAnnouncement] = useState({ text: '', key: 0 })
+  // One node per result (unique key), so the same text twice, or two results arriving in one
+  // chunk, are each announced. Cleared when a new question is sent.
+  const announced = useRef(0)
+  const [announcements, setAnnouncements] = useState<readonly { key: number; text: string }[]>([])
   const [selected, setSelected] = useState<{ answerId: string; citation: Citation } | null>(null)
   const chat = usePort(loadChatPort)
   const port = chat.state === 'ready' ? chat.port : null
@@ -161,6 +163,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     }
     const turns = trimHistory(historyOf(messages), text)
     setQuestion('')
+    setAnnouncements([])
     const answerId = makeId()
     setMessages((current) => [
       ...current,
@@ -205,7 +208,9 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
           const text = contractsLabel(
             result.tool === 'count_contracts' ? result.count : result.rows.length,
           )
-          setAnnouncement((current) => ({ text, key: current.key + 1 }))
+          announced.current += 1
+          const key = announced.current
+          setAnnouncements((current) => [...current, { key, text }])
         },
       },
       controller.signal,
@@ -265,7 +270,9 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
       </div>
 
       <p className="visually-hidden" role="status">
-        <span key={announcement.key}>{announcement.text}</span>
+        {announcements.map((item) => (
+          <span key={item.key}>{item.text} </span>
+        ))}
       </p>
 
       <form className="chat__form" onSubmit={(event) => void send(event)}>

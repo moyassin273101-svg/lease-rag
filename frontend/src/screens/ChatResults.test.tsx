@@ -178,6 +178,18 @@ describe('chat results (P-19 results event)', () => {
     expect(second).not.toBe(first)
   })
 
+  it('announces every result of one chunk', async () => {
+    answer(
+      sse('results', { tool: 'count_contracts', rows: [], summary: { count: 3 } }) +
+        sse('results', { tool: 'count_contracts', rows: [], summary: { count: 5 } }),
+      DONE,
+    )
+    await ask()
+    await screen.findByText('٥', { selector: '.chat-result__value' })
+    const spans = document.querySelectorAll('.visually-hidden[role="status"] span')
+    expect([...spans].map((span) => span.textContent.trim())).toEqual(['٣ عقود', '٥ عقود'])
+  })
+
   it('renders markup in result fields as text, never as HTML', async () => {
     answer(
       sse('results', {
@@ -256,6 +268,7 @@ describe('parseResults', () => {
     expect(parseResults({ tool: 'list_contracts', rows: [row(1, { end_date: '2024-00-10' })] })).toBeNull()
     expect(parseResults({ tool: 'list_contracts', rows: [row(1, { end_date: '2023-02-29' })] })).toBeNull()
     expect(parseResults({ tool: 'list_contracts', rows: [row(1, { end_date: '2024-02-29' })] })).not.toBeNull()
+    expect(parseResults({ tool: 'list_contracts', rows: [row(1, { end_date: '0099-01-01' })] })).not.toBeNull()
     expect(
       parseResults({
         tool: 'aggregate_rent',
