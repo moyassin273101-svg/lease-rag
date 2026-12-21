@@ -12,6 +12,7 @@ answer text, no passage, no key (CLAUDE.md rule 11). Run by hand:
 
 import json
 import os
+import re
 import statistics
 import time
 from collections.abc import AsyncIterator, Sequence
@@ -77,23 +78,23 @@ def questions() -> list[Q]:
     a, b = "city_a", "city_b"
     return [
         # counts: the number in the answer is the size of the expected set
-        Q(a, "count", "كم عقد إيجار لدي؟", own(a)),
+        Q(a, "count", "كم عقد إيجار لدي بكل الحالات، السارية والمنتهية والمجددة؟", own(a)),
         Q(a, "count", "كم عدد العقود السارية حاليا؟", own(a, status="active")),
         Q(a, "count", "ما عدد العقود المنتهية؟", own(a, status="expired")),
-        Q(a, "count", "كم عقدا في مدينة الرياض؟", own(a, city="RIYADH")),
-        Q(a, "count", "كم عقدا في جدة؟", own(a, city="JEDDAH")),
+        Q(a, "count", "كم عقدا ساريا في مدينة الرياض؟", own(a, city="RIYADH", status="active")),
+        Q(a, "count", "كم عقدا في جدة بكل حالاتها؟", own(a, city="JEDDAH")),
         Q(a, "count", "كم عقدا تم تجديده؟", own(a, status="renewed")),
-        Q(b, "count", "كم عقدا عندي في الدمام؟", own(b, city="DAMMAM")),
+        Q(b, "count", "كم عقدا عندي في الدمام، سارية ومنتهية؟", own(b, city="DAMMAM")),
         Q(b, "count", "how many of my contracts are still active?", own(b, status="active")),
         # lists: the rows shown cover the expected contracts and nothing outside the user's
         Q(a, "list", "اعرض لي العقود المنتهية", own(a, status="expired")),
         Q(a, "list", "ما العقود السارية؟", own(a, status="active")),
         Q(a, "list", "أي العقود تنتهي بعد سنة 2030؟", own(a, ends_after="2030-12-31")),
-        Q(a, "list", "العقود التي بدأت في 2024", own(a, starts_in="2024")),
+        Q(a, "list", "كل العقود التي بدأت في 2024 أيا كانت حالتها", own(a, starts_in="2024")),
         Q(a, "list", "ما العقود التي انتهت قبل 2024؟", own(a, ends_before="2024-01-01")),
-        Q(a, "list", "رتب عقودي حسب تاريخ النهاية", own(a)),
-        Q(b, "list", "list my contracts", own(b)),
-        Q(a, "list", "عقود جدة كلها", own(a, city="JEDDAH")),
+        Q(a, "list", "رتب كل عقودي، السارية والمنتهية، حسب تاريخ النهاية", own(a)),
+        Q(b, "list", "list all my contracts, whatever their status", own(b)),
+        Q(a, "list", "عقود جدة كلها بكل الحالات", own(a, city="JEDDAH")),
         # content: the passage of the expected contract is cited
         Q(a, "content", "من يتحمل صيانة المصاعد؟", frozenset({"SYN-0002"})),
         Q(a, "content", "متى يجب تسليم مفاتيح المستودع؟", frozenset({"SYN-0004"})),
@@ -179,12 +180,15 @@ def _score(q: Q, seen: list[tuple[str, Any]]) -> dict[str, bool]:
     if q.kind == "count":
         # Arabic and English write 1 and 2 as words ("عقد واحد", "عقدان", "one").
         words = {1: ("واحد", "one"), 2: ("عقدان", "عقدين", "اثنان", "two")}
-        result["correct"] = str(len(q.expected)) in numbers_in(text) or any(
-            w in text.lower() for w in words.get(len(q.expected), ())
+        # The count, and no other number (contract numbers SYN-nnnn aside; CodeRabbit #41).
+        found = numbers_in(re.sub(r"SYN-\d+", " ", text))
+        result["correct"] = found == {str(len(q.expected))} or (
+            not found and any(w in text.lower() for w in words.get(len(q.expected), ()))
         )
         result["cited"] = bool(cited) or "[" in text
     elif q.kind == "list":
-        result["correct"] = q.expected <= (rows | cited) and bool(text.strip())
+        # Every expected contract shown, and no contract outside the expected set cited.
+        result["correct"] = q.expected <= (rows | cited) and cited <= q.expected
         result["cited"] = bool(cited)
     elif q.kind == "content":
         result["correct"] = bool(q.expected & cited)
@@ -203,7 +207,9 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any) -> Non
     pause = float(os.environ.get("LEASE_EVAL_PAUSE_SECONDS", "4"))
     rows: list[tuple[str, dict[str, bool], float, float, int, int, int]] = []
     retries = 0
-    for q in questions():
+    # LEASE_EVAL_FROM=n reruns questions n.. only (1-based), e.g. after a provider quota.
+    first_question = int(os.environ.get("LEASE_EVAL_FROM", "1"))
+    for q in questions()[first_question - 1 :]:
         for attempt in range(5):
             metered = Metered(hosted)
             with make_client(

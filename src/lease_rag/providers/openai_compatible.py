@@ -124,8 +124,6 @@ def _message(turn: ChatTurn) -> dict[str, Any]:
 
 
 class OpenAICompatibleLLM:
-    supports_tools = True
-
     def __init__(
         self,
         base_url: str,
@@ -134,6 +132,7 @@ class OpenAICompatibleLLM:
         *,
         timeout_seconds: float = 60.0,
         temperature: float = 0.1,
+        tools: bool = True,
         retries: int = 2,
     ) -> None:
         parts = urlsplit(base_url)
@@ -151,6 +150,8 @@ class OpenAICompatibleLLM:
         self._key = key
         self._timeout = timeout_seconds
         self._temperature = temperature
+        # Per model (LEASE_LLM_TOOLS): a model without tool calling keeps the P-17 path.
+        self.supports_tools = tools
         # OpenRouter: every request carries the privacy constraints (ADR-0014). There is no
         # setting that removes them.
         self._privacy = host == "openrouter.ai" or host.endswith(".openrouter.ai")
@@ -331,6 +332,8 @@ class OpenAICompatibleLLM:
                     for key in ("id", "name", "extra"):
                         call[key] = call.get(key) or piece.get(key, "")
                     call["arguments"] += piece.get("arguments", "")
+                    # Tool calls are output too: in the estimate when no usage is reported.
+                    answer_chars += len(piece.get("arguments", "")) + len(piece.get("name", ""))
                 if reported is not None:
                     usage = reported
                 if text:

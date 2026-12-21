@@ -57,9 +57,11 @@ DateText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8,
 
 
 class Filters(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # strict: "100" is not a number and 1.5 is not a limit (CodeRabbit #41).
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    status: Literal["active", "expired", "renewed"] | None = None
+    # ADR-0006: tools assume active contracts; "any" asks for every status explicitly.
+    status: Literal["active", "expired", "renewed", "any"] = "active"
     city: Text60 | None = None
     start_from: DateText | None = None
     start_to: DateText | None = None
@@ -89,19 +91,19 @@ class SearchArgs(BaseModel):
 
 
 class ListArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     filters: Filters = Filters()
     sort: Sort = "contract_number_asc"
     limit: int = Field(default=20, ge=1, le=50)
 
 
 class CountArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     filters: Filters = Filters()
 
 
 class AggregateArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     filters: Filters = Filters()
     op: Literal["min", "max", "avg", "sum"]
 
@@ -116,7 +118,12 @@ _FILTERS_SCHEMA: Final = {
     "type": "object",
     "description": "All optional. Only contracts the user may read are ever considered.",
     "properties": {
-        "status": {"type": "string", "enum": ["active", "expired", "renewed"]},
+        "status": {
+            "type": "string",
+            "enum": ["active", "expired", "renewed", "any"],
+            "description": "Default active. Use any for every status (past, expired, renewed "
+            "and active together), e.g. for past dates or 'all my contracts'.",
+        },
         "city": {"type": "string", "description": "City name in Arabic or English"},
         "start_from": {"type": "string", "description": f"Start date on/after, {_DATE_HELP}"},
         "start_to": {"type": "string", "description": f"Start date on/before, {_DATE_HELP}"},
@@ -270,7 +277,11 @@ class ToolSession:
     ) -> Source:
         """A new numbered source (a contract row reuses its earlier number and ref)."""
         if contract_id is not None and page is None and contract_id in self._by_contract:
-            return self._by_contract[contract_id]
+            earlier = self._by_contract[contract_id]
+            if earlier.text == text:
+                return earlier
+            # The row changed between calls (a new document version): a new source, so the
+            # model and the results event describe what this call read (CodeRabbit #41).
         source = Source(len(self.sources) + 1, contract_id, number, city, page, text)
         self.sources.append(source)
         if contract_id is not None:
@@ -301,6 +312,9 @@ class ToolSession:
                 output = await self._dispatch(tx, args)
         except ToolInputError:
             return "خطأ في المعاملات: تاريخ غير صالح."
+        except Exception as error:  # any database failure: logged by class only, no text
+            logger.warning("chat tool failed: %s", type(error).__name__)
+            return "خطأ: تعذر تنفيذ الأداة الآن."
         self.outputs.append(output)
         return output
 
@@ -312,7 +326,7 @@ class ToolSession:
                 held = list((await city_catalogue(tx)).values())
             city_ids = match_cities(filters.city, held)
         return FactFilters(
-            status=filters.status,
+            status=None if filters.status == "any" else filters.status,
             city_ids=city_ids,
             start_from=None if filters.start_from is None else parse_date(filters.start_from),
             start_to=None if filters.start_to is None else parse_date(filters.start_to),
@@ -332,7 +346,9 @@ class ToolSession:
         assert isinstance(args, ListArgs | CountArgs | AggregateArgs)  # noqa: S101
         filters = await self._filters(tx, args.filters)
         if isinstance(args, ListArgs):
-            rows, _ = await contract_facts(tx, self.principal, filters, args.sort, args.limit)
+            rows, _ = await contract_facts(
+                tx, self.principal, filters, args.sort, args.limit, audit_totals=False
+            )
             return self._rows_result("list_contracts", rows, None)
         rows, facts = await contract_facts(tx, self.principal, filters, "contract_number_asc", 50)
         totals: dict[str, float | None] = {

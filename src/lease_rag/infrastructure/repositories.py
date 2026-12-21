@@ -365,7 +365,7 @@ async def audit_listed(tx: UserTransaction, contracts: list[ContractRow]) -> Non
 
 
 async def get_contract(
-    tx: UserTransaction, principal: Principal, contract_id: UUID
+    tx: UserTransaction, principal: Principal, contract_id: UUID, operation: str = "get"
 ) -> ContractRow | None:
     """One contract if the current user may see it; otherwise None, whatever the reason."""
     row = await tx.fetchrow(
@@ -378,7 +378,7 @@ async def get_contract(
     if row is None:
         return None
     contract = _contract(row, int(row["page_count"]), bool(row["newer_version_pending"]))
-    await _audit_read_all(tx, [contract], "get")
+    await _audit_read_all(tx, [contract], operation)
     return contract
 
 
@@ -717,7 +717,8 @@ _FACTS = (
     ") "
     "SELECT m.*, count(*) OVER () AS total_n, count(m.annual_rent) OVER () AS total_with_rent, "
     "  min(m.annual_rent) OVER () AS total_min, max(m.annual_rent) OVER () AS total_max, "
-    "  round(avg(m.annual_rent) OVER (), 2) AS total_avg, sum(m.annual_rent) OVER () AS total_sum "
+    "  round(avg(m.annual_rent) OVER (), 2) AS total_avg, sum(m.annual_rent) OVER () AS total_sum, "
+    "  array_agg(m.id) FILTER (WHERE NOT m.own_access) OVER () AS read_all_ids "
     "FROM m ORDER BY "
     "  CASE WHEN $14 = 'end_date_asc' THEN m.effective_to END ASC NULLS LAST, "
     "  CASE WHEN $14 = 'end_date_desc' THEN m.effective_to END DESC NULLS LAST, "
@@ -794,11 +795,18 @@ class FactTotals:
 
 
 async def contract_facts(
-    tx: UserTransaction, principal: Principal, filters: FactFilters, sort: str, limit: int
+    tx: UserTransaction,
+    principal: Principal,
+    filters: FactFilters,
+    sort: str,
+    limit: int,
+    *,
+    audit_totals: bool = True,
 ) -> tuple[list[FactRow], FactTotals]:
     """Up to ``limit`` (at most 50) contracts the caller may read that match the filters, and
-    the totals over all matching ones. Audits the returned rows that only contract:read_all
-    allowed (operation ``chat``)."""
+    the totals over all matching ones. Audits (operation ``chat``) every contract that only
+    contract:read_all allowed and that was read: the returned rows, and with ``audit_totals``
+    every contract counted in the totals too, beyond the row limit (CodeRabbit #41)."""
     rows = await tx.fetch(
         _FACTS, *_fact_arguments(tx, principal, filters), min(limit, FACT_ROWS_CAP), sort
     )
@@ -818,6 +826,8 @@ async def contract_facts(
         for row in rows
     ]
     only_read_all = sorted({f.contract_id for f in facts if not f.own_access})
+    if audit_totals and rows and rows[0]["read_all_ids"]:
+        only_read_all = sorted(set(rows[0]["read_all_ids"]))
     if only_read_all:
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, only_read_all, "chat")
     if not rows:
@@ -843,7 +853,7 @@ async def contract_field_values(
 ) -> list[tuple[str, str, int]]:
     """The extracted fields (name, value, page) of the current version of one contract the
     caller may read; empty when it may not (or has none). Audited like get_contract."""
-    contract = await get_contract(tx, principal, contract_id)
+    contract = await get_contract(tx, principal, contract_id, "chat")
     if contract is None or contract.archived:
         return []
     rows = await tx.fetch(

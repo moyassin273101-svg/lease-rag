@@ -39,6 +39,8 @@ class ChatModelSettings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=60)
     llm_max_tokens: int = Field(default=600, ge=16, le=4_000)
+    # P-19: native tool calling (the agentic chat). False for a model without it.
+    llm_tools: bool = True
     # Must stay true (checked below): the privacy constraints cannot be switched off (ADR-0014).
     llm_zero_data_retention: bool = True
 
@@ -73,5 +75,6 @@ def build_chat_model(settings: ChatModelSettings) -> ChatModel | None:
             settings.llm_api_key.get_secret_value(),
             settings.llm_model,
             timeout_seconds=settings.llm_timeout_seconds,
+            tools=settings.llm_tools,
         )
     return None

@@ -304,6 +304,7 @@ services:
       LEASE_LLM_TIMEOUT_SECONDS: ${LEASE_LLM_TIMEOUT_SECONDS:-60}
       LEASE_LLM_MAX_TOKENS: ${LEASE_LLM_MAX_TOKENS:-600}
       LEASE_LLM_ZERO_DATA_RETENTION: ${LEASE_LLM_ZERO_DATA_RETENTION:-true}
+      LEASE_LLM_TOOLS: ${LEASE_LLM_TOOLS:-true}
       # The key: from .env.dev (the --env-file) only, never written in this file. Do not paste
       # `docker compose config` output: it shows interpolated values.
       LEASE_LLM_API_KEY: ${LEASE_LLM_API_KEY:-}

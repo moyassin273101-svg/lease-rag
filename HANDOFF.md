@@ -154,6 +154,22 @@ Newest first. One entry per executed prompt.
 - Rerun after both fixes: count 8/8, list 8/8, content 5/5, no-answer 5/5, injection 4/4;
   no leak 30/30, grounded 30/30, completed 30/30; first token median 2.5 s (max 4.9 s);
   median 3,592 prompt / 40 completion tokens; 1 provider error retried.
+- CodeRabbit on #41 (16 threads): fixed — tools default to `active` (ADR-0006; `any` asks
+  for every status); strict schema types; a database failure in a tool becomes a tool error,
+  not a cut stream; a changed row gets a new source; Hijri day 30 of a 29-day month refused;
+  read_all audit of every contract counted in totals, beyond the 50 rows; `get_contract`
+  audited as `chat`; usage estimated per round; tool-call text in the estimate;
+  `LEASE_LLM_TOOLS` (default true) per model; eval scorer exact for counts and lists.
+  Answered, not changed: `page: null` and `done` in the frontend (P-23F, #43); the summary
+  is not a contract citation (it is in `results`); the raw-text number check was replaced by
+  the Architect's drop rule.
+- Live eval after these fixes (questions now name the status when they mean every status):
+  24/30 completed, all 24 correct, cited, grounded, no leak; first token median 2.3 s; median
+  3,824 prompt tokens. The last 6 (2 no-answer, 4 injection) hit HTTP 429 on every attempt
+  (provider quota); rerun with `LEASE_EVAL_FROM=25`. The previous full run (before these
+  fixes) was 30/30 on every measure.
+- For #43 (P-23F): `done.ungrounded_numbers` is now an integer count, not a list of strings;
+  #43's parser expects a list and would reject the event. To be aligned in #43.
 
 ### P-19 PR-A — live chat model (compose settings, live smoke test, full chat eval) — 2026-12-21
 - Branch `feat/p19-live-model` from `main`. Plan: `docs/design/p19-plan.md` (A, B, C; three

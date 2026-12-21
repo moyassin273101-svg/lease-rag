@@ -383,10 +383,10 @@ async def _agent_answer(
     """The agentic answer (P-19): rounds of model output; a round that ends in tool calls runs
     them (at most ``MAX_TOOL_CALLS`` per question) and appends their results as tool turns; the
     last round is the answer, checked by ``CitationStream`` over every source the tools gave."""
-    tokens = 0
-    reported = False
-    sent_chars = 0
-    answer: list[str] = []
+    tokens = 0  # reported by the provider, or estimated, per finished round
+    # The round in progress: its estimate in characters until it reports Usage (then None),
+    # so a round cut short is still counted and a reported one never twice (CodeRabbit #41).
+    open_chars: int | None = None
     stream: AsyncIterator[StreamEvent] | None = None
     try:
         known: list[str] = session.outputs
@@ -397,6 +397,7 @@ async def _agent_answer(
         try:
             while True:
                 tools = None if session.exhausted else TOOL_SPECS
+                open_chars = sum(len(turn.content) for turn in turns)
                 stream = model.stream(turns, max_tokens, tools=tools)  # type: ignore[call-arg]
                 calls: ToolCalls | None = None
                 while True:
@@ -405,25 +406,29 @@ async def _agent_answer(
                     if event is None:
                         break
                     if isinstance(event, Delta):
-                        sent_chars += len(event.text)
-                        answer.append(event.text)
+                        if open_chars is not None:
+                            open_chars += len(event.text)
                         text = check.feed(event.text)
                         if text:
                             yield sse("delta", {"text": text})
                     elif isinstance(event, ToolCalls):
                         calls = event
+                        if open_chars is not None:
+                            open_chars += sum(len(c.arguments) for c in event.calls)
                     elif isinstance(event, Usage):
-                        reported = True
+                        open_chars = None
                         tokens += event.prompt_tokens + event.completion_tokens
                 await _close(stream)
                 stream = None
+                if open_chars is not None:
+                    tokens += open_chars // _CHARS_PER_TOKEN
+                    open_chars = None
                 if calls is None or not calls.calls:
                     break
                 # Text before a tool call is not the answer: start the check again unless a
                 # sentence was already sent.
                 if not check.released:
                     check = CitationStream(session.sources, known)
-                    answer.clear()
                 turns.append(ChatTurn("assistant", "", tool_calls=calls.calls))
                 for call in calls.calls:
                     async with asyncio.timeout_at(deadline):
@@ -444,9 +449,8 @@ async def _agent_answer(
         yield sse("done", {"request_id": request_id, "ungrounded_numbers": check.ungrounded})
     finally:
         # As in _answer: the settlement is scheduled before any await.
-        if not reported:
-            prompt_chars = sum(len(turn.content) for turn in turns)
-            tokens = (prompt_chars + sent_chars) // _CHARS_PER_TOKEN
+        if open_chars is not None:
+            tokens += open_chars // _CHARS_PER_TOKEN
         settle = asyncio.ensure_future(_settle(database, user_id, tokens))
         _SETTLING.add(settle)
         settle.add_done_callback(_SETTLING.discard)

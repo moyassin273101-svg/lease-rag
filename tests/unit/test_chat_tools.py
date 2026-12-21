@@ -41,6 +41,8 @@ def test_every_tool_schema_is_strict() -> None:
         {"sort": "DROP TABLE"},
         {"filters": {"status": "deleted"}},
         {"sql": "SELECT 1"},
+        {"limit": "5"},
+        {"filters": {"rent_min": "100"}},
     ],
 )
 def test_arguments_outside_the_schema_are_refused(raw: dict[str, object]) -> None:
@@ -66,7 +68,7 @@ def test_dates_are_gregorian_or_hijri(text: str, expected: date) -> None:
     assert parse_date(text) == expected
 
 
-@pytest.mark.parametrize("text", ["2025-02-30", "next year", "1446/13/01"])
+@pytest.mark.parametrize("text", ["2025-02-30", "next year", "1446/13/01", "1446/02/30"])
 def test_impossible_dates_are_refused(text: str) -> None:
     with pytest.raises(ToolInputError):
         parse_date(text)

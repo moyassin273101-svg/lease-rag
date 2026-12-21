@@ -37,4 +37,9 @@ def from_hijri(year: int, month: int, day: int) -> date:
     if not (1 <= month <= 12 and 1 <= day <= 30 and 1 <= year <= 1600):
         msg = "not a Hijri date"
         raise ValueError(msg)
-    return date.fromordinal(int(_islamic_to_jd(year, month, day) - _ORDINAL_JD))
+    result = date.fromordinal(int(_islamic_to_jd(year, month, day) - _ORDINAL_JD))
+    if to_hijri(result) != (year, month, day):
+        # Day 30 of a 29-day month (CodeRabbit #41): not a date, not the next month's first.
+        msg = "not a Hijri date"
+        raise ValueError(msg)
+    return result

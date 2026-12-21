@@ -250,7 +250,7 @@ def _text(response: Any) -> str:
 
 def test_a_sentence_with_an_invented_number_is_dropped(make_client: Any) -> None:
     model = Answers(
-        [("count_contracts", {})],
+        [("count_contracts", {"filters": {"status": "any"}})],
         "عدد العقود 5 [1]. وقيمتها الإجمالية 987654 ريال [1].",
     )
     with make_client(chat_model=model) as client:
@@ -275,7 +275,7 @@ def test_only_invented_numbers_leave_the_no_information_answer(make_client: Any)
 
 
 def test_a_number_from_a_tool_result_passes_in_any_digits(make_client: Any) -> None:
-    model = Answers([("count_contracts", {})], "لديك \u0665 عقود [1].")
+    model = Answers([("count_contracts", {"filters": {"status": "any"}})], "لديك \u0665 عقود [1].")
     with make_client(chat_model=model) as client:
         login(client, "city_a")
         response = ask(client, "كم عقدا لدي؟")
@@ -286,7 +286,7 @@ def test_a_number_from_a_tool_result_passes_in_any_digits(make_client: Any) -> N
 def test_a_date_from_a_tool_result_passes(make_client: Any) -> None:
     # list_contracts sorted by number: SYN-0001 is [1], SYN-0002 (ends 2034-12-31) is [2].
     model = Answers(
-        [("list_contracts", {"limit": 50})],
+        [("list_contracts", {"limit": 50, "filters": {"status": "any"}})],
         "ينتهي العقد SYN-0002 في 31/12/2034 [2].",
     )
     with make_client(chat_model=model) as client:
@@ -294,3 +294,36 @@ def test_a_date_from_a_tool_result_passes(make_client: Any) -> None:
         response = ask(client, "متى ينتهي العقد الساري؟")
     assert "2034" in _text(response)
     assert named(response, "done")[0]["ungrounded_numbers"] == 0
+
+
+def test_tools_assume_active_contracts_unless_asked(make_client: Any) -> None:
+    # ADR-0006: city_a holds one active contract (SYN-0002) of five.
+    model = scripted(
+        ("count_contracts", {}),
+        ("count_contracts", {"filters": {"status": "any"}}),
+        ("list_contracts", {}),
+    )
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        response = ask(client, "كم عقدا؟")
+    active, every, listing = named(response, "results")
+    assert active["summary"] == {"count": 1}
+    assert every["summary"] == {"count": len(CITY_A)}
+    assert [r["contract_number"] for r in listing["rows"]] == ["SYN-0002"]
+
+
+def test_read_all_totals_are_audited_beyond_the_rows_shown(make_client: Any, owner: Owner) -> None:
+    every = {"filters": {"status": "any"}}
+    with make_client(chat_model=scripted(("list_contracts", {**every, "limit": 1}))) as client:
+        login(client, "reader")
+        marker = owner.audit_marker()
+        ask(client, "عقد واحد")
+        shown = [r for r in owner.audit_since(marker) if r["action"] == "contract.read"]
+    with make_client(chat_model=scripted(("count_contracts", every))) as client:
+        login(client, "reader")
+        marker = owner.audit_marker()
+        (result,) = named(ask(client, "كم؟"), "results")
+        counted = [r for r in owner.audit_since(marker) if r["action"] == "contract.read"]
+    assert len(shown) == 1
+    # Every contract counted is audited, not only the rows returned (CodeRabbit #41).
+    assert len({r["target_id"] for r in counted}) == result["summary"]["count"]
