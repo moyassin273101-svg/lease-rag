@@ -166,7 +166,8 @@ def _header(source: Source) -> str:
         return f"({where}، المرجع c{source.index})"
     if source.page == 0:
         return f"({where}، الحقول المستخرجة، المرجع c{source.index})"
-    return f"({where}، الصفحة {source.page})"
+    # The ref too, so get_contract can follow a passage found by search (CodeRabbit #41).
+    return f"({where}، الصفحة {source.page}، المرجع c{source.index})"
 
 
 def passages_block(sources: Sequence[Source]) -> str:
@@ -345,8 +346,10 @@ def numbers_in(text: str) -> set[str]:
     """The numbers of a text, normalized: Western digits, no thousands separators, no leading
     zeros, no trailing decimal zeros (Arabic-Indic "48,000.00" -> "48000"). Citation markers are
     left out."""
-    plain = _GROUPED.sub("", _CITATION.sub(" ", text.translate(_ARABIC_DIGITS)))
-    plain = _SCALE.sub(_scaled, _CURRENCY.sub(" ", plain))
+    # Currency words go first: glued to the digits (48,000 directly followed by the riyal word)
+    # they would defeat the word boundary of the thousands separator rule (CodeRabbit #41).
+    plain = _CURRENCY.sub(" ", _CITATION.sub(" ", text.translate(_ARABIC_DIGITS)))
+    plain = _SCALE.sub(_scaled, _GROUPED.sub("", plain))
     found = set()
     for match in _NUMBER.finditer(plain):
         value = match.group(0).replace("\u066b", ".")

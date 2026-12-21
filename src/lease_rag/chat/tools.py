@@ -19,6 +19,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
@@ -251,6 +252,13 @@ def _number(value: float | None) -> str:
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
+def _exact(value: float) -> str:
+    """A filter bound exactly as the query used it (1234.567 stays 1234.567; 50000.0 is
+    50000): no rounding, unlike the two-decimal amounts of the results (CodeRabbit #41)."""
+    text = format(Decimal(repr(value)), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 @dataclass
 class ToolSession:
     """The tools of ONE question: its refs, its sources, the rows for the ``results`` event."""
@@ -290,6 +298,16 @@ class ToolSession:
                 self._by_contract[contract_id] = source
         return source
 
+    def _snapshot(self) -> tuple[int, int, dict[str, UUID], dict[UUID, Source]]:
+        return len(self.sources), len(self.results), dict(self.refs), dict(self._by_contract)
+
+    def _restore(self, saved: tuple[int, int, dict[str, UUID], dict[UUID, Source]]) -> None:
+        sources, results, refs, by_contract = saved
+        del self.sources[sources:]
+        del self.results[results:]
+        self.refs = refs
+        self._by_contract = by_contract
+
     async def run(self, name: str, arguments: str) -> str:
         """The tool result as delimited data for the model (a short error on any refusal)."""
         self.calls += 1
@@ -307,12 +325,18 @@ class ToolSession:
             if isinstance(error, ValidationError):
                 where = sorted({".".join(str(p) for p in e["loc"]) for e in error.errors()})
             return "خطأ في المعاملات: " + ("، ".join(where)[:200] or "JSON غير صالح")
+        # The call's sources, refs and results stay out of the session until its transaction,
+        # with the audit rows of its reads, has committed: a failed COMMIT (audit lost) sends
+        # nothing of this call to the model or the client (CodeRabbit #41, security).
+        saved = self._snapshot()
         try:
             async with self.database.user_transaction(self.principal.user_id) as tx:
                 output = await self._dispatch(tx, args)
         except ToolInputError:
+            self._restore(saved)
             return "خطأ في المعاملات: تاريخ غير صالح."
         except Exception as error:  # any database failure: logged by class only, no text
+            self._restore(saved)
             logger.warning("chat tool failed: %s", type(error).__name__)
             return "خطأ: تعذر تنفيذ الأداة الآن."
         self.outputs.append(output)
@@ -488,7 +512,7 @@ def _applied(filters: FactFilters, asked: Filters) -> str:
     for name, label in _FILTER_NAMES:
         value = getattr(filters, name)
         if value is not None:
-            shown = _number(value) if isinstance(value, float | int) else str(value)
+            shown = _exact(value) if isinstance(value, float | int) else str(value)
             parts.append(f"{label}: {shown}")
     for label, text in (
         ("المدينة", asked.city),

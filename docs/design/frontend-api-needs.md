@@ -294,7 +294,7 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
 
 | Event | Data | Notes |
 |---|---|---|
-| `results` | `{"tool": "list_contracts" \| "count_contracts" \| "aggregate_rent", "rows": [...], "summary"?: {...}}` | zero or more, before `delta`s of the answer, one per list/count/aggregate tool call |
+| `results` | `{"tool": "list_contracts" \| "count_contracts" \| "aggregate_rent", "rows": [...], "summary"?: {...}}` | zero or more, one per list/count/aggregate tool call, sent as soon as the call has committed; it may follow `delta`s of an earlier round (the model may write a cited sentence, then call a tool), so the client inserts it where it arrives and does not assume it precedes all answer text |
 | `done` | `{"request_id", "ungrounded_numbers": 0}` | a count (no values) of sentences dropped because a number in them appears in no tool result |
 
 - `rows[]`: `{"ref", "index", "contract_id", "contract_number", "city_name", "status",
