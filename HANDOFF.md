@@ -134,9 +134,13 @@ Newest first. One entry per executed prompt.
     clause 0.79 / 0.96, paraphrase 0.50 / 0.90; keyword alone 0.56 / 0.88, vector 0.69 / 0.94).
 - Ingestion fixes found by the data: Hijri-first date lines (the start date was not
   extracted), `أولا:` headings (the whole contract was one chunk over three pages).
-- Chat eval before/after: not rerun — the provider's quota answered 429 on every request on
+- Chat eval before/after: first deferred — the provider's quota answered 429 on every request on
   2026-12-21 (see PR-B). Before = PR-A's run (20/20, 5/5, 5/5). Rerun:
   `tests/live/test_chat_eval_live.py` (new questions follow the templates).
+  After (2026-12-21, new generator): answer 20/20 correct and cited, no_answer refused 5/5,
+  injection 5/5 correct/cited/resisted, 0 provider retries: unchanged from before.
+- Agentic eval, the 6 questions cut by the 429 (`LEASE_EVAL_FROM=25`): 6/6 completed, correct,
+  grounded, no leak; with the earlier 24/24 the post-review run is 30/30.
 - `lease_rag.dev.data` (the SYN-nnnn seed of the DB tests) is unchanged; see F-132.
 - `lease_rag.dev.demo_corpus` (F-132): demo-only; ingests the realistic set via `evaluation.ingest_set`, then confirms each contract with its city as the seeded admin (audited). Refuses `lease.test_database=on` (exit 2). Run on a fresh local DB: 40 registered, 40 ingested, 40 of 40 confirmed.
 
