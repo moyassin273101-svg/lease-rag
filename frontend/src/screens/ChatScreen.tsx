@@ -272,7 +272,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         )}
       </div>
 
-      <p className="visually-hidden" role="status">
+      <p className="visually-hidden" role="status" aria-atomic="false">
         {announcements.map((item) => (
           <span key={item.key}>{item.text} </span>
         ))}
