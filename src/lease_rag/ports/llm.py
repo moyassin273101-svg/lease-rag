@@ -50,11 +50,46 @@ class EmbeddingProvider(Protocol):
 
 
 @dataclass(frozen=True)
-class ChatTurn:
-    """One message given to a chat model. The system turn is built in code (P-17)."""
+class ToolCall:
+    """One call of a tool, as the model asked for it (P-19). ``arguments`` is the model's JSON
+    text, validated by the server before anything runs. ``extra`` is the provider's opaque
+    per-call data (JSON text; Gemini's ``extra_content`` with its thought signature), sent back
+    unchanged with the call and never read."""
 
-    role: Literal["system", "user", "assistant"]
+    id: str
+    name: str
+    arguments: str
+    extra: str | None = None
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """One message given to a chat model. The system turn is built in code (P-17).
+
+    P-19: an assistant turn may carry the tool calls the model made (``tool_calls``); a ``tool``
+    turn carries the result of one call (``tool_call_id``), as delimited data."""
+
+    role: Literal["system", "user", "assistant", "tool"]
     content: str
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_call_id: str | None = None
+
+    # The speaker of a message, not an access role (CLAUDE.md rule 6 is about access roles).
+    @property
+    def is_tool(self) -> bool:
+        match self.role:
+            case "tool":
+                return True
+            case _:
+                return False
+
+    @property
+    def from_user(self) -> bool:
+        match self.role:
+            case "user":
+                return True
+            case _:
+                return False
 
 
 @dataclass(frozen=True)
@@ -74,22 +109,35 @@ class Usage:
     estimated: bool = False
 
 
-StreamEvent = Delta | Usage
+@dataclass(frozen=True)
+class ToolCalls:
+    """The model asks for these tool calls instead of (or after) text (P-19)."""
+
+    calls: tuple[ToolCall, ...]
+
+
+StreamEvent = Delta | Usage | ToolCalls
 
 
 @runtime_checkable
 class ChatModel(Protocol):
     """A chat model behind the LLM port (P-17, ADR-0014): turns in, a stream of text out.
 
-    It gets no tools, no database access and no credentials (CLAUDE.md rule 10). Grounding
-    (which passages it sees, what it may answer) is done by the caller, ``lease_rag.chat``.
+    It gets no database access and no credentials (CLAUDE.md rule 10). Grounding (which passages
+    it sees, what it may answer) is done by the caller, ``lease_rag.chat``. A model with
+    ``supports_tools = True`` may be offered the fixed, typed tools of ``lease_rag.chat.tools``
+    (P-19): it can only ASK for a call (``ToolCalls``); the server validates the arguments and
+    runs the tool in the requesting user's transaction.
     Cancelling the iteration stops the generation. A hosted model (Azure OpenAI, after OPEN-7)
     is a second adapter of this protocol."""
 
     name: str
 
     def stream(self, turns: Sequence[ChatTurn], max_tokens: int) -> AsyncIterator[StreamEvent]:
-        """Deltas, then exactly one ``Usage``; raises ``ChatModelUnavailable`` on failure."""
+        """Deltas, then exactly one ``Usage``; raises ``ChatModelUnavailable`` on failure.
+
+        A model with ``supports_tools`` also accepts ``tools=`` (JSON schemas) and may yield one
+        ``ToolCalls`` before its ``Usage``."""
         ...
 
 

@@ -287,14 +287,38 @@ escaped by JSON, so a data line never ends an event early). Events, in this orde
 - Closing the connection stops the generation; the in-flight slot is released and the tokens
   used so far are counted.
 
+### Agentic chat (P-19 PR-B) — additions to the contract above
+
+When the configured model supports tool calling, the model chooses tools (passage search, list,
+count, rent aggregate, contract fields). The stream keeps every event above and adds:
+
+| Event | Data | Notes |
+|---|---|---|
+| `results` | `{"tool": "list_contracts" \| "count_contracts" \| "aggregate_rent", "rows": [...], "summary"?: {...}}` | zero or more, one per list/count/aggregate tool call, sent as soon as the call has committed; it may follow `delta`s of an earlier round (the model may write a cited sentence, then call a tool), so the client inserts it where it arrives and does not assume it precedes all answer text |
+| `done` | `{"request_id", "ungrounded_numbers": 0}` | a count (no values) of sentences dropped because a number in them appears in no tool result |
+
+- `rows[]`: `{"ref", "index", "contract_id", "contract_number", "city_name", "status",
+  "start_date", "end_date", "annual_rent"}` — at most 50; only contracts the caller may read.
+  `index` is the `[n]` the answer uses to cite that row; `status` is `active`, `expired` or
+  `renewed`; dates ISO or `null`; `annual_rent` a number or `null`.
+- `summary`: count → `{"count"}`; aggregate → `{"op", "value", "contracts_with_rent"}`. The
+  count covers every matching contract, also when `rows` holds only the first 50.
+- `citations` entries may have `page: null` (a row of a list, not a page of a passage).
+- A sentence with a number found in no tool result is dropped before it
+  streams, like an uncited sentence; with nothing left the answer is the "no information"
+  sentence. `ungrounded_numbers` is an internal count for evaluation and audit: the client
+  validates it as an integer and never shows it (F-130).
+  Unknown events stay ignored, so the P-21F client keeps working without change.
+
 ### Agentic results as used by the frontend (P-23F)
 
-Built against PR #41's contract (merge after #41). `src/api/chat.ts` checks each `results` event
-field by field; a malformed one is dropped with a neutral note and does not fail the text answer.
-List → table (≤ 50 rows, «يُعرض أول N» when `summary.count` is larger), count → a number,
-aggregate → riyals. Citations with `page: null` open the contract page. `done.ungrounded_numbers`
-(an internal count since #41's update) is accepted with any value, ignored and never shown; a bad
-value does not fail the answer (HANDOFF F-130).
+Follows the additions above. `src/api/chat.ts` checks each `results` event field by field; a
+malformed one is dropped with a neutral note and does not fail the text answer. The screen inserts
+each result where it arrives in the stream (after any text streamed before it). List → table
+(≤ 50 rows, «يُعرض أول N» when `summary.count` is larger), count → a number, aggregate → riyals.
+Citations with `page: null` open the contract page. `done.ungrounded_numbers` is used only as a
+non-negative integer count and never shown or kept; any other value is ignored and does not fail
+the answer (F-130).
 
 ## 6. Contract page panel (citations)
 

@@ -21,11 +21,11 @@ approved in writing; free tiers that train on inputs are not allowed.
 
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lease_rag.ports.llm import ChatModel
-from lease_rag.providers.fake import FakeProvider
+from lease_rag.providers.fake import E2E_TOOL_QUESTIONS, FakeProvider, FakeToolProvider
 from lease_rag.providers.openai_compatible import OpenAICompatibleLLM
 
 
@@ -33,22 +33,33 @@ class ChatModelSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="LEASE_", extra="ignore", frozen=True)
 
     environment: Literal["development", "test", "staging", "production"] = "production"
-    llm_provider: Literal["none", "fake", "openai_compatible"] = "none"
+    # fake_tools (P-19): the tool-calling double of the e2e stack; development and test only.
+    llm_provider: Literal["none", "fake", "fake_tools", "openai_compatible"] = "none"
     llm_base_url: str | None = Field(default=None, max_length=300)
     llm_model: str | None = Field(default=None, min_length=1, max_length=200)
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=60)
     llm_max_tokens: int = Field(default=600, ge=16, le=4_000)
+    # P-19: native tool calling (the agentic chat). False for a model without it.
+    llm_tools: bool = True
     # Must stay true (checked below): the privacy constraints cannot be switched off (ADR-0014).
     llm_zero_data_retention: bool = True
+
+    @field_validator("llm_base_url", "llm_model", "llm_api_key", mode="before")
+    @classmethod
+    def _unset_when_empty(cls, value: object) -> object:
+        # compose passes "${LEASE_LLM_MODEL:-}": an unset variable arrives as "" and means unset
+        # (P-19: the e2e API refused to start on an empty model name).
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if not self.llm_zero_data_retention:
             msg = "llm_zero_data_retention cannot be switched off"
             raise ValueError(msg)
-        if self.llm_provider == "fake" and self.environment not in ("development", "test"):
-            msg = "llm_provider 'fake' is allowed only in development and test"
+        fakes = ("fake", "fake_tools")
+        if self.llm_provider in fakes and self.environment not in ("development", "test"):
+            msg = f"llm_provider '{self.llm_provider}' is allowed only in development and test"
             raise ValueError(msg)
         if self.llm_provider == "openai_compatible":
             if self.llm_base_url is None or self.llm_model is None or self.llm_api_key is None:
@@ -64,6 +75,8 @@ def build_chat_model(settings: ChatModelSettings) -> ChatModel | None:
     """The configured chat model, or None when the chat is switched off."""
     if settings.llm_provider == "fake":
         return FakeProvider()
+    if settings.llm_provider == "fake_tools":
+        return FakeToolProvider(by_question=E2E_TOOL_QUESTIONS)
     if settings.llm_provider == "openai_compatible":
         assert settings.llm_base_url is not None  # noqa: S101 (checked by the validator)
         assert settings.llm_model is not None  # noqa: S101
@@ -73,5 +86,6 @@ def build_chat_model(settings: ChatModelSettings) -> ChatModel | None:
             settings.llm_api_key.get_secret_value(),
             settings.llm_model,
             timeout_seconds=settings.llm_timeout_seconds,
+            tools=settings.llm_tools,
         )
     return None

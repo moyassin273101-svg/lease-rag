@@ -80,3 +80,24 @@ def test_the_openrouter_privacy_constraints_cannot_be_switched_off(
         ChatModelSettings()
     monkeypatch.setenv("LEASE_LLM_ZERO_DATA_RETENTION", "true")
     assert ChatModelSettings().llm_zero_data_retention is True
+
+
+def test_empty_values_from_compose_mean_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    # compose passes LEASE_LLM_MODEL="${LEASE_LLM_MODEL:-}": empty when unset (P-19 e2e).
+    for name in ("LEASE_LLM_BASE_URL", "LEASE_LLM_MODEL", "LEASE_LLM_API_KEY"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("LEASE_ENVIRONMENT", "development")
+    monkeypatch.setenv("LEASE_LLM_PROVIDER", "fake")
+    settings = ChatModelSettings()
+    assert (settings.llm_base_url, settings.llm_model, settings.llm_api_key) == (None, None, None)
+
+
+def test_fake_tools_only_in_development_and_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LEASE_LLM_PROVIDER", "fake_tools")
+    for environment in ("staging", "production"):
+        monkeypatch.setenv("LEASE_ENVIRONMENT", environment)
+        with pytest.raises(ValueError, match="fake_tools"):
+            ChatModelSettings()
+    monkeypatch.setenv("LEASE_ENVIRONMENT", "test")
+    model = build_chat_model(ChatModelSettings())
+    assert getattr(model, "supports_tools", False) is True

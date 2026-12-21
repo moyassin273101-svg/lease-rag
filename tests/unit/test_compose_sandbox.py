@@ -143,3 +143,22 @@ def test_f126_the_chat_model_of_compose_is_none_or_a_development_fake() -> None:
             assert env["LEASE_ENVIRONMENT"] == "development"
         else:
             assert "LEASE_LLM_PROVIDER" not in env, name
+
+
+def test_p19_only_the_api_gets_the_chat_model_settings_and_the_key_is_never_written() -> None:
+    """P-19: the API gets the hosted-model settings from the environment; the key comes from the
+    --env-file only (an interpolation with an empty default, never a value in compose.yaml), and
+    no other service sees any LEASE_LLM_ variable."""
+    expected = {
+        "LEASE_LLM_PROVIDER": "${LEASE_LLM_PROVIDER:-none}",
+        "LEASE_LLM_BASE_URL": "${LEASE_LLM_BASE_URL:-}",
+        "LEASE_LLM_MODEL": "${LEASE_LLM_MODEL:-}",
+        "LEASE_LLM_TIMEOUT_SECONDS": "${LEASE_LLM_TIMEOUT_SECONDS:-60}",
+        "LEASE_LLM_MAX_TOKENS": "${LEASE_LLM_MAX_TOKENS:-600}",
+        "LEASE_LLM_ZERO_DATA_RETENTION": "${LEASE_LLM_ZERO_DATA_RETENTION:-true}",
+        "LEASE_LLM_TOOLS": "${LEASE_LLM_TOOLS:-true}",
+        "LEASE_LLM_API_KEY": "${LEASE_LLM_API_KEY:-}",
+    }
+    for name, service in services().items():
+        llm = {k: v for k, v in environment(service).items() if k.startswith("LEASE_LLM_")}
+        assert llm == (expected if name == "api" else {}), name

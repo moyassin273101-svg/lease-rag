@@ -141,6 +141,21 @@ describe('chat results (P-19 results event)', () => {
     expect(screen.getByText(/متوسط الإيجار السنوي — من ٧ عقود لها قيمة إيجار/)).toBeInTheDocument()
   })
 
+  it('shows a result after the text streamed before it, and the later text after it', async () => {
+    answer(
+      sse('delta', { text: 'قبل الجدول [1].' }),
+      sse('results', { tool: 'count_contracts', rows: [row(1)], summary: { count: 4 } }),
+      sse('delta', { text: 'بعد الجدول [1].' }),
+      DONE,
+    )
+    await ask()
+    const before = await screen.findByText('قبل الجدول [1].')
+    const after = await screen.findByText('بعد الجدول [1].')
+    const figure = screen.getByText('٤')
+    expect(before.compareDocumentPosition(figure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(figure.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it.each([
     ['a field of the wrong kind', sse('results', { tool: 'list_contracts', rows: [row(1, { status: 'unknown' })] })],
     ['data that is not JSON', 'event: results\ndata: {not json\n\n'],

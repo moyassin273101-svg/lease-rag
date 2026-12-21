@@ -15,7 +15,9 @@ Security (CLAUDE.md rules 10 and 11, OWASP LLM02/LLM06):
   redirect is followed, no URL from a user or a passage is ever fetched.
 - The key is sent in the ``Authorization`` header and appears nowhere else: not in errors, not in
   logs, not in ``repr``. Errors name the failure class only, never a prompt or an answer.
-- The model gets no tools: the request carries messages, limits and nothing else.
+- Tools (P-19): only the fixed, typed tool schemas of ``lease_rag.chat.tools`` are ever offered.
+  The model can only ask for a call; the adapter hands the call back (``ToolCalls``) and never
+  runs anything itself.
 
 Streaming: the blocking HTTP stream is read in a worker thread (standard library only, no new
 dependency) and handed to the event loop through a queue. Cancelling the iteration shuts the
@@ -36,7 +38,15 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any, Final
 from urllib.parse import urlsplit
 
-from lease_rag.ports.llm import ChatModelUnavailable, ChatTurn, Delta, StreamEvent, Usage
+from lease_rag.ports.llm import (
+    ChatModelUnavailable,
+    ChatTurn,
+    Delta,
+    StreamEvent,
+    ToolCall,
+    ToolCalls,
+    Usage,
+)
 
 _DONE: Final = object()
 _LOOPBACK: Final = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -91,6 +101,28 @@ class _Socket:
                 sock.shutdown(2)
 
 
+def _call(call: ToolCall) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": call.id,
+        "type": "function",
+        "function": {"name": call.name, "arguments": call.arguments},
+    }
+    if call.extra is not None:
+        # Gemini: the thought signature must come back with the call (else HTTP 400).
+        out["extra_content"] = json.loads(call.extra)
+    return out
+
+
+def _message(turn: ChatTurn) -> dict[str, Any]:
+    if turn.is_tool:
+        return {"role": "tool", "tool_call_id": turn.tool_call_id, "content": turn.content}
+    message: dict[str, Any] = {"role": turn.role, "content": turn.content}
+    if turn.tool_calls:
+        message["content"] = turn.content or None
+        message["tool_calls"] = [_call(c) for c in turn.tool_calls]
+    return message
+
+
 class OpenAICompatibleLLM:
     def __init__(
         self,
@@ -100,6 +132,7 @@ class OpenAICompatibleLLM:
         *,
         timeout_seconds: float = 60.0,
         temperature: float = 0.1,
+        tools: bool = True,
         retries: int = 2,
     ) -> None:
         parts = urlsplit(base_url)
@@ -117,6 +150,8 @@ class OpenAICompatibleLLM:
         self._key = key
         self._timeout = timeout_seconds
         self._temperature = temperature
+        # Per model (LEASE_LLM_TOOLS): a model without tool calling keeps the P-17 path.
+        self.supports_tools = tools
         # OpenRouter: every request carries the privacy constraints (ADR-0014). There is no
         # setting that removes them.
         self._privacy = host == "openrouter.ai" or host.endswith(".openrouter.ai")
@@ -126,15 +161,23 @@ class OpenAICompatibleLLM:
     def __repr__(self) -> str:
         return f"OpenAICompatibleLLM(host={self._host!r}, model={self.name!r})"
 
-    def _body(self, turns: Sequence[ChatTurn], max_tokens: int) -> bytes:
+    def _body(
+        self,
+        turns: Sequence[ChatTurn],
+        max_tokens: int,
+        tools: Sequence[dict[str, Any]] | None = None,
+    ) -> bytes:
         body: dict[str, Any] = {
             "model": self.name,
-            "messages": [{"role": t.role, "content": t.content} for t in turns],
+            "messages": [_message(t) for t in turns],
             "stream": True,
             "stream_options": {"include_usage": True},
             "max_tokens": max_tokens,
             "temperature": self._temperature,
         }
+        if tools:
+            body["tools"] = list(tools)
+            body["tool_choice"] = "auto"
         if self._privacy:
             # OpenRouter: route only to providers that do not collect (train on) the data and
             # keep zero data retention.
@@ -150,13 +193,16 @@ class OpenAICompatibleLLM:
         return http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
 
     async def stream(
-        self, turns: Sequence[ChatTurn], max_tokens: int
+        self,
+        turns: Sequence[ChatTurn],
+        max_tokens: int,
+        tools: Sequence[dict[str, Any]] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Any] = asyncio.Queue()
         stop = threading.Event()
         socket_ = _Socket()
-        body = self._body(turns, max_tokens)
+        body = self._body(turns, max_tokens, tools)
         prompt_chars = sum(len(t.content) for t in turns)
 
         def put(item: object) -> None:
@@ -250,6 +296,8 @@ class OpenAICompatibleLLM:
                     raise _Retryable(reason, _retry_after(response.getheader("Retry-After")))
                 raise ChatModelUnavailable(reason)
             usage: Usage | None = None
+            calls: dict[int, dict[str, str]] = {}
+            slots: dict[int, int] = {}  # the index of a fragment -> its call
             answer_chars = 0
             completed = False  # [DONE] or a finish_reason: the provider ended the answer
             while not stop.is_set():
@@ -270,8 +318,22 @@ class OpenAICompatibleLLM:
                 if data == b"[DONE]":
                     completed = True
                     break
-                text, reported, finished = _parse(data)
+                text, reported, finished, pieces = _parse(data)
                 completed = completed or finished
+                for position, piece in pieces:
+                    started = True
+                    # A fragment with a NEW id at a used index is another call: Gemini sends
+                    # parallel calls all at index 0 (P-19 live eval; merging them broke both).
+                    slot = slots.get(position)
+                    new_id = piece.get("id")
+                    if slot is None or (new_id and calls[slot]["id"] not in ("", new_id)):
+                        slot = slots[position] = len(calls)
+                    call = calls.setdefault(slot, {"id": "", "name": "", "arguments": ""})
+                    for key in ("id", "name", "extra"):
+                        call[key] = call.get(key) or piece.get(key, "")
+                    call["arguments"] += piece.get("arguments", "")
+                    # Tool calls are output too: in the estimate when no usage is reported.
+                    answer_chars += len(piece.get("arguments", "")) + len(piece.get("name", ""))
                 if reported is not None:
                     usage = reported
                 if text:
@@ -285,6 +347,20 @@ class OpenAICompatibleLLM:
                 if not started:
                     raise _Retryable("incomplete stream")
                 raise ChatModelUnavailable("incomplete stream")
+            if calls:
+                put(
+                    ToolCalls(
+                        tuple(
+                            ToolCall(
+                                c["id"] or f"call_{i}",
+                                c["name"],
+                                c["arguments"],
+                                c.get("extra") or None,
+                            )
+                            for i, c in sorted(calls.items())
+                        )
+                    )
+                )
             put(
                 usage
                 or Usage(
@@ -310,8 +386,36 @@ def _retry_after(value: str | None) -> float | None:
     return seconds if seconds >= 0 else None
 
 
-def _parse(data: bytes) -> tuple[str, Usage | None, bool]:
-    """The text, the usage and whether the chunk ends the answer (a ``finish_reason``)."""
+def _tool_pieces(delta: dict[str, Any]) -> list[tuple[int, dict[str, str]]]:
+    """The tool-call fragments of one chunk: (position, id / name / arguments piece)."""
+    raw = delta.get("tool_calls")
+    if not isinstance(raw, list):
+        return []
+    pieces = []
+    for position, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        index = item.get("index")
+        raw_function = item.get("function")
+        function: dict[str, Any] = raw_function if isinstance(raw_function, dict) else {}
+        piece = {
+            key: value
+            for key, value in (
+                ("id", item.get("id")),
+                ("name", function.get("name")),
+                ("arguments", function.get("arguments")),
+            )
+            if isinstance(value, str)
+        }
+        if isinstance(item.get("extra_content"), dict):
+            piece["extra"] = json.dumps(item["extra_content"], separators=(",", ":"))
+        pieces.append((index if isinstance(index, int) else position, piece))
+    return pieces
+
+
+def _parse(data: bytes) -> tuple[str, Usage | None, bool, list[tuple[int, dict[str, str]]]]:
+    """The text, the usage, whether the chunk ends the answer (a ``finish_reason``), and the
+    tool-call fragments it carries."""
     try:
         chunk = json.loads(data)
     except ValueError:
@@ -322,11 +426,14 @@ def _parse(data: bytes) -> tuple[str, Usage | None, bool]:
         raise ChatModelUnavailable("model error")
     text = ""
     finished = False
+    pieces: list[tuple[int, dict[str, str]]] = []
     choices = chunk.get("choices")
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
         delta = choices[0].get("delta")
-        if isinstance(delta, dict) and isinstance(delta.get("content"), str):
-            text = delta["content"]
+        if isinstance(delta, dict):
+            if isinstance(delta.get("content"), str):
+                text = delta["content"]
+            pieces = _tool_pieces(delta)
         finished = bool(choices[0].get("finish_reason"))
     usage = None
     reported = chunk.get("usage")
@@ -334,4 +441,4 @@ def _parse(data: bytes) -> tuple[str, Usage | None, bool]:
         prompt, completion = reported.get("prompt_tokens"), reported.get("completion_tokens")
         if isinstance(prompt, int) and isinstance(completion, int):
             usage = Usage(prompt, completion)
-    return text, usage, finished
+    return text, usage, finished, pieces

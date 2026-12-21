@@ -29,8 +29,8 @@ interface AssistantMessage {
   readonly role: 'assistant'
   readonly text: string
   readonly citations: readonly Citation[]
-  /** Tool results (P-19), shown with the answer. */
-  readonly results: readonly ChatResult[]
+  /** Tool results (P-19), each with the text length when it arrived: shown where it arrived. */
+  readonly results: readonly { readonly at: number; readonly result: ChatResult }[]
   /** A `results` event did not match its shape: it was dropped and a neutral note is shown. */
   readonly resultDropped: boolean
   readonly state: AnswerState
@@ -204,7 +204,10 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
             updateAnswer(answerId, (message) => ({ ...message, resultDropped: true }))
             return
           }
-          updateAnswer(answerId, (message) => ({ ...message, results: [...message.results, result] }))
+          updateAnswer(answerId, (message) => ({
+            ...message,
+            results: [...message.results, { at: message.text.length, result }],
+          }))
           const text = contractsLabel(
             result.tool === 'count_contracts' ? result.count : result.rows.length,
           )
@@ -316,23 +319,46 @@ interface AnswerProps {
   readonly onOpen: (citation: Citation, trigger: HTMLButtonElement) => void
 }
 
+type Segment =
+  | { readonly kind: 'text'; readonly text: string; readonly last: boolean }
+  | { readonly kind: 'result'; readonly result: ChatResult }
+
+/** Text and results in arrival order: a result follows the text streamed before it (§5). */
+function segments(message: AssistantMessage): Segment[] {
+  const out: Segment[] = []
+  let from = 0
+  for (const { at, result } of message.results) {
+    if (at > from) {
+      out.push({ kind: 'text', text: message.text.slice(from, at), last: false })
+      from = at
+    }
+    out.push({ kind: 'result', result })
+  }
+  const rest = message.text.slice(from)
+  if (rest !== '' || message.state === 'streaming') {
+    out.push({ kind: 'text', text: rest, last: true })
+  }
+  return out
+}
+
 function Answer({ message, onStop, onOpen }: AnswerProps) {
   return (
     <>
-      {message.results.map((result, index) => (
-        <ChatResultView key={index} result={result} />
-      ))}
+      {segments(message).map((segment, index) =>
+        segment.kind === 'result' ? (
+          <ChatResultView key={index} result={segment.result} />
+        ) : (
+          <p key={index} className="message__text">
+            {segment.text}
+            {segment.last && message.state === 'streaming' && (
+              <span className="message__cursor" aria-hidden="true">
+                ▍
+              </span>
+            )}
+          </p>
+        ),
+      )}
       {message.resultDropped && <p className="muted">{RESULT_DROPPED}</p>}
-      {message.text !== '' || message.state === 'streaming' ? (
-        <p className="message__text">
-          {message.text}
-          {message.state === 'streaming' && (
-            <span className="message__cursor" aria-hidden="true">
-              ▍
-            </span>
-          )}
-        </p>
-      ) : null}
       {message.citations.length > 0 && (
         <ul className="citation-list" aria-label="مراجع الإجابة">
           {message.citations.map((citation, index) => (
