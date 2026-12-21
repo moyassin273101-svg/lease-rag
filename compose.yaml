@@ -297,7 +297,8 @@ services:
       # Chat model (F-126, P-19): none by default (POST /api/chat answers 503). The e2e job sets
       # fake; the settings refuse fake outside LEASE_ENVIRONMENT development or test, so it can
       # never be the model of a staging or production deployment. openai_compatible: the hosted
-      # model of ADR-0014 (synthetic data only until OPEN-7); the API reaches that one host only.
+      # model of ADR-0014 (synthetic data only until OPEN-7). Intended egress: the configured host
+      # only; enforced at deployment (OPEN-12).
       LEASE_LLM_PROVIDER: ${LEASE_LLM_PROVIDER:-none}
       LEASE_LLM_BASE_URL: ${LEASE_LLM_BASE_URL:-}
       LEASE_LLM_MODEL: ${LEASE_LLM_MODEL:-}
