@@ -117,7 +117,8 @@ class Settings(BaseSettings):
     # Chat model (P-17, ADR-0014): none, fake (development and tests) or openai_compatible (one
     # hosted endpoint; its settings are read by providers.chat_model). Hosted: synthetic data only
     # until OPEN-7 is approved in writing.
-    llm_provider: Literal["none", "fake", "openai_compatible"] = "none"
+    # fake_tools (P-19): the tool-calling double of the e2e stack, read by providers.chat_model.
+    llm_provider: Literal["none", "fake", "fake_tools", "openai_compatible"] = "none"
     # Chat limits (ADR-0010): 10 requests per minute, 2 answers at a time and about 200,000
     # model tokens per day per user; the passages given to the model; the total time of one
     # answer (the model's own timeout is LEASE_LLM_TIMEOUT_SECONDS).
@@ -161,8 +162,9 @@ class Settings(BaseSettings):
             msg = "dev_auth is allowed only when environment is 'development'"
             raise ValueError(msg)
         # The fake provider answers without a model: never outside development and tests.
-        if self.llm_provider == "fake" and self.environment not in ("development", "test"):
-            msg = "llm_provider 'fake' is allowed only in development and test"
+        fakes = ("fake", "fake_tools")
+        if self.llm_provider in fakes and self.environment not in ("development", "test"):
+            msg = f"llm_provider '{self.llm_provider}' is allowed only in development and test"
             raise ValueError(msg)
         if self.password_login and not self.database_configured:
             msg = "password_login needs a configured database"
