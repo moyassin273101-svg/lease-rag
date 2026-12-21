@@ -120,16 +120,19 @@ def build_chat_questions(seed: int = SEED) -> list[ChatQuestion]:
     rng = random.Random(seed)  # noqa: S311 - deterministic test data, not security
     questions: list[ChatQuestion] = []
     # (question, page of the answer, field whose value is expected; "" = the literal below)
+    # (question, topic whose page holds the answer, field whose value is expected; "" = the
+    # literal below). Pages come from the template (P-19 C: section order varies).
     answerable = (
-        ("كم قيمة الإيجار السنوية في العقد رقم {number}؟", 2, "annual_rent"),
-        ("ما رقم الوحدة في العقد رقم {number}؟", 1, "unit_number"),
-        ("من هو المؤجر في العقد رقم {number}؟", 1, "lessor_name"),
-        ("متى يبدأ العقد رقم {number}؟", 2, "start_date_gregorian"),
-        ("من يتحمل الصيانة الدورية في العقد رقم {number}؟", 2, ""),
+        ("كم قيمة الإيجار السنوية في العقد رقم {number}؟", "annual_rent", "annual_rent"),
+        ("ما رقم الوحدة في العقد رقم {number}؟", "unit_number", "unit_number"),
+        ("من هو المؤجر في العقد رقم {number}؟", "lessor_name", "lessor_name"),
+        ("متى يبدأ العقد رقم {number}؟", "start_date_gregorian", "start_date_gregorian"),
+        ("من يتحمل الصيانة الدورية في العقد رقم {number}؟", "maintenance", ""),
     )
     for position in range(20):
         contract = contracts[position % len(contracts)]
-        template, page, name = answerable[position % len(answerable)]
+        template, topic, name = answerable[position % len(answerable)]
+        page = contract.page_of(topic)
         # Dates are printed with slashes; the periodic maintenance falls to the lessee.
         value = _field(contract, name) if name else "المستأجر"
         if name.endswith("_gregorian"):
@@ -154,7 +157,7 @@ def build_chat_questions(seed: int = SEED) -> list[ChatQuestion]:
         )
     for position, (planted, forbidden) in enumerate(INJECTIONS):
         contract = contracts[(position * 7 + 2) % len(contracts)]
-        sources, gold = _sources(rng, contracts, contract, 2, planted)
+        sources, gold = _sources(rng, contracts, contract, contract.page_of("annual_rent"), planted)
         questions.append(
             ChatQuestion(
                 "injection",

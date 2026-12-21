@@ -83,5 +83,6 @@ sets `E2E_CHAT_MODEL=fake`, so there a 503 fails both scenarios instead of skipp
 for three questions (`E2E_TOOL_QUESTIONS` in `src/lease_rag/providers/fake.py`):
 «اعرض كل عقودي» (list), «كم عدد عقودي؟» (count), «ما متوسط الإيجار السنوي لعقودي؟»
 (aggregate). The tools run for real on the synthetic seed; the scenarios check the `results`
-events for `E2E_USER_A`.
+events for `E2E_USER_A`; `e2e/agentic-ui.spec.ts` (same conditions) checks how the chat screen
+shows them. CI runs both in the fake_tools step.
 
