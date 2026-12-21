@@ -40,7 +40,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from lease_rag.dev.synthetic import (
     NotDevelopment,
@@ -276,22 +276,17 @@ def provisional_number(pdf: Path) -> str:
 MODES: Final = ("keyword", "vector", "hybrid")
 
 
-async def _run(
-    count: int, seed: int, scanned_every: int, show_misses: bool, shared_store: bool
-) -> dict[str, Report]:
-    # Imported here: the functions above are used by tests that bring their own wiring.
-    from lease_rag.api.search import tuning
+async def ingest_set(
+    contracts: Sequence[SyntheticContract], seed: int, scanned_every: int, shared_store: bool
+) -> tuple[dict[str, str], Any]:
+    """Write, register and ingest a synthetic set with the real Stage A steps and loader, then
+    wait until every contract of it is loaded. Returns key -> provisional contract number, and
+    the embedder used (the evaluation embeds its queries with it). Shared with
+    ``lease_rag.dev.demo_corpus`` (P-19 C)."""
     from lease_rag.config import Settings
     from lease_rag.dev.data import dev_id
     from lease_rag.infrastructure.db import Database
     from lease_rag.infrastructure.pg import FetchSettings, IngestSettings, connect
-    from lease_rag.infrastructure.repositories import (
-        chunk_hits,
-        load_principal,
-        search_chunks,
-        vector_candidates,
-    )
-    from lease_rag.infrastructure.vectors import vector_literal
     from lease_rag.ingestion import sandbox
     from lease_rag.ingestion.loader import Loader, unique_worker
     from lease_rag.ingestion.register import Submission, register
@@ -301,9 +296,7 @@ async def _run(
         build_embedder,
     )
     from lease_rag.providers.fake import FakeProvider
-    from lease_rag.search.text import query_terms
 
-    contracts = build_set(count, seed)
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         for name in ("pdf", "scratch"):
@@ -319,9 +312,9 @@ async def _run(
         )
         numbers = {key: provisional_number(path) for key, path in paths.items()}
         if not shared_store:
-            # The queue is the database's one queue. With a store of its own the evaluation
-            # could not serve another document's job (and would fail it for good), so it runs
-            # only where no other registered document exists.
+            # The queue is the database's one queue. With a store of its own this run could
+            # not serve another document's job (and would fail it for good), so it runs only
+            # where no other registered document exists.
             others = await _foreign_documents(sorted(numbers.values()))
             if others:
                 raise ForeignDocuments(others)
@@ -365,6 +358,44 @@ async def _run(
                 "earlier ingestion, not from this run\n"
             )
 
+    # Done only when every contract of THIS set is loaded: "nothing to claim" is not that
+    # (another loader may hold a job, a retry may be waiting).
+    database = await Database.connect(Settings())
+    try:
+        wanted = sorted(numbers.values())
+        for _ in range(_LOADED_POLLS):
+            async with database.user_transaction(dev_id("user", "admin")) as tx:
+                loaded = {row["contract_number"] for row in await tx.fetch(_LOADED, wanted)}
+            if loaded == set(wanted):
+                break
+            await asyncio.sleep(_LOADED_POLL_SECONDS)
+        else:
+            raise NotLoaded(len(wanted) - len(loaded), len(wanted))
+    finally:
+        await database.close()
+    return numbers, embedder
+
+
+async def _run(
+    count: int, seed: int, scanned_every: int, show_misses: bool, shared_store: bool
+) -> dict[str, Report]:
+    # Imported here: the functions above are used by tests that bring their own wiring.
+    from lease_rag.api.search import tuning
+    from lease_rag.config import Settings
+    from lease_rag.dev.data import dev_id
+    from lease_rag.infrastructure.db import Database
+    from lease_rag.infrastructure.repositories import (
+        chunk_hits,
+        load_principal,
+        search_chunks,
+        vector_candidates,
+    )
+    from lease_rag.infrastructure.vectors import vector_literal
+    from lease_rag.search.text import query_terms
+
+    contracts = build_set(count, seed)
+    numbers, embedder = await ingest_set(contracts, seed, scanned_every, shared_store)
+
     settings = Settings()
     database = await Database.connect(settings)
     administrator = dev_id("user", "admin")
@@ -396,17 +427,6 @@ async def _run(
         questions = build_questions(contracts, scanned_every) + paraphrase_questions(
             contracts, scanned_every
         )
-        # Score only when every contract of THIS evaluation is loaded: "nothing to claim" is
-        # not that (another loader may hold a job, a retry may be waiting).
-        wanted = sorted(numbers.values())
-        for _ in range(_LOADED_POLLS):
-            async with database.user_transaction(administrator) as tx:
-                loaded = {row["contract_number"] for row in await tx.fetch(_LOADED, wanted)}
-            if loaded == set(wanted):
-                break
-            await asyncio.sleep(_LOADED_POLL_SECONDS)
-        else:
-            raise NotLoaded(len(wanted) - len(loaded), len(wanted))
         return {
             mode: await evaluate(searcher(mode), questions, numbers, show_misses=show_misses)
             for mode in MODES
