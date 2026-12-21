@@ -68,6 +68,8 @@ class Field:
 _NUMBER = r"([A-Za-z]{1,4}-?\d{3,12}|\d{3,12})"
 _DATE = r"(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})"
 _LINE_REST = r"([^\n:]{2,120}?)\s*$"
+_DATE_LINE = r"([^\n]{0,120})"
+_DATE_RE: Final = re.compile(_DATE)
 _PARTY = r"\s*[()]?\s*{role}\s*[()]?\s*:\s*"
 
 # (field name, pattern with ONE value group or a date, kind)
@@ -77,8 +79,11 @@ _RULES: Final = (
     ("unit_number", _f("رقم الوحدة") + r"\s*:?\s*([A-Za-z0-9][A-Za-z0-9/\-]{0,15})", "text"),
     ("lessor_name", _f("الطرف الأول") + _PARTY.format(role=_f("المؤجر")) + _LINE_REST, "text"),
     ("lessee_name", _f("الطرف الثاني") + _PARTY.format(role=_f("المستأجر")) + _LINE_REST, "text"),
-    ("start_date_gregorian", _f("تاريخ بداية") + r"\s*\S*\s*:\s*" + _DATE, "gregorian"),
-    ("end_date_gregorian", _f("تاريخ نهاية") + r"\s*\S*\s*:\s*" + _DATE, "gregorian"),
+    # P-19 C: a date line may give the Hijri date first ("... 1446/09/01 هـ الموافق 2025/03/03
+    # م"): the whole line is read and the first date of the right calendar is taken.
+    ("start_date_gregorian", _f("تاريخ بداية") + r"\s*\S*\s*:" + _DATE_LINE, "gregorian"),
+    ("end_date_gregorian", _f("تاريخ نهاية") + r"\s*\S*\s*:" + _DATE_LINE, "gregorian"),
+    ("start_date_hijri", _f("تاريخ بداية") + r"\s*\S*\s*:" + _DATE_LINE, "hijri"),
     ("start_date_hijri", _f("الموافق") + r"\s*" + _DATE, "hijri"),
     (
         "annual_rent",
@@ -116,7 +121,15 @@ def extract_fields(pages: list[tuple[int, str]]) -> list[Field]:
             match = pattern.search(folded.text)
             if match is None:
                 continue
-            if kind in ("gregorian", "hijri"):
+            if kind in ("gregorian", "hijri") and match.re.groups == 1:
+                # A date line: the first date in it that is valid for this calendar.
+                value, start, end = None, 0, 0
+                for date_match in _DATE_RE.finditer(folded.text, match.start(1), match.end(1)):
+                    value = _date_value(kind, *date_match.groups())
+                    if value:
+                        start, end = folded.span(date_match.start(1), date_match.end(3))
+                        break
+            elif kind in ("gregorian", "hijri"):
                 value = _date_value(kind, match.group(1), match.group(2), match.group(3))
                 start, end = folded.span(match.start(1), match.end(3))
             else:
@@ -189,8 +202,28 @@ def _names(words: list[str], name: list[str]) -> bool:
 # --- Chunks -----------------------------------------------------------------------------------
 
 MAX_CHUNK_CHARS: Final = 1500
+# "البند الأول", "المادة (1)", and (P-19 C) the ordinal adverbs "أولا:" ... "عاشرا:".
+_ADVERBS: Final = (
+    "أولا",
+    "ثانيا",
+    "ثالثا",
+    "رابعا",
+    "خامسا",
+    "سادسا",
+    "سابعا",
+    "ثامنا",
+    "تاسعا",
+    "عاشرا",
+)
 _HEADING_RE: Final = re.compile(
-    "^(?:" + _f("البند") + "|" + _f("المادة") + r")\s+\S+", re.MULTILINE
+    "^(?:(?:"
+    + _f("البند")
+    + "|"
+    + _f("المادة")
+    + r")\s+\S+|(?:"
+    + "|".join(_f(a) for a in _ADVERBS)
+    + r")\s*:)",
+    re.MULTILINE,
 )
 _SENTENCE_END_RE: Final = re.compile(r"[.!?؟۔]\s|\n")
 
