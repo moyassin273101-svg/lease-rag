@@ -119,6 +119,42 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-23F — Frontend: agentic chat results + branded screens — 2026-12-21
+- Branch `feat/frontend-chat-results` from `origin/main`. Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` §5 and this entry. Contract read (not merged) from PR #41's
+  branch: `src/lease_rag/api/chat.py`, `src/lease_rag/chat/tools.py`, §5. Merge after #41.
+- `results` event: `parseResults` checks every field (exact keys, ≤ 50 rows, UUID ids, `c<n>` refs,
+  status `active|expired|renewed`, ISO dates or null, rent ≥ 0 or null, count ≥ rows, op
+  `min|max|avg|sum`). A malformed result (or bad JSON) is dropped with the neutral note «تعذّر عرض
+  جزء من النتائج.» and the text answer stays. `ChatResultView`: list → compact RTL table with
+  caption and row count (contract number links to `/contracts/:id`, city, status badge, Arabic
+  dates, rent as `formatRiyal`), «يُعرض أول N» when the count exceeds the rows; count → one
+  highlighted number; aggregate → value in riyals and its label. A hidden live region announces
+  «N عقود». Text nodes only.
+- Citations with `page: null` are links to the contract page; with a page, the panel as before.
+- Merged main after #41 (2026-12-21): `results` is shown where it arrives in the stream, after
+  text streamed before it (§5 of main). `done.ungrounded_numbers` never shown (F-130). Update 2026-12-21: #41 made it an integer count;
+  the field is accepted with any value and ignored (a bad value never fails the answer).
+- After #41 (f6e2231) merged: `agentic.spec.ts` + `agentic-ui.spec.ts` together on compose project
+  `lease-rag-e2e` with `LEASE_LLM_PROVIDER=fake_tools`, `E2E_CHAT_MODEL=fake_tools`: 6 passed.
+  `agentic-ui.spec.ts` allows extra `SYN-E2E-` contracts like `agentic.spec.ts`. CI runs only
+  `agentic.spec.ts` in the fake_tools step (`.github/` is outside this prompt's scope).
+- `Admin.test.tsx` «the confirmation step keeps focus inside…» failed once in CI: each focus
+  check now awaits the focus change (`findByRole`, `vi.waitFor`); 10/10 local runs passed.
+- `frontend/e2e/agentic-ui.spec.ts` (skipped unless `E2E_CHAT_MODEL=fake_tools`): list table with
+  city_a's five contracts and links, count «٥», aggregate «—» with its label. Not yet passing
+  anywhere: on #41's head `b84464d`, `src/lease_rag/config.py:120` still allows only
+  `none|fake|openai_compatible`, so the API exits at start with `LEASE_LLM_PROVIDER=fake_tools`
+  (`chat_model.py` accepts it). Reported for #41; this branch does not touch `src/`.
+- Branded screens with the P-22F tokens: panels, tables (header band, hover, brand links), admin
+  tabs (pink active), search results, focus rings, one status-badge map (ساري green, منتهي red,
+  منتهي — تم تجديده brand) for contracts and chat. The Figma file could not be read this session
+  (Figma MCP plan call limit), so the P-22F frames and tokens were used.
+- Tests: Vitest 203 passed; new `ChatResults.test.tsx` (each kind, truncation, malformed, links, no HTML,
+  badges, ungrounded hidden, page-less citation, parser edges). Axe runs in Playwright only
+  (no Vitest axe dependency). E2E on compose project `lease-rag-e2e` (API on 8010): 21 passed, axe 0 violations on every branded screen; the `results` path not run (F-130).
+- New: F-130.
+
 ### P-19 PR-B — agentic tools (the model chooses the tool) — 2026-12-21
 - Branch `feat/p19-agentic-tools`, stacked on PR-A (`feat/p19-live-model`). Plan: `docs/design/p19-plan.md` §B ("As built").
 - Native tool calling in the OpenAI-compatible adapter (`tools`, streamed `tool_calls`,
@@ -1354,4 +1390,5 @@ Newest first. One entry per executed prompt.
 | F-127 | Medium | Local test 2026-12-20: the database test suite deletes sessions and grants after every test and ran against the same database as a running demo, so the project lead was sent to the login page at every click. Nothing stopped the suite from running against any database it could reach | **Fixed** (`fix/test-db-guard`): the suite refuses a database without the superuser-set marker `lease.test_database = on` (`scripts/dev/mark-test-db.sh`), checked on the first connection before any reset; CI marks its own database; README "Run a demo" (own compose project); E2E 18 |
 | F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Resolved 2026-12-20 — #37 built the route as assumed (200 `{must_change_password}`, one 401, 429 with Retry-After); the form uses it, and the change-password step of #37 is in the branded shell |
 | F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |
+| F-130 | Info | P-23F: PR #41's `frontend-api-needs.md` §5 says the client shows each number of `done.ungrounded_numbers` as not verified; the P-23F prompt says it is internal and must not be shown (the server drops ungrounded sentences). The frontend follows the prompt: the list is validated (array of strings) and discarded. Update 2026-12-21: #41 changed it to an internal integer count; the frontend accepts the field with any value, ignores it, and never fails the answer on it. Also: the API's `fake` chat model is `FakeProvider` (no tools); `FakeToolProvider` is used only by Python tests, so no E2E can exercise the `results` event yet. Architect to settle the display rule and whether the dev stack gets a tool-calling fake. | **Resolved** 2026-12-21 by #41: §5 says internal count, never shown; `LEASE_LLM_PROVIDER=fake_tools` added for E2E |
 | F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Open — next prompt: normalize Arabic number words before comparing |

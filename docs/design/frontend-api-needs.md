@@ -310,6 +310,16 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
   validates it as an integer and never shows it (F-130).
   Unknown events stay ignored, so the P-21F client keeps working without change.
 
+### Agentic results as used by the frontend (P-23F)
+
+Follows the additions above. `src/api/chat.ts` checks each `results` event field by field; a
+malformed one is dropped with a neutral note and does not fail the text answer. The screen inserts
+each result where it arrives in the stream (after any text streamed before it). List → table
+(≤ 50 rows, «يُعرض أول N» when `summary.count` is larger), count → a number, aggregate → riyals.
+Citations with `page: null` open the contract page. `done.ungrounded_numbers` is used only as a
+non-negative integer count and never shown or kept; any other value is ignored and does not fail
+the answer (F-130).
+
 ## 6. Contract page panel (citations)
 
 **`GET /api/contracts/{contract_id}/pages/{page_number}`** — permission `contract:read`.

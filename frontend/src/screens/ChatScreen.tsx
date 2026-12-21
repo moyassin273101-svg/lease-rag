@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
+import { ChatResultView, contractsLabel } from '../components/ChatResults'
 import { MockBadge } from '../components/MockBadge'
 import {
   CHAT_MAX_IN_FLIGHT,
@@ -8,6 +9,7 @@ import {
   loadChatPort,
   trimHistory,
   type ChatOutcome,
+  type ChatResult,
   type ChatTurn,
   type Citation,
 } from '../ports/chat'
@@ -27,6 +29,10 @@ interface AssistantMessage {
   readonly role: 'assistant'
   readonly text: string
   readonly citations: readonly Citation[]
+  /** Tool results (P-19), each with the text length when it arrived: shown where it arrived. */
+  readonly results: readonly { readonly at: number; readonly result: ChatResult }[]
+  /** A `results` event did not match its shape: it was dropped and a neutral note is shown. */
+  readonly resultDropped: boolean
   readonly state: AnswerState
   /** A neutral sentence chosen by the screen; never text from the server. */
   readonly problem: string | null
@@ -44,6 +50,10 @@ const PROBLEM = {
   interrupted: 'انقطعت الإجابة؛ النص أعلاه غير مكتمل.',
   stopped: 'أُوقفت الإجابة؛ النص أعلاه غير مكتمل.',
 } as const
+
+const RESULT_DROPPED = 'تعذّر عرض جزء من النتائج.'
+
+const CLEARED = { text: '', citations: [], results: [], resultDropped: false } as const
 
 /** The earlier turns worth sending: questions with a complete answer, and those answers. */
 function historyOf(messages: readonly DisplayMessage[]): ChatTurn[] {
@@ -77,19 +87,18 @@ function settle(message: AssistantMessage, outcome: ChatOutcome): AssistantMessa
       // An answer that did not parse is not shown at all.
       return {
         ...end,
-        text: '',
-        citations: [],
+        ...CLEARED,
         state: 'failed',
         problem: PROBLEM.error,
         requestId: outcome.requestId ?? null,
       }
     case 'unauthorized':
-      return { ...end, text: '', citations: [], state: 'failed', problem: PROBLEM.error }
+      return { ...end, ...CLEARED, state: 'failed', problem: PROBLEM.error }
     case 'forbidden':
     case 'invalid':
     case 'limited':
     case 'unavailable':
-      return { ...end, text: '', citations: [], state: 'failed', problem: PROBLEM[outcome.kind] }
+      return { ...end, ...CLEARED, state: 'failed', problem: PROBLEM[outcome.kind] }
   }
 }
 
@@ -106,6 +115,10 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const panelTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [question, setQuestion] = useState('')
+  // One node per result (unique key), so the same text twice, or two results arriving in one
+  // chunk, are each announced. Cleared when a new question is sent.
+  const announced = useRef(0)
+  const [announcements, setAnnouncements] = useState<readonly { key: number; text: string }[]>([])
   const [selected, setSelected] = useState<{ answerId: string; citation: Citation } | null>(null)
   const chat = usePort(loadChatPort)
   const port = chat.state === 'ready' ? chat.port : null
@@ -150,6 +163,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     }
     const turns = trimHistory(historyOf(messages), text)
     setQuestion('')
+    setAnnouncements([])
     const answerId = makeId()
     setMessages((current) => [
       ...current,
@@ -159,6 +173,8 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         role: 'assistant',
         text: '',
         citations: [],
+        results: [],
+        resultDropped: false,
         state: 'streaming',
         problem: null,
         requestId: null,
@@ -179,6 +195,25 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
           if (!controller.signal.aborted) {
             updateAnswer(answerId, (message) => ({ ...message, citations }))
           }
+        },
+        onResults: (result) => {
+          if (controller.signal.aborted) {
+            return
+          }
+          if (result === null) {
+            updateAnswer(answerId, (message) => ({ ...message, resultDropped: true }))
+            return
+          }
+          updateAnswer(answerId, (message) => ({
+            ...message,
+            results: [...message.results, { at: message.text.length, result }],
+          }))
+          const text = contractsLabel(
+            result.tool === 'count_contracts' ? result.count : result.rows.length,
+          )
+          announced.current += 1
+          const key = announced.current
+          setAnnouncements((current) => [...current, { key, text }])
         },
       },
       controller.signal,
@@ -237,6 +272,12 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         )}
       </div>
 
+      <p className="visually-hidden" role="status" aria-atomic="false">
+        {announcements.map((item) => (
+          <span key={item.key}>{item.text} </span>
+        ))}
+      </p>
+
       <form className="chat__form" onSubmit={(event) => void send(event)}>
         <label className="form__label" htmlFor={inputId}>
           سؤالك
@@ -278,38 +319,64 @@ interface AnswerProps {
   readonly onOpen: (citation: Citation, trigger: HTMLButtonElement) => void
 }
 
+type Segment =
+  | { readonly kind: 'text'; readonly text: string; readonly last: boolean }
+  | { readonly kind: 'result'; readonly result: ChatResult }
+
+/** Text and results in arrival order: a result follows the text streamed before it (§5). */
+function segments(message: AssistantMessage): Segment[] {
+  const out: Segment[] = []
+  let from = 0
+  for (const { at, result } of message.results) {
+    if (at > from) {
+      out.push({ kind: 'text', text: message.text.slice(from, at), last: false })
+      from = at
+    }
+    out.push({ kind: 'result', result })
+  }
+  const rest = message.text.slice(from)
+  if (rest !== '' || message.state === 'streaming') {
+    out.push({ kind: 'text', text: rest, last: true })
+  }
+  return out
+}
+
 function Answer({ message, onStop, onOpen }: AnswerProps) {
   return (
     <>
-      {message.text !== '' || message.state === 'streaming' ? (
-        <p className="message__text">
-          {message.text}
-          {message.state === 'streaming' && (
-            <span className="message__cursor" aria-hidden="true">
-              ▍
-            </span>
-          )}
-        </p>
-      ) : null}
+      {segments(message).map((segment, index) =>
+        segment.kind === 'result' ? (
+          <ChatResultView key={index} result={segment.result} />
+        ) : (
+          <p key={index} className="message__text">
+            {segment.text}
+            {segment.last && message.state === 'streaming' && (
+              <span className="message__cursor" aria-hidden="true">
+                ▍
+              </span>
+            )}
+          </p>
+        ),
+      )}
+      {message.resultDropped && <p className="muted">{RESULT_DROPPED}</p>}
       {message.citations.length > 0 && (
         <ul className="citation-list" aria-label="مراجع الإجابة">
           {message.citations.map((citation, index) => (
             <li key={`${citation.contractId}-${String(citation.page)}-${String(index)}`}>
-              <button
-                type="button"
-                className="citation"
-                aria-label={`عرض العقد ${citation.contractNumber}، صفحة ${formatNumber(
-                  citation.page,
-                )}`}
-                onClick={(event) => {
-                  onOpen(citation, event.currentTarget)
-                }}
-              >
-                <span dir="ltr" className="citation__number">
-                  {citation.contractNumber}
-                </span>
-                <span className="citation__page">صفحة {formatNumber(citation.page)}</span>
-              </button>
+              {citation.page === null ? (
+                // A contract a tool returned: no page to show, so the chip opens the contract.
+                <Link
+                  className="citation"
+                  to={`/contracts/${citation.contractId}`}
+                  aria-label={`فتح العقد ${citation.contractNumber}`}
+                >
+                  <span dir="ltr" className="citation__number">
+                    {citation.contractNumber}
+                  </span>
+                </Link>
+              ) : (
+                <CitationChip citation={citation} page={citation.page} onOpen={onOpen} />
+              )}
             </li>
           ))}
         </ul>
@@ -331,6 +398,32 @@ function Answer({ message, onStop, onOpen }: AnswerProps) {
         </p>
       )}
     </>
+  )
+}
+
+function CitationChip({
+  citation,
+  page,
+  onOpen,
+}: {
+  readonly citation: Citation
+  readonly page: number
+  readonly onOpen: (citation: Citation, trigger: HTMLButtonElement) => void
+}) {
+  return (
+    <button
+      type="button"
+      className="citation"
+      aria-label={`عرض العقد ${citation.contractNumber}، صفحة ${formatNumber(page)}`}
+      onClick={(event) => {
+        onOpen(citation, event.currentTarget)
+      }}
+    >
+      <span dir="ltr" className="citation__number">
+        {citation.contractNumber}
+      </span>
+      <span className="citation__page">صفحة {formatNumber(page)}</span>
+    </button>
   )
 }
 
@@ -368,7 +461,7 @@ function CitationPanel({ citation, onClose }: { citation: Citation; onClose: () 
           {citation.contractNumber}
         </span>
         <span>{citation.cityName}</span>
-        <span>صفحة {formatNumber(citation.page)}</span>
+        {citation.page !== null && <span>صفحة {formatNumber(citation.page)}</span>}
       </p>
       <p className="contract-panel__text">{citation.snippet}</p>
       <Link to={`/contracts/${citation.contractId}`}>فتح العقد</Link>
