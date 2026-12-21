@@ -31,10 +31,19 @@ def test_no_provider_is_the_default() -> None:
         answer_provider(settings)
 
 
+@pytest.mark.parametrize("provider", ["fake", "fake_tools"])
 @pytest.mark.parametrize("environment", ["production", "staging"])
-def test_the_fake_provider_is_refused_outside_development(environment: str) -> None:
+def test_the_fake_provider_is_refused_outside_development(environment: str, provider: str) -> None:
     with pytest.raises(ValidationError):
-        Settings(environment=environment, llm_provider="fake")
+        Settings(environment=environment, llm_provider=provider)
+
+
+def test_the_app_settings_accept_the_tool_calling_fake() -> None:
+    # The e2e stack starts the API with LEASE_LLM_PROVIDER=fake_tools: both settings classes
+    # read that variable, so both must accept it (the API exited at startup otherwise).
+    assert Settings(environment="development", llm_provider="fake_tools").llm_provider == (
+        "fake_tools"
+    )
 
 
 def test_an_unknown_provider_is_refused() -> None:
