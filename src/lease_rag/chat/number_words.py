@@ -80,8 +80,13 @@ def _vocabulary() -> dict[str, tuple[int, int]]:
 
 _WORDS: Final = _vocabulary()
 _SHORT_AFTER: Final = frozenset({"مئه", "الف"})
-# «مئتا» (construct state) is 200 only before a scale: «مئتا ألف» is 200000.
-_CONSTRUCT: Final = frozenset({"مئتا", "مائتا"})
+# «مئتا/مئتي» (construct state) is 200 only before a scale: «بمئتي ألف» is 200000.
+_CONSTRUCT: Final = frozenset({"مئتا", "مائتا", "مئتي", "مائتي"})
+# Digits longer than this are not read as the start of a number (int() limits, no meaning).
+_MAX_DIGITS: Final = 15
+# After «و», a word adds to a number only after these (مئة وعشرون، ألف وخمسمائة) or as tens
+# after a unit (خمسة وعشرون); «خمسة وعشرة» is two numbers.
+_JOINS_AFTER: Final = frozenset({_HUNDRED, _SCALE, _SCALE_DUAL})  # and hundreds (_WHOLE)
 # A run of words, with the integer digits right before it (for «48 ألف وخمسمائة»).
 _RUN: Final = re.compile(r"(?:(?<![\d.\u066b])(\d+)\s*)?([ء-ي]+(?:\s+[ء-ي]+)*)")
 _AFTER_DIGITS: Final = re.compile(r"\d\s*$")
@@ -92,9 +97,9 @@ def normalize(text: str) -> str:
     return _DIACRITICS.sub("", text).translate(_LETTERS)
 
 
-def _lookup(token: str, first: bool) -> tuple[int, int, bool] | None:
-    """(kind, value, joined by و) of a token, or None. Accusative alif and, on the first word
-    of a number, the prepositions ب ل ك are read."""
+def _candidates(token: str, first: bool) -> list[tuple[str, bool]]:
+    """(word, joined by و) readings of a token: as written, without «و», and on the first word
+    of a number without a preposition ب ل ك."""
     candidates: list[tuple[str, bool]] = [(token, False)]
     if token.startswith("و") and len(token) > 2:
         candidates.append((token[1:], True))
@@ -105,7 +110,12 @@ def _lookup(token: str, first: bool) -> tuple[int, int, bool] | None:
             rest = word[1:]
             if word[:1] in ("ب", "ل", "ك") and (len(rest) >= 4 or rest in _SHORT_AFTER):
                 candidates.append((rest, joined))
-    for word, joined in candidates:
+    return candidates
+
+
+def _lookup(token: str, first: bool) -> tuple[int, int, bool] | None:
+    """(kind, value, joined by و) of a token, or None. Accusative alif is read."""
+    for word, joined in _candidates(token, first):
         for form in (word, word[:-1] if word.endswith("ا") else None):
             if form is not None and form in _WORDS:
                 kind, value = _WORDS[form]
@@ -119,31 +129,45 @@ class _Number:
         self.current = 0
         self.last: int | None = None  # kind of the previous word
         self.last_value = 0
+        self.has_part = False  # a multiplier was given (0 is one: «0 ألف» is 0)
 
     def add(self, kind: int, value: int, joined: bool) -> bool:
         """Take the word if it continues this number; False when it starts a new one."""
         if self.last is not None and _COUNTED in (kind, self.last):
             return False
-        if self.last is not None and not joined and not self._continues(kind):
+        if self.last is not None and not self._continues(kind, value, joined):
             return False
         if kind == _TEN and self.last in (_UNIT, _ONE_OF) and not joined:
             self.current += 10  # a teen: ثلاثة عشر, أحد عشر
         elif kind == _HUNDRED and self.last == _UNIT and not joined:
             self.current += self.last_value * 99  # ثلاث مئة: the unit becomes hundreds
+        elif kind == _SCALE and self.last == _SCALE and not joined:
+            self.total *= value  # ألف مليون: a larger scale multiplies what came before
         elif kind == _SCALE:
-            self.total += (self.current or 1) * value
-            self.current = 0
+            self.total += (self.current if self.has_part else 1) * value
+            self.current, self.has_part = 0, False
         elif kind == _SCALE_DUAL:
             self.total += self.current + value
-            self.current = 0
+            self.current, self.has_part = 0, False
         else:
             self.current += value
+            self.has_part = True
         self.last, self.last_value = kind, value
         return True
 
-    def _continues(self, kind: int) -> bool:
+    def start(self, value: int) -> None:
+        """Digits begin the number («48 ألف»)."""
+        self.current, self.has_part, self.last = value, True, _WHOLE
+
+    def _continues(self, kind: int, value: int, joined: bool) -> bool:
+        if joined:
+            if self.last in _JOINS_AFTER or (self.last == _WHOLE and self.last_value >= 100):
+                return True
+            return self.last == _UNIT and kind == _TENS
         if kind == _SCALE:
-            return self.last not in (_SCALE, _SCALE_DUAL)
+            if self.last == _SCALE:
+                return value > self.last_value  # ألف مليون; not ألف ألف
+            return self.last != _SCALE_DUAL
         if kind in (_TEN, _HUNDRED):
             return self.last in (_UNIT, _ONE_OF)
         return False
@@ -157,8 +181,10 @@ def _classify(words: list[str], i: int, first: bool) -> tuple[int, int, bool] | 
     found = _lookup(words[i], first)
     following = _lookup(words[i + 1], first=False) if i + 1 < len(words) else None
     before_scale = following is not None and following[0] == _SCALE and not following[2]
-    if found is None and words[i] in _CONSTRUCT and before_scale:
-        return _WHOLE, 200, False
+    if found is None and before_scale:
+        for word, joined in _candidates(words[i], first):
+            if word in _CONSTRUCT:
+                return _WHOLE, 200, joined
     # أحد/إحدى is a number only before عشر/عشرة ("أحد العقود" is "one of").
     before_ten = following is not None and following[0] == _TEN and not following[2]
     if found is not None and found[0] == _ONE_OF and not before_ten:
@@ -175,7 +201,7 @@ def _spell_run(words: list[str], after_digits: bool, digits: str | None) -> list
             if digits is not None:
                 # «48 ألف وخمسمائة»: the digits start the number, the words go on with it.
                 number = _Number()
-                number.current, number.last = int(digits), _WHOLE
+                number.start(int(digits))
                 digits = None
             elif after_digits:
                 found = None  # "1.2 مليون": the digit rule of numbers_in reads it
@@ -204,6 +230,8 @@ def spell_digits(text: str) -> str:
 
     def run(match: re.Match[str]) -> str:
         digits = match.group(1)
+        if digits is not None and len(digits) > _MAX_DIGITS:
+            digits = None  # left to the digit rule of numbers_in, like any long number
         after = _AFTER_DIGITS.search(plain, 0, match.start(2)) is not None
         words: list[str] = []
         for word in match.group(2).split():

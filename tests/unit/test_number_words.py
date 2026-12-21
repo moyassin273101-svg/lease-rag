@@ -61,6 +61,19 @@ from lease_rag.chat.grounding import NO_INFORMATION, CitationStream, Source, num
         ("48 ألف وخمسمائة", {"48500"}),
         ("48 ألف ريال", {"48000"}),
         ("2025 عقدان", {"2025", "2"}),
+        # CodeRabbit round 2 (#46)
+        ("المطلوب مئة ريال وعشرون يوما", {"100", "20"}),
+        ("بين خمسة وعشرة عقود", {"5", "10"}),
+        ("خمسة وعشرون", {"25"}),
+        ("خمسة عشر", {"15"}),
+        ("مئة وخمسة وعشرون", {"125"}),
+        ("0 ألف", {"0"}),
+        ("ألف", {"1000"}),
+        ("ألف مليون ريال", {"1000000000"}),
+        ("ثلاثة آلاف مليون", {"3000000000"}),
+        ("ألف ألف", {"1000"}),
+        ("الإيجار بمئتي ألف ريال", {"200000"}),
+        ("مئتي", set()),
     ],
 )
 def test_number_words_are_read(text: str, expected: set[str]) -> None:
@@ -105,3 +118,8 @@ def test_a_count_in_words_is_grounded_by_the_count() -> None:
 def test_compound_words_match_the_tool_value() -> None:
     known = ["مجموع قيمة إيجار سنوية: 120000 ريال"]
     assert _answer("المجموع مئة وعشرون ألفاً [1].", known) != NO_INFORMATION
+
+
+def test_a_very_long_number_before_a_scale_does_not_fail() -> None:
+    # CodeRabbit round 2: int() refuses more than 4300 digits; the answer stream must go on.
+    assert isinstance(numbers_in("1" * 5000 + " ألف ريال"), set)

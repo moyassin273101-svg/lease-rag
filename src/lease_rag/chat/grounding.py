@@ -352,7 +352,8 @@ def numbers_in(text: str) -> set[str]:
     left out."""
     # Currency words go first: glued to the digits (48,000 directly followed by the riyal word)
     # they would defeat the word boundary of the thousands separator rule (CodeRabbit #41).
-    plain = _CURRENCY.sub(" ", _CITATION.sub(" ", text.translate(_ARABIC_DIGITS)))
+    # A currency word ends a number in words: «مئة ريال وعشرون يوما» is 100 and 20 (" | ").
+    plain = _CURRENCY.sub(" | ", _CITATION.sub(" ", text.translate(_ARABIC_DIGITS)))
     # Number words become digits (P-20, F-133): «خمسون ألف» is 50000, «عقدان» is 2.
     plain = _SCALE.sub(_scaled, spell_digits(_GROUPED.sub("", plain)))
     found = set()
