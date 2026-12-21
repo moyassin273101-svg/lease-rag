@@ -1131,3 +1131,144 @@ input:focus-visible,
     padding-inline: 1rem;
   }
 }
+
+/* ---------------------------------------------------------------------------------------------
+   P-23F — remaining screens in the brand (P-22F tokens): panels, tables, tabs, status badges,
+   search, and the chat results.
+   ------------------------------------------------------------------------------------------- */
+
+.panel {
+  padding: 1.25rem;
+  background: var(--white);
+  border-color: var(--line);
+  border-radius: 0.75rem;
+}
+
+.panel__title {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.table th,
+.table td {
+  padding-block: 0.6rem;
+  padding-inline: 0.75rem;
+  border-block-end-color: var(--line);
+}
+
+.table thead th {
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.table tbody tr:hover {
+  background: var(--brand-light);
+}
+
+.table a {
+  color: var(--brand-dark);
+  font-weight: 600;
+}
+
+.tabs__link {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.tabs__link:hover,
+.tabs__link:focus-visible {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+}
+
+.tabs__link--active,
+.tabs__link--active:hover,
+.tabs__link--active:focus-visible {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--white);
+}
+
+/* Status badges: ساري (green), منتهي (red), منتهي — تم تجديده (brand, neutral). */
+.badge {
+  padding-block: 0.1rem;
+  padding-inline: 0.6rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge--renewed {
+  color: var(--brand-dark);
+  border-color: var(--brand);
+  background: var(--brand-light);
+}
+
+.search__result {
+  background: var(--white);
+  border-color: var(--line);
+  border-radius: 0.75rem;
+}
+
+.form__input:focus-visible,
+.select:focus-visible {
+  border-color: var(--brand);
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+/* Chat results (P-19 `results` event). */
+.chat-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-block-end: 0.5rem;
+}
+
+.chat-result__figure {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  background: var(--brand-light);
+  border-inline-start: 4px solid var(--brand);
+  border-radius: 0.5rem;
+}
+
+.chat-result__value {
+  color: var(--brand-dark);
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+.chat-result__label {
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.table-wrap {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--white);
+}
+
+.table-wrap:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.table--compact th,
+.table--compact td {
+  padding-block: 0.35rem;
+  padding-inline: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.table__caption {
+  padding: 0.5rem 0.75rem;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: start;
+}

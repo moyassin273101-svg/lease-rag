@@ -509,18 +509,28 @@ describe('cities', () => {
 
     const off = await screen.findByRole('button', { name: 'إيقاف مدينة الرياض' })
     fireEvent.click(off)
-    const dialog = screen.getByRole('alertdialog')
+    // Focus moves in effects after the render: each step awaits it instead of assuming it is
+    // synchronous (a CI run once saw the old focus).
+    const dialog = await screen.findByRole('alertdialog')
     const confirm = within(dialog).getByRole('button', { name: 'تأكيد الإيقاف' })
     const cancel = within(dialog).getByRole('button', { name: 'إلغاء' })
-    expect(confirm).toHaveFocus()
+    await vi.waitFor(() => {
+      expect(confirm).toHaveFocus()
+    })
     cancel.focus()
     fireEvent.keyDown(cancel, { key: 'Tab' })
-    expect(confirm).toHaveFocus()
+    await vi.waitFor(() => {
+      expect(confirm).toHaveFocus()
+    })
     fireEvent.keyDown(confirm, { key: 'Tab', shiftKey: true })
-    expect(cancel).toHaveFocus()
+    await vi.waitFor(() => {
+      expect(cancel).toHaveFocus()
+    })
 
     fireEvent.keyDown(dialog, { key: 'Escape' })
-    expect(screen.getByRole('button', { name: 'إيقاف مدينة الرياض' })).toHaveFocus()
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: 'إيقاف مدينة الرياض' })).toHaveFocus()
+    })
   })
 
   it('cancelling an edit form returns focus to the button that opened it', async () => {
