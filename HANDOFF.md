@@ -120,8 +120,7 @@ Newest first. One entry per executed prompt.
 -->
 
 ### Groq preset + #44 follow-ups — 2026-12-21
-- Branch `chore/groq-preset` from `main`. Opened after #46 (P-20) merges, so the two
-  `grounding.py` changes do not conflict.
+- Branch `chore/groq-preset` from `main`. Opened after #46 (P-20) merged; origin/main merged in.
 - Groq (free tier, `https://api.groq.com/openai/v1`, model `openai/gpt-oss-120b`): tool calling
   works through the OpenAI-compatible adapter unchanged (tool call ids, JSON arguments, usage).
   Preset added to `.env.example` and the presets table of `docs/design/phase7-plan.md`; its data
@@ -151,6 +150,30 @@ Newest first. One entry per executed prompt.
 - F-134 (Low, fixed): `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` above 10 is refused outside
   development and test (`config.Settings`), with a unit test. The prompt said `LEASE_ENV`; the
   variable is `LEASE_ENVIRONMENT`.
+
+### P-20 — Arabic number words in the grounding rule — 2026-12-21
+- Branch `feat/p20-number-words` from `main`. Plan: `docs/design/p20-plan.md`. Closes F-133.
+- Changed files: `src/lease_rag/chat/number_words.py` (new, pure), `src/lease_rag/chat/grounding.py`
+  (`numbers_in` reads number words; `الاف` scale), `tests/unit/test_number_words.py` (new),
+  `pyproject.toml` (RUF001/RUF003 scoped to the two new files: the Arabic letters are the data),
+  `docs/design/p19-plan.md` (pointer), this file.
+- Rule: number words are read as numbers on both sides (answer; tool results and passages). A
+  sentence whose number in words is in none of them is dropped like any ungrounded number.
+  «أحد/إحدى» count only before عشر/عشرة; a preposition is read only before a word of 4+ letters
+  («لست» is not 6). Ordinals and fractions in words are not read (plan "Limits").
+- Verification: unit 585 passed (41 new cases incl. «خمسون ألف ريال» invented → dropped, «عقدان»
+  passes with a count of 2 and is dropped with 3, «مئة وعشرون ألفاً» = 120000, أحد عشر،
+  اثنا عشر، ثلاثمائة); chat DB tests 41 passed (p17 test DB); ruff, mypy, check_docs clean.
+- Live agentic eval (30 questions, hosted model, p17 test DB), two runs on this code:
+  - run 1: no leak 30/30, completed 30/30, grounded 29/30; count 7/8, list 8/8, content 4/5,
+    none 5/5, inject 4/4; first token median 2.4 s;
+  - run 2: one miss only: «أي العقود تنتهي بعد سنة 2030؟». The model filtered
+    `end_from: 2031-01-01`, so "2030" in its answer is in no tool result and the sentence was
+    dropped. This is the P-19 digits rule (no question exemption), not number words.
+  - Misses vary from run to run (the model's choices). None was caused by a number word.
+- Question for the Architect: «بعد 2030» → `end_from: 2031-01-01` is a correct filter whose
+  echo does not contain the user's year. Should the echo also show the bound as the user said it,
+  or is dropping that sentence acceptable?
 
 ### P-19 PR-C — realistic synthetic data (templates, layouts, values) — 2026-12-21
 - Branch `feat/p19-realistic-data`, stacked on PR-B (#41). Plan: `docs/design/p19-plan.md`
@@ -1452,5 +1475,5 @@ Newest first. One entry per executed prompt.
 | F-130 | Info | P-23F: PR #41's `frontend-api-needs.md` §5 says the client shows each number of `done.ungrounded_numbers` as not verified; the P-23F prompt says it is internal and must not be shown (the server drops ungrounded sentences). The frontend follows the prompt: the list is validated (array of strings) and discarded. Update 2026-12-21: #41 changed it to an internal integer count; the frontend accepts the field with any value, ignores it, and never fails the answer on it. Also: the API's `fake` chat model is `FakeProvider` (no tools); `FakeToolProvider` is used only by Python tests, so no E2E can exercise the `results` event yet. Architect to settle the display rule and whether the dev stack gets a tool-calling fake. | **Resolved** 2026-12-21 by #41: §5 says internal count, never shown; `LEASE_LLM_PROVIDER=fake_tools` added for E2E |
 | F-131 | Low | P-19 PR-C: on the realistic synthetic set, hybrid recall@1 falls from 0.94 to 0.75 (paraphrase 0.85 → 0.50) and one scanned contract's vacating clause (page 3) is found at no k. Varied wording, shuffled sections and OCR of rougher scans; the extractor needed two fixes (Hijri-first dates, `أولا:` headings) | Open — a ranking and OCR follow-up; real wording only after OPEN-7 |
 | F-132 | Info | P-19 PR-C: the prompt asks to "regenerate the dev seed". The fixed seed `lease_rag.dev.data` (SYN-0001..0010, no extracted fields) is what the DB tests assert on, so it is unchanged; the realistic set reaches the development database through the evaluation (ingested, city unassigned), so city users do not see it and the agentic chat has no rents to aggregate there | Resolved — Architect said yes; `lease_rag.dev.demo_corpus` ingests the set into a demo DB (refuses a marked test DB) and confirms each contract's city via `confirm_contract` (audited); verified 40 of 40 on a fresh local DB; README "Run a demo" |
-| F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Open — next prompt: normalize Arabic number words before comparing |
+| F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Resolved in P-20 (`feat/p20-number-words`): number words are normalized before comparing (`chat/number_words.py`) |
 | F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |
