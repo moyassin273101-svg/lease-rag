@@ -53,3 +53,17 @@ export function formatDate(iso: string | null): string {
   }
   return `${toArabicDigits(Number(dayPart))} ${monthName} ${toArabicDigits(yearPart)}`
 }
+
+/**
+ * An amount in riyals, with Arabic-Indic digits, the Arabic thousands separator (٬) and at most
+ * two decimals (٫), e.g. 48000 → `٤٨٬٠٠٠ ريال`, 1234.5 → `١٬٢٣٤٫٥ ريال`. Null → `—`.
+ */
+export function formatRiyal(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return '—'
+  }
+  const [whole = '0', fraction = ''] = (Math.round(value * 100) / 100).toFixed(2).split('.')
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '٬')
+  const decimals = fraction.replace(/0+$/, '')
+  return `${toArabicDigits(grouped)}${decimals === '' ? '' : `٫${toArabicDigits(decimals)}`} ريال`
+}

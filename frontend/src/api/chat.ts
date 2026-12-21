@@ -3,7 +3,17 @@
 // with the session cookie. Every event is checked strictly: an unknown event is ignored, a known
 // event whose data does not match its shape ends the answer as an error, and nothing of it is
 // rendered. The model's text is handed on as plain text only.
-import type { ChatOutcome, ChatPort, ChatStreamHandlers, ChatTurn, Citation } from '../ports/chat'
+import {
+  RESULT_MAX_ROWS,
+  type ChatOutcome,
+  type ChatPort,
+  type ChatResult,
+  type ChatStreamHandlers,
+  type ChatTurn,
+  type Citation,
+  type RentOp,
+  type ResultRow,
+} from '../ports/chat'
 import { isRecord, isString } from './client'
 import { isContractId } from './contracts'
 import { API_BASE } from './health'
@@ -36,6 +46,24 @@ export function parseDelta(data: unknown): string | null {
   return isString(text) ? text : null
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+function isDateOrNull(value: unknown): value is string | null {
+  return value === null || (isString(value) && ISO_DATE.test(value))
+}
+
 const CITATION_KEYS = ['contract_id', 'contract_number', 'city_name', 'page', 'snippet']
 
 function parseCitation(value: unknown): Citation | null {
@@ -53,9 +81,7 @@ function parseCitation(value: unknown): Citation | null {
     !isString(number) ||
     number === '' ||
     !isString(city) ||
-    typeof page !== 'number' ||
-    !Number.isInteger(page) ||
-    page < 1 ||
+    !(page === null || isPositiveInteger(page)) ||
     !isString(snippet)
   ) {
     return null
@@ -78,10 +104,134 @@ export function parseCitations(data: unknown): Citation[] | null {
   return citations
 }
 
+const ROW_KEYS = [
+  'ref',
+  'index',
+  'contract_id',
+  'contract_number',
+  'city_name',
+  'status',
+  'start_date',
+  'end_date',
+  'annual_rent',
+]
+const STATUSES: readonly string[] = ['active', 'expired', 'renewed']
+const OPS: readonly string[] = ['min', 'max', 'avg', 'sum']
+const SAFE_REF = /^c[1-9][0-9]{0,3}$/
+
+function parseRow(value: unknown): ResultRow | null {
+  if (!isRecord(value) || !hasExactKeys(value, ROW_KEYS)) {
+    return null
+  }
+  const ref = value['ref']
+  const index = value['index']
+  const id = value['contract_id']
+  const number = value['contract_number']
+  const city = value['city_name']
+  const status = value['status']
+  const start = value['start_date']
+  const end = value['end_date']
+  const rent = value['annual_rent']
+  if (
+    !isString(ref) ||
+    !SAFE_REF.test(ref) ||
+    !isPositiveInteger(index) ||
+    !isString(id) ||
+    !isContractId(id) ||
+    !isString(number) ||
+    number === '' ||
+    !isString(city) ||
+    !isString(status) ||
+    !STATUSES.includes(status) ||
+    !isDateOrNull(start) ||
+    !isDateOrNull(end) ||
+    !(rent === null || isAmount(rent))
+  ) {
+    return null
+  }
+  return {
+    ref,
+    index,
+    contractId: id,
+    contractNumber: number,
+    cityName: city,
+    status: status as ResultRow['status'],
+    startDate: start,
+    endDate: end,
+    annualRent: rent,
+  }
+}
+
+/** A `results` event (P-19), checked field by field; anything else → null. */
+export function parseResults(data: unknown): ChatResult | null {
+  if (!isRecord(data)) {
+    return null
+  }
+  const tool = data['tool']
+  const keys = tool === 'list_contracts' ? ['tool', 'rows'] : ['tool', 'rows', 'summary']
+  if (!hasExactKeys(data, keys) || !Array.isArray(data['rows'])) {
+    return null
+  }
+  const raw: unknown[] = data['rows']
+  if (raw.length > RESULT_MAX_ROWS) {
+    return null
+  }
+  const rows: ResultRow[] = []
+  for (const item of raw) {
+    const row = parseRow(item)
+    if (row === null) {
+      return null
+    }
+    rows.push(row)
+  }
+  if (tool === 'list_contracts') {
+    return { tool, rows }
+  }
+  const summary = data['summary']
+  if (!isRecord(summary)) {
+    return null
+  }
+  if (tool === 'count_contracts') {
+    const count = summary['count']
+    if (!hasExactKeys(summary, ['count']) || !isCount(count) || count < rows.length) {
+      return null
+    }
+    return { tool, rows, count }
+  }
+  if (tool === 'aggregate_rent') {
+    const op = summary['op']
+    const value = summary['value']
+    const withRent = summary['contracts_with_rent']
+    if (
+      !hasExactKeys(summary, ['op', 'value', 'contracts_with_rent']) ||
+      !isString(op) ||
+      !OPS.includes(op) ||
+      !(value === null || isAmount(value)) ||
+      !isCount(withRent)
+    ) {
+      return null
+    }
+    return { tool, rows, op: op as RentOp, value, contractsWithRent: withRent }
+  }
+  return null
+}
+
 /** `done` and `error` carry a request ID; `error` also a code and a message, never shown. */
 export function parseEnd(event: 'done' | 'error', data: unknown): { requestId?: string } | null {
+  if (!isRecord(data)) {
+    return null
+  }
+  // `done.ungrounded_numbers` (P-19) is checked but internal: never shown, never kept.
+  const agentic = event === 'done' && Object.hasOwn(data, 'ungrounded_numbers')
+  if (agentic) {
+    const numbers = data['ungrounded_numbers']
+    if (!Array.isArray(numbers) || !numbers.every((item) => isString(item))) {
+      return null
+    }
+  }
   const keys = event === 'done' ? ['request_id'] : ['code', 'message', 'request_id']
-  if (!isRecord(data) || !hasExactKeys(data, keys) || !keys.every((key) => isString(data[key]))) {
+  const allowed = agentic ? [...keys, 'ungrounded_numbers'] : keys
+  if (!hasExactKeys(data, allowed) || !keys.every((key) => isString(data[key]))) {
     return null
   }
   const requestId = safeId(data['request_id'])
@@ -134,13 +284,17 @@ type Step =
 const CONTINUE: Step = { kind: 'continue' }
 
 function handle(raw: RawEvent, handlers: ChatStreamHandlers, cited: { value: boolean }): Step {
-  if (!['delta', 'citations', 'done', 'error'].includes(raw.event)) {
+  if (!['delta', 'citations', 'results', 'done', 'error'].includes(raw.event)) {
     return CONTINUE
   }
   let data: unknown
   try {
     data = JSON.parse(raw.data)
   } catch {
+    if (raw.event === 'results') {
+      handlers.onResults(null)
+      return CONTINUE
+    }
     return { kind: 'end', outcome: { kind: 'error' } }
   }
   switch (raw.event) {
@@ -159,6 +313,11 @@ function handle(raw: RawEvent, handlers: ChatStreamHandlers, cited: { value: boo
       }
       cited.value = true
       handlers.onCitations(citations)
+      return CONTINUE
+    }
+    case 'results': {
+      // A malformed result is dropped (not rendered) without failing the text answer.
+      handlers.onResults(parseResults(data))
       return CONTINUE
     }
     case 'done': {

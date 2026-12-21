@@ -287,6 +287,14 @@ escaped by JSON, so a data line never ends an event early). Events, in this orde
 - Closing the connection stops the generation; the in-flight slot is released and the tokens
   used so far are counted.
 
+### Agentic results as used by the frontend (P-23F)
+
+Built against PR #41's contract (merge after #41). `src/api/chat.ts` checks each `results` event
+field by field; a malformed one is dropped with a neutral note and does not fail the text answer.
+List → table (≤ 50 rows, «يُعرض أول N» when `summary.count` is larger), count → a number,
+aggregate → riyals. Citations with `page: null` open the contract page. `done.ungrounded_numbers`
+is accepted and not shown (HANDOFF F-130: §5 of #41 says it would be shown).
+
 ## 6. Contract page panel (citations)
 
 **`GET /api/contracts/{contract_id}/pages/{page_number}`** — permission `contract:read`.

@@ -1,13 +1,7 @@
 import { Link } from 'react-router'
 
 import type { Contract } from '../api/contracts'
-import { STATUS_LABELS } from './contractStatus'
-
-const BADGE: Readonly<Record<string, string>> = {
-  active: 'badge badge--ok',
-  expired: 'badge badge--down',
-  renewed: 'badge badge--down',
-}
+import { STATUS_BADGES as BADGE, STATUS_LABELS } from './contractStatus'
 
 /**
  * The derived status (OPEN-24). A renewed contract names the renewing one, with a link, only

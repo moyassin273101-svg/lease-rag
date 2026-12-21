@@ -21,15 +21,55 @@ export interface Citation {
   readonly contractId: string
   readonly contractNumber: string
   readonly cityName: string
-  readonly page: number
+  /** Null for a contract that a list, count or aggregate tool returned (no page, P-19). */
+  readonly page: number | null
   readonly snippet: string
 }
+
+/** One contract of a tool result (P-19 `results` event; frontend-api-needs.md §5). */
+export interface ResultRow {
+  readonly ref: string
+  /** The `[n]` the answer uses to cite this row. */
+  readonly index: number
+  readonly contractId: string
+  readonly contractNumber: string
+  readonly cityName: string
+  readonly status: 'active' | 'expired' | 'renewed'
+  readonly startDate: string | null
+  readonly endDate: string | null
+  readonly annualRent: number | null
+}
+
+export type RentOp = 'min' | 'max' | 'avg' | 'sum'
+
+/** At most this many rows come in one result; a count covers every matching contract. */
+export const RESULT_MAX_ROWS = 50
+
+export type ChatResult =
+  | { readonly tool: 'list_contracts'; readonly rows: readonly ResultRow[] }
+  | {
+      readonly tool: 'count_contracts'
+      readonly rows: readonly ResultRow[]
+      readonly count: number
+    }
+  | {
+      readonly tool: 'aggregate_rent'
+      readonly rows: readonly ResultRow[]
+      readonly op: RentOp
+      readonly value: number | null
+      readonly contractsWithRent: number
+    }
 
 export interface ChatStreamHandlers {
   /** Called with each new piece of the answer, as plain text. */
   readonly onDelta: (delta: string) => void
   /** Called once, after the text, with the citations of the answer (maybe none). */
   readonly onCitations: (citations: Citation[]) => void
+  /**
+   * Called for each `results` event: the checked result, or null when the event did not match
+   * its shape (it is then not rendered; the screen shows a neutral note).
+   */
+  readonly onResults: (result: ChatResult | null) => void
 }
 
 export type ChatOutcome =
