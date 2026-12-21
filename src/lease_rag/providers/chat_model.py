@@ -21,7 +21,7 @@ approved in writing; free tiers that train on inputs are not allowed.
 
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lease_rag.ports.llm import ChatModel
@@ -43,6 +43,13 @@ class ChatModelSettings(BaseSettings):
     llm_tools: bool = True
     # Must stay true (checked below): the privacy constraints cannot be switched off (ADR-0014).
     llm_zero_data_retention: bool = True
+
+    @field_validator("llm_base_url", "llm_model", "llm_api_key", mode="before")
+    @classmethod
+    def _unset_when_empty(cls, value: object) -> object:
+        # compose passes "${LEASE_LLM_MODEL:-}": an unset variable arrives as "" and means unset
+        # (P-19: the e2e API refused to start on an empty model name).
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def _check(self) -> Self:
