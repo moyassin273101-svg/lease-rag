@@ -58,6 +58,7 @@ smoke test and the PR-3 evaluation.
   | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | paid tier without training on inputs (account setting) |
   | OpenRouter | `https://openrouter.ai/api/v1` | the request asks `provider: {data_collection: "deny", zdr: true}` |
   | xAI | `https://api.x.ai/v1` | account setting; check the data-sharing option is off |
+  | Groq | `https://api.groq.com/openai/v1` (e.g. `openai/gpt-oss-120b`) | not verified here: check Groq's data-use and retention terms; free tier about 30 requests/min and a daily token cap |
 
 - Network: HTTPS only, certificate verified; the API connects to the configured host only (no
   proxy variables, no redirects, no user or passage URL fetched). **Egress allowlist** for a

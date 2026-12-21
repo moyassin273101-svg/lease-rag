@@ -208,9 +208,13 @@ def check_citations(answer: str, sources: Sequence[Source]) -> Checked:
 # A run of terminators ("...", "؟!") is one end, so the citation after it stays with the sentence
 # (CodeRabbit #32). A run at the end of the buffer waits for more, like a possible citation.
 _SENTENCE_END: Final = re.compile(r"(?:[!?؟…]|(?<!\d)\.|\.(?!\d))[.!?؟…]*|\n")
-_TRAILING_CITATIONS: Final = re.compile(r"(?:[ \t]*\[\d+\])+")
+# Any horizontal space before them: some models write a narrow no-break space (U+202F) between
+# the full stop and the marker (Groq gpt-oss).
+_TRAILING_CITATIONS: Final = re.compile(r"(?:[^\S\n]*\[\d+\])+")
 # What may still turn into a citation of the sentence just ended: spaces, "[", "[12".
-_MAYBE_CITATION: Final = re.compile(r"[ \t]*(?:\[\d*)?")
+_MAYBE_CITATION: Final = re.compile(r"[^\S\n]*(?:\[\d*)?")
+# Full-width lenticular brackets are read as citation brackets: gpt-oss writes 【1】 for [1].
+_CITATION_BRACKETS: Final = str.maketrans({"\u3010": "[", "\u3011": "]"})
 _MAX_INDEX_DIGITS: Final = 3
 _NO_CLAIM: Final = re.compile(r"[\s.!?؟,،:;؛\-\u2013\u2014()]*")
 
@@ -305,7 +309,7 @@ class CitationStream:
 
     def feed(self, piece: str) -> str:
         """The text that may be sent now (possibly empty)."""
-        self._pending += piece
+        self._pending += piece.translate(_CITATION_BRACKETS)
         return self._drain(final=False)
 
     def finish(self) -> tuple[str, tuple[Source, ...]]:
