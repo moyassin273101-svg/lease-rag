@@ -1,14 +1,25 @@
 {
   "key": "syn-002",
   "kind": "text",
-  "contract_number": "RC-100110",
-  "city_code": "RIYADH",
+  "template": "hijri_first",
+  "contract_number": "RC-100100",
+  "city_code": "BURAIDAH",
   "previous_contract_number": null,
   "page_count": 3,
+  "topic_pages": {
+    "duration": 2,
+    "rent": 2,
+    "vacating": 2,
+    "renewal": 2,
+    "deposit": 3,
+    "use": 3,
+    "maintenance": 3,
+    "disputes": 3
+  },
   "fields": [
     {
       "name": "contract_number",
-      "value": "RC-100110",
+      "value": "RC-100100",
       "page": 1
     },
     {
@@ -18,32 +29,32 @@
     },
     {
       "name": "lessee_name",
-      "value": "هيثم النموذجي",
+      "value": "سارة الاختباري",
       "page": 1
     },
     {
       "name": "unit_number",
-      "value": "A-16",
+      "value": "D-4",
       "page": 1
     },
     {
       "name": "start_date_gregorian",
-      "value": "2025-07-18",
+      "value": "2021-07-10",
       "page": 2
     },
     {
       "name": "end_date_gregorian",
-      "value": "2026-07-17",
+      "value": "2022-07-09",
       "page": 2
     },
     {
       "name": "start_date_hijri",
-      "value": "1447-01-22",
+      "value": "1442-11-30",
       "page": 2
     },
     {
       "name": "annual_rent",
-      "value": "132000",
+      "value": "303000",
       "page": 2
     }
   ]

@@ -4,6 +4,7 @@ All text is synthetic: invented words, or contracts from ``lease_rag.dev.synthet
 """
 
 import random
+import re
 
 import pytest
 
@@ -189,7 +190,9 @@ def test_chunks_follow_clauses_and_carry_lineage() -> None:
         assert text[chunk.char_start : chunk.char_end] == chunk.text
         assert 1 <= chunk.page_from <= chunk.page_to <= len(pages)
         assert len(chunk.text) <= MAX_CHUNK_CHARS
-    clause_starts = [c for c in chunks if c.text.startswith(("البند", "المادة"))]
+    # Every heading style of the templates starts a chunk (P-19 C: "أولا:" too).
+    heading = re.compile("^(?:البند|المادة|أولا|ثانيا|ثالثا|رابعا|خامسا|سادسا|سابعا|ثامنا)")
+    clause_starts = [c for c in chunks if heading.match(c.text)]
     assert len(clause_starts) >= 4
 
 

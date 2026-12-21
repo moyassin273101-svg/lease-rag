@@ -344,6 +344,29 @@ host ports: put `LEASE_DB_PORT=55433` and `LEASE_API_PORT=8001` in front of **ev
 `docker compose` command above, and start the page with
 `LEASE_DEV_API_TARGET=http://127.0.0.1:8001 npm run dev`.
 
+### Demo contracts with cities (P-19, F-132)
+
+The seed holds only the fixed SYN-nnnn contracts. To give city users and the agentic chat
+realistic contracts (rents, dates, renewals), ingest the synthetic set into the **demo** database
+after the seed, before starting the API:
+
+```sh
+LEASE_ENVIRONMENT=development PYTHONPATH=src python -m lease_rag.dev.demo_corpus --count 40
+```
+
+Run it where the database, the embedder and `LEASE_STORE_DIR` (the store the loader reads) are
+reachable, with the same `LEASE_DB_*` and `LEASE_EMBEDDER_*` values as the stack (for example in a
+container on the demo compose network, `LEASE_DB_HOST=db`). It generates the PDFs, ingests them
+and then, as the seeded administrator, confirms each contract with its city through the normal
+confirmation path, which audits every assignment. It ends with
+`confirmed with their cities: N of 40`.
+
+- It **refuses a marked test database** (`lease.test_database=on`) and exits with status 2; it
+  runs in development only.
+- It refuses a database that already holds other registered documents; start from a fresh demo
+  volume.
+- Do not start the compose loader at the same time: the command waits for its own documents.
+
 On **Windows**, always use the container form below: the lock files are compiled for Linux and
 Python 3.12, so `pip install --require-hashes` on Windows is not supported. In Git Bash, prefix the
 command with `MSYS_NO_PATHCONV=1` and write `"$(pwd -W)"` instead of `"$PWD"`.

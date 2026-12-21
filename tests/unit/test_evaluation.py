@@ -23,7 +23,8 @@ def test_the_default_set_has_more_than_forty_questions_of_both_families() -> Non
     assert len(questions) == 48
     assert {q.family for q in questions} == {"lookup", "clause"}
     assert sum(q.family == "lookup" for q in questions) == 24
-    assert sum(q.kind == "scanned" for q in questions) == 16
+    # Every third contract, and every fifth (handwritten-style), is scanned: 6 of 12.
+    assert sum(q.kind == "scanned" for q in questions) == 24
     assert {q.contract_key for q in questions} == {c.key for c in contracts}
     assert {q.page for q in questions} == {1, 2, 3}
     assert len({q.text for q in questions}) == 48
@@ -106,13 +107,17 @@ def test_a_file_name_always_carries_the_same_bytes(tmp_path: Path) -> None:
     contracts = build_set(3, 7)
     first = write_contracts(tmp_path, contracts, 7, 3)
     names = sorted(path.name for path in first.values())
-    assert names == ["syn-001-s7-text.pdf", "syn-002-s7-text.pdf", "syn-003-s7-scanned.pdf"]
+    assert names == [
+        "syn-001-s7-v2-text.pdf",
+        "syn-002-s7-v2-text.pdf",
+        "syn-003-s7-v2-scanned.pdf",
+    ]
     assert provisional_number(first["syn-001"]).startswith("DOC-")
     assert len(provisional_number(first["syn-001"])) == 20
     other = tmp_path / "other"
     other.mkdir()
     all_text = write_contracts(other, contracts, 7, 0)
-    assert all_text["syn-003"].name == "syn-003-s7-text.pdf"  # other bytes, other name
+    assert all_text["syn-003"].name == "syn-003-s7-v2-text.pdf"  # other bytes, other name
     assert all_text["syn-001"].read_bytes() == first["syn-001"].read_bytes()
 
 

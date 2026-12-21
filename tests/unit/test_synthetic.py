@@ -2,12 +2,13 @@
 the generator is deterministic and its fixtures in the repository are its own output."""
 
 import hashlib
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
 from lease_rag.dev import synthetic
+from lease_rag.dev import synthetic_words as w
 from lease_rag.ingestion import register
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic"
@@ -109,3 +110,62 @@ def test_source_values_are_synthetic(tmp_path: Path) -> None:
     assert (etag, sha) == (digest.hex()[:32], digest)
     assert etag == register.etag_of(digest)
     assert modified_by.endswith(".invalid")
+
+
+# --- P-19 C: templates and realistic values ---------------------------------------------------
+
+
+def test_amounts_in_words() -> None:
+    assert synthetic.amount_in_words(48_000) == "ثمانية وأربعون ألف ريال"
+    assert synthetic.amount_in_words(5_000) == "خمسة آلاف ريال"
+    assert synthetic.amount_in_words(120_500) == "مائة وعشرون ألف وخمسمائة ريال"
+    assert synthetic.amount_in_words(2_000) == "ألفان ريال"
+
+
+def test_a_set_mixes_templates_terms_and_near_expiry() -> None:
+    contracts = synthetic.build_set(24, 7)
+    assert {c.template for c in contracts} == set(synthetic.TEMPLATES)
+    assert any(c.handwritten for c in contracts)
+    ends = [
+        date.fromisoformat(next(f.value for f in c.fields if f.name == "end_date_gregorian"))
+        for c in contracts
+    ]
+    reference = synthetic.REFERENCE_DATE
+    assert any(end < reference for end in ends)  # expired
+    assert any(end > reference + timedelta(days=365) for end in ends)  # well active
+    assert any(reference < end <= reference + timedelta(days=90) for end in ends)  # near expiry
+    rents = {int(next(f.value for f in c.fields if f.name == "annual_rent")) for c in contracts}
+    assert len(rents) == len(contracts)
+
+
+def test_topic_pages_point_at_the_text() -> None:
+    for contract in synthetic.build_set(12, 7):
+        for key, (title, _) in zip(w.CLAUSE_KEYS, w.CLAUSES, strict=True):
+            page = contract.pages[contract.page_of(key) - 1]
+            assert any(title in line for line in page), (contract.key, key)
+        for truth in contract.fields:
+            page = "\n".join(contract.pages[truth.page - 1])
+            if truth.name.endswith("_gregorian"):
+                assert truth.value.replace("-", "/") in page
+            elif truth.name != "start_date_hijri":
+                assert (
+                    f"{int(truth.value):,}" in page
+                    if truth.name == "annual_rent"
+                    else (truth.value in page)
+                )
+
+
+def test_renewals_follow_the_previous_term() -> None:
+    contracts = synthetic.build_set(12, 7)
+    for position, contract in enumerate(contracts):
+        if contract.previous_contract_number is None:
+            continue
+        previous = contracts[position - 1]
+
+        def value(c: synthetic.SyntheticContract, name: str) -> str:
+            return next(f.value for f in c.fields if f.name == name)
+
+        assert date.fromisoformat(value(contract, "start_date_gregorian")) == date.fromisoformat(
+            value(previous, "end_date_gregorian")
+        ) + timedelta(days=1)
+        assert int(value(contract, "annual_rent")) > int(value(previous, "annual_rent"))
