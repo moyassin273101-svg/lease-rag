@@ -98,3 +98,9 @@ def test_numbers_not_in_the_known_texts_are_flagged() -> None:
     known = ["عدد العقود المطابقة: 5", "الإيجار السنوي: 48000"]
     assert ungrounded_numbers("لديك 5 عقود، بإيجار 48,000 [1]", known) == set()
     assert ungrounded_numbers("لديك 6 عقود [1]", known) == {"6"}
+
+
+def test_currency_words_and_scales_are_normalized() -> None:
+    assert numbers_in("48 ألف ريال") == {"48000"}
+    assert numbers_in("1.2 مليون ر.س") == {"1200000"}
+    assert numbers_in("48000ريال") == {"48000"}  # noqa: RUF001 (Arabic text is the input under test)

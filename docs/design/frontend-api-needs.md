@@ -295,7 +295,7 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
 | Event | Data | Notes |
 |---|---|---|
 | `results` | `{"tool": "list_contracts" \| "count_contracts" \| "aggregate_rent", "rows": [...], "summary"?: {...}}` | zero or more, before `delta`s of the answer, one per list/count/aggregate tool call |
-| `done` | `{"request_id", "ungrounded_numbers": ["48000", ...]}` | the list is empty when every number of the answer appears in a tool result or the question |
+| `done` | `{"request_id", "ungrounded_numbers": 0}` | a count (no values) of sentences dropped because a number in them appears in no tool result |
 
 - `rows[]`: `{"ref", "index", "contract_id", "contract_number", "city_name", "status",
   "start_date", "end_date", "annual_rent"}` — at most 50; only contracts the caller may read.
@@ -304,8 +304,10 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
 - `summary`: count → `{"count"}`; aggregate → `{"op", "value", "contracts_with_rent"}`. The
   count covers every matching contract, also when `rows` holds only the first 50.
 - `citations` entries may have `page: null` (a row of a list, not a page of a passage).
-- The client shows each number of `ungrounded_numbers` as not verified. Unknown events stay
-  ignored, so the P-21F client keeps working without change.
+- A sentence with a number found in no tool result (nor the question) is dropped before it
+  streams, like an uncited sentence; with nothing left the answer is the "no information"
+  sentence. The client needs no handling; `ungrounded_numbers` is for evaluation and audit.
+  Unknown events stay ignored, so the P-21F client keeps working without change.
 
 ## 6. Contract page panel (citations)
 

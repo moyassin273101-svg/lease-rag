@@ -223,9 +223,15 @@ class CitationStream:
     (``[`` then ``2]``) is held until complete. If no sentence was cited, only the "no
     information" sentence is released."""
 
-    def __init__(self, sources: Sequence[Source]) -> None:
+    def __init__(self, sources: Sequence[Source], known: Sequence[str] | None = None) -> None:
         # A live list (P-19): sources added by later tool calls are citable too.
         self._sources = sources
+        # P-19 (Architect, #41): with ``known`` (a live list of tool results and the question),
+        # a sentence with a number found in none of them is dropped like an uncited one.
+        self._known = known
+        self._known_seen = 0
+        self._known_numbers: set[str] = set()
+        self.ungrounded = 0  # sentences dropped for an ungrounded number
         self._by_index = {source.index: source for source in sources}
         self._cited: dict[int, Source] = {}
         self._pending = ""
@@ -253,6 +259,10 @@ class CitationStream:
             return match.group(0)
 
         cleaned = _CITATION.sub(keep, text)
+        if found and self._known is not None and not self._grounded(cleaned):
+            self.ungrounded += 1
+            self.dropped += 1
+            return ""
         if found:
             for source in found:
                 self._cited.setdefault(source.index, source)
@@ -264,6 +274,13 @@ class CitationStream:
             return cleaned if self._released else ""
         self.dropped += 1
         return ""
+
+    def _grounded(self, sentence: str) -> bool:
+        assert self._known is not None  # noqa: S101
+        for text in self._known[self._known_seen :]:
+            self._known_numbers |= numbers_in(text)
+        self._known_seen = len(self._known)
+        return numbers_in(sentence) <= self._known_numbers
 
     def _boundary(self, final: bool) -> int | None:
         """The end of the first complete sentence in the buffer, if there is one."""
@@ -307,6 +324,21 @@ class CitationStream:
 _ARABIC_DIGITS: Final = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 _GROUPED: Final = re.compile(r"(?<=\d)[,٬](?=\d{3}\b)")
 _NUMBER: Final = re.compile(r"\d+(?:[.\u066b]\d+)?")
+# Currency words and signs are removed; "48 ألف" is 48000 and "1.2 مليون" 1200000.
+_CURRENCY: Final = re.compile(r"ريالا?ت?|ر\.\s?س\.?|﷼|SAR|SR\b", re.IGNORECASE)
+_SCALE: Final = re.compile(r"(\d+(?:[.\u066b]\d+)?)\s*(ألف|آلاف|الف|مليون|ملايين)")
+_SCALES: Final = {
+    "ألف": 1_000,
+    "آلاف": 1_000,
+    "الف": 1_000,
+    "مليون": 1_000_000,
+    "ملايين": 1_000_000,
+}
+
+
+def _scaled(match: re.Match[str]) -> str:
+    value = float(match.group(1).replace("\u066b", ".")) * _SCALES[match.group(2)]
+    return f"{value:.2f}"
 
 
 def numbers_in(text: str) -> set[str]:
@@ -314,6 +346,7 @@ def numbers_in(text: str) -> set[str]:
     zeros, no trailing decimal zeros (Arabic-Indic "48,000.00" -> "48000"). Citation markers are
     left out."""
     plain = _GROUPED.sub("", _CITATION.sub(" ", text.translate(_ARABIC_DIGITS)))
+    plain = _SCALE.sub(_scaled, _CURRENCY.sub(" ", plain))
     found = set()
     for match in _NUMBER.finditer(plain):
         value = match.group(0).replace("\u066b", ".")

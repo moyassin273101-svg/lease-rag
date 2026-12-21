@@ -77,9 +77,12 @@ city name), `start_date` and `end_date` ranges (`from`, `to`, ISO or Hijri `YYYY
   used (contract number, city, link). A new SSE event `results` carries the rows of list tools
   so the frontend can render a table (frontend-api-needs.md §5).
 - **Numbers:** every number in the final answer (Arabic or Latin digits, amounts with separators)
-  must appear in the tool results or the question; otherwise the `done` event lists it in
-  `ungrounded_numbers` (normalized, e.g. `"48000"`) and the client shows it as not verified
-  (flag, not silent; the answer is still sent).
+  must appear in the tool results or the question (Arabic-Indic digits, separators, currency
+  words and "ألف"/"مليون" normalized). **Architect decision (#41):** a sentence with any other
+  number is dropped server-side before it streams, like an uncited sentence; if nothing
+  remains, the fixed no-information answer is sent. `done.ungrounded_numbers` is only the count
+  of such sentences (no values), for the eval and audit. The question counts as known so a
+  filter the user named ("after 2030") may be repeated.
 
 ### As built (PR-B)
 

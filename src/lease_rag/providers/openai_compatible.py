@@ -296,6 +296,7 @@ class OpenAICompatibleLLM:
                 raise ChatModelUnavailable(reason)
             usage: Usage | None = None
             calls: dict[int, dict[str, str]] = {}
+            slots: dict[int, int] = {}  # the index of a fragment -> its call
             answer_chars = 0
             completed = False  # [DONE] or a finish_reason: the provider ended the answer
             while not stop.is_set():
@@ -320,7 +321,13 @@ class OpenAICompatibleLLM:
                 completed = completed or finished
                 for position, piece in pieces:
                     started = True
-                    call = calls.setdefault(position, {"id": "", "name": "", "arguments": ""})
+                    # A fragment with a NEW id at a used index is another call: Gemini sends
+                    # parallel calls all at index 0 (P-19 live eval; merging them broke both).
+                    slot = slots.get(position)
+                    new_id = piece.get("id")
+                    if slot is None or (new_id and calls[slot]["id"] not in ("", new_id)):
+                        slot = slots[position] = len(calls)
+                    call = calls.setdefault(slot, {"id": "", "name": "", "arguments": ""})
                     for key in ("id", "name", "extra"):
                         call[key] = call.get(key) or piece.get(key, "")
                     call["arguments"] += piece.get("arguments", "")

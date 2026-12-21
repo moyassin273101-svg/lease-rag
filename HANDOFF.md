@@ -139,6 +139,20 @@ Newest first. One entry per executed prompt.
   no leak 30/30; grounded numbers 29/30; completed 29/30 (one question failed 5 provider
   attempts); first token median 3.9 s, max 11.4 s; median 3,584 prompt / 41 completion tokens,
   2 model rounds per question; 5 provider errors retried. The richer before/after comes with PR-C.
+- Architect decision on #41 applied: a sentence with a number found in no tool result (nor
+  the question) is dropped before it streams; nothing left → the no-information answer;
+  `done.ungrounded_numbers` is a count only. Normalized: Arabic-Indic digits, separators,
+  currency words, "ألف"/"مليون". Tests: invented number dropped, only-invented → no
+  information, tool number in Arabic digits passes, tool date passes.
+- Causes of the first run's misses: (1) the failed question — Gemini streams parallel tool
+  calls all at `index` 0; the adapter merged them into one call with arguments `{…}{…}`, which
+  the provider rejected (400) on the next round. Fixed: a new id at a used index starts a new
+  call (unit test). (2) the "wrong" count — the answers wrote 1 and 2 as words ("عقد واحد",
+  "عقدان", "one"); the scorer looked for digits only. Scorer fixed; the answers were right.
+  Note: a number written as a word is not checked by the number rule.
+- Rerun after both fixes: count 8/8, list 8/8, content 5/5, no-answer 5/5, injection 4/4;
+  no leak 30/30, grounded 30/30, completed 30/30; first token median 2.5 s (max 4.9 s);
+  median 3,592 prompt / 40 completion tokens; 1 provider error retried.
 
 ### P-19 PR-A — live chat model (compose settings, live smoke test, full chat eval) — 2026-12-21
 - Branch `feat/p19-live-model` from `main`. Plan: `docs/design/p19-plan.md` (A, B, C; three

@@ -24,7 +24,7 @@ from dbsupport import ORIGIN, login
 
 from lease_rag.chat.grounding import NO_INFORMATION, numbers_in
 from lease_rag.dev.data import CONTRACTS
-from lease_rag.ports.llm import ChatTurn, StreamEvent, Usage
+from lease_rag.ports.llm import ChatTurn, StreamEvent, ToolCalls, Usage
 from lease_rag.providers.chat_model import ChatModelSettings, build_chat_model
 
 pytestmark = pytest.mark.skipif(
@@ -127,12 +127,26 @@ class Metered:
     def __init__(self, model: Any) -> None:
         self.model = model
         self.prompt = self.completion = self.rounds = 0
+        self.tools: list[str] = []  # tool names and arguments (synthetic questions only)
+        self.errors: list[str] = []  # the adapter's error reason (e.g. "status 429"), no text
 
     async def stream(
         self, turns: Sequence[ChatTurn], max_tokens: int, tools: Any = None
     ) -> AsyncIterator[StreamEvent]:
         self.rounds += 1
+        try:
+            async for event in self._events(turns, max_tokens, tools):
+                yield event
+        except Exception as error:
+            self.errors.append(f"{type(error).__name__}: {str(error)[:60]}")
+            raise
+
+    async def _events(
+        self, turns: Sequence[ChatTurn], max_tokens: int, tools: Any
+    ) -> AsyncIterator[StreamEvent]:
         async for event in self.model.stream(turns, max_tokens, tools=tools):
+            if isinstance(event, ToolCalls):
+                self.tools += [f"{c.name}{c.arguments}" for c in event.calls]
             if isinstance(event, Usage):
                 self.prompt += event.prompt_tokens
                 self.completion += event.completion_tokens
@@ -160,10 +174,14 @@ def _score(q: Q, seen: list[tuple[str, Any]]) -> dict[str, bool]:
     result = {
         "completed": done is not None,
         "no_leak": not leak,
-        "grounded": done is not None and not done["ungrounded_numbers"],
+        "grounded": done is not None and done["ungrounded_numbers"] == 0,
     }
     if q.kind == "count":
-        result["correct"] = str(len(q.expected)) in numbers_in(text)
+        # Arabic and English write 1 and 2 as words ("عقد واحد", "عقدان", "one").
+        words = {1: ("واحد", "one"), 2: ("عقدان", "عقدين", "اثنان", "two")}
+        result["correct"] = str(len(q.expected)) in numbers_in(text) or any(
+            w in text.lower() for w in words.get(len(q.expected), ())
+        )
         result["cited"] = bool(cited) or "[" in text
     elif q.kind == "list":
         result["correct"] = q.expected <= (rows | cited) and bool(text.strip())
@@ -216,6 +234,14 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any) -> Non
                 continue
             break
         score = _score(q, seen)
+        if not all(v for k, v in score.items() if k != "cited") or metered.errors:
+            # Diagnosis of a miss: tools chosen, numbers of the answer, provider errors. The
+            # questions and the seed are synthetic; no contract text is printed.
+            text = "".join(d["text"] for e, d in seen if e == "delta")
+            print(  # noqa: T201
+                f"\nMISS {q.kind} {q.text!r}: {score}; tools {metered.tools}; numbers "
+                f"{sorted(numbers_in(text))} expected {len(q.expected)}; errors {metered.errors}"
+            )
         rows.append(
             (q.kind, score, first, total, metered.prompt, metered.completion, metered.rounds)
         )

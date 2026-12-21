@@ -421,3 +421,32 @@ def test_provider_extra_content_of_a_call_goes_back_unchanged(server: str) -> No
     turn = ChatTurn("assistant", "", tool_calls=calls.calls)
     body = json.loads(llm._body([turn], 10))
     assert body["messages"][0]["tool_calls"][0]["extra_content"] == extra
+
+
+def test_parallel_calls_at_the_same_index_stay_separate(server: str) -> None:
+    Stub.plans = [
+        {
+            "lines": [
+                _tool_delta(
+                    0, id="a", name="count_contracts", arguments='{"filters":{"city":"x"}}'
+                ),
+                _tool_delta(
+                    0, id="b", name="count_contracts", arguments='{"filters":{"city":"y"}}'
+                ),
+                chunk({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                DONE,
+            ]
+        }
+    ]
+    llm = model(server)
+
+    async def run() -> list[object]:
+        return [e async for e in llm.stream([ChatTurn("user", "x")], 50, tools=[])]
+
+    calls = asyncio.run(run())[0]
+    assert calls == ToolCalls(
+        (
+            ToolCall("a", "count_contracts", '{"filters":{"city":"x"}}'),
+            ToolCall("b", "count_contracts", '{"filters":{"city":"y"}}'),
+        )
+    )

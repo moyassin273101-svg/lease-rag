@@ -49,7 +49,6 @@ from lease_rag.chat.grounding import (
     Source,
     neutralize,
     trim_passage,
-    ungrounded_numbers,
     user_message,
 )
 from lease_rag.chat.tools import TOOL_SPECS, ToolSession
@@ -390,7 +389,9 @@ async def _agent_answer(
     answer: list[str] = []
     stream: AsyncIterator[StreamEvent] | None = None
     try:
-        check = CitationStream(session.sources)
+        known: list[str] = session.outputs
+        known.append(question)
+        check = CitationStream(session.sources, known)
         deadline = asyncio.get_running_loop().time() + timeout
         shown_results = 0
         try:
@@ -421,7 +422,7 @@ async def _agent_answer(
                 # Text before a tool call is not the answer: start the check again unless a
                 # sentence was already sent.
                 if not check.released:
-                    check = CitationStream(session.sources)
+                    check = CitationStream(session.sources, known)
                     answer.clear()
                 turns.append(ChatTurn("assistant", "", tool_calls=calls.calls))
                 for call in calls.calls:
@@ -439,8 +440,8 @@ async def _agent_answer(
             yield sse("delta", {"text": rest})
         terms = query_terms(question)
         yield sse("citations", [_citation(s, terms) for s in cited if s.contract_id is not None])
-        flagged = sorted(ungrounded_numbers("".join(answer), [*session.outputs, question]))
-        yield sse("done", {"request_id": request_id, "ungrounded_numbers": flagged})
+        # A count only (no values): sentences dropped for a number found in no tool result.
+        yield sse("done", {"request_id": request_id, "ungrounded_numbers": check.ungrounded})
     finally:
         # As in _answer: the settlement is scheduled before any await.
         if not reported:

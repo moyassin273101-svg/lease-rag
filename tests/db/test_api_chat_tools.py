@@ -12,6 +12,7 @@ from typing import Any, Final
 from dbsupport import ORIGIN, Owner, contract_id, login, user_id
 from fastapi.testclient import TestClient
 
+from lease_rag.chat.grounding import NO_INFORMATION
 from lease_rag.chat.tools import MAX_TOOL_CALLS
 from lease_rag.ports.llm import ChatTurn, Delta, StreamEvent, ToolCall, ToolCalls, Usage
 from lease_rag.providers.fake import FakeToolProvider
@@ -109,7 +110,7 @@ def test_the_model_chooses_search_and_the_answer_is_cited(make_client: Any) -> N
     assert citations[0]["contract_number"] == "SYN-0006"
     assert citations[0]["page"] == 1
     (done,) = named(response, "done")
-    assert done == {"request_id": response.headers["X-Request-ID"], "ungrounded_numbers": []}
+    assert done == {"request_id": response.headers["X-Request-ID"], "ungrounded_numbers": 0}
     # Two rounds: the tool call, then the answer.
     assert len(model.calls) == 2
 
@@ -243,12 +244,53 @@ def test_contract_text_asking_for_tool_calls_is_data(make_client: Any, owner: Ow
         assert citation["contract_number"] in CITY_B
 
 
-def test_numbers_not_in_the_tool_results_are_flagged(make_client: Any) -> None:
-    model = Answers([("count_contracts", {})], "عدد العقود 5 وقيمتها 987654 ريال [1].")
+def _text(response: Any) -> str:
+    return "".join(d["text"] for d in named(response, "delta"))
+
+
+def test_a_sentence_with_an_invented_number_is_dropped(make_client: Any) -> None:
+    model = Answers(
+        [("count_contracts", {})],
+        "عدد العقود 5 [1]. وقيمتها الإجمالية 987654 ريال [1].",
+    )
     with make_client(chat_model=model) as client:
         login(client, "city_a")
         response = ask(client, "كم عقدا لدي؟")
     (result,) = named(response, "results")
     assert result["summary"] == {"count": len(CITY_A)}
+    text = _text(response)
+    assert "5" in text
+    assert "987654" not in text
     (done,) = named(response, "done")
-    assert done["ungrounded_numbers"] == ["987654"]
+    assert done["ungrounded_numbers"] == 1  # a count, never the values
+
+
+def test_only_invented_numbers_leave_the_no_information_answer(make_client: Any) -> None:
+    model = Answers([("count_contracts", {})], "لديك ٤٢ عقدا [1].")
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        response = ask(client, "كم عقدا لدي؟")
+    assert _text(response) == NO_INFORMATION
+    assert named(response, "citations") == [[]]
+
+
+def test_a_number_from_a_tool_result_passes_in_any_digits(make_client: Any) -> None:
+    model = Answers([("count_contracts", {})], "لديك \u0665 عقود [1].")
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        response = ask(client, "كم عقدا لدي؟")
+    assert "\u0665" in _text(response)
+    assert named(response, "done")[0]["ungrounded_numbers"] == 0
+
+
+def test_a_date_from_a_tool_result_passes(make_client: Any) -> None:
+    # list_contracts sorted by number: SYN-0001 is [1], SYN-0002 (ends 2034-12-31) is [2].
+    model = Answers(
+        [("list_contracts", {"limit": 50})],
+        "ينتهي العقد SYN-0002 في 31/12/2034 [2].",
+    )
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        response = ask(client, "متى ينتهي العقد الساري؟")
+    assert "2034" in _text(response)
+    assert named(response, "done")[0]["ungrounded_numbers"] == 0
