@@ -115,7 +115,8 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const panelTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [question, setQuestion] = useState('')
-  const [announcement, setAnnouncement] = useState('')
+  // Each result gets its own node, so the same text twice is still announced twice.
+  const [announcement, setAnnouncement] = useState({ text: '', key: 0 })
   const [selected, setSelected] = useState<{ answerId: string; citation: Citation } | null>(null)
   const chat = usePort(loadChatPort)
   const port = chat.state === 'ready' ? chat.port : null
@@ -201,9 +202,10 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
             return
           }
           updateAnswer(answerId, (message) => ({ ...message, results: [...message.results, result] }))
-          setAnnouncement(
-            contractsLabel(result.tool === 'count_contracts' ? result.count : result.rows.length),
+          const text = contractsLabel(
+            result.tool === 'count_contracts' ? result.count : result.rows.length,
           )
+          setAnnouncement((current) => ({ text, key: current.key + 1 }))
         },
       },
       controller.signal,
@@ -263,7 +265,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
       </div>
 
       <p className="visually-hidden" role="status">
-        {announcement}
+        <span key={announcement.key}>{announcement.text}</span>
       </p>
 
       <form className="chat__form" onSubmit={(event) => void send(event)}>

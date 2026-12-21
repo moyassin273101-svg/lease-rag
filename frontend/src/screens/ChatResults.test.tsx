@@ -109,7 +109,7 @@ describe('chat results (P-19 results event)', () => {
     expect(within(table).getByText('١٬٢٣٤٫٥ ريال')).toBeInTheDocument()
     expect(within(table).getAllByText('—')).toHaveLength(2)
     // The live region announces the number of contracts.
-    expect(screen.getByText('٣ عقود', { selector: '.visually-hidden' })).toBeInTheDocument()
+    expect(screen.getByText('٣ عقود', { selector: '.visually-hidden span' })).toBeInTheDocument()
   })
 
   it('a count shows one highlighted number; a truncated table says how many are shown', async () => {
@@ -141,17 +141,41 @@ describe('chat results (P-19 results event)', () => {
     expect(screen.getByText(/متوسط الإيجار السنوي — من ٧ عقود لها قيمة إيجار/)).toBeInTheDocument()
   })
 
-  it('drops a malformed result with a neutral note and keeps the text answer', async () => {
-    answer(
-      sse('results', { tool: 'list_contracts', rows: [row(1, { status: 'unknown' })] }),
-      'event: results\ndata: {not json\n\n',
-      sse('delta', { text: 'نص الإجابة [1].' }),
-      DONE,
-    )
+  it.each([
+    ['a field of the wrong kind', sse('results', { tool: 'list_contracts', rows: [row(1, { status: 'unknown' })] })],
+    ['data that is not JSON', 'event: results\ndata: {not json\n\n'],
+    ['an impossible date', sse('results', { tool: 'list_contracts', rows: [row(1, { start_date: '2024-02-30' })] })],
+  ])('drops a result with %s: neutral note, text answer kept', async (_name, bad) => {
+    answer(bad, sse('delta', { text: 'نص الإجابة [1].' }), DONE)
     await ask()
     expect(await screen.findByText('نص الإجابة [1].')).toBeInTheDocument()
     expect(screen.getByText('تعذّر عرض جزء من النتائج.')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('keeps a valid result, marked incomplete, when the stream breaks before any text', async () => {
+    answer(sse('results', { tool: 'count_contracts', rows: [], summary: { count: 4 } }))
+    await ask()
+    expect(await screen.findByText('٤', { selector: '.chat-result__value' })).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('غير مكتمل')
+  })
+
+  it('announces each result, also the same count twice', async () => {
+    const part = sse('results', { tool: 'count_contracts', rows: [], summary: { count: 3 } })
+    answer(part, sse('delta', { text: 'ثلاثة [1].' }), DONE)
+    await ask('السؤال الأول')
+    await screen.findByText('ثلاثة [1].')
+    const first = document.querySelector('.visually-hidden[role="status"] span')
+    expect(first).toHaveTextContent('٣ عقود')
+
+    await ask('السؤال الثاني')
+    await vi.waitFor(() => {
+      expect(screen.getAllByText('ثلاثة [1].')).toHaveLength(2)
+    })
+    const second = document.querySelector('.visually-hidden[role="status"] span')
+    expect(second).toHaveTextContent('٣ عقود')
+    // A new node, not the same text left in place: screen readers announce it again.
+    expect(second).not.toBe(first)
   })
 
   it('renders markup in result fields as text, never as HTML', async () => {
@@ -215,6 +239,9 @@ describe('parseResults', () => {
     ).toBeNull()
     expect(parseResults({ tool: 'list_contracts', rows: [row(1, { contract_id: 'x' })] })).toBeNull()
     expect(parseResults({ tool: 'list_contracts', rows: [row(1, { start_date: '1/1/2024' })] })).toBeNull()
+    expect(parseResults({ tool: 'list_contracts', rows: [row(1, { end_date: '2024-00-10' })] })).toBeNull()
+    expect(parseResults({ tool: 'list_contracts', rows: [row(1, { end_date: '2023-02-29' })] })).toBeNull()
+    expect(parseResults({ tool: 'list_contracts', rows: [row(1, { end_date: '2024-02-29' })] })).not.toBeNull()
     expect(
       parseResults({
         tool: 'aggregate_rent',

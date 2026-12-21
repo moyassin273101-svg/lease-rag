@@ -60,8 +60,20 @@ function isAmount(value: unknown): value is number {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
+/** A real calendar date (`2024-02-30` and month 00 are refused; `2024-02-29` is accepted). */
+function isCalendarDate(value: string): boolean {
+  if (!ISO_DATE.test(value)) {
+    return false
+  }
+  const [year, month, day] = value.split('-').map(Number) as [number, number, number]
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  )
+}
+
 function isDateOrNull(value: unknown): value is string | null {
-  return value === null || (isString(value) && ISO_DATE.test(value))
+  return value === null || (isString(value) && isCalendarDate(value))
 }
 
 const CITATION_KEYS = ['contract_id', 'contract_number', 'city_name', 'page', 'snippet']
@@ -364,7 +376,16 @@ async function readStream(
   const decoder = new TextDecoder()
   const cited = { value: false }
   let buffer = ''
+  // Progress: a delta or a valid result. A stream that breaks after either is `interrupted`
+  // (what arrived is kept, marked incomplete), not `error` (nothing shown).
   let received = false
+  const tracked: ChatStreamHandlers = {
+    ...handlers,
+    onResults: (result) => {
+      received ||= result !== null
+      handlers.onResults(result)
+    },
+  }
   try {
     for (;;) {
       const { done, value } = await reader.read()
@@ -378,7 +399,7 @@ async function readStream(
         if (signal.aborted) {
           return { kind: 'aborted' }
         }
-        const step = handle(raw, handlers, cited)
+        const step = handle(raw, tracked, cited)
         if (step.kind === 'end') {
           return step.outcome
         }
