@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
 
+from lease_rag.chat.number_words import spell_digits
+
 NO_INFORMATION: Final = "لا توجد معلومات كافية في العقود المتاحة لك."
 
 # The model sees passages under these markers. They use characters that the neutralizer removes
@@ -326,20 +328,26 @@ _ARABIC_DIGITS: Final = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹"
 _GROUPED: Final = re.compile(r"(?<=\d)[,٬](?=\d{3}\b)")
 _NUMBER: Final = re.compile(r"\d+(?:[.\u066b]\d+)?")
 # Currency words and signs are removed; "48 ألف" is 48000 and "1.2 مليون" 1200000.
-_CURRENCY: Final = re.compile(r"ريالا?ت?|ر\.\s?س\.?|﷼|SAR|SR\b", re.IGNORECASE)
-_SCALE: Final = re.compile(r"(\d+(?:[.\u066b]\d+)?)\s*(ألف|آلاف|الف|مليون|ملايين)")
+# Not inside a dual: «ريالان»/«ريالين» are counts of 2 (P-20).
+_CURRENCY: Final = re.compile(r"ريال(?!ان|ين)(?:ات|\u0627)?|ر\.\s?س\.?|﷼|SAR|SR\b", re.IGNORECASE)
+_SCALE: Final = re.compile(r"(\d+(?:[.\u066b]\d+)?)\s*(ألف|آلاف|الاف|الف|مليون|ملايين)")
 _SCALES: Final = {
     "ألف": 1_000,
     "آلاف": 1_000,
     "الف": 1_000,
+    "الاف": 1_000,
     "مليون": 1_000_000,
     "ملايين": 1_000_000,
 }
 
 
 def _scaled(match: re.Match[str]) -> str:
-    value = float(match.group(1).replace("\u066b", ".")) * _SCALES[match.group(2)]
-    return f"{value:.2f}"
+    # Exact, as text (no float: a long number stays whole, «1.2 مليون» stays 1200000).
+    zeros = len(str(_SCALES[match.group(2)])) - 1
+    whole, _, fraction = match.group(1).replace("\u066b", ".").partition(".")
+    fraction = fraction.ljust(zeros, "0")
+    rest = fraction[zeros:]
+    return whole + fraction[:zeros] + (f".{rest}" if rest else "")
 
 
 def numbers_in(text: str) -> set[str]:
@@ -348,8 +356,10 @@ def numbers_in(text: str) -> set[str]:
     left out."""
     # Currency words go first: glued to the digits (48,000 directly followed by the riyal word)
     # they would defeat the word boundary of the thousands separator rule (CodeRabbit #41).
-    plain = _CURRENCY.sub(" ", _CITATION.sub(" ", text.translate(_ARABIC_DIGITS)))
-    plain = _SCALE.sub(_scaled, _GROUPED.sub("", plain))
+    # A currency word ends a number in words: «مئة ريال وعشرون يوما» is 100 and 20 (" | ").
+    plain = _CURRENCY.sub(" | ", _CITATION.sub(" ", text.translate(_ARABIC_DIGITS)))
+    # Number words become digits (P-20, F-133): «خمسون ألف» is 50000, «عقدان» is 2.
+    plain = _SCALE.sub(_scaled, spell_digits(_GROUPED.sub("", plain)))
     found = set()
     for match in _NUMBER.finditer(plain):
         value = match.group(0).replace("\u066b", ".")
