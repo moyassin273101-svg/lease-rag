@@ -75,3 +75,13 @@ sets `E2E_CHAT_MODEL=fake`, so there a 503 fails both scenarios instead of skipp
 - Every test fails if the page requests anything outside `localhost` / `127.0.0.1`.
 - Traces and screenshots are kept only for failing tests, in `test-results/`, which is git-ignored.
   Do not attach them to issues or pull requests.
+
+## Agentic chat results (P-19)
+
+`e2e/agentic.spec.ts` runs only with `E2E_CHAT_MODEL=fake_tools`, against an API started with
+`LEASE_LLM_PROVIDER=fake_tools` (development and test only). The fake model calls a fixed tool
+for three questions (`E2E_TOOL_QUESTIONS` in `src/lease_rag/providers/fake.py`):
+«اعرض كل عقودي» (list), «كم عدد عقودي؟» (count), «ما متوسط الإيجار السنوي لعقودي؟»
+(aggregate). The tools run for real on the synthetic seed; the scenarios check the `results`
+events for `E2E_USER_A`.
+

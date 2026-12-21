@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from lease_rag.chat.grounding import NO_INFORMATION
 from lease_rag.chat.tools import MAX_TOOL_CALLS
 from lease_rag.ports.llm import ChatTurn, Delta, StreamEvent, ToolCall, ToolCalls, Usage
-from lease_rag.providers.fake import FakeToolProvider
+from lease_rag.providers.fake import E2E_TOOL_QUESTIONS, FakeToolProvider
 
 HEAD: Final = {"Origin": ORIGIN}
 CITY_A: Final = {f"SYN-{n:04d}" for n in range(1, 6)}
@@ -49,7 +49,7 @@ class Answers:
     async def stream(
         self, turns: Sequence[ChatTurn], max_tokens: int, tools: Any = None
     ) -> AsyncIterator[StreamEvent]:
-        if tools and not any(t.role == "tool" for t in turns):
+        if tools and not any(t.is_tool for t in turns):
             yield ToolCalls(
                 tuple(
                     ToolCall(f"call_{n}", name, json.dumps(args))
@@ -80,7 +80,7 @@ def named(response: Any, name: str) -> list[Any]:
 
 
 def tool_outputs(model: Recording) -> list[str]:
-    return [t.content for turns, _ in model.calls for t in turns if t.role == "tool"]
+    return [t.content for turns, _ in model.calls for t in turns if t.is_tool]
 
 
 def scripted(*calls: tuple[str, dict[str, Any]]) -> Recording:
@@ -327,3 +327,15 @@ def test_read_all_totals_are_audited_beyond_the_rows_shown(make_client: Any, own
     assert len(shown) == 1
     # Every contract counted is audited, not only the rows returned (CodeRabbit #41).
     assert len({r["target_id"] for r in counted}) == result["summary"]["count"]
+
+
+def test_the_e2e_fake_answers_its_three_questions_with_results(make_client: Any) -> None:
+    # LEASE_LLM_PROVIDER=fake_tools (frontend/e2e/agentic.spec.ts): list, count, aggregate.
+    model = FakeToolProvider(by_question=E2E_TOOL_QUESTIONS)
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        seen = {q: named(ask(client, q), "results") for q in E2E_TOOL_QUESTIONS}
+    (listing,), (count,), (aggregate,) = seen.values()
+    assert sorted(r["contract_number"] for r in listing["rows"]) == sorted(CITY_A)
+    assert count["summary"] == {"count": len(CITY_A)}
+    assert aggregate["summary"] == {"op": "avg", "value": None, "contracts_with_rent": 0}

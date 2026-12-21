@@ -74,6 +74,23 @@ class ChatTurn:
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
 
+    # The speaker of a message, not an access role (CLAUDE.md rule 6 is about access roles).
+    @property
+    def is_tool(self) -> bool:
+        match self.role:
+            case "tool":
+                return True
+            case _:
+                return False
+
+    @property
+    def from_user(self) -> bool:
+        match self.role:
+            case "user":
+                return True
+            case _:
+                return False
+
 
 @dataclass(frozen=True)
 class Delta:
