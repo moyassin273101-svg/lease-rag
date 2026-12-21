@@ -345,6 +345,16 @@ class ToolSession:
             return await self._get(tx, args.ref)
         assert isinstance(args, ListArgs | CountArgs | AggregateArgs)  # noqa: S101
         filters = await self._filters(tx, args.filters)
+        # The normalized filters lead the result (Architect, #41): a value the user named and the
+        # model repeats ("after 2030") is grounded by the tool result itself.
+        return _applied(filters, args.filters) + await self._facts(tx, args, filters)
+
+    async def _facts(
+        self,
+        tx: UserTransaction,
+        args: "ListArgs | CountArgs | AggregateArgs",
+        filters: FactFilters,
+    ) -> str:
         if isinstance(args, ListArgs):
             rows, _ = await contract_facts(
                 tx, self.principal, filters, args.sort, args.limit, audit_totals=False
@@ -459,6 +469,38 @@ class ToolSession:
         text = "\n".join(f"{name}: {value} (صفحة {page})" for name, value, page in fields)
         detail = self._source(contract_id, source.contract_number, source.city_name, 0, text)
         return _data([detail])
+
+
+_FILTER_NAMES: Final = (
+    ("status", "الحالة"),
+    ("start_from", "البداية من"),
+    ("start_to", "البداية حتى"),
+    ("end_from", "النهاية من"),
+    ("end_to", "النهاية حتى"),
+    ("rent_min", "الإيجار من"),
+    ("rent_max", "الإيجار حتى"),
+)
+
+
+def _applied(filters: FactFilters, asked: Filters) -> str:
+    """The filters as applied, normalized (dates ISO, Hijri converted, amounts as numbers)."""
+    parts = []
+    for name, label in _FILTER_NAMES:
+        value = getattr(filters, name)
+        if value is not None:
+            shown = _number(value) if isinstance(value, float | int) else str(value)
+            parts.append(f"{label}: {shown}")
+    for label, text in (
+        ("المدينة", asked.city),
+        ("المستأجر", asked.tenant),
+        ("الوحدة", asked.property),
+    ):
+        if text is not None:
+            parts.append(f"{label}: {text}")
+    status = "" if filters.status is not None else "الحالة: كل الحالات"
+    if status:
+        parts.insert(0, status)
+    return "المرشحات المطبقة: " + ("، ".join(parts) or "لا شيء") + "\n"
 
 
 def _data(blocks: Sequence[Source]) -> str:

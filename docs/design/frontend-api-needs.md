@@ -304,7 +304,7 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
 - `summary`: count → `{"count"}`; aggregate → `{"op", "value", "contracts_with_rent"}`. The
   count covers every matching contract, also when `rows` holds only the first 50.
 - `citations` entries may have `page: null` (a row of a list, not a page of a passage).
-- A sentence with a number found in no tool result (nor the question) is dropped before it
+- A sentence with a number found in no tool result is dropped before it
   streams, like an uncited sentence; with nothing left the answer is the "no information"
   sentence. `ungrounded_numbers` is an internal count for evaluation and audit: the client
   validates it as an integer and never shows it (F-130).

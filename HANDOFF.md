@@ -175,6 +175,10 @@ Newest first. One entry per executed prompt.
   test only, refused like `fake`): the tool-calling fake with three scripted e2e questions;
   `frontend/e2e/agentic.spec.ts` checks one `results` event per kind (list, count, aggregate)
   in its own CI step (DB twin: `test_the_e2e_fake_answers_its_three_questions_with_results`).
+- Architect decision 2 on #41: numbers of the question are no longer known; each list, count
+  and aggregate result starts with the normalized filters it applied («المرشحات المطبقة: …»),
+  so an echoed filter value is grounded by the tool result. Tests: «هل الإيجار 50,000؟» →
+  the 50,000 sentence is dropped; «بعد 2030» passes via the echoed `النهاية من: 2030-01-01`.
 - CI fixes: Semgrep `lease-rag-role-name-check` matched `ChatTurn.role == "tool"` (a message
   speaker, not an access role) — now `ChatTurn.is_tool` / `from_user`. The e2e API refused to
   start since #40: compose passes `LEASE_LLM_MODEL=""` when unset; empty `LEASE_LLM_*` now mean
@@ -1350,3 +1354,4 @@ Newest first. One entry per executed prompt.
 | F-127 | Medium | Local test 2026-12-20: the database test suite deletes sessions and grants after every test and ran against the same database as a running demo, so the project lead was sent to the login page at every click. Nothing stopped the suite from running against any database it could reach | **Fixed** (`fix/test-db-guard`): the suite refuses a database without the superuser-set marker `lease.test_database = on` (`scripts/dev/mark-test-db.sh`), checked on the first connection before any reset; CI marks its own database; README "Run a demo" (own compose project); E2E 18 |
 | F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Resolved 2026-12-20 — #37 built the route as assumed (200 `{must_change_password}`, one 401, 429 with Retry-After); the form uses it, and the change-password step of #37 is in the branded shell |
 | F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |
+| F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Open — next prompt: normalize Arabic number words before comparing |
