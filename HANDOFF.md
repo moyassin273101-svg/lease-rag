@@ -135,6 +135,12 @@ Newest first. One entry per executed prompt.
 - Merged main after #41 (2026-12-21): `results` is shown where it arrives in the stream, after
   text streamed before it (§5 of main). `done.ungrounded_numbers` never shown (F-130). Update 2026-12-21: #41 made it an integer count;
   the field is accepted with any value and ignored (a bad value never fails the answer).
+- After #41 (f6e2231) merged: `agentic.spec.ts` + `agentic-ui.spec.ts` together on compose project
+  `lease-rag-e2e` with `LEASE_LLM_PROVIDER=fake_tools`, `E2E_CHAT_MODEL=fake_tools`: 6 passed.
+  `agentic-ui.spec.ts` allows extra `SYN-E2E-` contracts like `agentic.spec.ts`. CI runs only
+  `agentic.spec.ts` in the fake_tools step (`.github/` is outside this prompt's scope).
+- `Admin.test.tsx` «the confirmation step keeps focus inside…» failed once in CI: each focus
+  check now awaits the focus change (`findByRole`, `vi.waitFor`); 10/10 local runs passed.
 - `frontend/e2e/agentic-ui.spec.ts` (skipped unless `E2E_CHAT_MODEL=fake_tools`): list table with
   city_a's five contracts and links, count «٥», aggregate «—» with its label. Not yet passing
   anywhere: on #41's head `b84464d`, `src/lease_rag/config.py:120` still allows only

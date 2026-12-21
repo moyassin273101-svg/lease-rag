@@ -5,7 +5,8 @@
 // screen: table, count, aggregate. Skipped unless E2E_CHAT_MODEL=fake_tools.
 import { expect, signIn, test, userFrom } from './support'
 
-// city_a reads SYN-0001..SYN-0005 (any status); no other city's contract may appear.
+// city_a reads SYN-0001..SYN-0005 (any status) and any SYN-E2E- contract another spec created in
+// its city (as in agentic.spec.ts); no other city's contract may appear.
 const CITY_A = ['SYN-0001', 'SYN-0002', 'SYN-0003', 'SYN-0004', 'SYN-0005']
 const ANSWER = 'النتائج معروضة في الجدول [1].'
 
@@ -30,12 +31,14 @@ test.describe('P-23F: agentic results on the chat screen', () => {
   }) => {
     await ask(page, 'اعرض كل عقودي')
     const table = page.getByRole('table')
-    await expect(table.locator('caption')).toContainText('العقود المطابقة: ٥ عقود')
+    await expect(table.locator('caption')).toContainText('العقود المطابقة: ')
     await expect(table.getByRole('columnheader')).toHaveCount(6)
-    const numbers = await table.getByRole('rowheader').getByRole('link').allInnerTexts()
-    expect(numbers.map((text) => text.trim()).sort()).toEqual(CITY_A)
+    const numbers = (await table.getByRole('rowheader').getByRole('link').allInnerTexts()).map(
+      (text) => text.trim(),
+    )
+    expect(numbers.filter((n) => !n.startsWith('SYN-E2E-')).sort()).toEqual(CITY_A)
     await expect(table.locator('.badge').first()).toBeVisible()
-    await expect(page.locator('.visually-hidden[role="status"]')).toHaveText('٥ عقود')
+    await expect(page.locator('.visually-hidden[role="status"]')).toContainText(/[٠-٩]/)
 
     await table.getByRole('link', { name: 'SYN-0001' }).click()
     await expect(page).toHaveURL(/\/contracts\/[0-9a-f-]{36}$/)
@@ -43,7 +46,11 @@ test.describe('P-23F: agentic results on the chat screen', () => {
 
   test('count: one highlighted number', async ({ page }) => {
     await ask(page, 'كم عدد عقودي؟')
-    await expect(page.locator('.chat-result__value')).toHaveText('٥')
+    // At least city_a's five seed contracts (more when another spec added one).
+    const value = await page.locator('.chat-result__value').innerText()
+    expect(value).toMatch(/^[٠-٩]+$/)
+    const western = value.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    expect(Number(western)).toBeGreaterThanOrEqual(5)
     await expect(page.getByText('عدد العقود المطابقة', { exact: true })).toBeVisible()
   })
 
