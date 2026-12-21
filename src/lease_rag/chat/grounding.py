@@ -328,7 +328,8 @@ _ARABIC_DIGITS: Final = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹"
 _GROUPED: Final = re.compile(r"(?<=\d)[,٬](?=\d{3}\b)")
 _NUMBER: Final = re.compile(r"\d+(?:[.\u066b]\d+)?")
 # Currency words and signs are removed; "48 ألف" is 48000 and "1.2 مليون" 1200000.
-_CURRENCY: Final = re.compile(r"ريالا?ت?|ر\.\s?س\.?|﷼|SAR|SR\b", re.IGNORECASE)
+# Not inside a dual: «ريالان»/«ريالين» are counts of 2 (P-20).
+_CURRENCY: Final = re.compile(r"ريال(?!ان|ين)(?:ات|\u0627)?|ر\.\s?س\.?|﷼|SAR|SR\b", re.IGNORECASE)
 _SCALE: Final = re.compile(r"(\d+(?:[.\u066b]\d+)?)\s*(ألف|آلاف|الاف|الف|مليون|ملايين)")
 _SCALES: Final = {
     "ألف": 1_000,
