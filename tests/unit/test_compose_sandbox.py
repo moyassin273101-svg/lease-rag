@@ -156,6 +156,7 @@ def test_p19_only_the_api_gets_the_chat_model_settings_and_the_key_is_never_writ
         "LEASE_LLM_TIMEOUT_SECONDS": "${LEASE_LLM_TIMEOUT_SECONDS:-60}",
         "LEASE_LLM_MAX_TOKENS": "${LEASE_LLM_MAX_TOKENS:-600}",
         "LEASE_LLM_ZERO_DATA_RETENTION": "${LEASE_LLM_ZERO_DATA_RETENTION:-true}",
+        "LEASE_LLM_TOOLS": "${LEASE_LLM_TOOLS:-true}",
         "LEASE_LLM_API_KEY": "${LEASE_LLM_API_KEY:-}",
     }
     for name, service in services().items():

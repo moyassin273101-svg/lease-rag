@@ -484,6 +484,18 @@ jobs:
           # The stack has a chat model: a 503 from POST /api/chat fails scenarios 8 and 17 (F-126).
           E2E_CHAT_MODEL: fake
         run: npm run test:e2e
+      - name: Playwright, agentic chat results (e2e/agentic.spec.ts)
+        # P-19: the API restarted with the tool-calling fake (development and test only), which
+        # calls a fixed tool for three known questions; one scenario per kind of results event.
+        working-directory: frontend
+        env:
+          E2E_USER_A: city_a
+          E2E_CHAT_MODEL: fake_tools
+        run: |
+          set -euo pipefail
+          (cd .. && LEASE_LLM_PROVIDER=fake_tools \
+            docker compose --env-file .env.dev --profile api up --detach --wait api)
+          npx playwright test e2e/agentic.spec.ts
       - name: Playwright, password login (e2e/password.spec.ts)
         # One step, so the temporary password stays in a shell variable: never printed, never a
         # step output. It is synthetic and lives only in this runner's throwaway database.

@@ -14,7 +14,15 @@ from typing import Any, ClassVar
 
 import pytest
 
-from lease_rag.ports.llm import ChatModel, ChatModelUnavailable, ChatTurn, Delta, Usage
+from lease_rag.ports.llm import (
+    ChatModel,
+    ChatModelUnavailable,
+    ChatTurn,
+    Delta,
+    ToolCall,
+    ToolCalls,
+    Usage,
+)
 from lease_rag.providers import openai_compatible
 from lease_rag.providers.openai_compatible import OpenAICompatibleLLM
 
@@ -321,3 +329,124 @@ def test_a_cancel_while_connecting_sends_no_request(
     asyncio.run(cancel_while_connecting())
     time.sleep(0.2)
     assert Stub.seen == []
+
+
+# ------------------------------------------------------------------ P-19 tool calls
+def _tool_delta(index: int, **fields: Any) -> bytes:
+    function = {k: v for k, v in fields.items() if k in ("name", "arguments")}
+    call: dict[str, Any] = {"index": index, "function": function}
+    if "id" in fields:
+        call["id"] = fields["id"]
+    return chunk({"choices": [{"delta": {"tool_calls": [call]}}]})
+
+
+def test_tool_calls_are_assembled_from_fragments(server: str) -> None:
+    Stub.plans = [
+        {
+            "lines": [
+                _tool_delta(0, id="call_a", name="count_contracts", arguments='{"filt'),
+                _tool_delta(1, id="call_b", name="search_passages", arguments='{"query":'),
+                _tool_delta(0, arguments='ers":{}}'),
+                _tool_delta(1, arguments='"تأمين"}'),
+                chunk({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                chunk({"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 9}}),
+                DONE,
+            ]
+        }
+    ]
+    tools = [{"type": "function", "function": {"name": "count_contracts", "parameters": {}}}]
+    llm = model(server)
+    assert llm.supports_tools is True
+
+    async def run() -> list[object]:
+        return [e async for e in llm.stream([ChatTurn("user", "كم؟")], 50, tools=tools)]
+
+    events = asyncio.run(run())
+    assert events == [
+        ToolCalls(
+            (
+                ToolCall("call_a", "count_contracts", '{"filters":{}}'),
+                ToolCall("call_b", "search_passages", '{"query":"تأمين"}'),
+            )
+        ),
+        Usage(50, 9),
+    ]
+    body = Stub.seen[0]["body"]
+    assert body["tools"] == tools
+    assert body["tool_choice"] == "auto"
+
+
+def test_tool_turns_are_sent_in_the_openai_shape() -> None:
+    call = ToolCall("call_a", "count_contracts", "{}")
+    turns = [
+        ChatTurn("user", "كم؟"),
+        ChatTurn("assistant", "", tool_calls=(call,)),
+        ChatTurn("tool", "نتيجة", tool_call_id="call_a"),
+    ]
+    body = json.loads(model("https://llm.example.test/v1")._body(turns, 10))
+    assert "tools" not in body
+    assert body["messages"][1] == {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "call_a",
+                "type": "function",
+                "function": {"name": "count_contracts", "arguments": "{}"},
+            }
+        ],
+    }
+    assert body["messages"][2] == {"role": "tool", "tool_call_id": "call_a", "content": "نتيجة"}
+
+
+def test_provider_extra_content_of_a_call_goes_back_unchanged(server: str) -> None:
+    extra = {"google": {"thought_signature": "c2lnbmF0dXJl"}}
+    call = {"index": 0, "id": "call_a", "function": {"name": "count_contracts", "arguments": "{}"}}
+    Stub.plans = [
+        {
+            "lines": [
+                chunk({"choices": [{"delta": {"tool_calls": [{**call, "extra_content": extra}]}}]}),
+                chunk({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                DONE,
+            ]
+        }
+    ]
+    llm = model(server)
+
+    async def run() -> list[object]:
+        return [e async for e in llm.stream([ChatTurn("user", "x")], 50, tools=[])]
+
+    (calls, _usage) = asyncio.run(run())
+    assert isinstance(calls, ToolCalls)
+    turn = ChatTurn("assistant", "", tool_calls=calls.calls)
+    body = json.loads(llm._body([turn], 10))
+    assert body["messages"][0]["tool_calls"][0]["extra_content"] == extra
+
+
+def test_parallel_calls_at_the_same_index_stay_separate(server: str) -> None:
+    Stub.plans = [
+        {
+            "lines": [
+                _tool_delta(
+                    0, id="a", name="count_contracts", arguments='{"filters":{"city":"x"}}'
+                ),
+                _tool_delta(
+                    0, id="b", name="count_contracts", arguments='{"filters":{"city":"y"}}'
+                ),
+                chunk({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                DONE,
+            ]
+        }
+    ]
+    llm = model(server)
+
+    async def run() -> list[object]:
+        return [e async for e in llm.stream([ChatTurn("user", "x")], 50, tools=[])]
+
+    calls = asyncio.run(run())[0]
+    assert calls == ToolCalls(
+        (
+            ToolCall("a", "count_contracts", '{"filters":{"city":"x"}}'),
+            ToolCall("b", "count_contracts", '{"filters":{"city":"y"}}'),
+        )
+    )

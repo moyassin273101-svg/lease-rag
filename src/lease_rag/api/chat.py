@@ -8,16 +8,18 @@ model is never called inside it. Nothing of the conversation is stored: the clie
 recent turns, and only audit rows and limit counters are written.
 
 Grounding: the model gets the system prompt of ``lease_rag.chat.grounding``, the retrieved
-passages as delimited data, and the recent turns. It gets no tools, no SQL, no credentials and no
-other contract. Its answer passes ``CitationStream``: nothing is sent before the first valid
-citation, citations outside the retrieved passages are removed, and an answer with none becomes
-the "no information" sentence.
+passages as delimited data, and the recent turns; or, for a model with ``supports_tools`` (P-19),
+the fixed tools of ``lease_rag.chat.tools``, each run in the caller's own transaction. It never
+gets SQL, credentials or a contract the caller may not read. Its answer passes
+``CitationStream``: nothing is sent before the first valid citation, citations outside the
+retrieved passages are removed, and an answer with none becomes the "no information" sentence.
 
 Events (``text/event-stream``, ``Cache-Control: no-store``):
 
 - ``delta``      ``{"text": "..."}`` — a piece of the answer;
 - ``citations``  ``[{"contract_id", "contract_number", "city_name", "page", "snippet"}]``;
-- ``done``       ``{"request_id": "..."}``;
+- ``results``    (agentic path) the rows and summary of a list, count or aggregate tool;
+- ``done``       ``{"request_id": "..."}``, plus ``ungrounded_numbers`` on the agentic path;
 - ``error``      ``{"code", "message", "request_id"}`` — neutral; the stream ends.
 
 No prompt, passage, answer or question is logged or audited (CLAUDE.md rule 11).
@@ -42,12 +44,14 @@ from lease_rag.api.search import query_vector, tuning
 from lease_rag.chat.grounding import (
     NO_INFORMATION,
     SYSTEM_PROMPT,
+    TOOLS_SYSTEM_PROMPT,
     CitationStream,
     Source,
     neutralize,
     trim_passage,
     user_message,
 )
+from lease_rag.chat.tools import TOOL_SPECS, ToolSession
 from lease_rag.config import Settings
 from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure.db import Database
@@ -68,6 +72,7 @@ from lease_rag.ports.llm import (
     ChatTurn,
     Delta,
     StreamEvent,
+    ToolCalls,
     Usage,
 )
 from lease_rag.search.text import query_terms, snippet
@@ -189,6 +194,44 @@ async def chat(
         await audit(tx, "request.rate_limited", "denied", "chat_in_flight")
         return _too_many(5)
 
+    if getattr(model, "supports_tools", False):
+        # P-19: the model chooses the tools; each runs in its own transaction of the caller.
+        embedder = request.app.state.embedder
+        embed_timeout = settings.search_embed_timeout_seconds
+
+        async def embed(text: str) -> str | None:
+            return await query_vector(embedder, text, embed_timeout)
+
+        session = ToolSession(
+            request.app.state.database,
+            context.principal,
+            embed,
+            tuning(settings),
+            settings.chat_passages,
+        )
+        earlier = body.messages[:-1][-settings.chat_history_turns :]
+        if not settings.chat_history_turns:
+            earlier = []
+        question = body.messages[-1].content
+        agent_turns = [ChatTurn("system", TOOLS_SYSTEM_PROMPT)]
+        agent_turns += [ChatTurn(t.speaker, neutralize(t.content)) for t in earlier]
+        agent_turns.append(ChatTurn("user", neutralize(question)))
+        return StreamingResponse(
+            _agent_answer(
+                request.app.state.database,
+                context.principal.user_id,
+                model,
+                agent_turns,
+                session,
+                question,
+                settings.chat_answer_timeout_seconds,
+                request.app.state.chat_max_tokens,
+                request_id_var.get(),
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
     query = search_query(body.messages)
     terms = query_terms(query)
     vector = asyncio.ensure_future(
@@ -299,6 +342,116 @@ async def _answer(
         if tokens is None:
             prompt_chars = sum(len(turn.content) for turn in turns) if stream is not None else 0
             tokens = (prompt_chars + sent_chars) // _CHARS_PER_TOKEN
+        settle = asyncio.ensure_future(_settle(database, user_id, tokens))
+        _SETTLING.add(settle)
+        settle.add_done_callback(_SETTLING.discard)
+        if stream is not None:
+            await _close(stream)
+        await asyncio.shield(settle)
+
+
+def _citation(source: Source, terms: list[str]) -> dict[str, Any]:
+    return {
+        "contract_id": str(source.contract_id),
+        "contract_number": source.contract_number,
+        "city_name": source.city_name,
+        "page": source.page if source.page else None,
+        "snippet": snippet(source.text, terms).text,
+    }
+
+
+def _failed(error: Exception, request_id: str) -> bytes:
+    code = "timeout" if isinstance(error, TimeoutError) else "model_unavailable"
+    logger.warning("chat answer failed: %s", code)
+    return sse(
+        "error",
+        {"code": code, "message": "The answer could not be completed", "request_id": request_id},
+    )
+
+
+async def _agent_answer(
+    database: Database,
+    user_id: UUID,
+    model: ChatModel,
+    turns: list[ChatTurn],
+    session: ToolSession,
+    question: str,
+    timeout: float,
+    max_tokens: int,
+    request_id: str,
+) -> AsyncIterator[bytes]:
+    """The agentic answer (P-19): rounds of model output; a round that ends in tool calls runs
+    them (at most ``MAX_TOOL_CALLS`` per question) and appends their results as tool turns; the
+    last round is the answer, checked by ``CitationStream`` over every source the tools gave."""
+    tokens = 0  # reported by the provider, or estimated, per finished round
+    # The round in progress: its estimate in characters until it reports Usage (then None),
+    # so a round cut short is still counted and a reported one never twice (CodeRabbit #41).
+    open_chars: int | None = None
+    stream: AsyncIterator[StreamEvent] | None = None
+    try:
+        # Tool results only, not the question (Architect, #41): "هل الإيجار 50,000؟" must not
+        # ground a 50,000 the contract does not hold. Filters are echoed in the results instead.
+        known: list[str] = session.outputs
+        check = CitationStream(session.sources, known)
+        deadline = asyncio.get_running_loop().time() + timeout
+        shown_results = 0
+        try:
+            while True:
+                tools = None if session.exhausted else TOOL_SPECS
+                open_chars = sum(len(turn.content) for turn in turns)
+                stream = model.stream(turns, max_tokens, tools=tools)  # type: ignore[call-arg]
+                calls: ToolCalls | None = None
+                while True:
+                    async with asyncio.timeout_at(deadline):
+                        event = await anext(stream, None)
+                    if event is None:
+                        break
+                    if isinstance(event, Delta):
+                        if open_chars is not None:
+                            open_chars += len(event.text)
+                        text = check.feed(event.text)
+                        if text:
+                            yield sse("delta", {"text": text})
+                    elif isinstance(event, ToolCalls):
+                        calls = event
+                        if open_chars is not None:
+                            open_chars += sum(len(c.arguments) for c in event.calls)
+                    elif isinstance(event, Usage):
+                        open_chars = None
+                        tokens += event.prompt_tokens + event.completion_tokens
+                await _close(stream)
+                stream = None
+                if open_chars is not None:
+                    tokens += open_chars // _CHARS_PER_TOKEN
+                    open_chars = None
+                if calls is None or not calls.calls:
+                    break
+                # Text before a tool call is not the answer: start the check again unless a
+                # sentence was already sent.
+                if not check.released:
+                    check = CitationStream(session.sources, known)
+                turns.append(ChatTurn("assistant", "", tool_calls=calls.calls))
+                for call in calls.calls:
+                    async with asyncio.timeout_at(deadline):
+                        output = await session.run(call.name, call.arguments)
+                    turns.append(ChatTurn("tool", output, tool_call_id=call.id))
+                for result in session.results[shown_results:]:
+                    yield sse("results", result)
+                shown_results = len(session.results)
+        except (ChatModelUnavailable, TimeoutError) as error:
+            yield _failed(error, request_id)
+            return
+        rest, cited = check.finish()
+        if rest:
+            yield sse("delta", {"text": rest})
+        terms = query_terms(question)
+        yield sse("citations", [_citation(s, terms) for s in cited if s.contract_id is not None])
+        # A count only (no values): sentences dropped for a number found in no tool result.
+        yield sse("done", {"request_id": request_id, "ungrounded_numbers": check.ungrounded})
+    finally:
+        # As in _answer: the settlement is scheduled before any await.
+        if open_chars is not None:
+            tokens += open_chars // _CHARS_PER_TOKEN
         settle = asyncio.ensure_future(_settle(database, user_id, tokens))
         _SETTLING.add(settle)
         settle.add_done_callback(_SETTLING.discard)

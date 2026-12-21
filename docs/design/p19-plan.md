@@ -77,8 +77,30 @@ city name), `start_date` and `end_date` ranges (`from`, `to`, ISO or Hijri `YYYY
   used (contract number, city, link). A new SSE event `results` carries the rows of list tools
   so the frontend can render a table (frontend-api-needs.md §5).
 - **Numbers:** every number in the final answer (Arabic or Latin digits, amounts with separators)
-  must appear in the tool results or the question; otherwise the `done` event carries
-  `ungrounded_numbers: true` and the number is not shown as verified (flag, not silent).
+  must appear in the tool results (Arabic-Indic digits, separators, currency
+  words and "ألف"/"مليون" normalized). **Architect decision (#41):** a sentence with any other
+  number is dropped server-side before it streams, like an uncited sentence; if nothing
+  remains, the fixed no-information answer is sent. `done.ungrounded_numbers` is only the count
+  of such sentences (no values), for the eval and audit. The question is **not** known
+  (Architect, #41: "هل الإيجار 50,000؟" must not ground 50,000); instead every list, count and
+  aggregate result starts with the normalized filters it applied («المرشحات المطبقة: النهاية
+  من: 2030-01-01 …»), so a filter value the user named is grounded by the tool result. Numbers
+  written as words are not checked yet (F-133).
+
+### As built (PR-B)
+
+- `ChatModel.stream(..., tools=)` and a `ToolCalls` event (`lease_rag.ports.llm`); the
+  OpenAI-compatible adapter sends `tools` / `tool_choice: "auto"` and assembles streamed
+  `tool_calls` fragments by index. A model with `supports_tools` gets the agentic path; others
+  (and the CI fake `FakeProvider`) keep the P-17 pre-search path unchanged.
+- `lease_rag.chat.tools.ToolSession`: one per question; each tool call runs in its own
+  `user_transaction` of the caller (RLS); every source a tool returns is numbered `[n]` and
+  its ref is `cn`. Totals of count and aggregate come from window aggregates of the same
+  single, parameterized statement as the rows (`contract_facts`), computed before the limit.
+- Round loop in `api/chat.py` (`_agent_answer`): tools are offered until 4 calls are used, then
+  not at all; one deadline for the whole question; tokens of every round are counted.
+- Tests: `tests/db/test_api_chat_tools.py` (10), `tests/unit/test_chat_tools.py`, tool-call
+  cases in `tests/unit/test_openai_compatible.py`. Doubles: `FakeToolProvider`.
 
 ### Tests (FakeProvider with scripted tool calls; no network in CI)
 

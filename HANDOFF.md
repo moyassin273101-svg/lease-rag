@@ -119,6 +119,71 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### P-19 PR-B — agentic tools (the model chooses the tool) — 2026-12-21
+- Branch `feat/p19-agentic-tools`, stacked on PR-A (`feat/p19-live-model`). Plan: `docs/design/p19-plan.md` §B ("As built").
+- Native tool calling in the OpenAI-compatible adapter (`tools`, streamed `tool_calls`,
+  `ToolCalls` event; the provider's per-call `extra_content` — Gemini's thought signature — is
+  sent back unchanged, else the provider answers 400). Five tools in `lease_rag.chat.tools`
+  (search_passages, list_contracts, count_contracts, aggregate_rent, get_contract): strict
+  pydantic schemas (`extra="forbid"`), city names matched against the user's cities only, Hijri
+  and Arabic-digit dates, refs `cN` per question (no database ID reaches the model), at most 4
+  calls, each call in the caller's own transaction under RLS, read_all audited (`chat`).
+  One literal parameterized statement gives rows and totals (window aggregates).
+- SSE: new `results` event; `done` carries `ungrounded_numbers` (frontend-api-needs.md §5).
+  A model without `supports_tools` (CI `FakeProvider`) keeps the P-17 path; E2E unchanged.
+- Tests: `tests/db/test_api_chat_tools.py` (10: cross-city, foreign refs, read_all audit, call
+  limit, schema rejection, injection asking for tool calls, ungrounded number flag),
+  `tests/unit/test_chat_tools.py`, adapter tool-call tests. Unit 527 passed; DB suite passed
+  (one password-login test timed out on a pool connection once, passed on rerun).
+- Live (opt-in `tests/db/test_chat_agent_eval_live.py`, 30 free-form questions, gemini-2.5-flash,
+  current small seed): count 7/8 correct, list 8/8, content 5/5, no-answer 5/5, injection 4/4;
+  no leak 30/30; grounded numbers 29/30; completed 29/30 (one question failed 5 provider
+  attempts); first token median 3.9 s, max 11.4 s; median 3,584 prompt / 41 completion tokens,
+  2 model rounds per question; 5 provider errors retried. The richer before/after comes with PR-C.
+- Architect decision on #41 applied: a sentence with a number found in no tool result (nor
+  the question) is dropped before it streams; nothing left → the no-information answer;
+  `done.ungrounded_numbers` is a count only. Normalized: Arabic-Indic digits, separators,
+  currency words, "ألف"/"مليون". Tests: invented number dropped, only-invented → no
+  information, tool number in Arabic digits passes, tool date passes.
+- Causes of the first run's misses: (1) the failed question — Gemini streams parallel tool
+  calls all at `index` 0; the adapter merged them into one call with arguments `{…}{…}`, which
+  the provider rejected (400) on the next round. Fixed: a new id at a used index starts a new
+  call (unit test). (2) the "wrong" count — the answers wrote 1 and 2 as words ("عقد واحد",
+  "عقدان", "one"); the scorer looked for digits only. Scorer fixed; the answers were right.
+  Note: a number written as a word is not checked by the number rule.
+- Rerun after both fixes: count 8/8, list 8/8, content 5/5, no-answer 5/5, injection 4/4;
+  no leak 30/30, grounded 30/30, completed 30/30; first token median 2.5 s (max 4.9 s);
+  median 3,592 prompt / 40 completion tokens; 1 provider error retried.
+- CodeRabbit on #41 (16 threads): fixed — tools default to `active` (ADR-0006; `any` asks
+  for every status); strict schema types; a database failure in a tool becomes a tool error,
+  not a cut stream; a changed row gets a new source; Hijri day 30 of a 29-day month refused;
+  read_all audit of every contract counted in totals, beyond the 50 rows; `get_contract`
+  audited as `chat`; usage estimated per round; tool-call text in the estimate;
+  `LEASE_LLM_TOOLS` (default true) per model; eval scorer exact for counts and lists.
+  Answered, not changed: `page: null` and `done` in the frontend (P-23F, #43); the summary
+  is not a contract citation (it is in `results`); the raw-text number check was replaced by
+  the Architect's drop rule.
+- Live eval after these fixes (questions now name the status when they mean every status):
+  24/30 completed, all 24 correct, cited, grounded, no leak; first token median 2.3 s; median
+  3,824 prompt tokens. The last 6 (2 no-answer, 4 injection) hit HTTP 429 on every attempt
+  (provider quota); rerun with `LEASE_EVAL_FROM=25`. The previous full run (before these
+  fixes) was 30/30 on every measure.
+- For #43 (P-23F): `done.ungrounded_numbers` is now an integer count, not a list of strings;
+  #43's parser expects a list and would reject the event. To be aligned in #43.
+- Follow-up (Architect): F-130 — frontend-api-needs.md §5 states `ungrounded_numbers` is an
+  internal count, validated and never shown. `LEASE_LLM_PROVIDER=fake_tools` (development and
+  test only, refused like `fake`): the tool-calling fake with three scripted e2e questions;
+  `frontend/e2e/agentic.spec.ts` checks one `results` event per kind (list, count, aggregate)
+  in its own CI step (DB twin: `test_the_e2e_fake_answers_its_three_questions_with_results`).
+- Architect decision 2 on #41: numbers of the question are no longer known; each list, count
+  and aggregate result starts with the normalized filters it applied («المرشحات المطبقة: …»),
+  so an echoed filter value is grounded by the tool result. Tests: «هل الإيجار 50,000؟» →
+  the 50,000 sentence is dropped; «بعد 2030» passes via the echoed `النهاية من: 2030-01-01`.
+- CI fixes: Semgrep `lease-rag-role-name-check` matched `ChatTurn.role == "tool"` (a message
+  speaker, not an access role) — now `ChatTurn.is_tool` / `from_user`. The e2e API refused to
+  start since #40: compose passes `LEASE_LLM_MODEL=""` when unset; empty `LEASE_LLM_*` now mean
+  unset (fixed on #40, merged forward).
+
 ### P-19 PR-A — live chat model (compose settings, live smoke test, full chat eval) — 2026-12-21
 - Branch `feat/p19-live-model` from `main`. Plan: `docs/design/p19-plan.md` (A, B, C; three
   stacked PRs).
@@ -1289,3 +1354,4 @@ Newest first. One entry per executed prompt.
 | F-127 | Medium | Local test 2026-12-20: the database test suite deletes sessions and grants after every test and ran against the same database as a running demo, so the project lead was sent to the login page at every click. Nothing stopped the suite from running against any database it could reach | **Fixed** (`fix/test-db-guard`): the suite refuses a database without the superuser-set marker `lease.test_database = on` (`scripts/dev/mark-test-db.sh`), checked on the first connection before any reset; CI marks its own database; README "Run a demo" (own compose project); E2E 18 |
 | F-128 | Low | P-22F: the login form posts to `POST /api/auth/login` `{username, password}`, but no backend PR for the password login existed when it was built; the contract is assumed (frontend-api-needs.md §1). Until it exists the form answers «غير متاح بعد» on the 404, and the development picker stays available on a Vite development server only | Resolved 2026-12-20 — #37 built the route as assumed (200 `{must_change_password}`, one 401, 429 with Retry-After); the form uses it, and the change-password step of #37 is in the branded shell |
 | F-129 | Info | P-22F: ADR-0011 says "system font stack, no font files"; the P-22F prompt asks for self-hosted Cairo (SIL OFL). Cairo 5.3.1 woff2 subsets (Arabic, Latin; 400/600/700; about 86 KB) are vendored in `frontend/src/assets/fonts/` with `OFL.txt`, copied from the npm package `@fontsource/cairo` (download approved by the project lead in chat on 2026-12-20; not a dependency). Still nothing from a CDN | Open — Architect to amend ADR-0011 (font files allowed when vendored with their licence) |
+| F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Open — next prompt: normalize Arabic number words before comparing |
