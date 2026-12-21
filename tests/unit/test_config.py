@@ -141,3 +141,12 @@ def test_development_may_relax_transport_settings_only() -> None:
     )
     assert settings.dev_auth
     assert settings.session_cookie_secure is False
+
+
+def test_a_chat_limit_above_ten_only_in_development_and_test() -> None:
+    # F-134: the e2e and eval stacks raise the limit; a deployed API keeps 10 a minute or less.
+    for environment in ("development", "test"):
+        assert Settings(environment=environment, rate_limit_chat_per_minute=60)
+    assert Settings(environment="production", rate_limit_chat_per_minute=10)
+    with pytest.raises(ValueError, match="rate_limit_chat_per_minute"):
+        Settings(environment="production", rate_limit_chat_per_minute=11)

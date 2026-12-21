@@ -51,6 +51,16 @@ _WAITING: Final = (
     "SELECT id, contract_number FROM app.contracts "
     "WHERE contract_number = ANY($1::text[]) AND archived_at IS NULL"
 )
+# The same query finds contracts an earlier run confirmed, by their final numbers.
+_BY_NUMBER: Final = _WAITING
+
+
+class NotConfirmed(RuntimeError):
+    def __init__(self, number: str, result: str) -> None:
+        super().__init__(
+            f"contract {number} was not confirmed ({result}); nothing after it was confirmed: "
+            "rerun to continue"
+        )
 
 
 class TestDatabase(RuntimeError):
@@ -65,15 +75,25 @@ def is_test_database(rows: Sequence[Mapping[str, Any]]) -> bool:
     return any(TEST_DATABASE_ENTRY in (row["setconfig"] or ()) for row in rows)
 
 
+def check_confirmed(number: str, result: str) -> None:
+    """Stop at the first refusal (another administrator changed the contract in between): the
+    count reports only what was confirmed."""
+    if result != "ok":
+        raise NotConfirmed(number, result)
+
+
 def confirmations(
     contracts: Sequence[SyntheticContract],
     waiting: Mapping[str, UUID],
     numbers: Mapping[str, str],
     city_ids: Mapping[str, UUID],
+    confirmed: Mapping[str, UUID] | None = None,
 ) -> list[tuple[UUID, UUID, str, UUID | None]]:
     """(contract ID, city ID, contract number, ID of the renewed contract or None) in set order,
     so a renewed contract is confirmed before its renewal. Contracts not waiting any more (a
-    second run) are left out."""
+    second run) are left out; a renewed contract confirmed by an earlier run is found in
+    ``confirmed`` (final contract number -> ID)."""
+    done = confirmed or {}
     ids = {c.key: waiting.get(numbers[c.key]) for c in contracts}
     by_number = {c.contract_number: c.key for c in contracts}
     out = []
@@ -83,6 +103,8 @@ def confirmations(
             continue
         previous = contract.previous_contract_number
         renews = ids.get(by_number[previous]) if previous in by_number else None
+        if renews is None and previous is not None:
+            renews = done.get(previous)
         out.append((contract_id, city_ids[contract.city_code], contract.contract_number, renews))
     return out
 
@@ -104,7 +126,8 @@ async def _run(count: int, seed: int, scanned_every: int, shared_store: bool) ->
         await database.close()
 
     contracts = build_set(count, seed)
-    numbers, _ = await ingest_set(contracts, seed, scanned_every, shared_store)
+    final = {c.key: c.contract_number for c in contracts}
+    numbers, _ = await ingest_set(contracts, seed, scanned_every, shared_store, final)
 
     database = await Database.connect(Settings())
     confirmed = 0
@@ -113,12 +136,15 @@ async def _run(count: int, seed: int, scanned_every: int, shared_store: bool) ->
             cities = {city.code: city.id for city in await list_active_cities(tx)}
             rows = await tx.fetch(_WAITING, sorted(numbers.values()))
             waiting = {row["contract_number"]: row["id"] for row in rows}
+            rows = await tx.fetch(_BY_NUMBER, sorted(final.values()))
+            earlier = {row["contract_number"]: row["id"] for row in rows}
         for contract_id, city_id, number, renews in confirmations(
-            contracts, waiting, numbers, cities
+            contracts, waiting, numbers, cities, earlier
         ):
             # One transaction each: the database checks the permission and writes the audit.
             async with database.user_transaction(administrator) as tx:
-                await confirm_contract(tx, contract_id, city_id, number, renews)
+                result = await confirm_contract(tx, contract_id, city_id, number, renews)
+            check_confirmed(number, result)
             confirmed += 1
     finally:
         await database.close()
@@ -142,7 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(
             _run(arguments.count, arguments.seed, arguments.scanned_every, arguments.shared_store)
         )
-    except (NotDevelopment, TestDatabase) as error:
+    except (NotDevelopment, TestDatabase, NotConfirmed) as error:
         sys.stderr.write(f"{error}\n")
         return 2
     return 0

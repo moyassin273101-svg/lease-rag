@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from lease_rag.dev import demo_corpus
+from lease_rag.dev import demo_corpus, evaluation
 from lease_rag.dev.synthetic import build_set
 
 
@@ -43,3 +43,34 @@ def test_a_second_run_confirms_only_what_still_waits() -> None:
     numbers = {c.key: f"DOC-{i:016d}" for i, c in enumerate(contracts)}
     cities = {c.city_code: uuid4() for c in contracts}
     assert demo_corpus.confirmations(contracts, {}, numbers, cities) == []
+
+
+def test_a_rerun_links_a_renewal_to_a_contract_confirmed_earlier() -> None:
+    contracts = build_set(8, 19)
+    renewal = next(c for c in contracts if c.previous_contract_number is not None)
+    numbers = {c.key: f"DOC-{i:016d}" for i, c in enumerate(contracts)}
+    cities = {c.city_code: uuid4() for c in contracts}
+    # The earlier run confirmed everything but this renewal.
+    waiting = {numbers[renewal.key]: uuid4()}
+    assert renewal.previous_contract_number is not None
+    earlier = {renewal.previous_contract_number: uuid4()}
+    plan = demo_corpus.confirmations(contracts, waiting, numbers, cities, earlier)
+    assert plan == [
+        (
+            waiting[numbers[renewal.key]],
+            cities[renewal.city_code],
+            renewal.contract_number,
+            earlier[renewal.previous_contract_number],
+        )
+    ]
+
+
+def test_a_refused_confirmation_stops_the_run() -> None:
+    demo_corpus.check_confirmed("SYN-X", "ok")
+    with pytest.raises(demo_corpus.NotConfirmed, match="not_waiting"):
+        demo_corpus.check_confirmed("SYN-X", "not_waiting")
+
+
+def test_a_contract_confirmed_earlier_counts_as_loaded() -> None:
+    names = evaluation.loaded_names({"a": "DOC-1", "b": "DOC-2"}, {"a": "SYN-A"})
+    assert names == {"a": frozenset({"DOC-1", "SYN-A"}), "b": frozenset({"DOC-2"})}
