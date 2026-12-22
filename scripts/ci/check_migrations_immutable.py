@@ -48,12 +48,20 @@ def main(argv: list[str]) -> int:
     base = subprocess.run(  # noqa: S603
         [git, "merge-base", argv[1], "HEAD"], check=True, capture_output=True, text=True
     ).stdout.strip()
-    diff = subprocess.run(  # noqa: S603
-        [git, "diff", "--name-status", "-z", "--find-renames", base, "HEAD", "--", MIGRATIONS],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    try:
+        diff = subprocess.run(  # noqa: S603
+            [git, "diff", "--name-status", "-z", "--find-renames", base, "HEAD", "--", MIGRATIONS],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    except UnicodeDecodeError:
+        # Fail closed: the migrator accepts only ASCII names ([0-9]{4}_*.sql) anyway.
+        sys.stdout.write(
+            "A file name under migrations/ is not valid UTF-8; migration names must be ASCII "
+            "([0-9]{4}_name.sql).\n"
+        )
+        return 1
     found = violations(diff)
     if found:
         sys.stdout.write("Existing migrations must not change (write a new migration):\n")
