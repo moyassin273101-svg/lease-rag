@@ -74,6 +74,10 @@ function isCalendarDate(value: string): boolean {
   )
 }
 
+function isDate(value: unknown): value is string {
+  return isString(value) && isCalendarDate(value)
+}
+
 function isDateOrNull(value: unknown): value is string | null {
   return value === null || (isString(value) && isCalendarDate(value))
 }
@@ -176,6 +180,33 @@ function parseRow(value: unknown): ResultRow | null {
   }
 }
 
+const FILTER_DATES = ['start_from', 'start_to', 'end_from', 'end_to'] as const
+const FILTER_RENTS = ['rent_min', 'rent_max'] as const
+const FILTER_STATUSES = ['active', 'expired', 'renewed', 'any']
+
+/** The applied filters of a `results` event (F-135): fixed keys only, checked; not shown yet. */
+function isFilters(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return false
+  }
+  const allowed = ['status', 'cities', ...FILTER_DATES, ...FILTER_RENTS]
+  if (!Object.keys(value).every((key) => allowed.includes(key))) {
+    return false
+  }
+  const status = value['status']
+  if (!isString(status) || !FILTER_STATUSES.includes(status)) {
+    return false
+  }
+  const cities = value['cities']
+  if (cities !== undefined && !(Array.isArray(cities) && cities.every(isString))) {
+    return false
+  }
+  return (
+    FILTER_DATES.every((key) => value[key] === undefined || isDate(value[key])) &&
+    FILTER_RENTS.every((key) => value[key] === undefined || isAmount(value[key]))
+  )
+}
+
 /** A `results` event (P-19), checked field by field; anything else → null. */
 export function parseResults(data: unknown): ChatResult | null {
   if (!isRecord(data)) {
@@ -183,6 +214,13 @@ export function parseResults(data: unknown): ChatResult | null {
   }
   const tool = data['tool']
   const keys = tool === 'list_contracts' ? ['tool', 'rows'] : ['tool', 'rows', 'summary']
+  // F-135: the server's applied filters; checked, then left out of the result (not shown yet).
+  if (Object.hasOwn(data, 'filters')) {
+    if (!isFilters(data['filters'])) {
+      return null
+    }
+    keys.push('filters')
+  }
   if (!hasExactKeys(data, keys) || !Array.isArray(data['rows'])) {
     return null
   }

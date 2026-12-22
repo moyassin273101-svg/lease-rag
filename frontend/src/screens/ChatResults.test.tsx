@@ -296,6 +296,25 @@ describe('parseResults', () => {
     ).toEqual({ tool: 'aggregate_rent', rows: [], op: 'sum', value: null, contractsWithRent: 0 })
   })
 
+  it('accepts the server filters (F-135) and rejects unknown or free-text keys', () => {
+    const ok = { status: 'any', cities: ['الرياض'], end_from: '2031-01-01', rent_min: 1000 }
+    expect(parseResults({ tool: 'list_contracts', rows: [row(1)], filters: ok })).toEqual({
+      tool: 'list_contracts',
+      rows: parseResults({ tool: 'list_contracts', rows: [row(1)] })?.rows,
+    })
+    const bad = [
+      { status: 'any', tenant: 'شركة' },
+      { status: 'all' },
+      { status: 'any', end_from: '2031-13-01' },
+      { status: 'any', cities: [1] },
+      { status: 'any', rent_max: -1 },
+      'any',
+    ]
+    for (const filters of bad) {
+      expect(parseResults({ tool: 'list_contracts', rows: [], filters })).toBeNull()
+    }
+  })
+
   it('formats riyals', () => {
     expect(formatRiyal(0)).toBe('٠ ريال')
     expect(formatRiyal(1000000)).toBe('١٬٠٠٠٬٠٠٠ ريال')
