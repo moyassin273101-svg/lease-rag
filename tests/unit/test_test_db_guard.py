@@ -96,3 +96,27 @@ def test_ci_marks_its_database_before_pytest_and_the_e2e_stack_is_not_marked() -
     assert mark < next(i for i, r in enumerate(quality) if "pytest -rs" in r)
     e2e = next(steps for steps in runs.values() if any("test:e2e" in r for r in steps))
     assert not any("mark-test-db.sh" in r for r in e2e)
+
+
+EVAL_ENV: Final = {"LEASE_LIVE_AGENT_EVAL": "1", "LEASE_ENVIRONMENT": "development"}
+
+
+@pytest.mark.parametrize("environment", ["development", "test"])
+def test_show_raw_runs_in_the_live_eval_on_a_marked_test_database(environment: str) -> None:
+    env = {**EVAL_ENV, "LEASE_ENVIRONMENT": environment}
+    assert dbsupport().show_raw_refusal(env, marked=True) is None
+
+
+@pytest.mark.parametrize(
+    ("env", "marked"),
+    [
+        (EVAL_ENV, False),  # demo or dev database
+        ({**EVAL_ENV, "LEASE_ENVIRONMENT": "production"}, True),
+        ({"LEASE_LIVE_AGENT_EVAL": "1"}, True),  # no environment
+        ({"LEASE_ENVIRONMENT": "development"}, True),  # not the live eval
+    ],
+)
+def test_show_raw_is_refused_outside_the_eval_on_a_test_database(
+    env: dict[str, str], marked: bool
+) -> None:
+    assert dbsupport().show_raw_refusal(env, marked=marked) is not None

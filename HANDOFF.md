@@ -119,6 +119,16 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### Eval-only raw answer (LEASE_EVAL_SHOW_RAW) — 2026-12-22
+- Branch `feat/eval-show-raw` from `main` (#50, #52 merged). Approved by the Architect.
+- `LEASE_EVAL_SHOW_RAW=1` (live agent eval only): for a missed question it prints the model's text
+  before grounding (`RAW`) and the numbers grounding dropped (`DROPPED`). Refused unless
+  `LEASE_LIVE_AGENT_EVAL=1`, `LEASE_ENVIRONMENT` is development or test, and the database carries
+  `lease.test_database=on` at database level (`dbsupport.show_raw_refusal`, unit tests in
+  `test_test_db_guard.py`). Test code only: the API and the app never read it or log the text.
+- `LEASE_EVAL_TO=n` stops after question n, to rerun one question.
+- Grounding and the prompt are unchanged.
+
 ### F-135 — applied filters in the `results` event — 2026-12-22
 - Branch `feat/results-filters` from `main`.
 - `results` now carries `filters`, built by the server (`chat.tools.applied_filters`) from the

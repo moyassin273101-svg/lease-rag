@@ -54,6 +54,22 @@ def refusal_for_marker(marked: bool) -> str | None:
     )
 
 
+SHOW_RAW_ENVIRONMENTS: Final = frozenset({"development", "test"})
+
+
+def show_raw_refusal(env: Mapping[str, str], marked: bool) -> str | None:
+    """Why LEASE_EVAL_SHOW_RAW=1 is refused, or None. Eval-only: the live agent eval on a marked
+    test database (synthetic seed) with LEASE_ENVIRONMENT development or test. The raw model text
+    goes to the eval's stdout only; the app never sees the option."""
+    if env.get("LEASE_LIVE_AGENT_EVAL") != "1":
+        return "LEASE_EVAL_SHOW_RAW=1 runs only in the live agent eval (LEASE_LIVE_AGENT_EVAL=1)"
+    if env.get("LEASE_ENVIRONMENT") not in SHOW_RAW_ENVIRONMENTS:
+        return "LEASE_EVAL_SHOW_RAW=1 needs LEASE_ENVIRONMENT=development or test"
+    if not marked:
+        return f"LEASE_EVAL_SHOW_RAW=1 needs a test database ({_MARKER_ENTRY} at database level)"
+    return None
+
+
 def refuse_unmarked_database(
     fetch: Callable[[str], Sequence[Mapping[str, Any]]],
     close: Callable[[], None],
