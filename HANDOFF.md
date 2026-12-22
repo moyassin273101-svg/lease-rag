@@ -119,6 +119,18 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### F-136 — existing migrations are immutable (CI check) — 2026-12-22
+- Branch `chore/migrations-immutable` from `main`.
+- Finding: applied migrations were edited after they were applied (`0022_current_version.sql` in
+  6236d3f, `0024_admin_confirmation.sql` in 87a946f, review fixes of #20 and #21). The
+  development database (`lease-rag-db-1`) had the old versions; the migrator refused the changed
+  checksums, so the database could not be brought up to date and was recreated (approved by the
+  project lead, 2026-12-22: dev volume only; migrate, seed, demo corpus 40 of 40 confirmed).
+- Fix: `scripts/ci/check_migrations_immutable.py`, run in `docs-check` on pull requests. It diffs
+  the PR against its merge base and fails on any change under `migrations/` other than an added
+  file (modified, renamed, deleted). Unit tests in `tests/ci/`. Run on the history, it flags the
+  0022 edit. Rule added to the database-security skill.
+
 ### Chat limit message + applied filters (frontend) — 2026-12-22
 - Branch `feat/chat-limit-and-filters` from `main` (#44–#47 merged). Changed only `frontend/`,
   `docs/design/frontend-api-needs.md` and this entry.
@@ -1510,3 +1522,4 @@ Newest first. One entry per executed prompt.
 | F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Resolved in P-20 (`feat/p20-number-words`): number words are normalized before comparing (`chat/number_words.py`) |
 | F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |
 | F-135 | Info | Applied-filter chips on chat results: the `results` event has no filters; the normalized applied filters («المرشحات المطبقة: …») go only into the tool text for the model, so the frontend cannot show what the server applied without parsing model text (not done). Proposed: `results.filters` with only the applied keys of `status`, `city`, `start_from`, `start_to`, `end_from`, `end_to`, `rent_min`, `rent_max`, `tenant`, `property` (dates ISO, amounts numbers, as `_applied` normalizes them) | Open — backend PR adds the field and §5; then a frontend PR renders read-only chips (agentic-ui.spec.ts) |
+| F-136 | Medium | Applied migrations were edited (0022 in 6236d3f, 0024 in 87a946f): a database that applied the old files cannot migrate (checksum refused), and the schema differs between databases | **Fixed** (`chore/migrations-immutable`): CI fails a PR that modifies, renames or deletes an existing migration; rule in the database-security skill; dev DB recreated |
