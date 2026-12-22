@@ -70,6 +70,20 @@ def show_raw_refusal(env: Mapping[str, str], marked: bool) -> str | None:
     return None
 
 
+EVAL_TRANSIENT_RETRIES: Final = 2
+
+
+def eval_after_error(errors: Sequence[str], retries_done: int) -> str:
+    """What the live eval does after a failed question: "stop" on a provider 429 (quota; the run
+    ends at once and prints the resume point), "retry" a transient error at most
+    EVAL_TRANSIENT_RETRIES times, then "give_up" (the question is scored as failed)."""
+    if any("429" in error for error in errors):
+        return "stop"
+    if retries_done < EVAL_TRANSIENT_RETRIES:
+        return "retry"
+    return "give_up"
+
+
 def refuse_unmarked_database(
     fetch: Callable[[str], Sequence[Mapping[str, Any]]],
     close: Callable[[], None],

@@ -120,3 +120,17 @@ def test_show_raw_is_refused_outside_the_eval_on_a_test_database(
     env: dict[str, str], marked: bool
 ) -> None:
     assert dbsupport().show_raw_refusal(env, marked=marked) is not None
+
+
+def test_the_eval_stops_at_once_on_a_429() -> None:
+    after = dbsupport().eval_after_error
+    assert after(["ChatModelUnavailable: status 429"], 0) == "stop"
+    assert after(["ChatModelUnavailable: status 429"], 1) == "stop"
+
+
+def test_the_eval_retries_a_transient_error_at_most_twice() -> None:
+    after = dbsupport().eval_after_error
+    assert after(["ChatModelUnavailable: status 503"], 0) == "retry"
+    assert after(["ChatModelUnavailable: status 503"], 1) == "retry"
+    assert after(["ChatModelUnavailable: status 503"], 2) == "give_up"
+    assert after([], 2) == "give_up"  # an error event without an adapter error

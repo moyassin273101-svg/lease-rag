@@ -29,6 +29,7 @@ from dbsupport import (
     ENV,
     ORIGIN,
     database_is_marked,
+    eval_after_error,
     login,
     show_raw_refusal,
 )
@@ -253,8 +254,9 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any, connec
     first_question = int(os.environ.get("LEASE_EVAL_FROM", "1"))
     # LEASE_EVAL_TO=n stops after question n (1-based), e.g. LEASE_EVAL_FROM=11 LEASE_EVAL_TO=11.
     last_question = int(os.environ.get("LEASE_EVAL_TO", str(len(questions()))))
-    for q in questions()[first_question - 1 : last_question]:
-        for attempt in range(5):
+    stopped_at = 0
+    for number, q in enumerate(questions()[first_question - 1 : last_question], first_question):
+        for attempt in range(3):
             metered = Metered(hosted)
             with make_client(
                 chat_model=metered,
@@ -278,10 +280,18 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any, connec
                 total = time.perf_counter() - start
             seen = _events("".join(body))
             failed = any(e == "error" for e, _ in seen)
-            if failed and attempt < 4:
+            decision = eval_after_error(metered.errors, attempt) if failed else "done"
+            if decision == "retry":
                 retries += 1
                 time.sleep(15 * (attempt + 1))
                 continue
+            break
+        if decision == "stop":
+            # A 429 is the provider quota: stop at once, never retry in a loop.
+            stopped_at = number
+            print(  # noqa: T201
+                f"\nSTOP 429 at question {number}; resume with LEASE_EVAL_FROM={number}"
+            )
             break
         score = _score(q, seen)
         if not all(v for k, v in score.items() if k != "cited") or metered.errors:
@@ -301,6 +311,10 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any, connec
         )
         time.sleep(pause)
 
+    if not rows:
+        assert stopped_at, "no question ran"
+        return
+
     def share(kind: str | None, key: str) -> str:
         picked = [s for k, s, *_ in rows if kind is None or k == kind]
         return f"{sum(s.get(key, False) for s in picked)}/{len(picked)}"
@@ -313,7 +327,9 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any, connec
         f"all      no leak {share(None, 'no_leak')}, grounded numbers "
         f"{share(None, 'grounded')}, completed {share(None, 'completed')}"
     )
-    firsts = [r[2] for r in rows if r[2]]
+    if stopped_at:
+        print(f"stopped  429 at question {stopped_at}; resume LEASE_EVAL_FROM={stopped_at}")  # noqa: T201
+    firsts = [r[2] for r in rows if r[2]] or [0.0]
     totals = [r[3] for r in rows]
     print(  # noqa: T201
         f"latency  first token median {statistics.median(firsts):.1f}s, total median "
