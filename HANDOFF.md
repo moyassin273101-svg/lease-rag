@@ -130,6 +130,8 @@ Newest first. One entry per executed prompt.
   filters, markup city as text). `agentic-ui.spec.ts`: chip «الحالة: الكل» on each kind (fake
   asks `status: any`), plus axe on the answer with chips and table. Run with `a11y.spec.ts` on
   compose project `lease-rag-e2e` (fake_tools): 6 passed, axe none on every screen.
+- Follow-up 2026-12-22 (`fix/active-status-wording`): the active chip reads «ساري», the same
+  label as the table's status badge (one map, `STATUS_LABELS`); user-account «نشط» unchanged.
 
 ### F-135 — applied filters in the `results` event — 2026-12-22
 - Branch `feat/results-filters` from `main`.
