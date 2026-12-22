@@ -8,8 +8,16 @@ and the **Executor** (Claude Code in VS Code, this repository). Read this file f
 1. The Architect writes a numbered prompt (`P-NN`). The project lead pastes it into Claude Code.
 2. Claude Code reads `CLAUDE.md`, this file, and the documents the prompt names, then executes
    only the prompt's scope.
-3. At the end, Claude Code **updates this file** (§3, §5, §6) and prints its final report.
+3. At the end, Claude Code writes its session note to `docs/handoff/<branch>.md` (see below),
+   adds §6 rows for new findings only, and prints its final report.
 4. The project lead brings the report back to the Architect, who verifies it and writes the next prompt.
+
+**Session notes (Architect, 2026-12-22): one file per branch, not this file.** A pull request
+writes its session note to `docs/handoff/<branch>.md`, a new file named after the branch with `/`
+replaced by `-` (`feat/results-filters` → `docs/handoff/feat-results-filters.md`). It does not edit
+§3 or §5 of this file. It adds a row to the §6 findings table only for a NEW finding. A small
+periodic PR folds `docs/handoff/*.md` into §5 and deletes the folded files. Details:
+[docs/handoff/README.md](docs/handoff/README.md).
 
 Rules for editing this file:
 

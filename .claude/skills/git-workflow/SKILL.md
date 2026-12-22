@@ -37,6 +37,18 @@ reviewed PR.
   database dumps, or backups.
 - Check `git diff --staged` for secrets before committing.
 
+## Session notes (HANDOFF)
+
+Every agent and every branch, the frontend agent's included (Architect, 2026-12-22):
+
+- Write the session note to `docs/handoff/<branch>.md`: a new file, the branch name with `/`
+  replaced by `-` (`feat/applied-filter-chips` → `docs/handoff/feat-applied-filter-chips.md`).
+  Same content as a HANDOFF §5 entry: date, what changed, how it was verified, what is open.
+- Do not edit `HANDOFF.md`, except to add a row to the §6 findings table for a NEW finding.
+- A small periodic PR folds `docs/handoff/*.md` into `HANDOFF.md` §5 and deletes the folded
+  files. Only that PR edits §3 and §5.
+- Rules of HANDOFF apply: facts only, no secrets, contract text or personal data.
+
 ## Merging
 
 - Merge to `main` through a reviewed pull request.
