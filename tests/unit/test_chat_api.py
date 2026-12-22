@@ -279,3 +279,32 @@ def test_a_second_cancel_while_closing_still_settles(monkeypatch: pytest.MonkeyP
 def test_terminators_split_across_pieces_stay_one_end() -> None:
     text, cited = run(CitationStream([source(1)]), ["الأجرة 48000 ريال.", "..", " [1]"])
     assert (text, cited) == ("الأجرة 48000 ريال... [1]", [1])
+
+
+def test_a_citation_after_the_full_stop_and_a_narrow_space_belongs_to_the_sentence() -> None:
+    # Groq gpt-oss writes a narrow no-break space (U+202F) between the full stop and [1].
+    narrow = chr(0x202F)
+    text, cited = run(CitationStream([source(1)]), [f"المؤجر يتحمل الصيانة.{narrow}[1]"])
+    assert cited == [1]
+    assert text.startswith("المؤجر يتحمل الصيانة.")
+
+
+def test_full_width_citation_brackets_are_read() -> None:
+    # gpt-oss writes 【1】 for [1], also split across pieces.
+    text, cited = run(CitationStream([source(1)]), ["المؤجر يتحمل الصيانة 【", "1】."])
+    assert cited == [1]
+    assert "[1]" in text
+
+
+def test_full_width_brackets_around_a_year_are_left_as_written() -> None:
+    # Only 【n】 with 1-3 digits is a marker; «【2026】» is text (CodeRabbit #47).
+    text, cited = run(CitationStream([source(1)]), ["القيمة 【2026】 ريال [1]."])
+    assert cited == [1]
+    assert "【2026】" in text
+
+
+def test_a_full_width_marker_split_after_the_full_stop_stays_with_its_sentence() -> None:
+    sources = [source(1), source(2)]
+    text, cited = run(CitationStream(sources), ["الأولى. 【", "1】 الثانية [2]."])
+    assert cited == [1, 2]
+    assert text.index("[1]") < text.index("الثانية")

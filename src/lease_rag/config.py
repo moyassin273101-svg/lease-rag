@@ -166,6 +166,10 @@ class Settings(BaseSettings):
         if self.llm_provider in fakes and self.environment not in ("development", "test"):
             msg = f"llm_provider '{self.llm_provider}' is allowed only in development and test"
             raise ValueError(msg)
+        # A chat limit above the default is for the e2e and eval stacks only (F-134).
+        if self.rate_limit_chat_per_minute > 10 and self.environment not in ("development", "test"):
+            msg = "rate_limit_chat_per_minute above 10 is allowed only in development and test"
+            raise ValueError(msg)
         if self.password_login and not self.database_configured:
             msg = "password_login needs a configured database"
             raise ValueError(msg)

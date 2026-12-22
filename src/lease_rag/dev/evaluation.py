@@ -37,7 +37,7 @@ import hashlib
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -268,6 +268,17 @@ class StoreMissing(RuntimeError):
         )
 
 
+def loaded_names(
+    numbers: Mapping[str, str], confirmed_numbers: Mapping[str, str]
+) -> dict[str, frozenset[str]]:
+    """Per key, the contract numbers under which it counts as loaded: the provisional one, and
+    the confirmed one when given (a demo rerun after a partial confirmation)."""
+    return {
+        key: frozenset(n for n in (number, confirmed_numbers.get(key)) if n)
+        for key, number in numbers.items()
+    }
+
+
 def provisional_number(pdf: Path) -> str:
     """The number ``ingest.enqueue_document`` gives a new contract (migration 0019)."""
     return "DOC-" + hashlib.sha256(pdf.read_bytes()).hexdigest()[:16].upper()
@@ -277,12 +288,17 @@ MODES: Final = ("keyword", "vector", "hybrid")
 
 
 async def ingest_set(
-    contracts: Sequence[SyntheticContract], seed: int, scanned_every: int, shared_store: bool
+    contracts: Sequence[SyntheticContract],
+    seed: int,
+    scanned_every: int,
+    shared_store: bool,
+    confirmed_numbers: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str], Any]:
     """Write, register and ingest a synthetic set with the real Stage A steps and loader, then
     wait until every contract of it is loaded. Returns key -> provisional contract number, and
     the embedder used (the evaluation embeds its queries with it). Shared with
-    ``lease_rag.dev.demo_corpus`` (P-19 C)."""
+    ``lease_rag.dev.demo_corpus`` (P-19 C), which passes ``confirmed_numbers`` (key -> the number
+    a confirmation gives): a contract confirmed by an earlier run counts as loaded under it."""
     from lease_rag.config import Settings
     from lease_rag.dev.data import dev_id
     from lease_rag.infrastructure.db import Database
@@ -362,15 +378,18 @@ async def ingest_set(
     # (another loader may hold a job, a retry may be waiting).
     database = await Database.connect(Settings())
     try:
-        wanted = sorted(numbers.values())
+        names = loaded_names(numbers, confirmed_numbers or {})
+        wanted = sorted({name for both in names.values() for name in both})
+        missing = len(names)
         for _ in range(_LOADED_POLLS):
             async with database.user_transaction(dev_id("user", "admin")) as tx:
                 loaded = {row["contract_number"] for row in await tx.fetch(_LOADED, wanted)}
-            if loaded == set(wanted):
+            missing = sum(1 for both in names.values() if loaded.isdisjoint(both))
+            if not missing:
                 break
             await asyncio.sleep(_LOADED_POLL_SECONDS)
         else:
-            raise NotLoaded(len(wanted) - len(loaded), len(wanted))
+            raise NotLoaded(missing, len(names))
     finally:
         await database.close()
     return numbers, embedder

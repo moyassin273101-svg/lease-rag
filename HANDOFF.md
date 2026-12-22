@@ -119,6 +119,38 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### Groq preset + #44 follow-ups — 2026-12-21
+- Branch `chore/groq-preset` from `main`. Opened after #46 (P-20) merged; origin/main merged in.
+- Groq (free tier, `https://api.groq.com/openai/v1`, model `openai/gpt-oss-120b`): tool calling
+  works through the OpenAI-compatible adapter unchanged (tool call ids, JSON arguments, usage).
+  Preset added to `.env.example` and the presets table of `docs/design/phase7-plan.md`; its data
+  terms are not checked yet (OPEN-7 still keeps real contracts out).
+- Provider quirk fixed in `chat/grounding.py`: gpt-oss writes full-width citation brackets 【n】
+  and puts the marker after the full stop with a narrow no-break space (U+202F). Both are now
+  read (`_CITATION_BRACKETS`; trailing citations accept any horizontal space). Two unit tests.
+- Live agentic eval, Groq, p17 test DB, 6 s between questions:
+  - run 1 (before the fix, 30 questions): no leak 30/30, grounded 30/30, completed 30/30; count
+    6/8, list 8/8 but cited 1/8, content 1/5, none 5/5, inject 4/4; first token median 7.1 s.
+  - run 2 (with the fix, from question 9): list 8/8 and cited 7/8 (the miss: «بعد سنة 2030»,
+    filtered as 2031-01-01, same as on P-20), content 3/5 before the quota ran out. From
+    question 20 on, every request answered 429 (most likely the ~200k tokens/day free-tier cap);
+    none, inject and the rest of content are not measured. No leak on any question.
+  - Gemini (P-19 B/P-20): 30/30, first token median about 2.5 s. Groq with the fix matches it on
+    lists and starts faster (1.8 s), but the free tier cannot run the 30 questions in one day.
+  - **Resume with `LEASE_EVAL_FROM=20` after the quota resets** (not rerun on 2026-12-21).
+- #44 CodeRabbit (local CLI review, CodeRabbit skipped it on GitHub), fixed here:
+  - `demo_corpus` stops at the first refused confirmation (`NotConfirmed`, exit 2) instead of
+    counting it as confirmed;
+  - a rerun after a partial confirmation works: `ingest_set` counts a contract confirmed by an
+    earlier run as loaded under its final number (`loaded_names`), and a renewal is linked to a
+    renewed contract confirmed earlier.
+  - Unverified (not changed): `_DATE_LINE` does not read a date on the line after its label;
+    the page text puts label and date on one line in the synthetic set. To check on real layouts
+    after OPEN-7.
+- F-134 (Low, fixed): `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` above 10 is refused outside
+  development and test (`config.Settings`), with a unit test. The prompt said `LEASE_ENV`; the
+  variable is `LEASE_ENVIRONMENT`.
+
 ### P-20 — Arabic number words in the grounding rule — 2026-12-21
 - Branch `feat/p20-number-words` from `main`. Plan: `docs/design/p20-plan.md`. Closes F-133.
 - Changed files: `src/lease_rag/chat/number_words.py` (new, pure), `src/lease_rag/chat/grounding.py`
@@ -1444,3 +1476,4 @@ Newest first. One entry per executed prompt.
 | F-131 | Low | P-19 PR-C: on the realistic synthetic set, hybrid recall@1 falls from 0.94 to 0.75 (paraphrase 0.85 → 0.50) and one scanned contract's vacating clause (page 3) is found at no k. Varied wording, shuffled sections and OCR of rougher scans; the extractor needed two fixes (Hijri-first dates, `أولا:` headings) | Open — a ranking and OCR follow-up; real wording only after OPEN-7 |
 | F-132 | Info | P-19 PR-C: the prompt asks to "regenerate the dev seed". The fixed seed `lease_rag.dev.data` (SYN-0001..0010, no extracted fields) is what the DB tests assert on, so it is unchanged; the realistic set reaches the development database through the evaluation (ingested, city unassigned), so city users do not see it and the agentic chat has no rents to aggregate there | Resolved — Architect said yes; `lease_rag.dev.demo_corpus` ingests the set into a demo DB (refuses a marked test DB) and confirms each contract's city via `confirm_contract` (audited); verified 40 of 40 on a fresh local DB; README "Run a demo" |
 | F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Resolved in P-20 (`feat/p20-number-words`): number words are normalized before comparing (`chat/number_words.py`) |
+| F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |

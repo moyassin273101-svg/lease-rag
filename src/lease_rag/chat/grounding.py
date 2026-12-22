@@ -210,9 +210,15 @@ def check_citations(answer: str, sources: Sequence[Source]) -> Checked:
 # A run of terminators ("...", "؟!") is one end, so the citation after it stays with the sentence
 # (CodeRabbit #32). A run at the end of the buffer waits for more, like a possible citation.
 _SENTENCE_END: Final = re.compile(r"(?:[!?؟…]|(?<!\d)\.|\.(?!\d))[.!?؟…]*|\n")
-_TRAILING_CITATIONS: Final = re.compile(r"(?:[ \t]*\[\d+\])+")
+# Any horizontal space before them: some models write a narrow no-break space (U+202F) between
+# the full stop and the marker (Groq gpt-oss).
+_TRAILING_CITATIONS: Final = re.compile(r"(?:[^\S\n]*\[\d+\])+")
 # What may still turn into a citation of the sentence just ended: spaces, "[", "[12".
-_MAYBE_CITATION: Final = re.compile(r"[ \t]*(?:\[\d*)?")
+# A full-width 【 (with up to 3 digits) may still become one too.
+_MAYBE_CITATION: Final = re.compile(r"[^\S\n]*(?:\[\d*|\u3010\d{0,3})?")
+# Full-width lenticular brackets around a possible marker are read as citation brackets:
+# gpt-oss writes 【1】 for [1]. Only 1-3 digits: «【2026】» and other text stay as written.
+_CITATION_BRACKETS: Final = re.compile(r"\u3010(\d{1,3})\u3011")
 _MAX_INDEX_DIGITS: Final = 3
 _NO_CLAIM: Final = re.compile(r"[\s.!?؟,،:;؛\-\u2013\u2014()]*")
 
@@ -307,7 +313,8 @@ class CitationStream:
 
     def feed(self, piece: str) -> str:
         """The text that may be sent now (possibly empty)."""
-        self._pending += piece
+        # On the buffer, not the piece: 【 and its 】 may come in different pieces.
+        self._pending = _CITATION_BRACKETS.sub(r"[\1]", self._pending + piece)
         return self._drain(final=False)
 
     def finish(self) -> tuple[str, tuple[Source, ...]]:
