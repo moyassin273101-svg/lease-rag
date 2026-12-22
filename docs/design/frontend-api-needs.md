@@ -294,7 +294,7 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
 
 | Event | Data | Notes |
 |---|---|---|
-| `results` | `{"tool": "list_contracts" \| "count_contracts" \| "aggregate_rent", "rows": [...], "summary"?: {...}}` | zero or more, one per list/count/aggregate tool call, sent as soon as the call has committed; it may follow `delta`s of an earlier round (the model may write a cited sentence, then call a tool), so the client inserts it where it arrives and does not assume it precedes all answer text |
+| `results` | `{"tool": "list_contracts" \| "count_contracts" \| "aggregate_rent", "rows": [...], "summary"?: {...}, "filters": {...}}` (`filters`: F-135, below) | zero or more, one per list/count/aggregate tool call, sent as soon as the call has committed; it may follow `delta`s of an earlier round (the model may write a cited sentence, then call a tool), so the client inserts it where it arrives and does not assume it precedes all answer text |
 | `done` | `{"request_id", "ungrounded_numbers": 0}` | a count (no values) of sentences dropped because a number in them appears in no tool result |
 
 - `rows[]`: `{"ref", "index", "contract_id", "contract_number", "city_name", "status",
@@ -309,6 +309,22 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
   sentence. `ungrounded_numbers` is an internal count for evaluation and audit: the client
   validates it as an integer and never shows it (F-130).
   Unknown events stay ignored, so the P-21F client keeps working without change.
+
+### `results.filters` (F-135)
+
+Every `results` event carries the filters the tool **applied**, built by the server from the same
+normalized filters as the «المرشحات المطبقة» text the model reads; never from the model's text or
+the question. Fixed keys only:
+
+| Key | Value |
+|---|---|
+| `status` | `"active"`, `"expired"`, `"renewed"` or `"any"` (always present) |
+| `cities` | Arabic names of the matched cities, among the cities the user may read only (`[]` when the asked city matched none; absent without a city filter) |
+| `start_from`, `start_to`, `end_from`, `end_to` | ISO dates (`2031-01-01`), Hijri already converted |
+| `rent_min`, `rent_max` | numbers |
+
+No free text (tenant, unit) and no IDs. The client checks the keys and types; the P-23F client
+accepts the field and does not show it yet.
 
 ### Agentic results as used by the frontend (P-23F)
 

@@ -142,6 +142,9 @@ def test_another_citys_name_matches_nothing(make_client: Any) -> None:
     count, listing = named(response, "results")
     assert count["summary"] == {"count": 0}
     assert listing["rows"] == []
+    # F-135: the applied filters show no city outside the caller's scope (nor the name asked).
+    assert count["filters"]["cities"] == listing["filters"]["cities"] == []
+    assert other not in json.dumps(named(response, "results"), ensure_ascii=False)
     outputs = "\n".join(tool_outputs(model))
     for number in CITY_B:
         assert number not in outputs
@@ -368,3 +371,29 @@ def test_a_filter_value_is_grounded_by_its_echo_in_the_tool_result(make_client: 
     (output,) = tool_outputs(recorded)
     assert output.startswith("المرشحات المطبقة: ")
     assert "النهاية من: 2030-01-01" in output
+
+
+def test_the_results_event_carries_the_applied_filters(make_client: Any) -> None:
+    # F-135: the same normalized filters as «المرشحات المطبقة», fixed keys, no free text.
+    with make_client(chat_model=Recording(FakeToolProvider([("list_contracts", "{}")]))) as c:
+        own = city_name_of(c, "city_a")
+    filters = {
+        "city": own,
+        "status": "any",
+        "end_from": "2020-01-01",
+        "rent_min": 1000,
+        "tenant": "شركة",
+    }
+    model = scripted(("list_contracts", {"filters": filters}))
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        response = ask(client, "عقود")
+    (result,) = named(response, "results")
+    assert result["filters"] == {
+        "status": "any",
+        "cities": [own],
+        "end_from": "2020-01-01",
+        "rent_min": 1000,
+    }
+    (output,) = tool_outputs(model)
+    assert "النهاية من: 2020-01-01" in output

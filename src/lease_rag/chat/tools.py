@@ -342,13 +342,19 @@ class ToolSession:
         self.outputs.append(output)
         return output
 
-    async def _filters(self, tx: UserTransaction, filters: Filters) -> FactFilters:
+    async def _filters(
+        self, tx: UserTransaction, filters: Filters
+    ) -> tuple[FactFilters, list[str] | None]:
+        """The normalized filters, and the Arabic names of the matched cities (only cities the
+        user may read: the match runs over those)."""
         city_ids = None
+        city_names = None
         if filters.city is not None:
             held = await list_user_cities(tx)
             if Permission.CONTRACT_READ_ALL in self.principal.permissions:
                 held = list((await city_catalogue(tx)).values())
             city_ids = match_cities(filters.city, held)
+            city_names = [city.name_ar for city in held if city.id in city_ids]
         return FactFilters(
             status=None if filters.status == "any" else filters.status,
             city_ids=city_ids,
@@ -360,7 +366,7 @@ class ToolSession:
             rent_max=filters.rent_max,
             tenant=_like(filters.tenant),
             property=_like(filters.property),
-        )
+        ), city_names
 
     async def _dispatch(self, tx: UserTransaction, args: BaseModel) -> str:
         if isinstance(args, SearchArgs):
@@ -368,22 +374,25 @@ class ToolSession:
         if isinstance(args, GetArgs):
             return await self._get(tx, args.ref)
         assert isinstance(args, ListArgs | CountArgs | AggregateArgs)  # noqa: S101
-        filters = await self._filters(tx, args.filters)
+        filters, city_names = await self._filters(tx, args.filters)
         # The normalized filters lead the result (Architect, #41): a value the user named and the
-        # model repeats ("after 2030") is grounded by the tool result itself.
-        return _applied(filters, args.filters) + await self._facts(tx, args, filters)
+        # model repeats ("after 2030") is grounded by the tool result itself. The results event
+        # gets the same applied filters (F-135).
+        shown = applied_filters(filters, city_names)
+        return _applied(filters, args.filters) + await self._facts(tx, args, filters, shown)
 
     async def _facts(
         self,
         tx: UserTransaction,
         args: "ListArgs | CountArgs | AggregateArgs",
         filters: FactFilters,
+        shown: dict[str, Any],
     ) -> str:
         if isinstance(args, ListArgs):
             rows, _ = await contract_facts(
                 tx, self.principal, filters, args.sort, args.limit, audit_totals=False
             )
-            return self._rows_result("list_contracts", rows, None)
+            return self._rows_result("list_contracts", rows, None, shown)
         rows, facts = await contract_facts(tx, self.principal, filters, "contract_number_asc", 50)
         totals: dict[str, float | None] = {
             "n": facts.count,
@@ -405,7 +414,7 @@ class ToolSession:
                 f"من {totals['with_rent']} عقدا لها قيمة إيجار (من {totals['n']} عقدا مطابقا)"
             )
         name = "count_contracts" if isinstance(args, CountArgs) else "aggregate_rent"
-        return self._rows_result(name, rows, (line, summary, facts.count))
+        return self._rows_result(name, rows, (line, summary, facts.count), shown)
 
     def _row_text(self, row: FactRow) -> str:
         parts = [
@@ -425,10 +434,11 @@ class ToolSession:
         tool: str,
         rows: list[FactRow],
         total: tuple[str, dict[str, Any], int] | None,
+        shown: dict[str, Any],
     ) -> str:
         blocks: list[Source] = []
         header = ""
-        result: dict[str, Any] = {"tool": tool, "rows": []}
+        result: dict[str, Any] = {"tool": tool, "rows": [], "filters": shown}
         if total is not None:
             line, summary, matched = total
             summary_source = self._source(None, "نتيجة", "", None, line)
@@ -504,6 +514,24 @@ _FILTER_NAMES: Final = (
     ("rent_min", "الإيجار من"),
     ("rent_max", "الإيجار حتى"),
 )
+
+
+def applied_filters(filters: FactFilters, city_names: list[str] | None) -> dict[str, Any]:
+    """The applied filters for the ``results`` event (F-135): fixed keys only, from the same
+    normalized filters as the «المرشحات المطبقة» text; city names only of cities the user may
+    read; no free text (tenant, unit), no IDs."""
+    out: dict[str, Any] = {"status": filters.status or "any"}
+    if city_names is not None:
+        out["cities"] = sorted(city_names)
+    for name in ("start_from", "start_to", "end_from", "end_to"):
+        value = getattr(filters, name)
+        if value is not None:
+            out[name] = value.isoformat()
+    for name in ("rent_min", "rent_max"):
+        value = getattr(filters, name)
+        if value is not None:
+            out[name] = value
+    return out
 
 
 def _applied(filters: FactFilters, asked: Filters) -> str:
