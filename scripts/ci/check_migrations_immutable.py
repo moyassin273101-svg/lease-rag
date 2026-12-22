@@ -14,15 +14,24 @@ import sys
 MIGRATIONS = "migrations/"
 
 
-def violations(name_status: str) -> list[str]:
-    """Lines of ``git diff --name-status`` that touch an existing migration (anything but A)."""
+def violations(name_status_z: str) -> list[str]:
+    """Entries of ``git diff --name-status -z`` that touch an existing migration (anything but A).
+
+    NUL-separated fields keep paths unquoted: without ``-z`` Git quotes and escapes a path with
+    non-ASCII characters (for example an Arabic digit), and a prefix check would miss it.
+    """
     found = []
-    for line in name_status.splitlines():
-        if not line.strip():
+    fields = name_status_z.split("\0")
+    i = 0
+    while i < len(fields):
+        status = fields[i]
+        i += 1
+        if not status:
             continue
-        status, *paths = line.split("\t")
-        touched = [p for p in paths if p.startswith(MIGRATIONS)]
-        if touched and status != "A":
+        count = 2 if status[0] in "RC" else 1
+        paths = fields[i : i + count]
+        i += count
+        if status != "A" and any(p.startswith(MIGRATIONS) for p in paths):
             found.append(f"{status} {' -> '.join(paths)}")
     return found
 
@@ -40,7 +49,7 @@ def main(argv: list[str]) -> int:
         [git, "merge-base", argv[1], "HEAD"], check=True, capture_output=True, text=True
     ).stdout.strip()
     diff = subprocess.run(  # noqa: S603
-        [git, "diff", "--name-status", "--find-renames", base, "HEAD", "--", MIGRATIONS],
+        [git, "diff", "--name-status", "-z", "--find-renames", base, "HEAD", "--", MIGRATIONS],
         check=True,
         capture_output=True,
         text=True,
