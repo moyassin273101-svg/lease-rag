@@ -1272,3 +1272,24 @@ input:focus-visible,
   font-weight: 600;
   text-align: start;
 }
+
+/* Applied filters of an agentic result (F-135): small read-only chips, Deraah colours. */
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.filter-chip {
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--brand);
+  border-radius: 999px;
+  background: var(--brand-light);
+  color: var(--brand-dark);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  unicode-bidi: plaintext;
+}

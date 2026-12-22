@@ -5,6 +5,7 @@
 // rendered. The model's text is handed on as plain text only.
 import {
   RESULT_MAX_ROWS,
+  type AppliedFilters,
   type ChatOutcome,
   type ChatPort,
   type ChatResult,
@@ -184,11 +185,35 @@ const FILTER_DATES = ['start_from', 'start_to', 'end_from', 'end_to'] as const
 const FILTER_RENTS = ['rent_min', 'rent_max'] as const
 const FILTER_STATUSES = ['active', 'expired', 'renewed', 'any']
 
-/** The applied filters of a `results` event (F-135): fixed keys only, checked; not shown yet. */
-function isFilters(value: unknown): boolean {
-  if (!isRecord(value)) {
-    return false
+/** The applied filters of a `results` event (F-135): fixed keys only, checked; else null. */
+function parseFilters(value: unknown): AppliedFilters | null {
+  if (!isRecord(value) || !isFilters(value)) {
+    return null
   }
+  const out: { -readonly [K in keyof AppliedFilters]: AppliedFilters[K] } = {
+    status: value['status'] as AppliedFilters['status'],
+  }
+  if (Array.isArray(value['cities'])) {
+    out.cities = value['cities'].filter(isString)
+  }
+  const dates = { start_from: 'startFrom', start_to: 'startTo', end_from: 'endFrom', end_to: 'endTo' } as const
+  for (const [key, name] of Object.entries(dates)) {
+    const date = value[key]
+    if (isString(date)) {
+      out[name] = date
+    }
+  }
+  const rents = { rent_min: 'rentMin', rent_max: 'rentMax' } as const
+  for (const [key, name] of Object.entries(rents)) {
+    const rent = value[key]
+    if (typeof rent === 'number') {
+      out[name] = rent
+    }
+  }
+  return out
+}
+
+function isFilters(value: Record<string, unknown>): boolean {
   const allowed = ['status', 'cities', ...FILTER_DATES, ...FILTER_RENTS]
   if (!Object.keys(value).every((key) => allowed.includes(key))) {
     return false
@@ -214,9 +239,11 @@ export function parseResults(data: unknown): ChatResult | null {
   }
   const tool = data['tool']
   const keys = tool === 'list_contracts' ? ['tool', 'rows'] : ['tool', 'rows', 'summary']
-  // F-135: the server's applied filters; checked, then left out of the result (not shown yet).
+  // F-135: the server's applied filters, shown read-only above the result.
+  let filters: AppliedFilters | null = null
   if (Object.hasOwn(data, 'filters')) {
-    if (!isFilters(data['filters'])) {
+    filters = parseFilters(data['filters'])
+    if (filters === null) {
       return null
     }
     keys.push('filters')
@@ -237,7 +264,7 @@ export function parseResults(data: unknown): ChatResult | null {
     rows.push(row)
   }
   if (tool === 'list_contracts') {
-    return { tool, rows }
+    return { tool, rows, filters }
   }
   const summary = data['summary']
   if (!isRecord(summary)) {
@@ -248,7 +275,7 @@ export function parseResults(data: unknown): ChatResult | null {
     if (!hasExactKeys(summary, ['count']) || !isCount(count) || count < rows.length) {
       return null
     }
-    return { tool, rows, count }
+    return { tool, rows, count, filters }
   }
   if (tool === 'aggregate_rent') {
     const op = summary['op']
@@ -263,7 +290,7 @@ export function parseResults(data: unknown): ChatResult | null {
     ) {
       return null
     }
-    return { tool, rows, op: op as RentOp, value, contractsWithRent: withRent }
+    return { tool, rows, op: op as RentOp, value, contractsWithRent: withRent, filters }
   }
   return null
 }

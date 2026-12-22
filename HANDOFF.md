@@ -8,8 +8,16 @@ and the **Executor** (Claude Code in VS Code, this repository). Read this file f
 1. The Architect writes a numbered prompt (`P-NN`). The project lead pastes it into Claude Code.
 2. Claude Code reads `CLAUDE.md`, this file, and the documents the prompt names, then executes
    only the prompt's scope.
-3. At the end, Claude Code **updates this file** (§3, §5, §6) and prints its final report.
+3. At the end, Claude Code writes its session note to `docs/handoff/<branch>.md` (see below),
+   adds §6 rows for new findings only, and prints its final report.
 4. The project lead brings the report back to the Architect, who verifies it and writes the next prompt.
+
+**Session notes (Architect, 2026-12-22): one file per branch, not this file.** A pull request
+writes its session note to `docs/handoff/<branch>.md`, a new file named after the branch with `/`
+replaced by `-` (`feat/results-filters` → `docs/handoff/feat-results-filters.md`). It does not edit
+§3 or §5 of this file. It adds a row to the §6 findings table only for a NEW finding. A small
+periodic PR folds `docs/handoff/*.md` into §5 and deletes the folded files. Details:
+[docs/handoff/README.md](docs/handoff/README.md).
 
 Rules for editing this file:
 
@@ -119,15 +127,29 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
-### Eval-only raw answer (LEASE_EVAL_SHOW_RAW) — 2026-12-22
-- Branch `feat/eval-show-raw` from `main` (#50, #52 merged). Approved by the Architect.
-- `LEASE_EVAL_SHOW_RAW=1` (live agent eval only): for a missed question it prints the model's text
-  before grounding (`RAW`) and the numbers grounding dropped (`DROPPED`). Refused unless
-  `LEASE_LIVE_AGENT_EVAL=1`, `LEASE_ENVIRONMENT` is development or test, and the database carries
-  `lease.test_database=on` at database level (`dbsupport.show_raw_refusal`, unit tests in
-  `test_test_db_guard.py`). Test code only: the API and the app never read it or log the text.
-- `LEASE_EVAL_TO=n` stops after question n, to rerun one question.
-- Grounding and the prompt are unchanged.
+### F-136 — existing migrations are immutable (CI check) — 2026-12-22
+- Branch `chore/migrations-immutable` from `main`.
+- Finding: applied migrations were edited after they were applied (`0022_current_version.sql` in
+  6236d3f, `0024_admin_confirmation.sql` in 87a946f, review fixes of #20 and #21). The
+  development database (`lease-rag-db-1`) had the old versions; the migrator refused the changed
+  checksums, so the database could not be brought up to date and was recreated (approved by the
+  project lead, 2026-12-22: dev volume only; migrate, seed, demo corpus 40 of 40 confirmed).
+- Fix: `scripts/ci/check_migrations_immutable.py`, run in `docs-check` on pull requests. It diffs
+  the PR against its merge base and fails on any change under `migrations/` other than an added
+  file (modified, renamed, deleted). Unit tests in `tests/ci/`. Run on the history, it flags the
+  0022 edit. Rule added to the database-security skill.
+
+### Applied-filter chips (frontend, F-135) — 2026-12-22
+- Branch `feat/applied-filter-chips` from `main` (#50 merged). Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` §5 (client notes) and this entry.
+- `parseResults` keeps the checked `results.filters` (was validated and dropped); `ChatResultView`
+  renders read-only chips above table, count and aggregate: status (نشط/منتهي/منتهي — تم
+  تجديده/الكل), one chip per city (none for `[]`), «تبدأ/تنتهي من/حتى» + ISO date as sent,
+  «الإيجار من/حتى» in riyals (Arabic-Indic). Text nodes only; nothing built or sent by the client.
+- Tests: Vitest 230 passed (each status, every key, empty cities, count and aggregate, no
+  filters, markup city as text). `agentic-ui.spec.ts`: chip «الحالة: الكل» on each kind (fake
+  asks `status: any`), plus axe on the answer with chips and table. Run with `a11y.spec.ts` on
+  compose project `lease-rag-e2e` (fake_tools): 6 passed, axe none on every screen.
 
 ### F-135 — applied filters in the `results` event — 2026-12-22
 - Branch `feat/results-filters` from `main`.
@@ -1549,3 +1571,4 @@ Newest first. One entry per executed prompt.
 | F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |
 | F-135 | Low | The `results` event did not say which filters the tool applied; the client could only show the model's wording of them | **Fixed** (`feat/results-filters`): `results.filters` from the applied, normalized filters; fixed keys, cities the user may read only, no free text, no IDs |
 | F-135 | Info | Applied-filter chips on chat results: the `results` event has no filters; the normalized applied filters («المرشحات المطبقة: …») go only into the tool text for the model, so the frontend cannot show what the server applied without parsing model text (not done). Proposed: `results.filters` with only the applied keys of `status`, `city`, `start_from`, `start_to`, `end_from`, `end_to`, `rent_min`, `rent_max`, `tenant`, `property` (dates ISO, amounts numbers, as `_applied` normalizes them) | Superseded: fixed by #50 (see F-135 Low row) |
+| F-136 | Medium | Applied migrations were edited (0022 in 6236d3f, 0024 in 87a946f): a database that applied the old files cannot migrate (checksum refused), and the schema differs between databases | **Fixed** (`chore/migrations-immutable`): CI fails a PR that modifies, renames or deletes an existing migration; rule in the database-security skill; dev DB recreated |

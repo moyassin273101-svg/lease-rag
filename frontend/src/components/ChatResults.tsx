@@ -2,7 +2,7 @@
 // Everything is rendered as React text nodes; contract numbers are links to the contract page.
 import { Link } from 'react-router'
 
-import type { ChatResult, RentOp, ResultRow } from '../ports/chat'
+import type { AppliedFilters, ChatResult, RentOp, ResultRow } from '../ports/chat'
 import { formatDate, formatNumber, formatRiyal } from '../utils/format'
 import { STATUS_BADGES, STATUS_LABELS } from './contractStatus'
 
@@ -18,9 +18,56 @@ export function contractsLabel(count: number): string {
   return `${formatNumber(count)} ${count === 1 ? 'عقد' : 'عقود'}`
 }
 
+const FILTER_STATUS: Readonly<Record<AppliedFilters['status'], string>> = {
+  active: 'نشط',
+  expired: 'منتهي',
+  renewed: 'منتهي — تم تجديده',
+  any: 'الكل',
+}
+
+/** The chips' text, exactly from the server's filters; dates as sent (ISO), rents in riyals. */
+export function filterChips(filters: AppliedFilters): string[] {
+  const chips = [`الحالة: ${FILTER_STATUS[filters.status]}`]
+  for (const city of filters.cities ?? []) {
+    chips.push(`المدينة: ${city}`)
+  }
+  const dates: readonly [string | undefined, string][] = [
+    [filters.startFrom, 'تبدأ من'],
+    [filters.startTo, 'تبدأ حتى'],
+    [filters.endFrom, 'تنتهي من'],
+    [filters.endTo, 'تنتهي حتى'],
+  ]
+  for (const [value, label] of dates) {
+    if (value !== undefined) {
+      chips.push(`${label} ${value}`)
+    }
+  }
+  if (filters.rentMin !== undefined) {
+    chips.push(`الإيجار من ${formatRiyal(filters.rentMin)}`)
+  }
+  if (filters.rentMax !== undefined) {
+    chips.push(`الإيجار حتى ${formatRiyal(filters.rentMax)}`)
+  }
+  return chips
+}
+
+/** Read-only: the filters the server applied (F-135). Nothing here is sent back. */
+function FilterChips({ filters }: { readonly filters: AppliedFilters }) {
+  return (
+    <ul className="filter-chips" aria-label="المرشحات المطبقة">
+      {filterChips(filters).map((chip) => (
+        <li key={chip} className="filter-chip">
+          {chip}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function ChatResultView({ result }: { readonly result: ChatResult }) {
   return (
     <div className="chat-result">
+      {result.filters !== null && <FilterChips filters={result.filters} />}
       {result.tool === 'count_contracts' && (
         <p className="chat-result__figure">
           <span className="chat-result__value">{formatNumber(result.count)}</span>
