@@ -119,6 +119,18 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### Chat limit message + applied filters (frontend) — 2026-12-22
+- Branch `feat/chat-limit-and-filters` from `main` (#44–#47 merged). Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` and this entry.
+- Chat 429: «وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد N ثانية» with N (Arabic-Indic digits)
+  from `Retry-After` when it is whole seconds from 1 to 86,400; otherwise «… بعد قليل.». The
+  question goes back to the input (unless the user typed another); no automatic retry. Vitest:
+  header used, question kept, one request only; unusable headers (text, 0, HTTP date, too large).
+- Applied-filter chips: not built. The `results` event on main carries `tool`, `rows`, `summary`
+  only; the applied filters reach the model only (`src/lease_rag/chat/tools.py` `_applied`), so the
+  client has nothing of the server's to show (F-135). Project lead chose: this PR without chips.
+- New: F-135.
+
 ### Groq preset + #44 follow-ups — 2026-12-21
 - Branch `chore/groq-preset` from `main`. Opened after #46 (P-20) merged; origin/main merged in.
 - Groq (free tier, `https://api.groq.com/openai/v1`, model `openai/gpt-oss-120b`): tool calling
@@ -1477,3 +1489,4 @@ Newest first. One entry per executed prompt.
 | F-132 | Info | P-19 PR-C: the prompt asks to "regenerate the dev seed". The fixed seed `lease_rag.dev.data` (SYN-0001..0010, no extracted fields) is what the DB tests assert on, so it is unchanged; the realistic set reaches the development database through the evaluation (ingested, city unassigned), so city users do not see it and the agentic chat has no rents to aggregate there | Resolved — Architect said yes; `lease_rag.dev.demo_corpus` ingests the set into a demo DB (refuses a marked test DB) and confirms each contract's city via `confirm_contract` (audited); verified 40 of 40 on a fresh local DB; README "Run a demo" |
 | F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Resolved in P-20 (`feat/p20-number-words`): number words are normalized before comparing (`chat/number_words.py`) |
 | F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |
+| F-135 | Info | Applied-filter chips on chat results: the `results` event has no filters; the normalized applied filters («المرشحات المطبقة: …») go only into the tool text for the model, so the frontend cannot show what the server applied without parsing model text (not done). Proposed: `results.filters` with only the applied keys of `status`, `city`, `start_from`, `start_to`, `end_from`, `end_to`, `rent_min`, `rent_max`, `tenant`, `property` (dates ISO, amounts numbers, as `_applied` normalizes them) | Open — backend PR adds the field and §5; then a frontend PR renders read-only chips (agentic-ui.spec.ts) |
