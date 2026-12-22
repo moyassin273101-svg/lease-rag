@@ -171,9 +171,13 @@ Newest first. One entry per executed prompt.
     `end_from: 2031-01-01`, so "2030" in its answer is in no tool result and the sentence was
     dropped. This is the P-19 digits rule (no question exemption), not number words.
   - Misses vary from run to run (the model's choices). None was caused by a number word.
-- Question for the Architect: «بعد 2030» → `end_from: 2031-01-01` is a correct filter whose
+- ~~Question for the Architect~~ (closed 2026-12-22): «بعد 2030» → `end_from: 2031-01-01` is a correct filter whose
   echo does not contain the user's year. Should the echo also show the bound as the user said it,
   or is dropping that sentence acceptable?
+  **Decision (Architect, 2026-12-22):** `end_from: 2031-01-01` is the correct reading; grounding
+  is not relaxed. The answer states the applied range from the echoed filters ("تنتهي من
+  2031-01-01"): rule 6 of `TOOLS_SYSTEM_PROMPT` (`fix/p20-applied-range`). The live eval question
+  expects that date in the answer (`Q.states`).
 
 ### P-19 PR-C — realistic synthetic data (templates, layouts, values) — 2026-12-21
 - Branch `feat/p19-realistic-data`, stacked on PR-B (#41). Plan: `docs/design/p19-plan.md`
