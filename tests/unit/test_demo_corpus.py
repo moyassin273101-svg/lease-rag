@@ -74,3 +74,14 @@ def test_a_refused_confirmation_stops_the_run() -> None:
 def test_a_contract_confirmed_earlier_counts_as_loaded() -> None:
     names = evaluation.loaded_names({"a": "DOC-1", "b": "DOC-2"}, {"a": "SYN-A"})
     assert names == {"a": frozenset({"DOC-1", "SYN-A"}), "b": frozenset({"DOC-2"})}
+
+
+def test_a_renewal_whose_renewed_contract_is_missing_stops_the_plan() -> None:
+    # CodeRabbit #47: an archived or missing predecessor never makes a standalone contract.
+    contracts = build_set(8, 19)
+    renewal = next(c for c in contracts if c.previous_contract_number is not None)
+    numbers = {c.key: f"DOC-{i:016d}" for i, c in enumerate(contracts)}
+    cities = {c.city_code: uuid4() for c in contracts}
+    waiting = {numbers[renewal.key]: uuid4()}
+    with pytest.raises(demo_corpus.RenewedMissing, match=renewal.contract_number):
+        demo_corpus.confirmations(contracts, waiting, numbers, cities, {})

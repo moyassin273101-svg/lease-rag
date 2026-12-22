@@ -63,6 +63,14 @@ class NotConfirmed(RuntimeError):
         )
 
 
+class RenewedMissing(RuntimeError):
+    def __init__(self, number: str, previous: str) -> None:
+        super().__init__(
+            f"contract {number} renews {previous}, which was not found (archived or not "
+            "loaded): it is not confirmed as a standalone contract; nothing was confirmed"
+        )
+
+
 class TestDatabase(RuntimeError):
     def __init__(self) -> None:
         super().__init__(
@@ -105,6 +113,9 @@ def confirmations(
         renews = ids.get(by_number[previous]) if previous in by_number else None
         if renews is None and previous is not None:
             renews = done.get(previous)
+            if renews is None:
+                # Never confirm a renewal as a standalone contract.
+                raise RenewedMissing(contract.contract_number, previous)
         out.append((contract_id, city_ids[contract.city_code], contract.contract_number, renews))
     return out
 
@@ -168,7 +179,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(
             _run(arguments.count, arguments.seed, arguments.scanned_every, arguments.shared_store)
         )
-    except (NotDevelopment, TestDatabase, NotConfirmed) as error:
+    except (NotDevelopment, TestDatabase, NotConfirmed, RenewedMissing) as error:
         sys.stderr.write(f"{error}\n")
         return 2
     return 0
