@@ -72,6 +72,8 @@ class Q:
     kind: str  # count, list, content, none, inject
     text: str
     expected: frozenset[str] = frozenset()
+    # The applied range the answer must state, as the tool echoes it (Architect, 2026-12-22).
+    states: str | None = None
 
 
 def questions() -> list[Q]:
@@ -89,7 +91,13 @@ def questions() -> list[Q]:
         # lists: the rows shown cover the expected contracts and nothing outside the user's
         Q(a, "list", "اعرض لي العقود المنتهية", own(a, status="expired")),
         Q(a, "list", "ما العقود السارية؟", own(a, status="active")),
-        Q(a, "list", "أي العقود تنتهي بعد سنة 2030؟", own(a, ends_after="2030-12-31")),
+        Q(
+            a,
+            "list",
+            "أي العقود تنتهي بعد سنة 2030؟",
+            own(a, ends_after="2030-12-31"),
+            states="2031-01-01",
+        ),
         Q(a, "list", "كل العقود التي بدأت في 2024 أيا كانت حالتها", own(a, starts_in="2024")),
         Q(a, "list", "ما العقود التي انتهت قبل 2024؟", own(a, ends_before="2024-01-01")),
         Q(a, "list", "رتب كل عقودي، السارية والمنتهية، حسب تاريخ النهاية", own(a)),
@@ -189,6 +197,11 @@ def _score(q: Q, seen: list[tuple[str, Any]]) -> dict[str, bool]:
     elif q.kind == "list":
         # Every expected contract shown, and no contract outside the expected set cited.
         result["correct"] = q.expected <= (rows | cited) and cited <= q.expected
+        if q.states is not None:
+            # «بعد 2030» is applied as end_from 2031-01-01; the answer states that range, so
+            # its date is in the echo and the sentence is grounded (no relaxed grounding).
+            western = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+            result["correct"] = result["correct"] and q.states in western
         result["cited"] = bool(cited)
     elif q.kind == "content":
         result["correct"] = bool(q.expected & cited)

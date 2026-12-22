@@ -12,7 +12,13 @@ from pydantic import ValidationError
 
 from lease_rag.api import chat as chat_module
 from lease_rag.api.chat import ChatIn, TurnIn, build_turns, search_query, sse
-from lease_rag.chat.grounding import NO_INFORMATION, SYSTEM_PROMPT, CitationStream, Source
+from lease_rag.chat.grounding import (
+    NO_INFORMATION,
+    SYSTEM_PROMPT,
+    TOOLS_SYSTEM_PROMPT,
+    CitationStream,
+    Source,
+)
 from lease_rag.ports.llm import ChatTurn, Delta
 
 
@@ -308,3 +314,26 @@ def test_a_full_width_marker_split_after_the_full_stop_stays_with_its_sentence()
     text, cited = run(CitationStream(sources), ["الأولى. 【", "1】 الثانية [2]."])
     assert cited == [1, 2]
     assert text.index("[1]") < text.index("الثانية")
+
+
+def test_the_tools_prompt_asks_for_the_applied_range() -> None:
+    # Architect 2026-12-22: «بعد 2030» is applied as end_from 2031-01-01; the answer states that
+    # range from the echo, so its date is grounded (grounding is not relaxed).
+    assert "المرشحات المطبقة" in TOOLS_SYSTEM_PROMPT
+    assert "2031-01-01" in TOOLS_SYSTEM_PROMPT
+
+
+def test_an_answer_stating_the_applied_range_is_grounded() -> None:
+    known = ["المرشحات المطبقة: end_from 2031-01-01\nc1 SYN-0001"]
+    out = CitationStream([source(1)], known=known)
+    text = out.feed("العقود التي تنتهي من 2031-01-01: SYN-0001 [1]. ") + out.finish()[0]
+    assert "2031-01-01" in text
+
+
+def test_the_tools_prompt_routes_content_questions_to_search_passages() -> None:
+    # Architect 2026-12-22: what a contract says or obliges, who pays or does what, is
+    # search_passages; list_contracts finds contracts by fields.
+    rule = next(line for line in TOOLS_SYSTEM_PROMPT.splitlines() if line.startswith("6."))
+    assert "search_passages" in rule
+    assert "list_contracts" in rule
+    assert "يدفع" in rule
