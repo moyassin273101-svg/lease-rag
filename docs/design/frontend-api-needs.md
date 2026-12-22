@@ -323,8 +323,8 @@ the question. Fixed keys only:
 | `start_from`, `start_to`, `end_from`, `end_to` | ISO dates (`2031-01-01`), Hijri already converted |
 | `rent_min`, `rent_max` | numbers |
 
-No free text (tenant, unit) and no IDs. The client checks the keys and types; the P-23F client
-accepts the field and does not show it yet.
+No free text (tenant, unit) and no IDs. The client checks the keys and types and shows the filters
+as read-only chips above the result (below).
 
 ### Agentic results as used by the frontend (P-23F)
 
@@ -340,10 +340,11 @@ A `429` from `POST /api/chat` shows «وصلت للحد المسموح من ال
 from `Retry-After` (whole seconds, 1 to 86,400; anything else gives «… بعد قليل.»), puts the
 question back in the input and never retries by itself.
 
-Needed for applied-filter chips (F-135, not built): an optional `filters` object in each
-`results` event holding only the filters the tool applied, normalized as in the tool text
-(`status`, `city`, `start_from`, `start_to`, `end_from`, `end_to` as ISO dates, `rent_min`,
-`rent_max` as numbers, `tenant`, `property`). Until the backend sends it the client shows no chips.
+Applied filters (F-135): each `results` event with `filters` shows read-only chips above the
+result (`ul` «المرشحات المطبقة»): «الحالة: نشط | منتهي | منتهي — تم تجديده | الكل», one
+«المدينة: …» per city (none for `[]`), «تبدأ من/حتى», «تنتهي من/حتى» with the ISO date as sent,
+«الإيجار من/حتى» in riyals with Arabic-Indic digits. Only what the server sent; the client never
+builds or sends filters.
 
 ## 6. Contract page panel (citations)
 
