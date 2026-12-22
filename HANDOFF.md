@@ -119,6 +119,18 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### Count totals in one tool call — 2026-12-22
+- Branch `fix/count-total` from `main`. Clean Groq eval on `main` (2026-12-22, questions 1-13
+  before the daily 429 at question 14): count 6/8, list 4/5, no leak 13/13, grounded 12/13.
+  Q1 and Q7 asked for all statuses; the model called `count_contracts` once per status and gave
+  the parts, not the total.
+- `TOOLS_SYSTEM_PROMPT` rule 8: a count over all statuses calls `count_contracts` once with status
+  "any" and states that total; the model never adds numbers itself (a total comes from a tool
+  result). Unit test. The «لا تذكر» rule is now 9.
+- Q11 «بعد سنة 2030» (cited 0, ungrounded): the eval prints no answer text, so the raw answer of
+  that run is not available; diagnosis and proposal went to the Architect, nothing changed.
+- Resume the eval with `LEASE_EVAL_FROM=14`.
+
 ### Chat limit message + applied filters (frontend) — 2026-12-22
 - Branch `feat/chat-limit-and-filters` from `main` (#44–#47 merged). Changed only `frontend/`,
   `docs/design/frontend-api-needs.md` and this entry.

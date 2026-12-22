@@ -337,3 +337,12 @@ def test_the_tools_prompt_routes_content_questions_to_search_passages() -> None:
     assert "search_passages" in rule
     assert "list_contracts" in rule
     assert "يدفع" in rule
+
+
+def test_the_tools_prompt_counts_all_statuses_once_with_any() -> None:
+    # Architect 2026-12-22 (fix/count-total): one count_contracts with status "any" for a count
+    # over all statuses; a total only from a tool result, never added by the model.
+    rule = next(line for line in TOOLS_SYSTEM_PROMPT.splitlines() if line.startswith("8."))
+    assert "count_contracts" in rule
+    assert '"any"' in rule
+    assert "لا تجمع الأرقام" in rule
