@@ -265,6 +265,80 @@ describe('chat results (P-19 results event)', () => {
   })
 })
 
+describe('applied filter chips (F-135)', () => {
+  const chipsOf = () =>
+    within(screen.getByRole('list', { name: 'المرشحات المطبقة' }))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+
+  async function showWith(filters: unknown, tool = 'list_contracts') {
+    const summary =
+      tool === 'count_contracts'
+        ? { summary: { count: 1 } }
+        : tool === 'aggregate_rent'
+          ? { summary: { op: 'max', value: 1000, contracts_with_rent: 1 } }
+          : {}
+    answer(sse('results', { tool, rows: [row(1)], ...summary, filters }), sse('delta', { text: 'نص [1].' }), DONE)
+    await ask()
+    await screen.findByText('نص [1].')
+  }
+
+  it.each([
+    ['active', 'الحالة: نشط'],
+    ['expired', 'الحالة: منتهي'],
+    ['renewed', 'الحالة: منتهي — تم تجديده'],
+    ['any', 'الحالة: الكل'],
+  ])('status %s', async (status, text) => {
+    await showWith({ status })
+    expect(chipsOf()).toEqual([text])
+  })
+
+  it('each key, exactly as the server sent it, in Arabic', async () => {
+    await showWith({
+      status: 'active',
+      cities: ['الرياض', 'جدة'],
+      start_from: '2024-01-01',
+      start_to: '2024-12-31',
+      end_from: '2031-01-01',
+      end_to: '2032-06-30',
+      rent_min: 50000,
+      rent_max: 120000.5,
+    })
+    expect(chipsOf()).toEqual([
+      'الحالة: نشط',
+      'المدينة: الرياض',
+      'المدينة: جدة',
+      'تبدأ من 2024-01-01',
+      'تبدأ حتى 2024-12-31',
+      'تنتهي من 2031-01-01',
+      'تنتهي حتى 2032-06-30',
+      'الإيجار من ٥٠٬٠٠٠ ريال',
+      'الإيجار حتى ١٢٠٬٠٠٠٫٥ ريال',
+    ])
+  })
+
+  it('an empty city list shows no city chip', async () => {
+    await showWith({ status: 'any', cities: [] })
+    expect(chipsOf()).toEqual(['الحالة: الكل'])
+  })
+
+  it.each([['count_contracts'], ['aggregate_rent']])('chips above a %s result too', async (tool) => {
+    await showWith({ status: 'expired', end_to: '2025-01-01' }, tool)
+    expect(chipsOf()).toEqual(['الحالة: منتهي', 'تنتهي حتى 2025-01-01'])
+  })
+
+  it('no filters in the event, no chips; a markup city stays text', async () => {
+    answer(sse('results', { tool: 'list_contracts', rows: [row(1)] }), sse('delta', { text: 'نص [1].' }), DONE)
+    await ask()
+    await screen.findByText('نص [1].')
+    expect(screen.queryByRole('list', { name: 'المرشحات المطبقة' })).not.toBeInTheDocument()
+    cleanup()
+    await showWith({ status: 'any', cities: ['<b>x</b>'] })
+    expect(chipsOf()).toEqual(['الحالة: الكل', 'المدينة: <b>x</b>'])
+    expect(document.querySelector('.filter-chip b')).toBeNull()
+  })
+})
+
 describe('parseResults', () => {
   it('rejects extra keys, too many rows, a count below the rows, unknown tools and ops', () => {
     expect(parseResults({ tool: 'list_contracts', rows: [], extra: 1 })).toBeNull()
@@ -293,7 +367,7 @@ describe('parseResults', () => {
         rows: [],
         summary: { op: 'sum', value: null, contracts_with_rent: 0 },
       }),
-    ).toEqual({ tool: 'aggregate_rent', rows: [], op: 'sum', value: null, contractsWithRent: 0 })
+    ).toEqual({ tool: 'aggregate_rent', rows: [], op: 'sum', value: null, contractsWithRent: 0, filters: null })
   })
 
   it('accepts the server filters (F-135) and rejects unknown or free-text keys', () => {
@@ -301,6 +375,7 @@ describe('parseResults', () => {
     expect(parseResults({ tool: 'list_contracts', rows: [row(1)], filters: ok })).toEqual({
       tool: 'list_contracts',
       rows: parseResults({ tool: 'list_contracts', rows: [row(1)] })?.rows,
+      filters: { status: 'any', cities: ['الرياض'], endFrom: '2031-01-01', rentMin: 1000 },
     })
     const bad = [
       { status: 'any', tenant: 'شركة' },

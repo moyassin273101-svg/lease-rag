@@ -130,6 +130,19 @@ Newest first. One entry per executed prompt.
   the PR against its merge base and fails on any change under `migrations/` other than an added
   file (modified, renamed, deleted). Unit tests in `tests/ci/`. Run on the history, it flags the
   0022 edit. Rule added to the database-security skill.
+
+### Applied-filter chips (frontend, F-135) — 2026-12-22
+- Branch `feat/applied-filter-chips` from `main` (#50 merged). Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` §5 (client notes) and this entry.
+- `parseResults` keeps the checked `results.filters` (was validated and dropped); `ChatResultView`
+  renders read-only chips above table, count and aggregate: status (نشط/منتهي/منتهي — تم
+  تجديده/الكل), one chip per city (none for `[]`), «تبدأ/تنتهي من/حتى» + ISO date as sent,
+  «الإيجار من/حتى» in riyals (Arabic-Indic). Text nodes only; nothing built or sent by the client.
+- Tests: Vitest 230 passed (each status, every key, empty cities, count and aggregate, no
+  filters, markup city as text). `agentic-ui.spec.ts`: chip «الحالة: الكل» on each kind (fake
+  asks `status: any`), plus axe on the answer with chips and table. Run with `a11y.spec.ts` on
+  compose project `lease-rag-e2e` (fake_tools): 6 passed, axe none on every screen.
+
 ### F-135 — applied filters in the `results` event — 2026-12-22
 - Branch `feat/results-filters` from `main`.
 - `results` now carries `filters`, built by the server (`chat.tools.applied_filters`) from the

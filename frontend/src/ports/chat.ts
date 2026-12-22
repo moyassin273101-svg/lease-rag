@@ -45,7 +45,22 @@ export type RentOp = 'min' | 'max' | 'avg' | 'sum'
 /** At most this many rows come in one result; a count covers every matching contract. */
 export const RESULT_MAX_ROWS = 50
 
-export type ChatResult =
+/** The filters a tool applied, as the server sent them (F-135); shown read-only, never sent. */
+export interface AppliedFilters {
+  readonly status: 'active' | 'expired' | 'renewed' | 'any'
+  /** Absent without a city filter; empty when the asked city matched none of the user's. */
+  readonly cities?: readonly string[]
+  readonly startFrom?: string
+  readonly startTo?: string
+  readonly endFrom?: string
+  readonly endTo?: string
+  readonly rentMin?: number
+  readonly rentMax?: number
+}
+
+export type ChatResult = ChatResultBody & { readonly filters: AppliedFilters | null }
+
+type ChatResultBody =
   | { readonly tool: 'list_contracts'; readonly rows: readonly ResultRow[] }
   | {
       readonly tool: 'count_contracts'
