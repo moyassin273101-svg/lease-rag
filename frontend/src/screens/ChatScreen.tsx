@@ -44,7 +44,7 @@ type DisplayMessage = UserMessage | AssistantMessage
 const PROBLEM = {
   forbidden: 'لا يمكن استخدام المحادثة بهذا الحساب.',
   invalid: 'السؤال طويل جدًا. اختصره ثم حاول مرة أخرى.',
-  limited: 'طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
+  limited: 'وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد قليل.',
   unavailable: 'المساعد غير متاح حالياً.',
   error: 'تعذّر إنشاء الإجابة. حاول مرة أخرى.',
   interrupted: 'انقطعت الإجابة؛ النص أعلاه غير مكتمل.',
@@ -94,9 +94,18 @@ function settle(message: AssistantMessage, outcome: ChatOutcome): AssistantMessa
       }
     case 'unauthorized':
       return { ...end, ...CLEARED, state: 'failed', problem: PROBLEM.error }
+    case 'limited':
+      return {
+        ...end,
+        ...CLEARED,
+        state: 'failed',
+        problem:
+          outcome.retryAfterSeconds === undefined
+            ? PROBLEM.limited
+            : `وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد ${formatNumber(outcome.retryAfterSeconds)} ثانية`,
+      }
     case 'forbidden':
     case 'invalid':
-    case 'limited':
     case 'unavailable':
       return { ...end, ...CLEARED, state: 'failed', problem: PROBLEM[outcome.kind] }
   }
@@ -226,6 +235,11 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     updateAnswer(answerId, (message) =>
       settle(message, controller.signal.aborted ? { kind: 'aborted' } : outcome),
     )
+    if (!controller.signal.aborted && outcome.kind === 'limited') {
+      // The question was not answered: give it back to the input (unless the user typed another).
+      // No automatic retry; the user sends it again when ready.
+      setQuestion((current) => (current === '' ? text : current))
+    }
     if (!controller.signal.aborted && outcome.kind !== 'done' && outcome.kind !== 'interrupted') {
       // The answer was rejected: a panel opened from it must not keep showing its passage.
       setSelected((current) => (current?.answerId === answerId ? null : current))

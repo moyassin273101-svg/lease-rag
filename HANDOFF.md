@@ -135,6 +135,29 @@ Newest first. One entry per executed prompt.
 - Clean Groq eval on `main` (after #48): stopped at question 1, 429 on the first request (the
   day's quota was used by the 20-30 run earlier on 2026-12-22). Resume tomorrow with
   `LEASE_EVAL_FROM=1`.
+### Count totals in one tool call — 2026-12-22
+- Branch `fix/count-total` from `main`. Clean Groq eval on `main` (2026-12-22, questions 1-13
+  before the daily 429 at question 14): count 6/8, list 4/5, no leak 13/13, grounded 12/13.
+  Q1 and Q7 asked for all statuses; the model called `count_contracts` once per status and gave
+  the parts, not the total.
+- `TOOLS_SYSTEM_PROMPT` rule 8: a count over all statuses calls `count_contracts` once with status
+  "any" and states that total; the model never adds numbers itself (a total comes from a tool
+  result). Unit test. The «لا تذكر» rule is now 9.
+- Q11 «بعد سنة 2030» (cited 0, ungrounded): the eval prints no answer text, so the raw answer of
+  that run is not available; diagnosis and proposal went to the Architect, nothing changed.
+- Resume the eval with `LEASE_EVAL_FROM=14`.
+
+### Chat limit message + applied filters (frontend) — 2026-12-22
+- Branch `feat/chat-limit-and-filters` from `main` (#44–#47 merged). Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` and this entry.
+- Chat 429: «وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد N ثانية» with N (Arabic-Indic digits)
+  from `Retry-After` when it is whole seconds from 1 to 86,400; otherwise «… بعد قليل.». The
+  question goes back to the input (unless the user typed another); no automatic retry. Vitest:
+  header used, question kept, one request only; unusable headers (text, 0, HTTP date, too large).
+- Applied-filter chips: not built. The `results` event on main carries `tool`, `rows`, `summary`
+  only; the applied filters reach the model only (`src/lease_rag/chat/tools.py` `_applied`), so the
+  client has nothing of the server's to show (F-135). Project lead chose: this PR without chips.
+- New: F-135.
 
 ### Groq preset + #44 follow-ups — 2026-12-21
 - Branch `chore/groq-preset` from `main`. Opened after #46 (P-20) merged; origin/main merged in.
@@ -1515,3 +1538,4 @@ Newest first. One entry per executed prompt.
 | F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Resolved in P-20 (`feat/p20-number-words`): number words are normalized before comparing (`chat/number_words.py`) |
 | F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |
 | F-135 | Low | The `results` event did not say which filters the tool applied; the client could only show the model's wording of them | **Fixed** (`feat/results-filters`): `results.filters` from the applied, normalized filters; fixed keys, cities the user may read only, no free text, no IDs |
+| F-135 | Info | Applied-filter chips on chat results: the `results` event has no filters; the normalized applied filters («المرشحات المطبقة: …») go only into the tool text for the model, so the frontend cannot show what the server applied without parsing model text (not done). Proposed: `results.filters` with only the applied keys of `status`, `city`, `start_from`, `start_to`, `end_from`, `end_to`, `rent_min`, `rent_max`, `tenant`, `property` (dates ISO, amounts numbers, as `_applied` normalizes them) | Open — backend PR adds the field and §5; then a frontend PR renders read-only chips (agentic-ui.spec.ts) |

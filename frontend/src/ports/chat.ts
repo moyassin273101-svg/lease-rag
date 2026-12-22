@@ -81,7 +81,8 @@ export type ChatOutcome =
   | { readonly kind: 'forbidden' }
   /** 422: the question or the history was not accepted. */
   | { readonly kind: 'invalid' }
-  | { readonly kind: 'limited' }
+  /** 429; `retryAfterSeconds` from a valid `Retry-After` (whole seconds), else absent. */
+  | { readonly kind: 'limited'; readonly retryAfterSeconds?: number }
   /** 503: no chat model is configured. */
   | { readonly kind: 'unavailable' }
   /** The stream broke off (network, or an `error` event): the text so far is incomplete. */
