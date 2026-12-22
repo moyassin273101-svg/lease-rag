@@ -320,6 +320,15 @@ Citations with `page: null` open the contract page. `done.ungrounded_numbers` is
 non-negative integer count and never shown or kept; any other value is ignored and does not fail
 the answer (F-130).
 
+A `429` from `POST /api/chat` shows «وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد N ثانية» with N
+from `Retry-After` (whole seconds, 1 to 86,400; anything else gives «… بعد قليل.»), puts the
+question back in the input and never retries by itself.
+
+Needed for applied-filter chips (F-135, not built): an optional `filters` object in each
+`results` event holding only the filters the tool applied, normalized as in the tool text
+(`status`, `city`, `start_from`, `start_to`, `end_from`, `end_to` as ISO dates, `rent_min`,
+`rent_max` as numbers, `tenant`, `property`). Until the backend sends it the client shows no chips.
+
 ## 6. Contract page panel (citations)
 
 **`GET /api/contracts/{contract_id}/pages/{page_number}`** — permission `contract:read`.
