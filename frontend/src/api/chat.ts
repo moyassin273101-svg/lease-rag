@@ -343,7 +343,20 @@ function handle(raw: RawEvent, handlers: ChatStreamHandlers, cited: { value: boo
   }
 }
 
-function statusOutcome(status: number, requestId: string | undefined): ChatOutcome {
+/** Whole seconds from `Retry-After` (1 to one day); a date or anything else is ignored. */
+export function retryAfterSeconds(header: string | null): number | undefined {
+  if (header === null || !/^[0-9]{1,6}$/.test(header.trim())) {
+    return undefined
+  }
+  const seconds = Number(header.trim())
+  return seconds >= 1 && seconds <= 86_400 ? seconds : undefined
+}
+
+function statusOutcome(
+  status: number,
+  requestId: string | undefined,
+  retryAfter: string | null,
+): ChatOutcome {
   switch (status) {
     case 401:
       return { kind: 'unauthorized' }
@@ -351,8 +364,10 @@ function statusOutcome(status: number, requestId: string | undefined): ChatOutco
       return { kind: 'forbidden' }
     case 422:
       return { kind: 'invalid' }
-    case 429:
-      return { kind: 'limited' }
+    case 429: {
+      const seconds = retryAfterSeconds(retryAfter)
+      return seconds === undefined ? { kind: 'limited' } : { kind: 'limited', retryAfterSeconds: seconds }
+    }
     case 503:
       return { kind: 'unavailable' }
     default:
@@ -436,7 +451,7 @@ async function streamAnswer(
   const requestId = safeId(response.headers.get('X-Request-ID'))
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined)
-    return statusOutcome(response.status, requestId)
+    return statusOutcome(response.status, requestId, response.headers.get('Retry-After'))
   }
   const type = response.headers.get('Content-Type') ?? ''
   if (!type.toLowerCase().startsWith('text/event-stream')) {

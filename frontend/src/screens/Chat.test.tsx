@@ -309,7 +309,7 @@ describe('chat on POST /api/chat', () => {
   it.each([
     [403, 'لا يمكن استخدام المحادثة بهذا الحساب.'],
     [422, 'السؤال طويل جدًا. اختصره ثم حاول مرة أخرى.'],
-    [429, 'طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.'],
+    [429, 'وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد قليل.'],
     [503, 'المساعد غير متاح حالياً.'],
     [500, 'تعذّر إنشاء الإجابة. حاول مرة أخرى.'],
   ])('a %i shows a neutral message that does not echo the question', async (status, text) => {
@@ -323,6 +323,39 @@ describe('chat on POST /api/chat', () => {
     // No automatic retry.
     expect(chatBodies(fetchMock)).toHaveLength(1)
   })
+
+  it('a 429 with Retry-After says how many seconds, keeps the question, and does not retry', async () => {
+    const limited = () =>
+      new Response(JSON.stringify({ error: { code: 'too_many_requests', message: 'x' } }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '42' },
+      })
+    const fetchMock = stubApi(routesFor(READER, limited))
+    render(<App />)
+    await ask('كم عقدًا ساريًا؟')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد ٤٢ ثانية',
+    )
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText('سؤالك')).toHaveValue('كم عقدًا ساريًا؟')
+    })
+    expect(chatBodies(fetchMock)).toHaveLength(1)
+  })
+
+  it.each([['soon'], ['0'], ['Wed, 21 Oct 2026 07:28:00 GMT'], ['999999']])(
+    'a 429 with an unusable Retry-After (%s) shows the message without a number',
+    async (header) => {
+      stubApi(
+        routesFor(READER, () => new Response('{}', { status: 429, headers: { 'Retry-After': header } })),
+      )
+      render(<App />)
+      await ask('سؤال')
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد قليل.',
+      )
+    },
+  )
 
   it('a 401 returns to the login screen', async () => {
     stubApi(routesFor(READER, json({}, 401)))
