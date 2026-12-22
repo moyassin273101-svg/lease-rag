@@ -3,6 +3,8 @@
 // questions (src/lease_rag/providers/fake.py, E2E_TOOL_QUESTIONS); the tools run for real, under
 // RLS, on the synthetic seed. #41's agentic.spec.ts checks the events; this spec checks the
 // screen: table, count, aggregate. Skipped unless E2E_CHAT_MODEL=fake_tools.
+import AxeBuilder from '@axe-core/playwright'
+
 import { expect, signIn, test, userFrom } from './support'
 
 // city_a reads SYN-0001..SYN-0005 (any status) and any SYN-E2E- contract another spec created in
@@ -26,10 +28,19 @@ test.describe('P-23F: agentic results on the chat screen', () => {
     await expect(page.getByText(ANSWER)).toBeVisible()
   }
 
+  // F-135: the fake asks every tool with {"status": "any"}; the server's applied filters are the
+  // only chip. Read-only list items, never controls.
+  async function expectChips(page: import('@playwright/test').Page) {
+    const chips = page.getByRole('list', { name: 'المرشحات المطبقة' })
+    await expect(chips.getByRole('listitem')).toHaveText(['الحالة: الكل'])
+    await expect(chips.locator('button, a, input')).toHaveCount(0)
+  }
+
   test('list: a table of the caller’s contracts with links, badges and a caption', async ({
     page,
   }) => {
     await ask(page, 'اعرض كل عقودي')
+    await expectChips(page)
     const table = page.getByRole('table')
     await expect(table.locator('caption')).toContainText('العقود المطابقة: ')
     await expect(table.getByRole('columnheader')).toHaveCount(6)
@@ -40,12 +51,17 @@ test.describe('P-23F: agentic results on the chat screen', () => {
     await expect(table.locator('.badge').first()).toBeVisible()
     await expect(page.locator('.visually-hidden[role="status"]')).toContainText(/[٠-٩]/)
 
+    // axe on the answer with chips and table (every violation fails; a11y.spec.ts has no results).
+    const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect(axe.violations.map((violation) => violation.id)).toEqual([])
+
     await table.getByRole('link', { name: 'SYN-0001' }).click()
     await expect(page).toHaveURL(/\/contracts\/[0-9a-f-]{36}$/)
   })
 
   test('count: one highlighted number', async ({ page }) => {
     await ask(page, 'كم عدد عقودي؟')
+    await expectChips(page)
     // At least city_a's five seed contracts (more when another spec added one).
     const value = await page.locator('.chat-result__value').innerText()
     expect(value).toMatch(/^[٠-٩]+$/)
@@ -58,6 +74,7 @@ test.describe('P-23F: agentic results on the chat screen', () => {
     page,
   }) => {
     await ask(page, 'ما متوسط الإيجار السنوي لعقودي؟')
+    await expectChips(page)
     // The seed has no extracted rents: the value is null over zero contracts with a rent.
     await expect(page.locator('.chat-result__value')).toHaveText('—')
     await expect(page.locator('.chat-result__label')).toHaveText(
