@@ -59,7 +59,7 @@ jobs:
         run: gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 1 --verbose .
 
   docs-check:
-    name: docs-check (links, IDs, T-numbers, CLAUDE.md size, snapshot summary)
+    name: docs-check (links, IDs, T-numbers, CLAUDE.md size, migrations immutable, snapshot summary)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -74,6 +74,13 @@ jobs:
         run: python -m unittest discover -s tests/ci -v
       - name: Check the repository docs
         run: python scripts/ci/check_docs.py
+      - name: Existing migrations are not changed (pull requests)
+        # F-136: a PR may only ADD files under migrations/; a changed, renamed or deleted
+        # migration fails (applied files are immutable). The base SHA comes through env.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python scripts/ci/check_migrations_immutable.py "${BASE_SHA}"
       - name: Summarize security snapshot changes (pull requests)
         # F-62: when tests/db/snapshots/security.json changes, a readable list of the changes goes
         # to the job summary for the reviewer. Informational: the snapshot test in python-quality is the

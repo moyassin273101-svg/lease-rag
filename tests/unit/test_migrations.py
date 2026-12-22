@@ -185,3 +185,12 @@ def test_two_migrations_with_one_number_are_refused(tmp_path: Path) -> None:
         load_migrations(tmp_path)
     numbers = [path.name[:4] for path in REPOSITORY_MIGRATIONS.glob("*.sql")]
     assert len(numbers) == len(set(numbers))
+
+
+@pytest.mark.parametrize("name", ["003\u0662_x.sql", "000\u0662_second.sql"])
+def test_a_migration_number_with_non_ascii_digits_is_refused(tmp_path: Path, name: str) -> None:
+    # "\d" also matches Arabic-Indic digits; int() would read "000٢" as version 2.
+    write(tmp_path, "0001_first.sql")
+    write(tmp_path, name)
+    with pytest.raises(MigrationError, match="unexpected migration file name"):
+        load_migrations(tmp_path)

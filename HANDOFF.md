@@ -119,6 +119,18 @@ Newest first. One entry per executed prompt.
 - Questions for the Architect:
 -->
 
+### F-136 — existing migrations are immutable (CI check) — 2026-12-22
+- Branch `chore/migrations-immutable` from `main`.
+- Finding: applied migrations were edited after they were applied (`0022_current_version.sql` in
+  6236d3f, `0024_admin_confirmation.sql` in 87a946f, review fixes of #20 and #21). The
+  development database (`lease-rag-db-1`) had the old versions; the migrator refused the changed
+  checksums, so the database could not be brought up to date and was recreated (approved by the
+  project lead, 2026-12-22: dev volume only; migrate, seed, demo corpus 40 of 40 confirmed).
+- Fix: `scripts/ci/check_migrations_immutable.py`, run in `docs-check` on pull requests. It diffs
+  the PR against its merge base and fails on any change under `migrations/` other than an added
+  file (modified, renamed, deleted). Unit tests in `tests/ci/`. Run on the history, it flags the
+  0022 edit. Rule added to the database-security skill.
+
 ### Applied-filter chips (frontend, F-135) — 2026-12-22
 - Branch `feat/applied-filter-chips` from `main` (#50 merged). Changed only `frontend/`,
   `docs/design/frontend-api-needs.md` §5 (client notes) and this entry.
@@ -1551,3 +1563,4 @@ Newest first. One entry per executed prompt.
 | F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |
 | F-135 | Low | The `results` event did not say which filters the tool applied; the client could only show the model's wording of them | **Fixed** (`feat/results-filters`): `results.filters` from the applied, normalized filters; fixed keys, cities the user may read only, no free text, no IDs |
 | F-135 | Info | Applied-filter chips on chat results: the `results` event has no filters; the normalized applied filters («المرشحات المطبقة: …») go only into the tool text for the model, so the frontend cannot show what the server applied without parsing model text (not done). Proposed: `results.filters` with only the applied keys of `status`, `city`, `start_from`, `start_to`, `end_from`, `end_to`, `rent_min`, `rent_max`, `tenant`, `property` (dates ISO, amounts numbers, as `_applied` normalizes them) | Superseded: fixed by #50 (see F-135 Low row) |
+| F-136 | Medium | Applied migrations were edited (0022 in 6236d3f, 0024 in 87a946f): a database that applied the old files cannot migrate (checksum refused), and the schema differs between databases | **Fixed** (`chore/migrations-immutable`): CI fails a PR that modifies, renames or deletes an existing migration; rule in the database-security skill; dev DB recreated |
