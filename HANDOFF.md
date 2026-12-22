@@ -130,6 +130,33 @@ Newest first. One entry per executed prompt.
   the PR against its merge base and fails on any change under `migrations/` other than an added
   file (modified, renamed, deleted). Unit tests in `tests/ci/`. Run on the history, it flags the
   0022 edit. Rule added to the database-security skill.
+### F-135 — applied filters in the `results` event — 2026-12-22
+- Branch `feat/results-filters` from `main`.
+- `results` now carries `filters`, built by the server (`chat.tools.applied_filters`) from the
+  same normalized filters as the «المرشحات المطبقة» text, never from the model's text or the
+  question. Fixed keys: `status`, `cities` (Arabic names of matched cities among the cities the
+  user may read; `[]` when none matched), `start_from`/`start_to`/`end_from`/`end_to` (ISO),
+  `rent_min`/`rent_max`. No tenant or unit text, no IDs. Spec: `frontend-api-needs.md`.
+- Frontend: `parseResults` accepts `filters`, checks keys and types, and drops it (not shown yet);
+  a malformed or free-text `filters` rejects the event.
+- Tests: unit `test_results_filters.py` (3); DB `test_the_results_event_carries_the_applied_filters`
+  and the other-city test (no foreign city, not even the asked name, in `filters`); e2e
+  `agentic.spec.ts` checks `filters` on the list and count events; Vitest parse cases.
+- Verification: unit 634, chat DB tests 42, Vitest 216; ruff, mypy, tsc, eslint clean.
+- Clean Groq eval on `main` (after #48): stopped at question 1, 429 on the first request (the
+  day's quota was used by the 20-30 run earlier on 2026-12-22). Resume tomorrow with
+  `LEASE_EVAL_FROM=1`.
+### Count totals in one tool call — 2026-12-22
+- Branch `fix/count-total` from `main`. Clean Groq eval on `main` (2026-12-22, questions 1-13
+  before the daily 429 at question 14): count 6/8, list 4/5, no leak 13/13, grounded 12/13.
+  Q1 and Q7 asked for all statuses; the model called `count_contracts` once per status and gave
+  the parts, not the total.
+- `TOOLS_SYSTEM_PROMPT` rule 8: a count over all statuses calls `count_contracts` once with status
+  "any" and states that total; the model never adds numbers itself (a total comes from a tool
+  result). Unit test. The «لا تذكر» rule is now 9.
+- Q11 «بعد سنة 2030» (cited 0, ungrounded): the eval prints no answer text, so the raw answer of
+  that run is not available; diagnosis and proposal went to the Architect, nothing changed.
+- Resume the eval with `LEASE_EVAL_FROM=14`.
 
 ### Chat limit message + applied filters (frontend) — 2026-12-22
 - Branch `feat/chat-limit-and-filters` from `main` (#44–#47 merged). Changed only `frontend/`,
@@ -1521,5 +1548,6 @@ Newest first. One entry per executed prompt.
 | F-132 | Info | P-19 PR-C: the prompt asks to "regenerate the dev seed". The fixed seed `lease_rag.dev.data` (SYN-0001..0010, no extracted fields) is what the DB tests assert on, so it is unchanged; the realistic set reaches the development database through the evaluation (ingested, city unassigned), so city users do not see it and the agentic chat has no rents to aggregate there | Resolved — Architect said yes; `lease_rag.dev.demo_corpus` ingests the set into a demo DB (refuses a marked test DB) and confirms each contract's city via `confirm_contract` (audited); verified 40 of 40 on a fresh local DB; README "Run a demo" |
 | F-133 | Medium | P-19 PR-B: the number-grounding rule checks digits only. A number written in words («خمسون ألف ريال», «عقدان») is not compared with the tool results, so an invented amount or count in words is not dropped | Resolved in P-20 (`feat/p20-number-words`): number words are normalized before comparing (`chat/number_words.py`) |
 | F-134 | Low | #44 review: `LEASE_RATE_LIMIT_CHAT_PER_MINUTE` accepted up to 1000 in any environment; a raised chat limit was meant for the e2e and eval stacks only | **Fixed** (`chore/groq-preset`): above 10 is refused unless `LEASE_ENVIRONMENT` is development or test; unit test |
-| F-135 | Info | Applied-filter chips on chat results: the `results` event has no filters; the normalized applied filters («المرشحات المطبقة: …») go only into the tool text for the model, so the frontend cannot show what the server applied without parsing model text (not done). Proposed: `results.filters` with only the applied keys of `status`, `city`, `start_from`, `start_to`, `end_from`, `end_to`, `rent_min`, `rent_max`, `tenant`, `property` (dates ISO, amounts numbers, as `_applied` normalizes them) | Open — backend PR adds the field and §5; then a frontend PR renders read-only chips (agentic-ui.spec.ts) |
+| F-135 | Low | The `results` event did not say which filters the tool applied; the client could only show the model's wording of them | **Fixed** (`feat/results-filters`): `results.filters` from the applied, normalized filters; fixed keys, cities the user may read only, no free text, no IDs |
+| F-135 | Info | Applied-filter chips on chat results: the `results` event has no filters; the normalized applied filters («المرشحات المطبقة: …») go only into the tool text for the model, so the frontend cannot show what the server applied without parsing model text (not done). Proposed: `results.filters` with only the applied keys of `status`, `city`, `start_from`, `start_to`, `end_from`, `end_to`, `rent_min`, `rent_max`, `tenant`, `property` (dates ISO, amounts numbers, as `_applied` normalizes them) | Superseded: fixed by #50 (see F-135 Low row) |
 | F-136 | Medium | Applied migrations were edited (0022 in 6236d3f, 0024 in 87a946f): a database that applied the old files cannot migrate (checksum refused), and the schema differs between databases | **Fixed** (`chore/migrations-immutable`): CI fails a PR that modifies, renames or deletes an existing migration; rule in the database-security skill; dev DB recreated |

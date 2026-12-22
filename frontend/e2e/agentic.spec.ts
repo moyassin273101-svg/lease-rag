@@ -19,6 +19,7 @@ interface Result {
   readonly tool: string
   readonly rows: Row[]
   readonly summary?: Record<string, unknown>
+  readonly filters?: Record<string, unknown>
 }
 
 function events(body: string): Array<[string, unknown]> {
@@ -75,6 +76,8 @@ test.describe('P-19: agentic chat results', () => {
     for (const row of list?.rows ?? []) {
       expect(row.ref).toBe(`c${String(row.index)}`)
     }
+    // F-135: the filters the tool applied, built by the server (status any, nothing else).
+    expect(list?.filters).toEqual({ status: 'any' })
   })
 
   test('count: the summary counts every matching contract', async ({ request }) => {
@@ -83,6 +86,7 @@ test.describe('P-19: agentic chat results', () => {
     expect(count?.tool).toBe('count_contracts')
     // Same filters as the list question (status any): the count is every listed contract.
     expect(count?.summary).toEqual({ count: list?.rows.length })
+    expect(count?.filters).toEqual({ status: 'any' })
     expect(list?.rows.length ?? 0).toBeGreaterThanOrEqual(CITY_A.length)
   })
 
