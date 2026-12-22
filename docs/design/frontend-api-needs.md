@@ -341,7 +341,7 @@ from `Retry-After` (whole seconds, 1 to 86,400; anything else gives «… بعد
 question back in the input and never retries by itself.
 
 Applied filters (F-135): each `results` event with `filters` shows read-only chips above the
-result (`ul` «المرشحات المطبقة»): «الحالة: نشط | منتهي | منتهي — تم تجديده | الكل», one
+result (`ul` «المرشحات المطبقة»): «الحالة: ساري | منتهي | منتهي — تم تجديده | الكل», one
 «المدينة: …» per city (none for `[]`), «تبدأ من/حتى», «تنتهي من/حتى» with the ISO date as sent,
 «الإيجار من/حتى» in riyals with Arabic-Indic digits. Only what the server sent; the client never
 builds or sends filters.

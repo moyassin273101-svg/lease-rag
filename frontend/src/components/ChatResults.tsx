@@ -18,10 +18,11 @@ export function contractsLabel(count: number): string {
   return `${formatNumber(count)} ${count === 1 ? 'عقد' : 'عقود'}`
 }
 
+// The same words as the status badges of the table (one wording for contract status).
 const FILTER_STATUS: Readonly<Record<AppliedFilters['status'], string>> = {
-  active: 'نشط',
-  expired: 'منتهي',
-  renewed: 'منتهي — تم تجديده',
+  active: STATUS_LABELS['active'] ?? 'ساري',
+  expired: STATUS_LABELS['expired'] ?? 'منتهي',
+  renewed: STATUS_LABELS['renewed'] ?? 'منتهي — تم تجديده',
   any: 'الكل',
 }
 
