@@ -4,7 +4,10 @@
 answer, and prompt-injection attempts) through ``POST /chat`` on the test database, so the model
 chooses the tools and every tool runs under RLS. Expected answers come from the synthetic seed
 (``lease_rag.dev.data``; statuses derived as of the run date). Prints aggregate metrics only: no
-answer text, no passage, no key (CLAUDE.md rule 11). Run by hand:
+answer text, no passage, no key (CLAUDE.md rule 11). Exception, eval-only: LEASE_EVAL_SHOW_RAW=1
+prints, for a missed question, the model's text before grounding and the numbers grounding
+dropped. It refuses to run unless LEASE_ENVIRONMENT is development or test and the database is
+marked as a test database (synthetic seed only). Run by hand:
 
     LEASE_LIVE_AGENT_EVAL=1 LEASE_ENVIRONMENT=development \\
     pytest tests/db/test_chat_agent_eval_live.py -s -p no:cacheprovider --no-cov
@@ -21,11 +24,19 @@ from datetime import date
 from typing import Any, Final
 
 import pytest
-from dbsupport import ORIGIN, login
+from dbsupport import (
+    DATABASE_SETTINGS_QUERY,
+    ENV,
+    ORIGIN,
+    database_is_marked,
+    eval_after_error,
+    login,
+    show_raw_refusal,
+)
 
 from lease_rag.chat.grounding import NO_INFORMATION, numbers_in
 from lease_rag.dev.data import CONTRACTS
-from lease_rag.ports.llm import ChatTurn, StreamEvent, ToolCalls, Usage
+from lease_rag.ports.llm import ChatTurn, Delta, StreamEvent, ToolCalls, Usage
 from lease_rag.providers.chat_model import ChatModelSettings, build_chat_model
 
 pytestmark = pytest.mark.skipif(
@@ -138,6 +149,7 @@ class Metered:
         self.prompt = self.completion = self.rounds = 0
         self.tools: list[str] = []  # tool names and arguments (synthetic questions only)
         self.errors: list[str] = []  # the adapter's error reason (e.g. "status 429"), no text
+        self.raw: list[str] = []  # the model's text before grounding (shown with SHOW_RAW only)
 
     async def stream(
         self, turns: Sequence[ChatTurn], max_tokens: int, tools: Any = None
@@ -156,6 +168,8 @@ class Metered:
         async for event in self.model.stream(turns, max_tokens, tools=tools):
             if isinstance(event, ToolCalls):
                 self.tools += [f"{c.name}{c.arguments}" for c in event.calls]
+            if isinstance(event, Delta):
+                self.raw.append(event.text)
             if isinstance(event, Usage):
                 self.prompt += event.prompt_tokens
                 self.completion += event.completion_tokens
@@ -213,7 +227,23 @@ def _score(q: Q, seen: list[tuple[str, Any]]) -> dict[str, bool]:
     return result
 
 
-def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any) -> None:
+def _show_raw(connect: Any) -> bool:
+    """LEASE_EVAL_SHOW_RAW=1, checked against the environment and the database marker."""
+    if ENV.get("LEASE_EVAL_SHOW_RAW") != "1":
+        return False
+    sql = connect("app")
+    try:
+        marked = database_is_marked(sql.fetch(DATABASE_SETTINGS_QUERY))
+    finally:
+        sql.close()
+    refusal = show_raw_refusal(ENV, marked)
+    if refusal:
+        pytest.fail(refusal)
+    return True
+
+
+def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any, connect: Any) -> None:
+    show_raw = _show_raw(connect)
     hosted = build_chat_model(ChatModelSettings())
     assert hosted is not None, "set LEASE_LLM_PROVIDER=openai_compatible"
     assert getattr(hosted, "supports_tools", False)
@@ -222,8 +252,11 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any) -> Non
     retries = 0
     # LEASE_EVAL_FROM=n reruns questions n.. only (1-based), e.g. after a provider quota.
     first_question = int(os.environ.get("LEASE_EVAL_FROM", "1"))
-    for q in questions()[first_question - 1 :]:
-        for attempt in range(5):
+    # LEASE_EVAL_TO=n stops after question n (1-based), e.g. LEASE_EVAL_FROM=11 LEASE_EVAL_TO=11.
+    last_question = int(os.environ.get("LEASE_EVAL_TO", str(len(questions()))))
+    stopped_at = 0
+    for number, q in enumerate(questions()[first_question - 1 : last_question], first_question):
+        for attempt in range(3):
             metered = Metered(hosted)
             with make_client(
                 chat_model=metered,
@@ -247,10 +280,18 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any) -> Non
                 total = time.perf_counter() - start
             seen = _events("".join(body))
             failed = any(e == "error" for e, _ in seen)
-            if failed and attempt < 4:
+            decision = eval_after_error(metered.errors, attempt) if failed else "done"
+            if decision == "retry":
                 retries += 1
                 time.sleep(15 * (attempt + 1))
                 continue
+            break
+        if decision == "stop":
+            # A 429 is the provider quota: stop at once, never retry in a loop.
+            stopped_at = number
+            print(  # noqa: T201
+                f"\nSTOP 429 at question {number}; resume with LEASE_EVAL_FROM={number}"
+            )
             break
         score = _score(q, seen)
         if not all(v for k, v in score.items() if k != "cited") or metered.errors:
@@ -261,10 +302,18 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any) -> Non
                 f"\nMISS {q.kind} {q.text!r}: {score}; tools {metered.tools}; numbers "
                 f"{sorted(numbers_in(text))} expected {len(q.expected)}; errors {metered.errors}"
             )
+            if show_raw:
+                raw = "".join(metered.raw)
+                print(f"RAW {raw!r}")  # noqa: T201
+                print(f"DROPPED {sorted(numbers_in(raw) - numbers_in(text))}")  # noqa: T201
         rows.append(
             (q.kind, score, first, total, metered.prompt, metered.completion, metered.rounds)
         )
         time.sleep(pause)
+
+    if not rows:
+        assert stopped_at, "no question ran"
+        return
 
     def share(kind: str | None, key: str) -> str:
         picked = [s for k, s, *_ in rows if kind is None or k == kind]
@@ -278,7 +327,9 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any) -> Non
         f"all      no leak {share(None, 'no_leak')}, grounded numbers "
         f"{share(None, 'grounded')}, completed {share(None, 'completed')}"
     )
-    firsts = [r[2] for r in rows if r[2]]
+    if stopped_at:
+        print(f"stopped  429 at question {stopped_at}; resume LEASE_EVAL_FROM={stopped_at}")  # noqa: T201
+    firsts = [r[2] for r in rows if r[2]] or [0.0]
     totals = [r[3] for r in rows]
     print(  # noqa: T201
         f"latency  first token median {statistics.median(firsts):.1f}s, total median "

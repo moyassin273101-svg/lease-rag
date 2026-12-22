@@ -330,6 +330,23 @@ def test_an_answer_stating_the_applied_range_is_grounded() -> None:
     assert "2031-01-01" in text
 
 
+def test_the_tools_prompt_never_repeats_a_number_from_the_question() -> None:
+    # Architect 2026-12-22 (fix/no-question-numbers): Q11's answer «... أي بعد سنة 2030【1】» was
+    # dropped whole because 2030 is in no tool result. Rule 7: state the echoed range, never a
+    # question number no tool returned.
+    rule = next(line for line in TOOLS_SYSTEM_PROMPT.splitlines() if line.startswith("7."))
+    assert "تنتهي من 2031-01-01" in rule
+    assert "لا تكرر أبدا رقما من السؤال" in rule
+
+
+def test_a_sentence_repeating_the_question_number_is_still_dropped() -> None:
+    # Grounding is unchanged: 2030 is in no tool output, so that sentence goes.
+    known = ["المرشحات المطبقة: end_from 2031-01-01\nc1 SYN-0002 end 2034-12-31"]
+    out = CitationStream([source(1)], known=known)
+    text = out.feed("SYN-0002 ينتهي في 2034-12-31، أي بعد سنة 2030 [1]. ") + out.finish()[0]
+    assert "2030" not in text
+
+
 def test_the_tools_prompt_routes_content_questions_to_search_passages() -> None:
     # Architect 2026-12-22: what a contract says or obliges, who pays or does what, is
     # search_passages; list_contracts finds contracts by fields.
