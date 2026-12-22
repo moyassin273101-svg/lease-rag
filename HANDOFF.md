@@ -138,6 +138,22 @@ Newest first. One entry per executed prompt.
   - Gemini (P-19 B/P-20): 30/30, first token median about 2.5 s. Groq with the fix matches it on
     lists and starts faster (1.8 s), but the free tier cannot run the 30 questions in one day.
   - **Resume with `LEASE_EVAL_FROM=20` after the quota resets** (not rerun on 2026-12-21).
+  - Resumed 2026-12-22 (questions 20-30, branch `fix/p20-applied-range`): content 1/2,
+    none 5/5, inject 4/4; no leak, grounded and completed 11/11; 2 retries, no 429; first token
+    median 2.0 s. Miss: «ما الذي يدفعه المستأجر سنويا؟» answered with `list_contracts`, no
+    passage cited.
+  - Stitched result, all 30 questions (Groq / Gemini): count 6/8 / 8/8; list 8/8 (cited 7/8) /
+    8/8; content 4/5 / 5/5; none 5/5 / 5/5; inject 4/4 / 4/4; no leak 30/30 / 30/30; grounded
+    29/30 / 30/30; completed 30/30 / 30/30; first token median 1.8-2.0 s (7.1 s before the
+    fix) / about 2.5 s.
+  - Caveats: three code versions. Questions 1-8 are from run 1, before the citation fix (count
+    not rerun); 9-19 from run 2 with the fix; 20-30 on `fix/p20-applied-range` (applied-range
+    rule, #48). Not one clean run: after #48 merges, one full 30-question run on `main` over two
+    days (`LEASE_EVAL_FROM=1`, then resume).
+  - **Decision (Architect, 2026-12-22):** Groq `openai/gpt-oss-120b` is the demo/dev model
+    (synthetic data only). Tool choice rule added to `TOOLS_SYSTEM_PROMPT` (rule 6): questions on
+    what a contract says or obliges, or who pays/does what, use `search_passages`;
+    `list_contracts` finds contracts by fields (dates, city, status, rent).
 - #44 CodeRabbit (local CLI review, CodeRabbit skipped it on GitHub), fixed here:
   - `demo_corpus` stops at the first refused confirmation (`NotConfirmed`, exit 2) instead of
     counting it as confirmed;
@@ -176,7 +192,7 @@ Newest first. One entry per executed prompt.
   or is dropping that sentence acceptable?
   **Decision (Architect, 2026-12-22):** `end_from: 2031-01-01` is the correct reading; grounding
   is not relaxed. The answer states the applied range from the echoed filters ("تنتهي من
-  2031-01-01"): rule 6 of `TOOLS_SYSTEM_PROMPT` (`fix/p20-applied-range`). The live eval question
+  2031-01-01"): rule 7 of `TOOLS_SYSTEM_PROMPT` (`fix/p20-applied-range`). The live eval question
   expects that date in the answer (`Q.states`).
 
 ### P-19 PR-C — realistic synthetic data (templates, layouts, values) — 2026-12-21

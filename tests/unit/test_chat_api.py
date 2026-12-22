@@ -328,3 +328,12 @@ def test_an_answer_stating_the_applied_range_is_grounded() -> None:
     out = CitationStream([source(1)], known=known)
     text = out.feed("العقود التي تنتهي من 2031-01-01: SYN-0001 [1]. ") + out.finish()[0]
     assert "2031-01-01" in text
+
+
+def test_the_tools_prompt_routes_content_questions_to_search_passages() -> None:
+    # Architect 2026-12-22: what a contract says or obliges, who pays or does what, is
+    # search_passages; list_contracts finds contracts by fields.
+    rule = next(line for line in TOOLS_SYSTEM_PROMPT.splitlines() if line.startswith("6."))
+    assert "search_passages" in rule
+    assert "list_contracts" in rule
+    assert "يدفع" in rule
