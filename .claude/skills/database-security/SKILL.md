@@ -112,6 +112,10 @@ Full design and rationale: `docs/security/database-security.md`. This file is th
 
 - Version-controlled, reviewed, transactional where possible.
 - Destructive changes need explicit human approval.
+- **A migration that exists on `main` is never edited, renamed or deleted** (F-136). A database
+  that applied it keeps the old version, and the migrator refuses the changed checksum. Fix or
+  change the schema with a new migration. CI (`docs-check`) fails a pull request that touches an
+  existing file under `migrations/` (`scripts/ci/check_migrations_immutable.py`).
 - Changes to policies, grants, or role attributes need a security review.
 
 ## Logging

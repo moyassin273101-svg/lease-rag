@@ -25,7 +25,7 @@ from lease_rag.log import configure_logging
 
 logger = logging.getLogger(__name__)
 
-_FILE_NAME: Final = re.compile(r"(\d{4})_([a-z0-9_]+?)(\.destructive)?\.sql")
+_FILE_NAME: Final = re.compile(r"([0-9]{4})_([a-z0-9_]+?)(\.destructive)?\.sql")
 # One runner at a time. An arbitrary constant, used with a transaction-level advisory lock.
 _ADVISORY_LOCK_KEY: Final = 7_203_114_001
 
