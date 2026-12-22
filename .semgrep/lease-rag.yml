@@ -285,5 +285,6 @@ rules:
       - pattern: import PIL.ImageMath
       - pattern: from PIL import ImageMath
       - pattern: from PIL.ImageMath import $X
+      # Also matches ImageMath.f(...) after `from PIL import ImageMath` (import resolution); a
+      # local name ImageMath that is not Pillow's is not flagged.
       - pattern: PIL.ImageMath.$F(...)
-      - pattern: ImageMath.$F(...)

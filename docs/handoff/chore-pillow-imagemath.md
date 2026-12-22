@@ -7,6 +7,7 @@
 - Decision (project lead): alerts left open, not dismissed. HANDOFF §6 row F-137 (Info): bump via
   the hashed locks when a fix ships.
 - Semgrep rule `lease-rag-no-pil-imagemath` in `.semgrep/lease-rag.yml` flags any import or call of
-  `PIL.ImageMath`; cases in `.semgrep/tests/lease-rag.py`.
+  `PIL.ImageMath` (resolved through the import, so a local name `ImageMath` is not flagged); cases
+  in `.semgrep/tests/lease-rag.py`.
 - Verification: `semgrep --test` 9/9 (Semgrep 1.188.0, local image, no network); project scan of
   the repository finds nothing; `check_docs.py` OK.

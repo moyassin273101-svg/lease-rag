@@ -233,3 +233,12 @@ def imagemath_examples(a, b):
     PIL.ImageMath.unsafe_eval("a % b", a=a, b=b)
     # ok: lease-rag-no-pil-imagemath
     Image.open(a)
+
+
+class LocalImageMath:
+    pass
+
+
+def local_examples(ImageMath):  # a parameter, not Pillow's module
+    # ok: lease-rag-no-pil-imagemath
+    ImageMath.resize(1)
