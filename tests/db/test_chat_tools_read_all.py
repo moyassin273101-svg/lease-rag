@@ -228,3 +228,54 @@ def test_dates_come_from_the_extracted_fields_when_the_contract_row_has_none(
     assert numbers(listed) == {number}
     assert listed["rows"][0]["start_date"] == "2031-02-01"
     assert listed["rows"][0]["end_date"] == "2032-01-31"
+
+
+# ------------------------------------------------------------------ search_passages: city filter
+FIRE: Final = "تأمين المبنى ضد الحريق"  # SYN-0006, DAMMAM (city_b)
+
+
+def search(make_client: Any, user: str, query: str, city: str) -> tuple[str, list[Any]]:
+    seen = ask(make_client, user, [("search_passages", {"query": query, "city": city})])
+    (output,) = LAST["model"].outputs
+    return output, results(seen)
+
+
+@pytest.mark.parametrize("name", ["الدمام", "دمام", "Dammam"])
+def test_search_with_a_city_reads_only_that_city_for_read_all(make_client: Any, name: str) -> None:
+    output, (event,) = search(make_client, "admin", "synthetic chunk", name)
+    found = set(re.findall(r"SYN-\d{4}", output))
+    assert found
+    assert found <= {"SYN-0006", "SYN-0007"}
+    assert event == {
+        "tool": "search_passages",
+        "rows": [],
+        "filters": {"status": "any", "cities": ["الدمام"]},
+    }
+
+
+def test_search_with_another_city_excludes_the_match_for_read_all(make_client: Any) -> None:
+    output, (event,) = search(make_client, "admin", FIRE, "الرياض")
+    assert "SYN-0006" not in output
+    assert event["filters"]["cities"] == ["الرياض"]
+
+
+def test_a_city_reader_naming_another_city_gets_nothing_and_no_name(make_client: Any) -> None:
+    unknown, (unknown_event,) = search(make_client, "city_a", FIRE, "مدينة غير موجودة")
+    other, (event,) = search(make_client, "city_a", FIRE, "الدمام")
+    # A real city outside the caller's reach answers exactly as a city that does not exist.
+    assert (other, event) == (unknown, unknown_event)
+    assert event["filters"]["cities"] == []
+    assert "SYN-" not in other
+    assert "الدمام" not in other
+
+
+def test_search_with_the_readers_own_city_stays_inside_it(make_client: Any) -> None:
+    output, (event,) = search(make_client, "city_a", "synthetic chunk", "الرياض")
+    found = set(re.findall(r"SYN-\d{4}", output))
+    assert found
+    assert found < CITY_A  # JEDDAH's contracts are readable but were not asked for
+    assert event["filters"]["cities"] == ["الرياض"]
+
+
+def test_search_without_a_city_sends_no_results_event(make_client: Any) -> None:
+    assert results(ask(make_client, "city_a", [("search_passages", {"query": FIRE})])) == []

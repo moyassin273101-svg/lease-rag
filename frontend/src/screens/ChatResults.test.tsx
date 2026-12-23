@@ -340,6 +340,22 @@ describe('applied filter chips (F-135)', () => {
 })
 
 describe('parseResults', () => {
+  it('accepts a passage search limited to a city: filters only, no rows', () => {
+    const event = {
+      tool: 'search_passages',
+      rows: [],
+      filters: { status: 'any', cities: ['الرياض'] },
+    }
+    expect(parseResults(event)).toEqual({
+      tool: 'search_passages',
+      rows: [],
+      filters: { status: 'any', cities: ['الرياض'] },
+    })
+    expect(parseResults({ tool: 'search_passages', rows: [] })).toBeNull()
+    expect(parseResults({ ...event, summary: { count: 1 } })).toBeNull()
+    expect(parseResults({ ...event, filters: { ...event.filters, tenant: 'x' } })).toBeNull()
+  })
+
   it('rejects extra keys, too many rows, a count below the rows, unknown tools and ops', () => {
     expect(parseResults({ tool: 'list_contracts', rows: [], extra: 1 })).toBeNull()
     expect(parseResults({ tool: 'list_contracts', rows: [{ ...row(1), x: 1 }] })).toBeNull()
