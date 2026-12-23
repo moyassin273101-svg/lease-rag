@@ -19,3 +19,7 @@
 - Tests: unit `test_user_import_sheet.py`; DB `test_user_import.py` (validation, all-or-nothing,
   idempotency, reset, audit counts, permission, self-demotion, CLI password file mode and refusal,
   no password or employee number in output or logs, dry run, deactivation).
+- Review fix (Architect, Medium): a row whose existing user holds a reserved role (permission
+  `contract:read_all` or `contract:ingest`: `reader_all`, `ingestion_service`) is refused with
+  `rejected:reserved_role` and the whole import applies nothing; such users are never changed.
+  DB tests for both roles.

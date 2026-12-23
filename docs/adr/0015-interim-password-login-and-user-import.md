@@ -45,6 +45,9 @@ machine. The rules of the import were answered on 2026-12-23 (OPEN-25).
      must be changed at the first login. The passwords are written only to a new local file the
      operator names (mode 600, never overwritten, outside any git repository); never to standard
      output, a log, the audit log, or the database in plain text.
+   - A user who holds a reserved role (`reader_all`, `ingestion_service`: the permissions
+     `contract:read_all` or `contract:ingest`) is never changed by the import; such a row is
+     refused (`reserved_role`) and nothing is applied.
    - The audit log records the importing administrator and the counts, never a name, an employee
      number or a password.
    - Imported users get the e-mail placeholder `<employee number>@users.invalid`, which cannot

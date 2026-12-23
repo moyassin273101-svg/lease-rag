@@ -232,6 +232,30 @@ def test_the_importer_cannot_demote_themselves(app_sql: Sql, owner: Owner) -> No
     assert roles_of(owner, imported["id"]) == {role_id("administrator")}
 
 
+
+@pytest.mark.parametrize("reserved", ["reader_all", "ingestion_service"])
+def test_a_user_with_a_reserved_role_is_refused_and_left_untouched(
+    app_sql: Sql, owner: Owner, reserved: str
+) -> None:
+    # The bootstrap read_all administrator (OPEN-16) or an ingestion account in the sheet.
+    employee = number()
+    assert run_import(app_sql, [row(employee, role="admin")])["result"] == "ok"
+    user = user_of(owner, employee)
+    assert user is not None
+    owner.run(
+        ("app.user_roles",),
+        "INSERT INTO app.user_roles (user_id, role_id) VALUES ($1, $2)",
+        user["id"],
+        role_id(reserved),
+    )
+    before = (roles_of(owner, user["id"]), cities_of(owner, user["id"]))
+    other = number()
+    answer = run_import(app_sql, [row(other), row(employee, role="user", cities=(JEDDAH,))])
+    assert answer == {"result": "rejected:reserved_role", "row": 2}
+    assert (roles_of(owner, user["id"]), cities_of(owner, user["id"])) == before
+    assert role_id(reserved) in roles_of(owner, user["id"])
+    assert user_of(owner, other) is None  # all or nothing
+
 # ------------------------------------------------------------------------ the CLI end to end
 def settings() -> ImportSettings:
     return ImportSettings(

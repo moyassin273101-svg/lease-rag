@@ -7,7 +7,8 @@
 -- city_reader) and cities; a password is set only for a new user, or for every row with
 -- p_reset_password. The application hashes the temporary passwords (argon2id); only the PHC
 -- string reaches this function. One audit row: the actor and the counts, never a name, a login
--- name or a password. Nothing is dropped and no row is deleted except role and city grants the
+-- name or a password. A user who holds a reserved role (reader_all, ingestion_service) is never
+-- changed: that row is refused (reserved_role). Nothing is dropped and no row is deleted except role and city grants the
 -- sheet no longer gives, and the sessions of a user whose password is reset.
 
 -- The function inserts users and updates their names (it already updates is_active, 0024).
@@ -125,6 +126,14 @@ BEGIN
             END IF;
         END LOOP;
         SELECT u.id INTO v_user FROM app.users u WHERE u.external_subject = 'pw:' || v_number;
+        -- A user holding a reserved role (contract:read_all or contract:ingest, e.g. reader_all
+        -- or ingestion_service) is never changed by the import: the row is refused.
+        IF v_user IS NOT NULL AND EXISTS (SELECT 1 FROM app.user_roles ur
+                                          WHERE ur.user_id = v_user
+                                            AND authz._is_reserved_role(ur.role_id)) THEN
+            RETURN jsonb_build_object(
+                'result', authz._reject(c_action, 'reserved_role', 'user', NULL), 'row', v_index);
+        END IF;
         IF v_user IS NOT NULL AND NOT authz._is_person(v_user) THEN
             RETURN jsonb_build_object(
                 'result', authz._reject(c_action, 'unknown_user', 'user', NULL), 'row', v_index);
@@ -161,7 +170,8 @@ BEGIN
             WHERE u.id = v_user AND u.display_name IS DISTINCT FROM v_name;
             v_updated := v_updated + 1;
         END IF;
-        -- Exactly one of the two import roles; other roles (reader_all) are left as they are.
+        -- Exactly one of the two import roles. No other role is touched (a user holding a reserved
+        -- role was refused in step 1).
         v_want := CASE v_role WHEN 'admin' THEN v_admin_role ELSE v_reader_role END;
         v_other := CASE v_role WHEN 'admin' THEN v_reader_role ELSE v_admin_role END;
         INSERT INTO app.user_roles (user_id, role_id, granted_by)
