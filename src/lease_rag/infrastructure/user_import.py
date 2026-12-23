@@ -32,7 +32,7 @@ from typing import Any
 
 from pydantic import SecretStr
 
-from lease_rag.infrastructure.pg import DatabaseTarget, connect
+from lease_rag.infrastructure.pg import DatabaseTarget, connect, principal_transaction
 from lease_rag.log import configure_logging
 from lease_rag.services.passwords import hash_password, temporary_password
 from lease_rag.services.user_import import Employee, parse
@@ -54,6 +54,10 @@ class Outcome:
     created: int = 0
     updated: int = 0
     passwords: dict[str, str] | None = None  # employee number -> temporary password; never logged
+
+
+class _RollBack(Exception):
+    """Ends the transaction without a commit (a refusal or a dry run)."""
 
 
 class PasswordFileRefused(Exception):
@@ -122,29 +126,25 @@ async def run(
         application_name="lease-user-import",
     )
     try:
-        transaction = connection.transaction()
-        await transaction.start()
+        # Pre-login lookup (no user context): the administrator's id, from an active person's
+        # password login only.
+        actor = await connection.fetchval(
+            "SELECT user_id FROM authz.password_credentials($1)", actor_login.strip().lower()
+        )
+        if actor is None:
+            return Outcome("rejected:unknown_actor")
         try:
-            actor = await connection.fetchval(
-                "SELECT user_id FROM authz.password_credentials($1)", actor_login.strip().lower()
-            )
-            if actor is None:
-                await transaction.rollback()
-                return Outcome("rejected:unknown_actor")
-            await connection.execute("SELECT set_config('app.user_id', $1, true)", str(actor))
-            raw = await connection.fetchval(
-                "SELECT authz.import_users($1::jsonb, $2)",
-                json.dumps(rows_for_database(employees, hashes)),
-                reset_password,
-            )
-            answer = json.loads(raw) if isinstance(raw, str) else raw
-            if answer["result"] != "ok" or dry_run:
-                await transaction.rollback()
-            else:
-                await transaction.commit()
-        except BaseException:
-            await transaction.rollback()
-            raise
+            async with principal_transaction(connection, actor):
+                raw = await connection.fetchval(
+                    "SELECT authz.import_users($1::jsonb, $2)",
+                    json.dumps(rows_for_database(employees, hashes)),
+                    reset_password,
+                )
+                answer = json.loads(raw) if isinstance(raw, str) else raw
+                if answer["result"] != "ok" or dry_run:
+                    raise _RollBack
+        except _RollBack:
+            pass
     finally:
         await connection.close()
     if answer["result"] != "ok":
