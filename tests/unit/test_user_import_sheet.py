@@ -1,5 +1,6 @@
 """The employee sheet (CSV) and the password file of the user import. Synthetic rows only."""
 
+import csv
 import os
 import stat
 from pathlib import Path
@@ -74,6 +75,17 @@ def test_a_wrong_header_or_encoding_is_refused() -> None:
     assert parse(b"number,name,cities,role\ne1001,A,x,user\n")[1] == [RowError(1, "bad_header")]
     assert parse(b"\xff\xfe" + HEADER.encode())[1] == [RowError(1, "not_utf8")]
     assert parse(HEADER.encode())[1] == [RowError(2, "no_rows")]
+
+
+def test_a_row_the_csv_module_refuses_is_a_row_error_not_a_traceback() -> None:
+    huge = "x" * (csv.field_size_limit() + 1)  # the default limit is kept
+    good = "1001,Synthetic One,الكل,user\n"
+    employees, errors = parse(f"{HEADER}{good}1002,{huge},الكل,user\n{good}".encode())
+    assert employees == []
+    assert errors == [RowError(3, "unreadable_row")]
+    assert csv.field_size_limit() == 131072
+    employees, errors = parse(f"employee_number,{huge}\n".encode())
+    assert (employees, errors) == ([], [RowError(1, "unreadable_row")])
 
 
 def test_an_error_names_no_employee() -> None:

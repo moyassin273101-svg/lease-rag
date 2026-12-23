@@ -23,3 +23,4 @@
   `contract:read_all` or `contract:ingest`: `reader_all`, `ingestion_service`) is refused with
   `rejected:reserved_role` and the whole import applies nothing; such users are never changed.
   DB tests for both roles.
+- CodeRabbit (2026-12-23): a row the csv module refuses (for example a field over its default size limit, which is kept) is a row error `unreadable_row` with its row number; no employee is returned and nothing is applied. Unit test with an oversized field.

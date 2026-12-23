@@ -22,6 +22,8 @@ COLUMNS: Final = ("employee_number", "name", "cities", "role")
 ALL_CITIES: Final = "الكل"
 ROLES: Final = frozenset({"admin", "user"})
 MAX_ROWS: Final = 1000
+# The csv module could not read the row. Its default field size limit is kept on purpose.
+UNREADABLE: Final = "unreadable_row"
 _NUMBER: Final = re.compile(r"[a-z0-9_.-]{3,64}")
 _CITY_SEPARATOR: Final = re.compile(r"[،,]")
 
@@ -54,13 +56,28 @@ def parse(content: bytes) -> tuple[list[Employee], list[RowError]]:
     except UnicodeDecodeError:
         return [], [RowError(1, "not_utf8")]
     reader = csv.reader(io.StringIO(text, newline=""))
-    header = next(reader, None)
+    try:
+        header = next(reader, None)
+    except csv.Error:
+        return [], [RowError(1, UNREADABLE)]
     if header is None or tuple(h.strip().lower() for h in header) != COLUMNS:
         return [], [RowError(1, "bad_header")]
     employees: list[Employee] = []
     errors: list[RowError] = []
     seen: set[str] = set()
-    for row_number, row in enumerate(reader, start=2):
+    rows = enumerate(reader, start=2)
+    row_number = 1
+    while True:
+        try:
+            item = next(rows, None)
+        except csv.Error:
+            # The csv module refused the row (a field over its size limit, a stray NUL): the
+            # row after the last one read. Reading stops here; nothing of the sheet is applied.
+            errors.append(RowError(row_number + 1, UNREADABLE))
+            break
+        if item is None:
+            break
+        row_number, row = item
         if not any(cell.strip() for cell in row):
             continue  # a blank line
         if len(employees) + len(errors) >= MAX_ROWS:
