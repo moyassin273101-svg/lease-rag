@@ -817,7 +817,8 @@ describe('users', () => {
   })
 
   const SET_PASSWORD = `POST /api/admin/users/${USER_ID}/password`
-  const SECRET = 'Tmp-synthetic-0123456789'
+  // Low entropy on purpose: a made-up value the secret scanner does not take for a key.
+  const SECRET = 'temporary-password-for-test'
 
   async function openPasswordForm() {
     fireEvent.click(await screen.findByRole('button', { name: 'كلمة مرور مؤقتة للمستخدم قارئ تجريبي' }))

@@ -23,3 +23,6 @@
   (`src/lease_rag/main.py`), so the spec's sign-in check with the new password runs only on a
   stack with the password login on (it is skipped on a 404).
 - Open: `login_name` in the users list (frontend-api-needs.md §4).
+- Gitleaks (full history) flagged the made-up test password of the first commit (`generic-api-key`,
+  `Admin.test.tsx:820`, 70e0d1f). Project lead chose: `.gitleaksignore` with that one fingerprint
+  (nothing else excepted) and a low-entropy test value from the next commit on.
