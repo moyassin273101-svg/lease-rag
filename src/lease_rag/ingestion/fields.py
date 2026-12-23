@@ -70,10 +70,10 @@ _DATE = r"(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})"
 _LINE_REST = r"([^\n:]{2,120}?)\s*$"
 _DATE_LINE = r"([^\n]{0,120})"
 _DATE_RE: Final = re.compile(_DATE)
-# After a date label: at most a few non-digit characters (the word «العقد», or what OCR made of
-# it) and the colon, which a scan may lose; the line must still hold a year, so a sentence that
-# only mentions the label never hides the real line.
-_DATE_LABEL_REST = r"[^\n:\d]{0,20}:?(?=[^\n]*\d{4})"
+# After a date label: one word and the colon (the colon may be on the next line), or, when a
+# scan lost the colon, at most a few non-digit characters and then the date itself, so the date
+# of another label later on the line is never taken for this one.
+_DATE_LABEL_REST = r"(?:\s*\S*\s*:|[^\n:\d]{0,20}(?=\d{4}\s*[/\-.]))"
 _PARTY = r"\s*[()]?\s*{role}\s*[()]?\s*:\s*"
 
 # (field name, pattern with ONE value group or a date, kind)

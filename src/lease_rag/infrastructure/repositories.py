@@ -226,7 +226,9 @@ async def audit(
 
 # Dates (F-136): the row's own date when it has one, else the date extracted from the current
 # document version (fs / fe: ingestion stores start_date_gregorian / end_date_gregorian as ISO
-# text; the pattern guards the cast). Read under RLS: the fields follow the contract's policy.
+# text; the pattern guards the cast; only the document's current extraction run counts, as a
+# reprocessing keeps the fields of earlier runs). Read under RLS: the fields follow the
+# contract's policy.
 # Written out in each statement (c is the contract).
 # status is derived, never stored (OPEN-24): renewed when a contract with a confirmed number
 # renews this one (authz.is_renewed answers that also when the caller cannot read the renewing
@@ -255,11 +257,13 @@ _LIST_CONTRACTS = (
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
     "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
@@ -305,11 +309,13 @@ _GET_CONTRACT = (
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
     "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
@@ -733,11 +739,13 @@ _FACTS = (
     " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "     AND ef.extraction_run_id = ed.current_run_id "
     "   WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
     "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
     " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "     AND ef.extraction_run_id = ed.current_run_id "
     "   WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
     "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "

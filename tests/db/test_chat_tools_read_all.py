@@ -147,12 +147,11 @@ def test_a_city_reader_still_sees_only_their_cities(make_client: Any) -> None:
 
 
 def test_a_user_with_neither_cities_nor_read_all_sees_nothing(make_client: Any) -> None:
-    seen = ask(make_client, "nocity", [("list_contracts", {**ALL, "limit": 50})])
-    for result in results(seen):
-        assert result["rows"] == []
-    seen = ask(make_client, "nocity", [("count_contracts", ALL)])
-    for result in results(seen):
-        assert result["summary"]["count"] == 0
+    # One results event each: a tool error (no event) must not pass as "nothing".
+    (listed,) = results(ask(make_client, "nocity", [("list_contracts", {**ALL, "limit": 50})]))
+    assert listed["rows"] == []
+    (counted,) = results(ask(make_client, "nocity", [("count_contracts", ALL)]))
+    assert counted["summary"]["count"] == 0
 
 
 def test_the_filters_name_every_city_for_read_all_and_only_own_cities_otherwise(
@@ -162,10 +161,9 @@ def test_the_filters_name_every_city_for_read_all_and_only_own_cities_otherwise(
     (admin,) = results(ask(make_client, "admin", [("list_contracts", every)]))
     assert admin["filters"]["cities"] == ["الدمام"]
     assert admin["rows"]
-    seen = ask(make_client, "city_a", [("list_contracts", every)])
-    for result in results(seen):
-        assert result["filters"]["cities"] == []  # never another city's name
-        assert result["rows"] == []
+    (reader,) = results(ask(make_client, "city_a", [("list_contracts", every)]))
+    assert reader["filters"]["cities"] == []  # never another city's name
+    assert reader["rows"] == []
 
 
 def test_dates_come_from_the_extracted_fields_when_the_contract_row_has_none(
@@ -197,6 +195,25 @@ def test_dates_come_from_the_extracted_fields_when_the_contract_row_has_none(
             name,
             value,
         )
+    # A field of an earlier extraction run (kept by a reprocessing) never wins, whatever its
+    # confidence: only the document's current run counts.
+    owner.run(
+        ("app.extraction_runs", "app.contract_fields"),
+        "WITH old AS (INSERT INTO app.extraction_runs (contract_id, city_id, archived, job_id, "
+        " document_id, stage, status, started_at, finished_at) "
+        " SELECT r.contract_id, r.city_id, r.archived, r.job_id, r.document_id, r.stage, "
+        " r.status, r.started_at, r.finished_at FROM app.extraction_runs r "
+        " JOIN app.contract_documents d ON d.current_run_id = r.id "
+        " WHERE r.contract_id = $1 RETURNING id) "
+        "INSERT INTO app.contract_fields (contract_id, city_id, archived, document_id, "
+        "extraction_run_id, field_name, value_text, page_number, char_start, char_end, "
+        "confidence, source) "
+        "SELECT f.contract_id, f.city_id, f.archived, f.document_id, old.id, "
+        "'start_date_gregorian', '2030-05-05', 1, 0, 1, 0.990, f.source "
+        "FROM app.contract_fields f, old "
+        "WHERE f.contract_id = $1 AND f.field_name = 'contract_number' RETURNING 1",
+        contract_id(number),
+    )
     with make_client() as client:
         login(client, "city_a")
         body = client.get("/contracts", params={"limit": 100}).json()
