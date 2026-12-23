@@ -1,9 +1,9 @@
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 
 import type { ApiResult } from '../api/client'
 import type { City, Me } from '../api/session'
 import { hasAnyPermission, PERMISSION } from '../auth/permissions'
-import type { AdminPort, AdminUser, UserChange } from '../ports/admin'
+import { LOGIN_NAME, type AdminPort, type AdminUser, type TemporaryPassword, type UserChange } from '../ports/admin'
 import {
   AdminLoadStatus,
   DoneNotice,
@@ -45,6 +45,7 @@ async function readUsersAndCities(
 }
 
 const USER_TEXTS = {
+  forbidden: 'رفض الخادم التغيير: لا تملك الصلاحية، أو أن الحساب حسابك أنت.',
   conflict: 'لا يمكن تنفيذ التغيير: لن يبقى أي مستخدم نشط يستطيع إدارة المستخدمين.',
   invalid: 'إحدى القيم غير صالحة.',
   notFound: 'المستخدم أو إحدى المدن غير موجودة أو خارج صلاحيتك.',
@@ -57,16 +58,121 @@ interface UserRowProps {
   readonly canSwitch: boolean
   readonly canSetCities: boolean
   readonly onDone: (message: string) => void
+  /** The screen shows the one-time password, outside the table (search or a reload keep it). */
+  readonly onPassword: (secret: TemporaryPassword, displayName: string) => void
   readonly onSessionEnded: () => void
 }
 
-function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSessionEnded }: UserRowProps) {
+const PASSWORD_TEXTS = {
+  forbidden: 'رفض الخادم التغيير: لا تملك الصلاحية، أو أن الحساب حسابك أنت.',
+  conflict: 'اسم الدخول مستخدم لحساب آخر. اختر اسمًا آخر.',
+  invalid: 'اسم الدخول غير صالح: من ٣ إلى ٦٤ حرفًا من a-z و0-9 و . _ -',
+  notFound: 'المستخدم غير موجود أو خارج صلاحيتك.',
+}
+
+/**
+ * The temporary password, shown once. It lives only in this dialog's props: closing it drops the
+ * last reference (nothing in storage, the address, the log or the list's state).
+ */
+function PasswordReveal({
+  secret,
+  displayName,
+  onClose,
+}: {
+  readonly secret: TemporaryPassword
+  readonly displayName: string
+  readonly onClose: () => void
+}) {
+  const titleId = useId()
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const [copied, setCopied] = useState<'idle' | 'ok' | 'failed'>('idle')
+  useEffect(() => {
+    closeRef.current?.focus()
+  }, [])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(secret.temporaryPassword)
+      setCopied('ok')
+    } catch {
+      setCopied('failed')
+    }
+  }
+
+  return (
+    <div
+      className="confirm password-reveal"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          onClose()
+          return
+        }
+        if (event.key === 'Tab') {
+          const buttons = [...event.currentTarget.querySelectorAll('button')]
+          const first = buttons[0]
+          const last = buttons[buttons.length - 1]
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault()
+            last?.focus()
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault()
+            first?.focus()
+          }
+        }
+      }}
+    >
+      <p id={titleId} className="password-reveal__title">
+        كلمة مرور مؤقتة لـ <bdi>{displayName}</bdi>
+      </p>
+      <p>
+        اسم الدخول: <bdi dir="ltr">{secret.loginName}</bdi>
+      </p>
+      <p>
+        كلمة المرور المؤقتة:{' '}
+        <code className="password-reveal__secret" dir="ltr">
+          {secret.temporaryPassword}
+        </code>
+      </p>
+      <p className="password-reveal__warning">
+        تظهر مرة واحدة فقط. سلّمها للمستخدم بطريقة خاصة، لا في بريد جماعي أو محادثة مشتركة. سيُطلب
+        منه تغييرها عند أول تسجيل دخول.
+      </p>
+      <p role="status" className="muted">
+        {copied === 'ok' ? 'نُسخت كلمة المرور.' : copied === 'failed' ? 'تعذّر النسخ؛ انسخها يدويًا.' : ''}
+      </p>
+      <div className="row-actions">
+        <button type="button" className="button" onClick={() => void copy()}>
+          نسخ كلمة المرور
+        </button>
+        <button ref={closeRef} type="button" className="button button--primary" onClick={onClose}>
+          تم التسليم، إغلاق
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function UserRow({
+  port,
+  user,
+  grantable,
+  canSwitch,
+  canSetCities,
+  onDone,
+  onPassword,
+  onSessionEnded,
+}: UserRowProps) {
   const groupId = useId()
-  const [mode, setMode] = useState<'idle' | 'confirm-off' | 'cities'>('idle')
+  const [mode, setMode] = useState<'idle' | 'confirm-off' | 'cities' | 'password'>('idle')
+  const [loginName, setLoginName] = useState('')
   const [chosen, setChosen] = useState<readonly string[]>(user.cities.map((city) => city.id))
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const { container, remember } = useFocusReturn<HTMLTableCellElement>(mode === 'idle')
+  const { container, remember, forget } = useFocusReturn<HTMLTableCellElement>(mode === 'idle')
 
   // The user's own cities stay in the list even when the catalogue does not offer them
   // (an inactive city): they can still be removed.
@@ -87,6 +193,30 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
       onSessionEnded()
     } else {
       setProblem(failureText(result, USER_TEXTS))
+    }
+  }
+
+  async function makePassword(event: SyntheticEvent) {
+    event.preventDefault()
+    const name = loginName.trim().toLowerCase()
+    if (!LOGIN_NAME.test(name)) {
+      setProblem(PASSWORD_TEXTS.invalid)
+      return
+    }
+    setBusy(true)
+    setProblem(null)
+    const result = await port.setTemporaryPassword(user.id, name)
+    setBusy(false)
+    if (result.kind === 'ok') {
+      // Focus moves into the screen's password dialog, and then to the outcome message.
+      forget()
+      setMode('idle')
+      setLoginName('')
+      onPassword(result.data, user.displayName)
+    } else if (result.kind === 'unauthorized') {
+      onSessionEnded()
+    } else {
+      setProblem(failureText(result, PASSWORD_TEXTS))
     }
   }
 
@@ -158,6 +288,21 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
                   تفعيل
                 </button>
               ))}
+            {canSwitch && (
+              <button
+                type="button"
+                className="button"
+                aria-label={`كلمة مرور مؤقتة للمستخدم ${user.displayName}`}
+                onClick={(event) => {
+                  remember(event)
+                  setProblem(null)
+                  setLoginName('')
+                  setMode('password')
+                }}
+              >
+                كلمة مرور مؤقتة
+              </button>
+            )}
             {canSetCities && (
               <button
                 type="button"
@@ -177,13 +322,51 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
         )}
         {mode === 'confirm-off' && (
           <ConfirmStep
-            question={`إيقاف ${user.displayName}؟ لن يتمكن من تسجيل الدخول حتى يُفعَّل من جديد.`}
+            question={`إيقاف ${user.displayName}؟ تنتهي كل جلساته الآن، ولن يتمكن من تسجيل الدخول حتى يُفعَّل من جديد.`}
             confirmLabel="تأكيد الإيقاف"
             onConfirm={() => void change({ isActive: false }, `أُوقف ${user.displayName}.`)}
             onCancel={() => {
               setMode('idle')
             }}
           />
+        )}
+        {mode === 'password' && (
+          <form className="row-form" onSubmit={(event) => void makePassword(event)}>
+            <p className="muted">
+              ينشئ الخادم كلمة مرور مؤقتة تظهر لك مرة واحدة. تنتهي كل جلسات المستخدم الآن، وعليه تغييرها
+              عند أول تسجيل دخول.
+            </p>
+            <label className="field">
+              <span>اسم الدخول</span>
+              <input
+                className="form__input"
+                dir="ltr"
+                autoComplete="off"
+                spellCheck={false}
+                required
+                value={loginName}
+                disabled={busy}
+                onChange={(event) => {
+                  setLoginName(event.target.value)
+                }}
+              />
+            </label>
+            <button type="submit" className="button button--primary" disabled={busy}>
+              إنشاء كلمة المرور
+            </button>
+            <button
+              type="button"
+              className="button"
+              // The request cannot be taken back once sent: cancel only before or after it.
+              disabled={busy}
+              onClick={() => {
+                setMode('idle')
+                setProblem(null)
+              }}
+            >
+              إلغاء
+            </button>
+          </form>
         )}
         {mode === 'cities' && (
           <form className="row-form" onSubmit={saveCities}>
@@ -242,6 +425,23 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
   )
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeRound, setNoticeRound] = useState(0)
+  const [query, setQuery] = useState('')
+  // One-time passwords waiting to be delivered, oldest first: a second request that finishes
+  // while the first is still shown waits its turn instead of replacing it. Each is dropped when
+  // its dialog closes. Never in storage or the address.
+  const [reveals, setReveals] = useState<readonly { secret: TemporaryPassword; displayName: string }[]>([])
+  const reveal = reveals[0] ?? null
+  // By display name or role: the list has no login name (frontend-api-needs.md, admin users).
+  const needle = query.trim().toLowerCase()
+  const shown =
+    data.state === 'ready'
+      ? data.data.users.filter(
+          (user) =>
+            needle === '' ||
+            user.displayName.toLowerCase().includes(needle) ||
+            user.roles.some((role) => role.toLowerCase().includes(needle)),
+        )
+      : []
 
   function done(message: string) {
     setNoticeRound((count) => count + 1)
@@ -251,7 +451,24 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
 
   return (
     <section className="admin__panel" aria-labelledby="users-title" aria-busy={data.state === 'loading'}>
-      <div className="panel__head">
+      {reveal !== null && (
+        // Modal: the backdrop covers the whole page (no click reaches it), Tab stays in the
+        // dialog, and the panel behind is inert. Closing drops the password.
+        <div className="modal-backdrop">
+          <PasswordReveal
+            key={reveal.secret.temporaryPassword}
+            secret={reveal.secret}
+            displayName={reveal.displayName}
+            onClose={() => {
+              const name = reveal.displayName
+              setReveals((queue) => queue.slice(1))
+              done(`أُنشئت كلمة مرور مؤقتة لـ ${name}؛ انتهت جلساته.`)
+            }}
+          />
+        </div>
+      )}
+      <div className="users__body" inert={reveal !== null}>
+        <div className="panel__head">
         <h3 id="users-title" className="admin__subtitle">
           المستخدمون
         </h3>
@@ -266,6 +483,24 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
         <p className="muted">لا يوجد مستخدمون.</p>
       )}
       {data.state === 'ready' && data.data.users.length > 0 && (
+        <label className="field users__search">
+          <span>بحث بالاسم أو الدور</span>
+          <input
+            className="form__input"
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+            }}
+          />
+        </label>
+      )}
+      {data.state === 'ready' && data.data.users.length > 0 && shown.length === 0 && (
+        <p className="muted" role="status">
+          لا يوجد مستخدم مطابق.
+        </p>
+      )}
+      {data.state === 'ready' && shown.length > 0 && (
         <div className="table-scroll">
           <table className="table">
             <caption className="visually-hidden">المستخدمون والمدن المسندة إليهم</caption>
@@ -279,7 +514,7 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
               </tr>
             </thead>
             <tbody>
-              {data.data.users.map((user) => (
+              {shown.map((user) => (
                 <UserRow
                   key={user.id}
                   port={data.port}
@@ -288,6 +523,9 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
                   canSwitch={canSwitch}
                   canSetCities={canSetCities}
                   onDone={done}
+                  onPassword={(secret, displayName) => {
+                    setReveals((queue) => [...queue, { secret, displayName }])
+                  }}
                   onSessionEnded={onSessionEnded}
                 />
               ))}
@@ -295,6 +533,7 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
           </table>
         </div>
       )}
+      </div>
     </section>
   )
 }
