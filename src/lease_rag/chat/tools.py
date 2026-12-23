@@ -362,7 +362,8 @@ class ToolSession:
             start_to=None if filters.start_to is None else parse_date(filters.start_to),
             end_from=None if filters.end_from is None else parse_date(filters.end_from),
             end_to=None if filters.end_to is None else parse_date(filters.end_to),
-            rent_min=filters.rent_min,
+            # A minimum of 0 is no filter: "rent >= 0" would drop contracts with no rent read.
+            rent_min=filters.rent_min or None,
             rent_max=filters.rent_max,
             tenant=_like(filters.tenant),
             property=_like(filters.property),
