@@ -145,4 +145,13 @@ export const mockAdminPort: AdminPort = {
     users = users.map((item) => (item.id === userId ? updated : item))
     return ok(updated)
   },
+  setTemporaryPassword: (userId, loginName) => {
+    if (!users.some((item) => item.id === userId)) {
+      return fail('notFound')
+    }
+    // A random sample value (development mock only; never a real password).
+    const bytes = crypto.getRandomValues(new Uint8Array(9))
+    const temporaryPassword = `mock-${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+    return ok({ loginName: loginName.trim().toLowerCase(), temporaryPassword })
+  },
 }

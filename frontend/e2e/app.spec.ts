@@ -476,7 +476,7 @@ test('14. the admin cannot switch themself off: one neutral message', async ({ p
   expect([403, 409]).toContain(status)
   await expect(row.getByRole('alert')).toHaveText(
     status === 403
-      ? 'لا تملك صلاحية تنفيذ هذا الإجراء.'
+      ? 'رفض الخادم التغيير: لا تملك الصلاحية، أو أن الحساب حسابك أنت.'
       : 'لا يمكن تنفيذ التغيير: لن يبقى أي مستخدم نشط يستطيع إدارة المستخدمين.',
   )
   await expect(row.locator('td').nth(1)).toHaveText('نشط')
