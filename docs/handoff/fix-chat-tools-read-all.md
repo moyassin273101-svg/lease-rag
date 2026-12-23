@@ -48,6 +48,20 @@
   lexical search only, counts only): «من يتحمل الصيانة في عقود الرياض؟» returns 4 passages (2
   from Riyadh contracts); `count_contracts` city «الرياض» 11, all 49, `end_from 2027-01-01` 17.
   `search_passages` has no city filter: the city in a question only ranks the text.
-- NOT done: reloading the dev demo set. The reload is `down -v` on the dev stack; it would also
-  delete the password accounts created on it, and it needs the API and ingest images rebuilt
-  from this unmerged branch. Waiting for the project lead's word.
+- Dev demo set (decided 2026-12-23): no wipe. After #63 merges, rebuild the API image only.
+
+### Review and decisions, second round — 2026-12-23
+- CodeRabbit (4 threads, all fixed and answered): the date fallback reads only the document's
+  current extraction run; a date label accepts the colon on the next line again and never takes
+  another label's date on the same line; three tests require exactly one results event; the
+  test reset restores `effective_from`.
+- Known, not changed here: the rent, lessee and unit sub-queries of `_FACTS` (older than this
+  branch) do not check the extraction run either; planned with P-21.
+- F-139 (High, blocks real data): extracted dates and rent are used unconfirmed. Now: the
+  contracts API (`GET /contracts`, `GET /contracts/{id}`) returns `unconfirmed`, the list of the
+  dates that are extracted and not verified. The chat `results` rows are NOT marked yet: the
+  frontend parser accepts exact row keys only, so a new key would hide the results table; it
+  ships with the frontend change in P-21.
+- Plan for the admin confirmation of dates and rent: `docs/design/p21-confirm-dates-rent-plan.md`
+  (plan only), questions in OPEN-26 (OPEN-25 is taken by #61).
+- Next, separate small PR after #63: optional city filter for `search_passages`.

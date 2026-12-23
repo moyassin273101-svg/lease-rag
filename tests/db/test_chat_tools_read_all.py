@@ -221,6 +221,8 @@ def test_dates_come_from_the_extracted_fields_when_the_contract_row_has_none(
         (item,) = [i for i in items if i["contract_number"] == number]
         assert (item["effective_from"], item["effective_to"]) == ("2031-02-01", "2032-01-31")
         assert item["status"] == "active"
+        # Extracted and not verified by a person: marked (F-139).
+        assert item["unconfirmed"] == ["effective_from", "effective_to"]
     window = {"filters": {"status": "any", "start_from": "2031-01-01", "start_to": "2031-12-31"}}
     (listed,) = results(ask(make_client, "city_a", [("list_contracts", window)]))
     assert numbers(listed) == {number}
