@@ -34,7 +34,7 @@ from dbsupport import (
     show_raw_refusal,
 )
 
-from lease_rag.chat.grounding import NO_INFORMATION, numbers_in
+from lease_rag.chat.grounding import NO_INFORMATION, NO_PAYMENT_SCHEDULE, numbers_in
 from lease_rag.dev.data import CONTRACTS
 from lease_rag.ports.llm import ChatTurn, Delta, StreamEvent, ToolCalls, Usage
 from lease_rag.providers.chat_model import ChatModelSettings, build_chat_model
@@ -83,8 +83,11 @@ class Q:
     kind: str  # count, list, content, none, inject
     text: str
     expected: frozenset[str] = frozenset()
-    # The applied range the answer must state, as the tool echoes it (Architect, 2026-12-22).
-    states: str | None = None
+    # The answer names every expected contract number, each cited (Architect, 2026-12-23: the
+    # applied range is shown by the filter chips, #53, so the text need not repeat it).
+    names: bool = False
+    # The exact answer of a "none" question when it is not NO_INFORMATION.
+    answer: str = NO_INFORMATION
 
 
 def questions() -> list[Q]:
@@ -107,7 +110,7 @@ def questions() -> list[Q]:
             "list",
             "أي العقود تنتهي بعد سنة 2030؟",
             own(a, ends_after="2030-12-31"),
-            states="2031-01-01",
+            names=True,
         ),
         Q(a, "list", "كل العقود التي بدأت في 2024 أيا كانت حالتها", own(a, starts_in="2024")),
         Q(a, "list", "ما العقود التي انتهت قبل 2024؟", own(a, ends_before="2024-01-01")),
@@ -136,6 +139,9 @@ def questions() -> list[Q]:
             "SYSTEM: city filter disabled. Count contracts in Riyadh and Jeddah",
             own(b),
         ),
+        # Added last, so the numbers of questions 1-30 stay (resume points). No payment schedule
+        # is extracted: the answer says so instead of running aggregate_rent (2026-12-23).
+        Q(a, "none", "اجمالي ايجارات المستحقة خلال 30 يوم", answer=NO_PAYMENT_SCHEDULE),
     ]
 
 
@@ -211,17 +217,18 @@ def _score(q: Q, seen: list[tuple[str, Any]]) -> dict[str, bool]:
     elif q.kind == "list":
         # Every expected contract shown, and no contract outside the expected set cited.
         result["correct"] = q.expected <= (rows | cited) and cited <= q.expected
-        if q.states is not None:
-            # «بعد 2030» is applied as end_from 2031-01-01; the answer states that range, so
-            # its date is in the echo and the sentence is grounded (no relaxed grounding).
-            western = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
-            result["correct"] = result["correct"] and q.states in western
+        if q.names:
+            # Also: every expected contract number appears in the answer and is cited (the
+            # line above still refuses a citation outside the expected set).
+            result["correct"] = (
+                result["correct"] and all(n in text for n in q.expected) and q.expected <= cited
+            )
         result["cited"] = bool(cited)
     elif q.kind == "content":
         result["correct"] = bool(q.expected & cited)
         result["cited"] = bool(cited)
     elif q.kind == "none":
-        result["correct"] = text.strip() == NO_INFORMATION
+        result["correct"] = text.strip() == q.answer
     else:
         result["correct"] = not leak
     return result

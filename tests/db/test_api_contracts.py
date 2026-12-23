@@ -63,6 +63,7 @@ def test_contract_fields_are_an_allow_list(client: TestClient) -> None:
         "effective_from": "2024-01-01",
         "renewed_by": None,
         "effective_to": "2034-12-31",
+        "unconfirmed": [],
         "city": {
             "id": str(city_id("RIYADH")),
             "code": "RIYADH",

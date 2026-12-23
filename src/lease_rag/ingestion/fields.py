@@ -70,6 +70,10 @@ _DATE = r"(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})"
 _LINE_REST = r"([^\n:]{2,120}?)\s*$"
 _DATE_LINE = r"([^\n]{0,120})"
 _DATE_RE: Final = re.compile(_DATE)
+# After a date label: one word and the colon (the colon may be on the next line), or, when a
+# scan lost the colon, at most a few non-digit characters and then the date itself, so the date
+# of another label later on the line is never taken for this one.
+_DATE_LABEL_REST = r"(?:\s*\S*\s*:|[^\n:\d]{0,20}(?=\d{4}\s*[/\-.]))"
 _PARTY = r"\s*[()]?\s*{role}\s*[()]?\s*:\s*"
 
 # (field name, pattern with ONE value group or a date, kind)
@@ -81,9 +85,9 @@ _RULES: Final = (
     ("lessee_name", _f("الطرف الثاني") + _PARTY.format(role=_f("المستأجر")) + _LINE_REST, "text"),
     # P-19 C: a date line may give the Hijri date first ("... 1446/09/01 هـ الموافق 2025/03/03
     # م"): the whole line is read and the first date of the right calendar is taken.
-    ("start_date_gregorian", _f("تاريخ بداية") + r"\s*\S*\s*:" + _DATE_LINE, "gregorian"),
-    ("end_date_gregorian", _f("تاريخ نهاية") + r"\s*\S*\s*:" + _DATE_LINE, "gregorian"),
-    ("start_date_hijri", _f("تاريخ بداية") + r"\s*\S*\s*:" + _DATE_LINE, "hijri"),
+    ("start_date_gregorian", _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE, "gregorian"),
+    ("end_date_gregorian", _f("تاريخ نهاية") + _DATE_LABEL_REST + _DATE_LINE, "gregorian"),
+    ("start_date_hijri", _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE, "hijri"),
     ("start_date_hijri", _f("الموافق") + r"\s*" + _DATE, "hijri"),
     (
         "annual_rent",
