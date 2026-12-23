@@ -232,7 +232,6 @@ def test_the_importer_cannot_demote_themselves(app_sql: Sql, owner: Owner) -> No
     assert roles_of(owner, imported["id"]) == {role_id("administrator")}
 
 
-
 @pytest.mark.parametrize("reserved", ["reader_all", "ingestion_service"])
 def test_a_user_with_a_reserved_role_is_refused_and_left_untouched(
     app_sql: Sql, owner: Owner, reserved: str
@@ -255,6 +254,7 @@ def test_a_user_with_a_reserved_role_is_refused_and_left_untouched(
     assert (roles_of(owner, user["id"]), cities_of(owner, user["id"])) == before
     assert role_id(reserved) in roles_of(owner, user["id"])
     assert user_of(owner, other) is None  # all or nothing
+
 
 # ------------------------------------------------------------------------ the CLI end to end
 def settings() -> ImportSettings:
