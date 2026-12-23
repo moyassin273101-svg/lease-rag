@@ -224,6 +224,10 @@ async def audit(
     )
 
 
+# Dates (F-136): the row's own date when it has one, else the date extracted from the current
+# document version (fs / fe: ingestion stores start_date_gregorian / end_date_gregorian as ISO
+# text; the pattern guards the cast). Read under RLS: the fields follow the contract's policy.
+# Written out in each statement (c is the contract).
 # status is derived, never stored (OPEN-24): renewed when a contract with a confirmed number
 # renews this one (authz.is_renewed answers that also when the caller cannot read the renewing
 # contract), else expired when the end date has passed, else active. The stored column
@@ -235,9 +239,11 @@ async def audit(
 # $4: holds contract:assign_city, $5: holds contract:archive, from the loaded principal). RLS
 # already decided that the row is visible; this column only decides whether the read is audited.
 _LIST_CONTRACTS = (
-    "SELECT c.id, c.contract_number, c.effective_from, c.effective_to, c.archived, "
+    "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
+    "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
     "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
-    "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "     WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
+    "     ELSE 'active' END AS status, "
     "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
     "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
@@ -247,6 +253,16 @@ _LIST_CONTRACTS = (
     "                          AND $4::boolean))) "
     " OR (c.archived AND $5::boolean)) AS own_access "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
+    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
+    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
+    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
+    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
+    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
+    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
+    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
     "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
     "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $3) "
@@ -265,9 +281,11 @@ _LIST_CONTRACTS = (
 # Same own_access rule ($2: user, $3: assign_city, $4: archive). Pages belong to a document
 # version; the count is the current version's (F-88), zero while no version is current.
 _GET_CONTRACT = (
-    "SELECT c.id, c.contract_number, c.effective_from, c.effective_to, c.archived, "
+    "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
+    "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
     "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
-    "     WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "     WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
+    "     ELSE 'active' END AS status, "
     "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
     "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
@@ -285,6 +303,16 @@ _GET_CONTRACT = (
     "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
     "  AS newer_version_pending "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
+    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
+    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
+    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
+    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
+    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
+    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
+    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
     "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
     "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $2) "
@@ -678,10 +706,12 @@ async def set_password(
 # totals over EVERY matching row.
 _FACTS = (
     "WITH f AS ("
-    " SELECT c.id, c.contract_number, c.effective_from, c.effective_to, "
+    " SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
+    "  COALESCE(c.effective_to, fe.day) AS effective_to, "
     "  ci.id AS city_id, ci.name_ar AS city_name_ar, "
     "  CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
-    "       WHEN c.effective_to < CURRENT_DATE THEN 'expired' ELSE 'active' END AS status, "
+    "       WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
+    "       ELSE 'active' END AS status, "
     "  (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $11) "
     "   OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $12::boolean)) "
     "    AS own_access, "
@@ -701,6 +731,16 @@ _FACTS = (
     "   WHERE cf.contract_id = c.id AND cf.field_name = 'unit_number' "
     "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS unit_number "
     " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
+    "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "   WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
+    "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
+    "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
+    " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
+    "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
+    "   WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
+    "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
+    "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
     " WHERE NOT c.archived"
     "), m AS ("
     " SELECT * FROM f "

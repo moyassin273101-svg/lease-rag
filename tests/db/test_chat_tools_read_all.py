@@ -11,7 +11,7 @@ import re
 from typing import Any, Final
 
 import pytest
-from dbsupport import ORIGIN, login
+from dbsupport import ORIGIN, Owner, contract_id, login
 
 from lease_rag.ports.llm import ChatTurn, Delta, ToolCall, ToolCalls, Usage
 
@@ -166,3 +166,46 @@ def test_the_filters_name_every_city_for_read_all_and_only_own_cities_otherwise(
     for result in results(seen):
         assert result["filters"]["cities"] == []  # never another city's name
         assert result["rows"] == []
+
+
+def test_dates_come_from_the_extracted_fields_when_the_contract_row_has_none(
+    make_client: Any, owner: Owner
+) -> None:
+    """An ingested contract has no dates on its row, only extracted fields (F-136): the list,
+    the status and the chat date filters read those."""
+    number = "SYN-0005"  # expired by its own row; active by the extracted end date
+    owner.run(
+        ("app.contracts",),
+        "UPDATE app.contracts SET effective_from = NULL, effective_to = NULL "
+        "WHERE id = $1 RETURNING 1",
+        contract_id(number),
+    )
+    for name, value in (
+        ("start_date_gregorian", "2031-02-01"),
+        ("end_date_gregorian", "2032-01-31"),
+        ("annual_rent", "not a date"),
+    ):
+        owner.run(
+            ("app.contract_fields",),
+            "INSERT INTO app.contract_fields (contract_id, city_id, archived, document_id, "
+            "extraction_run_id, field_name, value_text, page_number, char_start, char_end, "
+            "confidence, source) "
+            "SELECT f.contract_id, f.city_id, f.archived, f.document_id, f.extraction_run_id, "
+            "$2, $3, 1, 0, 1, 0.900, f.source FROM app.contract_fields f "
+            "WHERE f.contract_id = $1 AND f.field_name = 'contract_number' RETURNING 1",
+            contract_id(number),
+            name,
+            value,
+        )
+    with make_client() as client:
+        login(client, "city_a")
+        body = client.get("/contracts", params={"limit": 100}).json()
+        items = body["items"] if isinstance(body, dict) else body
+        (item,) = [i for i in items if i["contract_number"] == number]
+        assert (item["effective_from"], item["effective_to"]) == ("2031-02-01", "2032-01-31")
+        assert item["status"] == "active"
+    window = {"filters": {"status": "any", "start_from": "2031-01-01", "start_to": "2031-12-31"}}
+    (listed,) = results(ask(make_client, "city_a", [("list_contracts", window)]))
+    assert numbers(listed) == {number}
+    assert listed["rows"][0]["start_date"] == "2031-02-01"
+    assert listed["rows"][0]["end_date"] == "2032-01-31"

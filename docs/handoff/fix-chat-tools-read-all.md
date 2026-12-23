@@ -26,3 +26,28 @@
 - Local test runs: `.env.dev` now enables the password login, which turns the development login
   off; the DB tests log in with the development login, so they need
   `LEASE_PASSWORD_LOGIN=false LEASE_DEV_AUTH=true` for local runs (CI sets its own environment).
+
+### Follow-up (Architect decisions) — 2026-12-23
+- Why the 40 demo contracts had no dates (F-138): ingestion stores the dates as extracted fields
+  (`start_date_gregorian`, `end_date_gregorian`); nothing ever set `contracts.effective_from` /
+  `effective_to` (only the fixed dev seed writes them), and the contracts list, the derived
+  status and the chat facts read only those columns. Not the Hijri line and not the demo
+  confirmation. The rent was already read from the fields.
+- Fix (read side, no migration, no grant): `_LIST_CONTRACTS`, `_GET_CONTRACT` and `_FACTS` read
+  `COALESCE(row date, extracted Gregorian date of the current document version)`; the derived
+  status uses the same end date. Same RLS as before (the fields follow the contract's policy).
+  DB test: a contract with no row dates is listed with the extracted dates, is active by the
+  extracted end date, and is found by a chat date filter.
+- Dev DB counts before the fix (read-only): all 21 text-layer demo contracts have rent, start
+  and end fields; of the 19 scanned ones, 8 have all three, 11 miss at least one because OCR
+  damaged the line (lost colon, garbled label, garbled digits). The date-line rule now accepts a
+  lost colon and a garbled word after the label, and needs a year on the line (unit tests);
+  garbled digits or a garbled label stay unread. Existing rows change only when re-extracted.
+- `rent_min <= 0` is no filter (`ChatTools._filters`), unit test; `rent_max: 0` stays a filter.
+- Dev DB check with this branch's code as the password administrator (reader_all, no city;
+  lexical search only, counts only): «من يتحمل الصيانة في عقود الرياض؟» returns 4 passages (2
+  from Riyadh contracts); `count_contracts` city «الرياض» 11, all 49, `end_from 2027-01-01` 17.
+  `search_passages` has no city filter: the city in a question only ranks the text.
+- NOT done: reloading the dev demo set. The reload is `down -v` on the dev stack; it would also
+  delete the password accounts created on it, and it needs the API and ingest images rebuilt
+  from this unmerged branch. Waiting for the project lead's word.
