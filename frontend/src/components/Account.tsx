@@ -24,7 +24,10 @@ export function Account({ me, onSignedOut }: AccountProps) {
       <h2 id="account-title" className="account__name">
         <bdi>{me.displayName}</bdi>
       </h2>
-      {me.cities.length === 0 ? (
+      {/* Display only: the server decides what each request may read. */}
+      {me.permissions.includes('contract:read_all') ? (
+        <p className="chip chip--city account__all-cities">كل المدن</p>
+      ) : me.cities.length === 0 ? (
         <p className="muted">لا توجد مدن مسندة إليك.</p>
       ) : (
         <ul className="account__cities" aria-label="المدن المسندة إليك">
