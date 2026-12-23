@@ -24,3 +24,19 @@
   `rejected:reserved_role` and the whole import applies nothing; such users are never changed.
   DB tests for both roles.
 - CodeRabbit (2026-12-23): a row the csv module refuses (for example a field over its default size limit, which is kept) is a row error `unreadable_row` with its row number; no employee is returned and nothing is applied. Unit test with an oversized field.
+- CodeRabbit, second round (2026-12-23, 9 threads, all fixed):
+  - `authz.import_users` checks `user:manage` and `user:manage_cities` again under the manager
+    lock (as `authz.revoke_role`), and takes the lock of `authz.bootstrap_grant_read_all`
+    (after the manager lock) so a grant of `reader_all` cannot land between the reserved-role
+    check and the import's commit.
+  - The importer's own row is refused (`self`) when it would change their own cities, as
+    `authz.grant_city` / `authz.revoke_city`; their unchanged row is accepted.
+  - A new user's address already held by another account: `rejected:email_taken` with the row,
+    everything applied so far undone. Done by catching the unique violation around the apply
+    step, because the definer role may not read `users.email` and no privilege was widened.
+  - CLI: the password file is written (every byte, then `fsync`) inside the transaction, before
+    the commit; if the write fails nothing is committed (exit 2). A refusal now keeps its audit
+    row (only a dry run is rolled back). A failed close of the connection after the commit no
+    longer hides the result. A refusal names the row of the file, also after blank lines.
+  - Not covered by a test: the two races (re-check under the lock, bootstrap lock); they need
+    two concurrent sessions held at a lock.

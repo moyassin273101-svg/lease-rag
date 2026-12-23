@@ -13,6 +13,7 @@ from lease_rag.infrastructure.user_import import (
     main,
     open_password_file,
     parse_arguments,
+    write_passwords,
 )
 from lease_rag.services.user_import import ALL_CITIES, RowError, parse
 
@@ -102,6 +103,32 @@ def test_the_password_file_is_new_and_private(tmp_path: Path) -> None:
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     with pytest.raises(PasswordFileRefused):
         open_password_file(path)  # never overwritten
+
+
+def test_every_byte_of_the_password_file_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "passwords.csv"
+    descriptor = open_password_file(path)
+    real_write = os.write
+    # The system may write less than it was given, without an error.
+    monkeypatch.setattr(os, "write", lambda fd, data: real_write(fd, bytes(data[:5])))
+    write_passwords(descriptor, {"e1001": "synthetic-one", "e1002": "synthetic-two"})
+    os.close(descriptor)
+    assert path.read_text() == (
+        "employee_number,temporary_password\ne1001,synthetic-one\ne1002,synthetic-two\n"
+    )
+    descriptor = open_password_file(tmp_path / "second.csv")
+    monkeypatch.setattr(os, "write", lambda _fd, _data: 0)
+    with pytest.raises(OSError, match="could not be written"):
+        write_passwords(descriptor, {"e1001": "synthetic-one"})
+    os.close(descriptor)
+
+
+def test_an_employee_keeps_the_row_of_the_file() -> None:
+    employees, errors = parse(sheet("", "E1001,Synthetic One,\u0627\u0644\u0643\u0644,user"))
+    assert errors == []
+    assert [e.row for e in employees] == [3]  # row 2 is blank
 
 
 def test_the_password_file_is_refused_inside_a_git_repository(tmp_path: Path) -> None:

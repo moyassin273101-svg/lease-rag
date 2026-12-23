@@ -25,11 +25,12 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 from pydantic import SecretStr
 
 from lease_rag.infrastructure.pg import DatabaseTarget, connect, principal_transaction
@@ -64,6 +65,10 @@ class PasswordFileRefused(Exception):
     """The password file cannot be used; nothing was changed."""
 
 
+class PasswordsNotWritten(Exception):
+    """Writing the password file failed inside the import's transaction, which is rolled back."""
+
+
 def inside_git_repository(path: Path) -> bool:
     """True when the path (resolved) lies in a git working tree."""
     return any((folder / ".git").exists() for folder in path.resolve().parents)
@@ -89,7 +94,15 @@ def open_password_file(path: Path) -> int:
 def write_passwords(descriptor: int, passwords: dict[str, str]) -> None:
     lines = ["employee_number,temporary_password"]
     lines += [f"{number},{password}" for number, password in sorted(passwords.items())]
-    os.write(descriptor, ("\n".join(lines) + "\n").encode())
+    data = memoryview(("\n".join(lines) + "\n").encode())
+    while data:
+        # os.write may write less than it was given, without an error.
+        written = os.write(descriptor, data)
+        if written <= 0:
+            msg = "the password file could not be written"
+            raise OSError(msg)
+        data = data[written:]
+    os.fsync(descriptor)
 
 
 def rows_for_database(
@@ -115,8 +128,11 @@ async def run(
     *,
     reset_password: bool,
     dry_run: bool,
+    store_passwords: Callable[[dict[str, str]], None] | None = None,
 ) -> Outcome:
-    """Apply the rows in one transaction (rolled back for a dry run)."""
+    """Apply the rows in one transaction (rolled back for a dry run). ``store_passwords``
+    receives the temporary passwords that were set, inside the transaction and before its
+    commit: when it fails, nothing is committed, so no password exists only in the database."""
     temporary = {e.employee_number: temporary_password() for e in employees}
     hashes = {number: hash_password(password) for number, password in temporary.items()}
     connection = await connect(
@@ -141,12 +157,20 @@ async def run(
                     reset_password,
                 )
                 answer = json.loads(raw) if isinstance(raw, str) else raw
-                if answer["result"] != "ok" or dry_run:
+                # A refusal changed nothing but wrote its audit row: that row is committed, as
+                # for every authz function. Only a dry run is rolled back.
+                if dry_run:
                     raise _RollBack
+                if answer["result"] == "ok" and store_passwords is not None:
+                    store_passwords({n: temporary[n] for n in answer["passwords"]})
         except _RollBack:
             pass
     finally:
-        await connection.close()
+        try:
+            await connection.close()
+        except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
+            # The transaction has already ended; a failed close must not hide its result.
+            logger.warning("user import: the database connection did not close cleanly")
     if answer["result"] != "ok":
         return Outcome(answer["result"], row=answer.get("row"))
     return Outcome(
@@ -200,24 +224,44 @@ def main(argv: Sequence[str] | None = None, settings: ImportSettings | None = No
             sys.stderr.write(f"{refusal}; nothing was applied\n")
             return 2
     applied = False
+
+    def store(passwords: dict[str, str]) -> None:
+        if descriptor is not None and passwords:
+            try:
+                write_passwords(descriptor, passwords)
+            except OSError as failure:
+                raise PasswordsNotWritten(failure.strerror or "write failed") from failure
+
     try:
-        outcome = asyncio.run(
-            run(
-                settings or ImportSettings(),
-                employees,
-                arguments.actor,
-                reset_password=arguments.reset_password,
-                dry_run=arguments.dry_run,
+        try:
+            outcome = asyncio.run(
+                run(
+                    settings or ImportSettings(),
+                    employees,
+                    arguments.actor,
+                    reset_password=arguments.reset_password,
+                    dry_run=arguments.dry_run,
+                    store_passwords=store,
+                )
             )
-        )
+        except PasswordsNotWritten as failure:
+            # The transaction was not committed: no password exists only in the database.
+            sys.stderr.write(
+                f"the password file could not be written ({failure}); nothing was applied\n"
+            )
+            logger.info("user import refused: password file not written")
+            return 2
         if outcome.result != "ok":
-            where = f" at row {outcome.row + 1}" if outcome.row is not None else ""
+            # The database counts the rows it was given; the file row is the employee's.
+            where = (
+                f" at row {employees[outcome.row - 1].row}"
+                if outcome.row is not None and 1 <= outcome.row <= len(employees)
+                else ""
+            )
             sys.stdout.write(f"refused: {outcome.result}{where}; nothing was applied\n")
             logger.info("user import refused: %s", outcome.result)
             return 1
         applied = not arguments.dry_run
-        if descriptor is not None and outcome.passwords:
-            write_passwords(descriptor, outcome.passwords)
         verb = "valid (dry run, nothing applied)" if arguments.dry_run else "applied"
         count = len(outcome.passwords or {})
         sys.stdout.write(

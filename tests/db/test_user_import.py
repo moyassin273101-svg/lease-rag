@@ -232,6 +232,44 @@ def test_the_importer_cannot_demote_themselves(app_sql: Sql, owner: Owner) -> No
     assert roles_of(owner, imported["id"]) == {role_id("administrator")}
 
 
+def test_the_importer_cannot_change_their_own_cities(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    assert run_import(app_sql, [row(employee, role="admin")])["result"] == "ok"
+    imported = user_of(owner, employee)
+    assert imported is not None
+    before = cities_of(owner, imported["id"])
+    for cities in ((RIYADH, JEDDAH), (JEDDAH,), (ALL,)):
+        answer = json.loads(
+            app_sql.call(
+                imported["id"],
+                IMPORT,
+                json.dumps([row(employee, role="admin", cities=cities)]),
+                False,
+            )
+        )
+        assert answer == {"result": "rejected:self", "row": 1}
+        assert cities_of(owner, imported["id"]) == before
+    same = app_sql.call(imported["id"], IMPORT, json.dumps([row(employee, role="admin")]), False)
+    assert json.loads(same)["result"] == "ok"  # their own row, unchanged, is accepted
+
+
+def test_an_address_held_by_another_user_is_a_refusal_not_an_error(
+    app_sql: Sql, owner: Owner
+) -> None:
+    employee, other = number(), number()
+    owner.run(
+        ("app.users",),
+        "INSERT INTO app.users (external_subject, email, display_name) "
+        "VALUES ($1, $2, 'Synthetic holder') RETURNING 1",
+        f"synthetic:{employee}",
+        f"{employee.upper()}@users.invalid",
+    )
+    answer = run_import(app_sql, [row(other), row(employee)])
+    assert answer == {"result": "rejected:email_taken", "row": 2}
+    assert user_of(owner, other) is None
+    assert user_of(owner, employee) is None
+
+
 @pytest.mark.parametrize("reserved", ["reader_all", "ingestion_service"])
 def test_a_user_with_a_reserved_role_is_refused_and_left_untouched(
     app_sql: Sql, owner: Owner, reserved: str
@@ -370,6 +408,69 @@ def test_a_refused_import_removes_the_empty_password_file(owner: Owner, tmp_path
         settings(),
     )
     assert code == 1
+    assert not passwords.exists()
+
+
+def test_a_refusal_names_the_row_of_the_file_and_keeps_its_audit_row(
+    owner: Owner, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    admin_login = give_admin_a_login(owner)
+    path = tmp_path / "employees.csv"
+    # Row 2 is blank and is skipped; the refused employee is on row 4 of the file.
+    path.write_text(
+        "employee_number,name,cities,role\n"
+        ",,,\n"
+        f"{number()},Synthetic,{RIYADH},user\n"
+        f"{number()},Synthetic,Unknown city,user\n",
+        encoding="utf-8",
+    )
+    marker = owner.audit_marker()
+    code = main(
+        ["import-users", str(path), "--as", admin_login, "--password-file", str(tmp_path / "p")],
+        settings(),
+    )
+    assert code == 1
+    assert "rejected:unknown_city at row 4;" in capsys.readouterr().out
+    kept = [a for a in owner.audit_since(marker) if a["action"] == "user.import"]
+    assert [(a["outcome"], a["reason_code"]) for a in kept] == [("rejected", "unknown_city")]
+
+
+def test_a_dry_run_keeps_no_audit_row(owner: Owner, tmp_path: Path) -> None:
+    admin_login = give_admin_a_login(owner)
+    marker = owner.audit_marker()
+    code = main(
+        ["import-users", str(sheet(tmp_path, number())), "--as", admin_login, "--dry-run"],
+        settings(),
+    )
+    assert code == 0
+    assert [a for a in owner.audit_since(marker) if a["action"] == "user.import"] == []
+
+
+def test_nothing_is_applied_when_the_password_file_cannot_be_written(
+    owner: Owner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import lease_rag.infrastructure.user_import as cli
+
+    def full_disk(_descriptor: int, _passwords: dict[str, str]) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cli, "write_passwords", full_disk)
+    admin_login = give_admin_a_login(owner)
+    employee = number()
+    passwords = tmp_path / "passwords.csv"
+    code = main(
+        [
+            "import-users",
+            str(sheet(tmp_path, employee)),
+            "--as",
+            admin_login,
+            "--password-file",
+            str(passwords),
+        ],
+        settings(),
+    )
+    assert code == 2
+    assert user_of(owner, employee) is None  # rolled back: no password only in the database
     assert not passwords.exists()
 
 

@@ -65,6 +65,7 @@ DECLARE
     v_created int := 0;
     v_updated int := 0;
     v_passwords text[] := '{}';
+    v_constraint text;
 BEGIN
     v_denied := authz._authorize(c_action, 'user:manage', 'user', NULL);
     IF v_denied IS NOT NULL THEN
@@ -81,6 +82,20 @@ BEGIN
     END IF;
     -- Role changes can take user management away: the manager lock, as authz.update_user.
     PERFORM pg_advisory_xact_lock(5024, 1);
+    -- Under the lock the importer is checked again: another manager may have taken user
+    -- management away from them while this call waited (as authz.revoke_role).
+    v_denied := authz._authorize(c_action, 'user:manage', 'user', NULL);
+    IF v_denied IS NOT NULL THEN
+        RETURN jsonb_build_object('result', v_denied, 'row', NULL);
+    END IF;
+    v_denied := authz._authorize(c_action, 'user:manage_cities', 'user', NULL);
+    IF v_denied IS NOT NULL THEN
+        RETURN jsonb_build_object('result', v_denied, 'row', NULL);
+    END IF;
+    -- The lock of authz.bootstrap_grant_read_all (0017), always after the manager lock: a grant
+    -- of reader_all is either committed before the reserved-role check below sees the user, or
+    -- waits until this import has ended.
+    PERFORM pg_advisory_xact_lock(7203114002);
     SELECT r.id INTO v_admin_role FROM app.roles r WHERE r.name = 'administrator';
     SELECT r.id INTO v_reader_role FROM app.roles r WHERE r.name = 'city_reader';
     -- Active cities are locked until the end of the transaction, so none is switched off
@@ -138,10 +153,27 @@ BEGIN
             RETURN jsonb_build_object(
                 'result', authz._reject(c_action, 'unknown_user', 'user', NULL), 'row', v_index);
         END IF;
-        -- The importing administrator cannot take administration away from themselves.
-        IF v_user = v_actor AND v_role <> 'admin' THEN
-            RETURN jsonb_build_object(
-                'result', authz._reject(c_action, 'self', 'user', NULL), 'row', v_index);
+        -- The importing administrator cannot take administration away from themselves, and
+        -- cannot change their own cities (as authz.grant_city and authz.revoke_city: `self`).
+        IF v_user = v_actor THEN
+            IF (v_row -> 'all_cities')::boolean THEN
+                SELECT coalesce(array_agg(c.id), '{}') INTO v_city_ids
+                FROM app.cities c WHERE c.is_active AND NOT c.is_system;
+            ELSE
+                SELECT coalesce(array_agg(DISTINCT authz._import_city(t.name)), '{}')
+                INTO v_city_ids
+                FROM jsonb_array_elements_text(v_row -> 'cities') AS t(name);
+            END IF;
+            IF v_role <> 'admin'
+               OR EXISTS (SELECT 1 FROM app.user_cities uc
+                          WHERE uc.user_id = v_user AND uc.city_id <> ALL (v_city_ids))
+               OR EXISTS (SELECT 1 FROM unnest(v_city_ids) AS t(city_id)
+                          WHERE NOT EXISTS (SELECT 1 FROM app.user_cities uc
+                                            WHERE uc.user_id = v_user
+                                              AND uc.city_id = t.city_id)) THEN
+                RETURN jsonb_build_object(
+                    'result', authz._reject(c_action, 'self', 'user', NULL), 'row', v_index);
+            END IF;
         END IF;
         IF EXISTS (SELECT 1 FROM app.user_credentials c
                    WHERE c.login_name = v_number AND c.user_id IS DISTINCT FROM v_user) THEN
@@ -152,7 +184,13 @@ BEGIN
     END LOOP;
 
     -- ---------------------------------------------------------- 2. apply every row
+    -- One block: when the address of a new user is already held by another account (unique on
+    -- lower(email), a column this function may not read), everything applied so far is undone
+    -- and the import is refused with a reason, not a constraint error.
+    v_index := 0;
+    BEGIN
     FOR v_row IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+        v_index := v_index + 1;
         v_number := v_row ->> 'employee_number';
         v_name := btrim(v_row ->> 'name');
         v_role := v_row ->> 'role';
@@ -203,6 +241,14 @@ BEGIN
             v_passwords := v_passwords || v_number;
         END IF;
     END LOOP;
+    EXCEPTION WHEN unique_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
+        IF v_constraint IS DISTINCT FROM 'users_email_lower_key' THEN
+            RAISE;
+        END IF;
+        RETURN jsonb_build_object(
+            'result', authz._reject(c_action, 'email_taken', 'user', NULL), 'row', v_index);
+    END;
 
     PERFORM authz._audit(v_actor, c_action, 'ok', NULL, 'user', NULL, jsonb_build_object(
         'rows', jsonb_array_length(p_rows), 'created', v_created, 'updated', v_updated,

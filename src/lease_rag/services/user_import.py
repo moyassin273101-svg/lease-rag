@@ -15,7 +15,7 @@ name the row and a reason code only.
 import csv
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 COLUMNS: Final = ("employee_number", "name", "cities", "role")
@@ -35,6 +35,9 @@ class Employee:
     role: str
     all_cities: bool
     cities: tuple[str, ...]
+    # The row of the file (the header is row 1); blank lines are skipped, so it is not the
+    # position in the list. Not part of the employee's identity.
+    row: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -90,7 +93,7 @@ def parse(content: bytes) -> tuple[list[Employee], list[RowError]]:
             errors.append(RowError(row_number, reason or "invalid_row"))
             continue
         seen.add(employee.employee_number)
-        employees.append(employee)
+        employees.append(replace(employee, row=row_number))
     if not employees and not errors:
         errors.append(RowError(2, "no_rows"))
     return (employees if not errors else []), errors
