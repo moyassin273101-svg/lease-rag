@@ -1,5 +1,20 @@
-# One fingerprint only (commit:file:rule:line); every other finding is still reported.
-# A made-up temporary password in a Vitest test (PR #60, commit 70e0d1f), not a secret. The value
-# was replaced by a low-entropy one in the next commit; the old commit stays in history because
-# history is never rewritten (no force-push). Accepted by the project lead, 2026-12-23.
+# Findings that were reviewed and are not secrets. One fingerprint per line, each with a reason.
+# A fingerprint names one commit, one file, one rule, and one line: nothing else is ignored.
+# Adding a line needs the project lead's approval (docs/devsecops/ci-cd.md).
+
+# 2026-12-14 (P-11c, approved by the project lead): the public sample value of the
+# Sec-WebSocket-Key header from RFC 6455, used in a test request. The test now generates the
+# value at run time; this entry covers the one commit in history that held the literal.
+ff07747ad3c5ec8758451600191f242f1ab19e9f:tests/unit/test_server_logging.py:generic-api-key:31
+
+# 2026-12-20 (P-18, allowed by the Architect's review of PR #37 when unavoidable): a synthetic
+# wrong-password literal in a test that checks secrets stay out of the logs. The test now
+# generates the value at run time; this entry covers the one commit in history that held it
+# (history is not rewritten: no force-push).
+a193fde14cdcf87c78aaa29acc5e13c1d24789ce:tests/db/test_api_password_login.py:generic-api-key:334
+
+# 2026-12-23 (admin users screen, PR #60, approved by the project lead in chat): a made-up
+# temporary password in a Vitest test of the one-time password dialog. The test now uses a
+# low-entropy value; this entry covers the one commit in history that held the literal
+# (history is not rewritten: no force-push).
 70e0d1fd3aff3f687ad122175864fa6212e2cdd7:frontend/src/screens/Admin.test.tsx:generic-api-key:820
