@@ -54,6 +54,9 @@ class ContractOut(BaseModel):
     renewed_by: RenewedByOut | None
     effective_from: datetime.date | None
     effective_to: datetime.date | None
+    # Which of the dates above come from extraction and were not verified by a person (F-139):
+    # shown as read from the document, not as confirmed contract data.
+    unconfirmed: list[Literal["effective_from", "effective_to"]]
     city: CityOut
     # Visible only to holders of contract:archive or contract:read_all.
     archived: bool
@@ -115,6 +118,7 @@ def _contract(row: ContractRow) -> ContractOut:
         ),
         effective_from=row.effective_from,
         effective_to=row.effective_to,
+        unconfirmed=list(row.unconfirmed),
         city=_city(row),
         archived=row.archived,
     )
