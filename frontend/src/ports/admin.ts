@@ -92,6 +92,15 @@ export interface UserChange {
   readonly cityIds?: readonly string[]
 }
 
+/** POST /admin/users/{id}/password (user:manage). Shown once; never stored or logged. */
+export interface TemporaryPassword {
+  readonly loginName: string
+  readonly temporaryPassword: string
+}
+
+/** The server's login-name rule (lower case after trimming). */
+export const LOGIN_NAME = /^[a-z0-9_.-]{3,64}$/
+
 export interface AdminPort {
   /** True for the development mock: the screens then label their data as sample data. */
   readonly mock: boolean
@@ -111,6 +120,11 @@ export interface AdminPort {
   readonly updateCity: (cityId: string, change: CityChange) => Promise<ApiResult<AdminCity>>
   readonly listUsers: (signal?: AbortSignal) => Promise<ApiResult<AdminUser[]>>
   readonly updateUser: (userId: string, change: UserChange) => Promise<ApiResult<AdminUser>>
+  /** Sets the login name and a server-made temporary password; every session of the user ends. */
+  readonly setTemporaryPassword: (
+    userId: string,
+    loginName: string,
+  ) => Promise<ApiResult<TemporaryPassword>>
 }
 
 export async function loadAdminPort(): Promise<AdminPort | null> {
