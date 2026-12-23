@@ -13,8 +13,8 @@ ff07747ad3c5ec8758451600191f242f1ab19e9f:tests/unit/test_server_logging.py:gener
 # (history is not rewritten: no force-push).
 a193fde14cdcf87c78aaa29acc5e13c1d24789ce:tests/db/test_api_password_login.py:generic-api-key:334
 
-# 2026-12-23 (admin users screen, PR #60, approved by the project lead in chat): a made-up
-# temporary password in a Vitest test of the one-time password dialog. The test now uses a
-# low-entropy value; this entry covers the one commit in history that held the literal
+# 2026-12-23 (admin users screen, PR #60, approved by the Architect): a synthetic, made-up
+# temporary password literal in a Vitest test of the one-time password dialog, replaced by a
+# low-entropy value in a later commit (04d8211); this entry covers the one commit that held it
 # (history is not rewritten: no force-push).
 70e0d1fd3aff3f687ad122175864fa6212e2cdd7:frontend/src/screens/Admin.test.tsx:generic-api-key:820
