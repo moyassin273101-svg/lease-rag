@@ -11,8 +11,10 @@ import type {
   NewCity,
   Page,
   PendingContract,
+  TemporaryPassword,
   UserChange,
 } from '../ports/admin'
+import { LOGIN_NAME } from '../ports/admin'
 import { isRecord, isString, request, type ApiResult, type Parser } from './client'
 import { isContractId } from './contracts'
 import { parseCity, parseList, type City } from './session'
@@ -185,6 +187,27 @@ function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
 /** A malformed ID is never sent: it gets the same answer the server gives an unknown one. */
 const NOT_FOUND = Promise.resolve({ kind: 'notFound' } as const)
 
+/** Exactly `{login_name, temporary_password}`; the password is kept only by the caller's dialog. */
+export function parseTemporaryPassword(body: unknown): TemporaryPassword | null {
+  if (!isRecord(body)) {
+    return null
+  }
+  const keys = Object.keys(body)
+  const loginName = body['login_name']
+  const temporaryPassword = body['temporary_password']
+  if (
+    keys.length !== 2 ||
+    !isString(loginName) ||
+    !LOGIN_NAME.test(loginName) ||
+    !isString(temporaryPassword) ||
+    temporaryPassword.length < 8 ||
+    temporaryPassword.length > 256
+  ) {
+    return null
+  }
+  return { loginName, temporaryPassword }
+}
+
 export function confirmBody(body: ConfirmPending): Record<string, string> {
   const payload: Record<string, string> = {
     city_id: body.cityId,
@@ -264,4 +287,17 @@ export const realAdminPort: AdminPort = {
           body: userChangeBody(change),
         })
       : NOT_FOUND,
+  setTemporaryPassword: (userId, loginName): Promise<ApiResult<TemporaryPassword>> => {
+    const name = loginName.trim().toLowerCase()
+    if (!isContractId(userId)) {
+      return NOT_FOUND
+    }
+    if (!LOGIN_NAME.test(name)) {
+      return Promise.resolve({ kind: 'invalid' })
+    }
+    return request(`/admin/users/${userId}/password`, parseTemporaryPassword, {
+      method: 'POST',
+      body: { login_name: name },
+    })
+  },
 }
