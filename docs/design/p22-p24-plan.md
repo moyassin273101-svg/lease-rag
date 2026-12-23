@@ -235,8 +235,8 @@ A, queue, confirmation, visible to the city's readers. Catalog tests.
 3. A renewal is proposed by the uploader and decided by the administrator.
 4. Limits: 30 uploads per user per day, 20 MB per file, 100 pages, quarantine cap 2 GB (a new
    upload is refused while the quarantine is full).
-5. ClamAV in a separate container is required before real data (go-live blocker, to be recorded
-   as a finding when P-23 is built). The upload flow gets the scan step between quarantine and
+5. ClamAV in a separate container is required before real data (go-live blocker,
+   finding F-140). The upload flow gets the scan step between quarantine and
    store; in development the step is present and may be switched off, never in production.
 6. Generated store keys for uploads only, for now. The sync path keeps `<sha256>.pdf`.
 7. Upload is the primary path. Folder sync stays optional, pending IT (OPEN-17, OPEN-18).

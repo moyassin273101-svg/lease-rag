@@ -14,3 +14,4 @@
   OPEN-29, and the last P-21 question (only administrators do the first confirmation). Recorded
   in the security document and in both plans. The OCR spike is approved. Build order after #64:
   P-21, P-22, P-23, P-24.
+- New finding F-140: ClamAV in a separate container before real data (go-live blocker, OPEN-28 (5)).
