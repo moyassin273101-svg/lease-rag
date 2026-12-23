@@ -13,6 +13,7 @@ from lease_rag.chat.grounding import Source, numbers_in, passages_block, ungroun
 from lease_rag.chat.tools import (
     TOOL_SPECS,
     AggregateArgs,
+    Filters,
     ListArgs,
     ToolInputError,
     ToolSession,
@@ -165,3 +166,21 @@ def test_a_failed_commit_sends_nothing_of_that_call() -> None:
     assert "48000" not in output
     assert (session.sources, session.results, session.refs, session.outputs) == ([], [], {}, [])
     assert session._by_contract == {}
+
+
+@pytest.mark.parametrize(("asked", "applied"), [(0.0, None), (0.5, 0.5), (48000.0, 48000.0)])
+def test_a_minimum_rent_of_zero_is_no_filter(asked: float, applied: float | None) -> None:
+    # "rent >= 0" would leave out every contract whose rent was not read (#63).
+    session = ToolSession(
+        database=None,  # type: ignore[arg-type]
+        principal=Principal(uuid4(), "مستخدم", frozenset()),
+        embedder_query=None,
+        tuning=None,  # type: ignore[arg-type]
+        passages=5,
+    )
+    filters, cities = asyncio.run(
+        session._filters(None, Filters(rent_min=asked, rent_max=0.0))  # type: ignore[arg-type]
+    )
+    assert filters.rent_min == applied
+    assert filters.rent_max == 0.0  # a maximum of 0 stays a filter
+    assert cities is None

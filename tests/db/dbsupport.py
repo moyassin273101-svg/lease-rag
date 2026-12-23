@@ -337,8 +337,9 @@ class Owner:
                     "archived_at = CASE WHEN $3 THEN coalesce(archived_at, now()) END, "
                     "archived_by = CASE WHEN $3 THEN coalesce(archived_by, $4) END, "
                     # A confirmation (P-15) changes the number and marks it confirmed; a test
-                    # may also change what a contract renews and when it ends.
+                    # may also change what a contract renews and when it starts and ends.
                     "contract_number = $5, renews_contract_id = $6, effective_to = $8, "
+                    "effective_from = $9, "
                     "number_confirmed_by = NULL, "
                     "number_confirmed_at = CASE WHEN $7 THEN coalesce(number_confirmed_at, now()) "
                     "END WHERE id = $1",
@@ -352,6 +353,7 @@ class Owner:
                     else contract_id(str(seeded[contract].renews)),
                     seeded[contract].city is not None,
                     datetime.date.fromisoformat(seeded[contract].effective_to),
+                    datetime.date.fromisoformat(seeded[contract].effective_from),
                 )
             self._sql.execute(
                 "ALTER TABLE app.contracts ENABLE TRIGGER contracts_never_back_to_unassigned"
