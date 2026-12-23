@@ -141,6 +141,35 @@ def test_impossible_dates_are_not_fields() -> None:
     assert "start_date_hijri" not in names
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "تاريخ بداية العقد: 2026/08/11 م الموافق 1448/02/26 هـ",
+        "تاريخ بداية zz 1448/02/26 هـ الموافق 2026/08/11 م",  # OCR lost the word and the colon
+        "تاريخ بداية العمّد 2026/08/11 م",
+    ],
+)
+def test_a_date_line_is_read_when_a_scan_lost_the_colon(line: str) -> None:
+    pages = [(1, "تسري المدة من تاريخ بداية العقد المبين أدناه.\n" + line)]
+    found = {f.name: f.value for f in extract_fields(pages)}
+    assert found["start_date_gregorian"] == "2026-08-11"
+
+
+def test_the_colon_may_be_on_the_next_line() -> None:
+    found = {f.name: f.value for f in extract_fields([(1, "تاريخ بداية\n: 2026/08/11 م")])}
+    assert found == {"start_date_gregorian": "2026-08-11"}
+
+
+def test_the_date_of_another_label_is_not_taken_for_this_one() -> None:
+    line = "تاريخ بداية العقد غير محدد؛ تاريخ نهاية العقد: 2032/01/31 م"
+    found = {f.name: f.value for f in extract_fields([(1, line)])}
+    assert found == {"end_date_gregorian": "2032-01-31"}
+
+
+def test_a_label_without_a_date_is_not_a_field() -> None:
+    assert extract_fields([(1, "تاريخ نهاية العقد: غير محدد")]) == []
+
+
 def test_amounts_with_separators() -> None:
     found = extract_fields([(1, "قيمة الإيجار السنوي: ٤٥٬٠٠٠ ريال")])
     assert [(f.name, f.value) for f in found] == [("annual_rent", "45000")]
