@@ -1,6 +1,6 @@
 # P-21 plan — the administrator confirms the dates and the rent
 
-Status: plan only (2026-12-23); nothing here is built. Closes F-139 (High, blocks real data).
+Status: plan, decisions of OPEN-26 included (2026-12-23); nothing here is built. Closes F-139 (High, blocks real data).
 Builds on the confirmation step of P-15 (`authz.confirm_contract`, migration 0024, OPEN-23).
 Synthetic data only; local development only. To be built on its own branch after #63.
 
@@ -19,78 +19,129 @@ The step that confirms a waiting contract (city and number) also confirms or cor
 date, the end date and the annual rent, in the same database function and the same audit row.
 After it, the confirmed values are the contract's values; extraction never overwrites them.
 
+## Decisions (OPEN-26, project lead, 2026-12-23)
+
+1. Only administrators correct the terms of a confirmed contract. A reason is required. The
+   audit row holds the old and the new values.
+2. A contract is confirmed without an end date or a rent only when the administrator marks that
+   value «غير مذكور في العقد». A value is never silently empty.
+3. Contracts confirmed before this step are reconfirmed one by one, no bulk. The screen shows
+   the PDF page beside the values.
+4. A reprocessing that reads a different value keeps the confirmed value in effect and flags the
+   contract «يحتاج مراجعة» until an administrator decides.
+5. The Hijri start date and end date are confirmed too, when the document has them.
+
 ## Data (one additive migration)
 
 - `app.contracts` keeps `effective_from` and `effective_to` (they exist, with the check
-  `effective_to >= effective_from`). New: `annual_rent numeric(14,2) NULL CHECK (annual_rent >=
-  0)` and `terms_confirmed_at timestamptz NULL`, `terms_confirmed_by uuid NULL` (foreign key to
-  `app.users`, indexed, rule 13).
+  `effective_to >= effective_from`). New columns:
+  - `annual_rent numeric(14,2) NULL CHECK (annual_rent >= 0)`;
+  - `start_hijri text NULL`, `end_hijri text NULL` (`YYYY-MM-DD`, checked by pattern; stored as
+    written in the document, not converted);
+  - `end_not_stated boolean NOT NULL DEFAULT false`, `rent_not_stated boolean NOT NULL DEFAULT
+    false`, with checks: a "not stated" value has no value, and a confirmed contract has, for
+    the end date and for the rent, either a value or the mark (decision 2). The start date is
+    always required;
+  - `terms_confirmed_at timestamptz NULL`, `terms_confirmed_by uuid NULL` (foreign key to
+    `app.users`, indexed, rule 13);
+  - `terms_review_needed boolean NOT NULL DEFAULT false` (decision 4), with a partial index for
+    the review queue.
 - No change to `app.contract_fields`: the extracted values stay as the lineage (page, offsets)
-  of what the document says.
-- Column grants: `lease_authz_definer` gets `UPDATE (effective_from, effective_to, annual_rent,
-  terms_confirmed_at, terms_confirmed_by)` on `app.contracts`. `lease_app` gets no new write.
+  of what the document says. Ingestion gains one rule, `end_date_hijri`, as `start_date_hijri`.
+- Column grants: `lease_authz_definer` gets `UPDATE` on the new columns and on the two dates.
+  `lease_app` gets no new write. The loader role gets no write on them either: the review flag
+  is set by a definer function the loader may call (below).
 - RLS: unchanged. The new columns are on `app.contracts`, already `ENABLE` and `FORCE`.
 
 ## Functions (SECURITY DEFINER, as 0024)
 
-- `authz.confirm_contract(p_contract_id, p_city_id, p_contract_number, p_start date, p_end date,
-  p_annual_rent numeric)` replaces the three-argument function. Same permission
-  (`contract:assign_city`), same order of checks, same answers, plus: `invalid_dates` (end
-  before start, or a year outside 1950–2100) and `invalid_rent` (negative, or above the column's
-  range). A null date or rent is allowed and means "not stated in the document"; it is confirmed
-  as empty.
-- `authz.correct_contract_terms(p_contract_id, p_start, p_end, p_annual_rent)` for a contract
-  that is already confirmed (the 49 on the development database, and later corrections). The
-  permission is an open question below.
-- Audit (`contract.confirm`, `contract.terms_correct`): actor, contract, and for each of the
-  three values the extracted value, the old value and the new value, and whether the person
-  kept or changed the extracted value. These are contract data, not personal data; no free text.
+- `authz.confirm_contract(p_contract_id, p_city_id, p_contract_number, p_terms jsonb)` replaces
+  the three-argument function. `p_terms` has fixed keys only: `start_date`, `end_date`,
+  `annual_rent`, `start_hijri`, `end_hijri`, `end_not_stated`, `rent_not_stated`. Same
+  permission (`contract:assign_city`), same order of checks, same answers, plus:
+  `invalid_terms` (unknown key, wrong type), `invalid_dates` (no start date, end before start,
+  a year outside 1950–2100, a Hijri date outside the pattern), `invalid_rent` (negative or out
+  of range), `terms_incomplete` (no end date and no mark, or no rent and no mark, or both a
+  value and its mark).
+- `authz.confirm_contract_terms(p_contract_id, p_terms jsonb, p_reason text)`: the terms of a
+  contract whose city and number are already confirmed. It serves three cases with one rule
+  set: the first confirmation of the terms of a contract confirmed earlier (decision 3, one
+  contract per call; no function takes a list), a later correction (decision 1), and the
+  decision on a contract flagged for review (decision 4; it clears the flag). The reason is
+  required when a confirmed value changes (`reason_required`; 3–300 characters), and optional
+  when the terms are confirmed for the first time or kept as they are.
+  Permission: a new permission `contract:confirm_terms`, granted to the `administrator` role
+  only (decision 1; a permission check, not a role-name check).
+- `authz.flag_terms_review(p_contract_id)`: called by the loader after a successful extraction
+  of a contract whose terms are confirmed. It compares the new current run's start date, end
+  date, rent and Hijri dates with the confirmed values and sets `terms_review_needed` when one
+  differs. It changes no confirmed value (decision 4). Audited (`contract.terms_review`),
+  identifiers only.
+- Audit (`contract.confirm`, `contract.terms_confirm`): actor, contract, and for each value the
+  extracted value, the old value and the new value; whether the person kept or changed the
+  extracted value; the "not stated" marks. The reason is free text typed by an administrator:
+  it is stored in the audit detail, limited in length, and never written to the application
+  log (rule 11).
 
 ## Reads
 
-- The three statements changed by #63 keep `COALESCE(row value, extracted value)`. `unconfirmed`
-  becomes: the value shown is extracted and `terms_confirmed_at` is null.
+- The statements changed by #63 keep `COALESCE(row value, extracted value)` until the terms are
+  confirmed; once `terms_confirmed_at` is set, only the row's values are read (a value marked
+  "not stated" is empty and stays empty, whatever extraction reads).
+- `unconfirmed` (contracts API, #63): the names of the values shown that are extracted while
+  `terms_confirmed_at` is null. It gains `annual_rent`.
+- `needs_review` (new, boolean) on the contracts list and the contract page: decision 4. Shown
+  to every reader of the contract as «يحتاج مراجعة»; only administrators can act on it.
 - `_FACTS` reads the rent the same way: `COALESCE(c.annual_rent, extracted rent)`, and from the
   current extraction run only (today the rent, the lessee and the unit sub-queries ignore the
   run; fixed in the same change).
-- Chat: the `results` rows gain `unconfirmed` (list of `start_date`, `end_date`, `annual_rent`).
-  The frontend parser accepts exact keys only, so the API change and the frontend change ship
-  together (frontend agent). The tool text given to the model marks an unconfirmed value
-  («غير مؤكد») so an answer can say so; eval questions for it.
+- Chat: the `results` rows gain `unconfirmed` (list of `start_date`, `end_date`,
+  `annual_rent`). The frontend parser accepts exact keys only, so the API change and the
+  frontend change ship together (`docs/design/frontend-api-needs.md`). The tool text given to
+  the model marks an unconfirmed value («غير مؤكد») so an answer can say so; eval questions.
 
 ## API and screen
 
-- `GET /admin/pending` items gain the extracted start date, end date and rent, each with its
-  page number, so the administrator checks them against the page.
-- `POST /admin/pending/{id}/confirm` takes `start_date`, `end_date`, `annual_rent` (each
-  nullable, all three required keys). `PUT /admin/contracts/{id}/terms` for the correction.
+- `GET /admin/pending` items gain the extracted start date, end date, rent and Hijri dates,
+  each with its page number.
+- `POST /admin/pending/{id}/confirm` takes the terms object (all keys required, values
+  nullable).
+- `GET /admin/terms` (new): the contracts whose terms are not confirmed, and those flagged for
+  review, with the extracted values, the confirmed values and the page numbers.
+  `PUT /admin/contracts/{id}/terms`: the terms object and `reason`.
+- The page beside the values (decision 3): the screen shows the PDF page of each value. The
+  API has to serve a page of the current document to an administrator who can read the
+  contract; whether an endpoint for that exists is checked first when the build starts, and a
+  new one follows the IDOR rules (lookup scoped to the caller, `404` for missing and forbidden).
 - Identity and permission from the session only; missing and forbidden both answer `404`.
-- The confirmation screen shows the three values prefilled with the extracted ones (frontend).
 
 ## Reprocessing
 
-A new version of the document re-extracts the fields. The confirmed values on the row stay. When
-the new extraction differs from the confirmed value, the contract is listed for review
-(`newer_version_pending` exists; whether a difference alone reopens the confirmation is an open
-question below).
+A new version or a reprocessing re-extracts the fields. The confirmed values on the row stay in
+effect. The loader calls `authz.flag_terms_review`; a difference flags the contract until an
+administrator confirms the terms again (keeping or changing them).
 
 ## Tests
 
-- DB: each refusal code; a city reader and a user without the permission get the same refusal as
-  today; the audit row holds old, new and extracted values; a confirmed value wins over a later
-  extraction; `unconfirmed` is empty after confirmation; `lease_app` cannot update the new
-  columns directly; catalog tests (function count, grants, snapshot).
+- DB: each refusal code; a city reader and a user without the permission get the same refusal
+  as today; only a holder of `contract:confirm_terms` corrects; a change without a reason is
+  refused; a contract cannot be confirmed with a silent empty end date or rent; the audit row
+  holds old, new and extracted values; a confirmed value wins over a later extraction and the
+  contract is flagged; the flag clears on the administrator's decision; `unconfirmed` is empty
+  after confirmation; `lease_app` and the loader cannot update the new columns directly;
+  catalog tests (function count, grants, policies, snapshot).
 - API: body validation, `404` for a contract outside the caller's reach.
 - Chat: totals use the confirmed rent; the mark appears only on unconfirmed values.
 
-## Open questions (OPEN-26 in `docs/security/database-security.md`)
+## Build order (each its own PR)
 
-1. Who may correct the terms of an already confirmed contract: the holders of
-   `contract:assign_city`, or a new permission?
-2. May a contract be confirmed with an empty end date or an empty rent, or must the
-   administrator enter them?
-3. The contracts confirmed before this step (no `terms_confirmed_at`): confirmed one by one, or
-   accepted in bulk by an administrator?
-4. After a reprocessing reads a different date or rent than the confirmed one: only a flag, or
-   back to the confirmation queue?
-5. Is the Hijri start date confirmed too, or only shown?
+1. Migration, functions, DB tests.
+2. API (pending items, confirm, terms list, terms update, `needs_review`, `unconfirmed` with
+   rent) and loader call; frontend-api-needs.md updated for the frontend agent.
+3. Chat rows `unconfirmed` and the model text, together with the frontend parser change.
+
+## Still open
+
+- Whether the confirmation of a contract's city and number may still be done by a holder of
+  `contract:assign_city` who is not an administrator, now that it also confirms the terms
+  (today the administrator role holds it; the plan keeps the existing permission).

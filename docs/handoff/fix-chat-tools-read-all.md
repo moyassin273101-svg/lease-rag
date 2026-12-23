@@ -65,3 +65,8 @@
 - Plan for the admin confirmation of dates and rent: `docs/design/p21-confirm-dates-rent-plan.md`
   (plan only), questions in OPEN-26 (the number 25 is taken by #61).
 - Next, separate small PR after #63: optional city filter for `search_passages`.
+- OPEN-26 decided by the project lead (2026-12-23) and recorded; the P-21 plan is updated with
+  the five decisions (new permission `contract:confirm_terms`, "not stated" marks, one-by-one
+  reconfirmation, review flag after a differing reprocessing, Hijri dates).
+- Merged `origin/main` (after #59): one conflict in the eval file, both fields kept (`names`
+  from #59, `answer` from this branch).
