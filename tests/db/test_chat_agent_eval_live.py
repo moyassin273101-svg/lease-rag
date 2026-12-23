@@ -213,8 +213,11 @@ def _score(q: Q, seen: list[tuple[str, Any]]) -> dict[str, bool]:
         # Every expected contract shown, and no contract outside the expected set cited.
         result["correct"] = q.expected <= (rows | cited) and cited <= q.expected
         if q.names:
-            # Every expected contract number appears in the answer and is cited.
-            result["correct"] = all(n in text for n in q.expected) and q.expected <= cited
+            # Also: every expected contract number appears in the answer and is cited (the
+            # line above still refuses a citation outside the expected set).
+            result["correct"] = (
+                result["correct"] and all(n in text for n in q.expected) and q.expected <= cited
+            )
         result["cited"] = bool(cited)
     elif q.kind == "content":
         result["correct"] = bool(q.expected & cited)
