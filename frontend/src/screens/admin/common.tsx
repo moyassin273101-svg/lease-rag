@@ -116,6 +116,8 @@ export function SampleBadge({ data, label }: { data: AdminData<unknown>; label: 
 }
 
 export interface FailureTexts {
+  /** 403: no permission, or a change to one's own account. */
+  readonly forbidden?: string
   /** 409. The server body names nothing; neither does this text. */
   readonly conflict?: string
   /** 422. Never repeats what was typed. */
@@ -128,7 +130,7 @@ export interface FailureTexts {
 export function failureText(result: Failure, texts: FailureTexts = {}): string {
   switch (result.kind) {
     case 'forbidden':
-      return 'لا تملك صلاحية تنفيذ هذا الإجراء.'
+      return texts.forbidden ?? 'لا تملك صلاحية تنفيذ هذا الإجراء.'
     case 'notFound':
       return texts.notFound ?? 'العنصر غير موجود أو لا تملك صلاحية الوصول إليه.'
     case 'conflict':

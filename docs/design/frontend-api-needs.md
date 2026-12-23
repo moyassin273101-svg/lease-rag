@@ -192,6 +192,28 @@ development server started with `VITE_ADMIN_MOCK=1` and never reaches the produc
   the version list is fetched only when `/me` holds `contract:assign_city`, and is hidden on a
   `403` or `404`.
 
+### Admin users screen (feat/admin-users-screen)
+
+Uses only `GET /api/admin/users`, `PATCH /api/admin/users/{id}` and `POST
+/api/admin/users/{id}/password` (P-18, `user:manage`).
+
+- Deactivation asks first and says every session of the user ends now (`authz.update_user`
+  deletes them); reactivation needs no step. `403` (no permission, or one's own account), `409`
+  (last user manager) and `404` each give a clear neutral text.
+- Temporary password: the admin types the login name (trimmed, lower case, `^[a-z0-9_.-]{3,64}$`,
+  checked before sending); body `{login_name}`. The answer must be exactly `{login_name,
+  temporary_password}`; the password is shown once in a dialog with a copy button and a warning to
+  deliver it privately. It is never stored, logged or put in an address; closing the dialog drops
+  it. `409` login name taken, `403`, `404`, `422` each have a text. The user changes it at first
+  login (P-18 flow). Hidden without `user:manage`.
+- Search filters the loaded list by display name or role, in the browser.
+
+Missing (not built, backend to decide):
+
+| Need | Why |
+|---|---|
+| `login_name` (nullable) in each `GET /api/admin/users` item | The list cannot show the login name or search by it; the admin must type it when setting a password, and cannot see whether a user already has one |
+
 ## 5. Chat
 
 **`POST /api/chat`** — permission to be defined.

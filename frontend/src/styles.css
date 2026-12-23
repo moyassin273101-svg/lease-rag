@@ -1293,3 +1293,33 @@ input:focus-visible,
   line-height: 1.6;
   unicode-bidi: plaintext;
 }
+
+/* Admin users: search and the one-time temporary password (Deraah colours). */
+.users__search {
+  max-inline-size: 22rem;
+  margin-block-end: 0.75rem;
+}
+
+.password-reveal {
+  border: 2px solid var(--brand);
+  background: var(--brand-light);
+}
+
+.password-reveal__title {
+  font-weight: 700;
+  color: var(--brand-dark);
+}
+
+.password-reveal__secret {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.25rem;
+  background: var(--color-surface);
+  font-size: 1rem;
+  user-select: all;
+}
+
+.password-reveal__warning {
+  font-weight: 600;
+  color: var(--color-down);
+}

@@ -764,7 +764,7 @@ describe('users', () => {
   })
 
   it.each([
-    [403, 'لا تملك صلاحية تنفيذ هذا الإجراء.'],
+    [403, 'رفض الخادم التغيير: لا تملك الصلاحية، أو أن الحساب حسابك أنت.'],
     [404, 'المستخدم أو إحدى المدن غير موجودة أو خارج صلاحيتك.'],
     [422, 'إحدى القيم غير صالحة.'],
     [429, 'انتظر قليلًا'],
@@ -775,6 +775,141 @@ describe('users', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('the deactivation step says that every session ends now', async () => {
+    stubApi(userRoutes())
+    open('/admin/users')
+    fireEvent.click(await screen.findByRole('button', { name: 'إيقاف قارئ تجريبي' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('تنتهي كل جلساته الآن')
+  })
+
+  it('reactivating sends only {is_active: true}, without a confirmation step', async () => {
+    const inactive = { ...USER, is_active: false }
+    const fetchMock = stubApi(
+      routesFor(ADMIN, {
+        [USERS]: json({ items: [inactive] }),
+        [CITIES]: json({ items: [RIYADH, JEDDAH] }),
+        [PATCH_USER]: json(USER),
+      }),
+    )
+    open('/admin/users')
+    fireEvent.click(await screen.findByRole('button', { name: 'تفعيل قارئ تجريبي' }))
+    expect(await screen.findByText('فُعّل قارئ تجريبي.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PATCH_USER)).toEqual({ is_active: true })
+  })
+
+  it('searches by display name or role, on the loaded list only', async () => {
+    const other = { ...USER, id: '44444444-4444-4444-8444-444444444444', display_name: 'مدير تجريبي', roles: ['admin'] }
+    const fetchMock = stubApi(
+      routesFor(ADMIN, { [USERS]: json({ items: [USER, other] }), [CITIES]: json({ items: [RIYADH] }) }),
+    )
+    open('/admin/users')
+    const search = await screen.findByRole('searchbox', { name: 'بحث بالاسم أو الدور' })
+    fireEvent.change(search, { target: { value: 'مدير' } })
+    expect(screen.queryByText('قارئ تجريبي')).not.toBeInTheDocument()
+    expect(screen.getByText('مدير تجريبي')).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: 'CITY_READER' } })
+    expect(screen.getByText('قارئ تجريبي')).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: 'لا أحد' } })
+    expect(screen.getByText('لا يوجد مستخدم مطابق.')).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === USERS)).toHaveLength(1)
+  })
+
+  const SET_PASSWORD = `POST /api/admin/users/${USER_ID}/password`
+  const SECRET = 'Tmp-synthetic-0123456789'
+
+  async function openPasswordForm() {
+    fireEvent.click(await screen.findByRole('button', { name: 'كلمة مرور مؤقتة للمستخدم قارئ تجريبي' }))
+    expect(screen.getByText(/تنتهي كل جلسات المستخدم الآن/)).toBeInTheDocument()
+  }
+
+  it('a temporary password is shown once with a copy button, then gone after closing', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const fetchMock = stubApi(
+      userRoutes(ADMIN, { [SET_PASSWORD]: json({ login_name: 'reader.one', temporary_password: SECRET }) }),
+    )
+    open('/admin/users')
+    await openPasswordForm()
+    fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: '  Reader.One ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء كلمة المرور' }))
+
+    const dialog = await screen.findByRole('alertdialog', { name: /كلمة مرور مؤقتة لـ/ })
+    expect(dialog).toHaveTextContent(SECRET)
+    expect(dialog).toHaveTextContent('reader.one')
+    expect(dialog).toHaveTextContent('سلّمها للمستخدم بطريقة خاصة')
+    expect(bodyOf(fetchMock, SET_PASSWORD)).toEqual({ login_name: 'reader.one' })
+    await vi.waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'تم التسليم، إغلاق' })).toHaveFocus()
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'نسخ كلمة المرور' }))
+    expect(await within(dialog).findByText('نُسخت كلمة المرور.')).toBeInTheDocument()
+    expect(writeText).toHaveBeenCalledWith(SECRET)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'تم التسليم، إغلاق' }))
+    expect(await screen.findByText(/أُنشئت كلمة مرور مؤقتة لـ قارئ تجريبي/)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(SECRET)
+    expect(window.location.href).not.toContain(SECRET)
+    for (const storage of [localStorage, sessionStorage]) {
+      const values = Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i) ?? ''))
+      expect(values.join('|')).not.toContain(SECRET)
+    }
+  })
+
+  it('Escape closes the password dialog and the password is gone', async () => {
+    stubApi(userRoutes(ADMIN, { [SET_PASSWORD]: json({ login_name: 'reader.one', temporary_password: SECRET }) }))
+    open('/admin/users')
+    await openPasswordForm()
+    fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: 'reader.one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء كلمة المرور' }))
+    const dialog = await screen.findByRole('alertdialog', { name: /كلمة مرور مؤقتة لـ/ })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await vi.waitFor(() => {
+      expect(document.body).not.toHaveTextContent(SECRET)
+    })
+  })
+
+  it('an invalid login name is refused before any request', async () => {
+    const fetchMock = stubApi(userRoutes())
+    open('/admin/users')
+    await openPasswordForm()
+    fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: 'اسم عربي' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء كلمة المرور' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('اسم الدخول غير صالح')
+    expect(calls(fetchMock)).not.toContain(SET_PASSWORD)
+  })
+
+  it.each([
+    [409, 'اسم الدخول مستخدم لحساب آخر.'],
+    [403, 'رفض الخادم التغيير: لا تملك الصلاحية، أو أن الحساب حسابك أنت.'],
+    [404, 'المستخدم غير موجود أو خارج صلاحيتك.'],
+    [422, 'اسم الدخول غير صالح'],
+  ])('a %i on a temporary password shows the refusal and no password', async (status, text) => {
+    stubApi(userRoutes(ADMIN, { [SET_PASSWORD]: json(ERROR_BODY, status) }))
+    open('/admin/users')
+    await openPasswordForm()
+    fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: 'reader.one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء كلمة المرور' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('an answer of the wrong shape shows no password', async () => {
+    stubApi(userRoutes(ADMIN, { [SET_PASSWORD]: json({ login_name: 'reader.one', temporary_password: SECRET, extra: 1 }) }))
+    open('/admin/users')
+    await openPasswordForm()
+    fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: 'reader.one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء كلمة المرور' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(SECRET)
+  })
+
+  it('without user:manage there is no temporary-password action', async () => {
+    stubApi(userRoutes(meWith(['user:manage_cities'])))
+    open('/admin/users')
+    expect(await screen.findByRole('button', { name: 'تعديل المدن للمستخدم قارئ تجريبي' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /كلمة مرور مؤقتة/ })).not.toBeInTheDocument()
   })
 
   it('with user:manage only, the city list is not requested and the users stay manageable', async () => {
