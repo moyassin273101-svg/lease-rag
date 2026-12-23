@@ -15,6 +15,11 @@ export interface Contract {
   renewedBy: RenewedBy | null
   effectiveFrom: string | null
   effectiveTo: string | null
+  /**
+   * The dates above that were read from the document by extraction and not verified by a person
+   * (F-139, `unconfirmed` of ContractOut). Shown with a mark, never as confirmed data.
+   */
+  unconfirmed: readonly UnconfirmedDate[]
   city: City
   /** Reported as true only to holders of contract:archive or contract:read_all. */
   archived: boolean
@@ -25,6 +30,33 @@ export interface ContractDetail extends Contract {
   pageCount: number
   /** A newer version is registered but not processed yet. Missing or not a boolean: false. */
   newerVersionPending: boolean
+}
+
+export type UnconfirmedDate = 'effective_from' | 'effective_to'
+
+const UNCONFIRMED_DATES: readonly string[] = ['effective_from', 'effective_to']
+
+/**
+ * Strict: an array of the known date names, each at most once, each naming a date that is
+ * present. Anything else (missing, unknown name, duplicate, a flag on an empty date) is a
+ * malformed contract, not a silently confirmed date.
+ */
+function parseUnconfirmed(value: unknown, from: string | null, to: string | null): UnconfirmedDate[] | null {
+  if (!Array.isArray(value)) {
+    return null
+  }
+  const names: UnconfirmedDate[] = []
+  for (const item of value as unknown[]) {
+    if (!isString(item) || !UNCONFIRMED_DATES.includes(item) || names.includes(item as UnconfirmedDate)) {
+      return null
+    }
+    const name = item as UnconfirmedDate
+    if ((name === 'effective_from' ? from : to) === null) {
+      return null
+    }
+    names.push(name)
+  }
+  return names
 }
 
 export interface ContractPage {
@@ -50,7 +82,8 @@ function parseContract(value: unknown): Contract | null {
     return null
   }
   const city = parseCity(value['city'])
-  if (city === null) {
+  const unconfirmed = parseUnconfirmed(value['unconfirmed'], value['effective_from'], value['effective_to'])
+  if (city === null || unconfirmed === null) {
     return null
   }
   // A missing or malformed renewed_by shows no link: the safe reading of "cannot be named".
@@ -69,6 +102,7 @@ function parseContract(value: unknown): Contract | null {
     renewedBy,
     effectiveFrom: value['effective_from'],
     effectiveTo: value['effective_to'],
+    unconfirmed,
     city,
     archived: value['archived'] === true,
   }
