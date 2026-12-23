@@ -2,8 +2,6 @@
 // seeded user (the read-all reader, used by no other spec) and puts it back; run it on a
 // disposable stack. Synthetic data only; the temporary password exists only in that stack.
 import AxeBuilder from '@axe-core/playwright'
-import { request as apiRequest } from '@playwright/test'
-
 import { displayNameOf, expect, me, signIn, test, userFrom } from './support'
 
 const MANAGED = process.env['E2E_MANAGED'] ?? 'reader'
@@ -24,17 +22,32 @@ test.describe('admin users', () => {
     const row = table.locator('tr', { hasText: target })
     await expect(row).toHaveCount(1)
 
-    await row.getByRole('button', { name: `إيقاف ${target}` }).click()
-    await expect(row.getByRole('alertdialog')).toContainText('تنتهي كل جلساته الآن')
-    const off = page.waitForResponse((r) => r.request().method() === 'PATCH')
-    await row.getByRole('button', { name: 'تأكيد الإيقاف' }).click()
-    expect((await off).status()).toBe(200)
-    await expect(row.locator('td').nth(1)).toHaveText('غير نشط')
+    // The user's ID, to put it back through the API if a step below fails.
+    const listed = (await (await page.request.get('/api/admin/users')).json()) as {
+      items: { id: string; display_name: string }[]
+    }
+    const id = listed.items.find((item) => item.display_name === target)?.id
+    expect(id).toBeDefined()
+    try {
+      await row.getByRole('button', { name: `إيقاف ${target}` }).click()
+      await expect(row.getByRole('alertdialog')).toContainText('تنتهي كل جلساته الآن')
+      const off = page.waitForResponse((r) => r.request().method() === 'PATCH')
+      await row.getByRole('button', { name: 'تأكيد الإيقاف' }).click()
+      expect((await off).status()).toBe(200)
+      await expect(row.locator('td').nth(1)).toHaveText('غير نشط')
 
-    const on = page.waitForResponse((r) => r.request().method() === 'PATCH')
-    await row.getByRole('button', { name: `تفعيل ${target}` }).click()
-    expect((await on).status()).toBe(200)
-    await expect(row.locator('td').nth(1)).toHaveText('نشط')
+      const on = page.waitForResponse((r) => r.request().method() === 'PATCH')
+      await row.getByRole('button', { name: `تفعيل ${target}` }).click()
+      expect((await on).status()).toBe(200)
+      await expect(row.locator('td').nth(1)).toHaveText('نشط')
+    } finally {
+      // Always leave the seed user active (idempotent when the steps above did it already).
+      const origin = new URL(page.url()).origin
+      await page.request.patch(`/api/admin/users/${id ?? ''}`, {
+        data: { is_active: true },
+        headers: { Origin: origin },
+      })
+    }
   })
 
   test('a temporary password is shown once, passes axe, and is gone after closing', async ({ page }) => {
@@ -71,16 +84,7 @@ test.describe('admin users', () => {
     )
     expect(stored).not.toContain(secret)
 
-    // With the password login on, the password works and must be changed first (P-18 flow).
-    const fresh = await apiRequest.newContext({ baseURL: new URL(page.url()).origin })
-    const login = await fresh.post('/api/auth/login', {
-      data: { username: LOGIN_NAME, password: secret },
-      headers: { Origin: new URL(page.url()).origin },
-    })
-    if (login.status() !== 404) {
-      expect(login.status()).toBe(200)
-      expect(((await login.json()) as { must_change_password: boolean }).must_change_password).toBe(true)
-    }
-    await fresh.dispose()
+    // Signing in with it and the forced change are covered by e2e/password.spec.ts, on the stack
+    // with the password login (the development login used here is off there).
   })
 })

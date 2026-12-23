@@ -871,6 +871,42 @@ describe('users', () => {
     })
   })
 
+  it('the password dialog is modal and survives a search that hides its row', async () => {
+    stubApi(userRoutes(ADMIN, { [SET_PASSWORD]: json({ login_name: 'reader.one', temporary_password: SECRET }) }))
+    open('/admin/users')
+    await openPasswordForm()
+    fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: 'reader.one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء كلمة المرور' }))
+    const dialog = await screen.findByRole('alertdialog', { name: /كلمة مرور مؤقتة لـ/ })
+    // Everything behind the dialog is inert (no click, no focus).
+    const search = screen.getByRole('searchbox', { hidden: true })
+    expect(search.closest('[inert]')).not.toBeNull()
+    fireEvent.change(search, { target: { value: 'لا أحد' } })
+    expect(dialog).toBeInTheDocument()
+    expect(dialog).toHaveTextContent(SECRET)
+  })
+
+  it('cancel is disabled while the password request runs', async () => {
+    let answer: (response: Response) => void = () => undefined
+    stubApi(
+      userRoutes(ADMIN, {
+        [SET_PASSWORD]: () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve
+          }),
+      }),
+    )
+    open('/admin/users')
+    await openPasswordForm()
+    fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: 'reader.one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'إنشاء كلمة المرور' }))
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: 'إلغاء' })).toBeDisabled()
+    })
+    answer(new Response(JSON.stringify({ login_name: 'reader.one', temporary_password: SECRET }), { status: 200 }))
+    expect(await screen.findByRole('alertdialog', { name: /كلمة مرور مؤقتة لـ/ })).toHaveTextContent(SECRET)
+  })
+
   it('an invalid login name is refused before any request', async () => {
     const fetchMock = stubApi(userRoutes())
     open('/admin/users')

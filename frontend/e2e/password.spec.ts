@@ -13,10 +13,22 @@ const NAV = 'التنقل الرئيسي'
 
 test('P-18: password login, forced change at the first login, then the normal screens', async ({
   page,
+  request,
 }) => {
   test.skip(!USER || !TEMPORARY, 'set E2E_PASSWORD_USER and E2E_PASSWORD_TEMP')
   const user = USER ?? ''
   const replacement = `e2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+
+  // The temporary password the admin endpoint made (the one the admin users screen shows once)
+  // signs in, and the answer demands a change. Own request context: the page's session is apart.
+  // The trusted origin the CI step uses for its admin calls (the API's CSRF check).
+  const origin = 'http://127.0.0.1:5173'
+  const login = await request.post('/api/auth/login', {
+    data: { username: user, password: TEMPORARY },
+    headers: { Origin: origin },
+  })
+  expect(login.status()).toBe(200)
+  expect(await login.json()).toEqual({ must_change_password: true })
 
   await page.goto('/login')
   // No development user list on this stack.

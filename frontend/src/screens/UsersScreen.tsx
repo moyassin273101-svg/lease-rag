@@ -58,6 +58,8 @@ interface UserRowProps {
   readonly canSwitch: boolean
   readonly canSetCities: boolean
   readonly onDone: (message: string) => void
+  /** The screen shows the one-time password, outside the table (search or a reload keep it). */
+  readonly onPassword: (secret: TemporaryPassword, displayName: string) => void
   readonly onSessionEnded: () => void
 }
 
@@ -154,15 +156,23 @@ function PasswordReveal({
   )
 }
 
-function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSessionEnded }: UserRowProps) {
+function UserRow({
+  port,
+  user,
+  grantable,
+  canSwitch,
+  canSetCities,
+  onDone,
+  onPassword,
+  onSessionEnded,
+}: UserRowProps) {
   const groupId = useId()
   const [mode, setMode] = useState<'idle' | 'confirm-off' | 'cities' | 'password'>('idle')
   const [loginName, setLoginName] = useState('')
-  const [secret, setSecret] = useState<TemporaryPassword | null>(null)
   const [chosen, setChosen] = useState<readonly string[]>(user.cities.map((city) => city.id))
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const { container, remember } = useFocusReturn<HTMLTableCellElement>(mode === 'idle' && secret === null)
+  const { container, remember, forget } = useFocusReturn<HTMLTableCellElement>(mode === 'idle')
 
   // The user's own cities stay in the list even when the catalogue does not offer them
   // (an inactive city): they can still be removed.
@@ -198,19 +208,16 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
     const result = await port.setTemporaryPassword(user.id, name)
     setBusy(false)
     if (result.kind === 'ok') {
+      // Focus moves into the screen's password dialog, and then to the outcome message.
+      forget()
       setMode('idle')
       setLoginName('')
-      setSecret(result.data)
+      onPassword(result.data, user.displayName)
     } else if (result.kind === 'unauthorized') {
       onSessionEnded()
     } else {
       setProblem(failureText(result, PASSWORD_TEXTS))
     }
-  }
-
-  function closeReveal() {
-    setSecret(null)
-    onDone(`أُنشئت كلمة مرور مؤقتة لـ ${user.displayName}؛ انتهت جلساته.`)
   }
 
   function saveCities(event: SyntheticEvent) {
@@ -253,10 +260,7 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
         </ul>
       </td>
       <td ref={container}>
-        {secret !== null && (
-          <PasswordReveal secret={secret} displayName={user.displayName} onClose={closeReveal} />
-        )}
-        {mode === 'idle' && secret === null && (
+        {mode === 'idle' && (
           <div className="row-actions">
             {canSwitch &&
               (user.isActive ? (
@@ -353,6 +357,8 @@ function UserRow({ port, user, grantable, canSwitch, canSetCities, onDone, onSes
             <button
               type="button"
               className="button"
+              // The request cannot be taken back once sent: cancel only before or after it.
+              disabled={busy}
               onClick={() => {
                 setMode('idle')
                 setProblem(null)
@@ -420,6 +426,8 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeRound, setNoticeRound] = useState(0)
   const [query, setQuery] = useState('')
+  // The one-time password; dropped when the dialog closes. Never in storage or the address.
+  const [reveal, setReveal] = useState<{ secret: TemporaryPassword; displayName: string } | null>(null)
   // By display name or role: the list has no login name (frontend-api-needs.md, admin users).
   const needle = query.trim().toLowerCase()
   const shown =
@@ -440,7 +448,23 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
 
   return (
     <section className="admin__panel" aria-labelledby="users-title" aria-busy={data.state === 'loading'}>
-      <div className="panel__head">
+      {reveal !== null && (
+        // Modal: the backdrop covers the whole page (no click reaches it), Tab stays in the
+        // dialog, and the panel behind is inert. Closing drops the password.
+        <div className="modal-backdrop">
+          <PasswordReveal
+            secret={reveal.secret}
+            displayName={reveal.displayName}
+            onClose={() => {
+              const name = reveal.displayName
+              setReveal(null)
+              done(`أُنشئت كلمة مرور مؤقتة لـ ${name}؛ انتهت جلساته.`)
+            }}
+          />
+        </div>
+      )}
+      <div className="users__body" inert={reveal !== null}>
+        <div className="panel__head">
         <h3 id="users-title" className="admin__subtitle">
           المستخدمون
         </h3>
@@ -495,6 +519,9 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
                   canSwitch={canSwitch}
                   canSetCities={canSetCities}
                   onDone={done}
+                  onPassword={(secret, displayName) => {
+                    setReveal({ secret, displayName })
+                  }}
                   onSessionEnded={onSessionEnded}
                 />
               ))}
@@ -502,6 +529,7 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
           </table>
         </div>
       )}
+      </div>
     </section>
   )
 }

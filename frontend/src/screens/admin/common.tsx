@@ -199,7 +199,11 @@ export function useFocusReturn<E extends HTMLElement>(idle: boolean) {
   const remember = useCallback((event: { currentTarget: HTMLElement }) => {
     opener.current = event.currentTarget.getAttribute('aria-label')
   }, [])
-  return { container, remember }
+  /** Focus goes elsewhere (a dialog outside the row): do not move it back on the next idle. */
+  const forget = useCallback(() => {
+    opener.current = null
+  }, [])
+  return { container, remember, forget }
 }
 
 /**

@@ -1323,3 +1323,19 @@ input:focus-visible,
   font-weight: 600;
   color: var(--color-down);
 }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(17 17 20 / 55%);
+}
+
+.modal-backdrop .password-reveal {
+  max-inline-size: 34rem;
+  inline-size: 100%;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
+}
