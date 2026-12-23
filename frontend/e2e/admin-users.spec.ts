@@ -62,10 +62,12 @@ test.describe('admin users', () => {
     const response = await answer
     expect(response.status()).toBe(200)
     expect(response.headers()['cache-control']).toContain('no-store')
+    const issued = ((await response.json()) as { temporary_password: string }).temporary_password
 
     const dialog = page.getByRole('alertdialog', { name: `كلمة مرور مؤقتة لـ ${target}` })
     const secret = (await dialog.locator('code').innerText()).trim()
-    expect(secret.length).toBeGreaterThanOrEqual(8)
+    // The dialog shows exactly the value the server issued, not just any long string.
+    expect(secret).toBe(issued)
     await expect(dialog).toContainText(LOGIN_NAME)
     await expect(dialog.getByRole('button', { name: 'نسخ كلمة المرور' })).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'تم التسليم، إغلاق' })).toBeFocused()

@@ -1331,11 +1331,13 @@ input:focus-visible,
   display: grid;
   place-items: center;
   padding: 1rem;
+  overflow-y: auto;
   background: rgb(17 17 20 / 55%);
 }
 
 .modal-backdrop .password-reveal {
   max-inline-size: 34rem;
   inline-size: 100%;
+  margin-block: auto;
   box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
 }

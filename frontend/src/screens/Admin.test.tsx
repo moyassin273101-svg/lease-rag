@@ -907,6 +907,49 @@ describe('users', () => {
     expect(await screen.findByRole('alertdialog', { name: /كلمة مرور مؤقتة لـ/ })).toHaveTextContent(SECRET)
   })
 
+  it('two passwords that finish together are both shown, one after the other', async () => {
+    const otherId = '44444444-4444-4444-8444-444444444444'
+    const other = { ...USER, id: otherId, display_name: 'مدير تجريبي' }
+    const answers: ((response: Response) => void)[] = []
+    const pending = () =>
+      new Promise<Response>((resolve) => {
+        answers.push(resolve)
+      })
+    stubApi(
+      routesFor(ADMIN, {
+        [USERS]: json({ items: [USER, other] }),
+        [CITIES]: json({ items: [RIYADH] }),
+        [SET_PASSWORD]: pending,
+        [`POST /api/admin/users/${otherId}/password`]: pending,
+      }),
+    )
+    open('/admin/users')
+    for (const [name, login] of [
+      ['قارئ تجريبي', 'reader.one'],
+      ['مدير تجريبي', 'manager.one'],
+    ] as const) {
+      const opener = await screen.findByRole('button', { name: `كلمة مرور مؤقتة للمستخدم ${name}` })
+      const row = opener.closest('tr')
+      if (row === null) throw new Error('no row')
+      fireEvent.click(opener)
+      fireEvent.change(within(row).getByLabelText('اسم الدخول'), { target: { value: login } })
+      fireEvent.click(within(row).getByRole('button', { name: 'إنشاء كلمة المرور' }))
+    }
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(2)
+    })
+    const body = (login: string, secret: string) =>
+      new Response(JSON.stringify({ login_name: login, temporary_password: secret }), { status: 200 })
+    answers[0]?.(body('reader.one', 'first-made-up-value'))
+    answers[1]?.(body('manager.one', 'second-made-up-value'))
+    const first = await screen.findByRole('alertdialog', { name: 'كلمة مرور مؤقتة لـ قارئ تجريبي' })
+    expect(first).toHaveTextContent('first-made-up-value')
+    fireEvent.click(screen.getByRole('button', { name: 'تم التسليم، إغلاق' }))
+    const second = await screen.findByRole('alertdialog', { name: 'كلمة مرور مؤقتة لـ مدير تجريبي' })
+    expect(second).toHaveTextContent('second-made-up-value')
+    expect(document.body).not.toHaveTextContent('first-made-up-value')
+  })
+
   it('an invalid login name is refused before any request', async () => {
     const fetchMock = stubApi(userRoutes())
     open('/admin/users')

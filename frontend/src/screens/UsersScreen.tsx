@@ -426,8 +426,11 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeRound, setNoticeRound] = useState(0)
   const [query, setQuery] = useState('')
-  // The one-time password; dropped when the dialog closes. Never in storage or the address.
-  const [reveal, setReveal] = useState<{ secret: TemporaryPassword; displayName: string } | null>(null)
+  // One-time passwords waiting to be delivered, oldest first: a second request that finishes
+  // while the first is still shown waits its turn instead of replacing it. Each is dropped when
+  // its dialog closes. Never in storage or the address.
+  const [reveals, setReveals] = useState<readonly { secret: TemporaryPassword; displayName: string }[]>([])
+  const reveal = reveals[0] ?? null
   // By display name or role: the list has no login name (frontend-api-needs.md, admin users).
   const needle = query.trim().toLowerCase()
   const shown =
@@ -453,11 +456,12 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
         // dialog, and the panel behind is inert. Closing drops the password.
         <div className="modal-backdrop">
           <PasswordReveal
+            key={reveal.secret.temporaryPassword}
             secret={reveal.secret}
             displayName={reveal.displayName}
             onClose={() => {
               const name = reveal.displayName
-              setReveal(null)
+              setReveals((queue) => queue.slice(1))
               done(`أُنشئت كلمة مرور مؤقتة لـ ${name}؛ انتهت جلساته.`)
             }}
           />
@@ -520,7 +524,7 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
                   canSetCities={canSetCities}
                   onDone={done}
                   onPassword={(secret, displayName) => {
-                    setReveal({ secret, displayName })
+                    setReveals((queue) => [...queue, { secret, displayName }])
                   }}
                   onSessionEnded={onSessionEnded}
                 />
