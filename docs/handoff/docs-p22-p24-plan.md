@@ -10,3 +10,7 @@
 - The OCR licenses in the plan are from memory and marked unverified; verifying them is part
   of the spike. The spike needs approval to download the candidates' packages and models.
 - Queue unchanged: #64 (e2e model cache), then P-21, before any of this.
+- Decided 2026-12-23 (project lead and Architect): every question of OPEN-27, OPEN-28 and
+  OPEN-29, and the last P-21 question (only administrators do the first confirmation). Recorded
+  in the security document and in both plans. The OCR spike is approved. Build order after #64:
+  P-21, P-22, P-23, P-24.

@@ -1,7 +1,7 @@
 # P-22 to P-24 plan — showroom name, contracts access and upload, chat archive; OCR spike
 
-Status: plan for review (2026-12-23). **Nothing here is built, and nothing is built before the
-Architect and the project lead approve it.** Requirements decided by the project lead on
+Status: approved with the decisions below (project lead and Architect, 2026-12-23); **nothing
+here is built yet.** Requirements decided by the project lead on
 2026-12-23. Synthetic data only; local development only. Queue: the e2e model-cache fix (#64)
 and P-21 ([p21-confirm-dates-rent-plan.md](p21-confirm-dates-rent-plan.md)) come first.
 
@@ -12,8 +12,9 @@ no contract text, names or file names in logs; every foreign key and every colum
 RLS predicate is indexed; runtime is `lease_app`, writes that need more go through
 `SECURITY DEFINER` functions that check the permission and write the audit row.
 
-Open questions are collected per part and listed as OPEN-27 (P-22), OPEN-28 (P-23) and OPEN-29
-(P-24) in `docs/security/database-security.md`.
+The questions of each part were decided on 2026-12-23 and are recorded as OPEN-27 (P-22),
+OPEN-28 (P-23) and OPEN-29 (P-24) in `docs/security/database-security.md`. Each part lists its
+decisions; where a decision changes the text above it, the decision wins.
 
 ---
 
@@ -98,14 +99,14 @@ Arabic). DB: only the enqueue functions write the suggestion; only the confirmat
 write the name; a city reader filters only within their cities; read_all across cities; the
 audit row. Chat: filter, row text, no echo of the typed text. Catalog tests.
 
-### Open questions (OPEN-27)
+### Decisions (OPEN-27)
 
-1. Is a showroom a free text per contract, or a managed list (per city) that the administrator
-   maintains and contracts point to? A list prevents spelling variants but needs an owner.
-2. Is one showroom always in exactly one city? If yes, a known showroom could suggest the city.
-3. A new version of the document arrives with a different file name: keep the confirmed name
-   and flag for review (as P-21 decision 4), or ignore the difference?
-4. May city readers see the showroom name (assumed yes: it is how they name the contract)?
+1. Free text per contract now. A managed list comes later only if spelling variants become a
+   problem.
+2. The showroom never suggests the city.
+3. A new version under a different file name keeps the confirmed name and flags the contract
+   «يحتاج مراجعة» (the P-21 review flag) until an administrator decides.
+4. City readers see the showroom name.
 
 ---
 
@@ -226,21 +227,20 @@ exactly their field lists (allow-list tests) and a reader gets `404`/`403` on th
 the existing endpoints do. End to end on the compose stack with a synthetic PDF: upload, Stage
 A, queue, confirmation, visible to the city's readers. Catalog tests.
 
-### Open questions (OPEN-28)
+### Decisions (OPEN-28)
 
-1. The exact field list of the simplified reader view (assumed: number, showroom, city, status,
-   dates; no rent, no parties).
-2. May an uploader see their own uploads before confirmation (status only, assumed yes), and
-   the contract itself only after the administrator confirms it into one of their cities?
-3. Is `renewal` chosen by the uploader, or only proposed and decided by the administrator?
-4. Limits: uploads per user per day, total quarantine size, file size (20 MB today), pages (100
-   today).
-5. Is a malware scan required before real data (for example ClamAV, GPL, as a separate
-   container)? Stage A isolates parsing but is not a scanner.
-6. Store keys: move every document to generated IDs, or uploads only?
-7. Does the folder sync path (OPEN-17, OPEN-18) stay, or do uploads replace it?
-8. Who is told when an upload is rejected or confirmed (the uploader's list only, or a
-   notification)?
+1. Reader view: number, showroom, city, status, dates. No rent, no parties.
+2. An uploader sees the status of their own uploads only. They see the contract after the
+   administrator confirms it into one of their cities.
+3. A renewal is proposed by the uploader and decided by the administrator.
+4. Limits: 30 uploads per user per day, 20 MB per file, 100 pages, quarantine cap 2 GB (a new
+   upload is refused while the quarantine is full).
+5. ClamAV in a separate container is required before real data (go-live blocker, to be recorded
+   as a finding when P-23 is built). The upload flow gets the scan step between quarantine and
+   store; in development the step is present and may be switched off, never in production.
+6. Generated store keys for uploads only, for now. The sync path keeps `<sha256>.pdf`.
+7. Upload is the primary path. Folder sync stays optional, pending IT (OPEN-17, OPEN-18).
+8. No notifications. The uploader's list shows the status.
 
 ---
 
@@ -353,20 +353,22 @@ affected messages and results; after the contract is archived; after the grant i
 (visible again); history sent to the model excludes hidden messages; delete one and delete all;
 limits. Log tests: no question or answer text. Catalog tests (policies, grants, snapshot).
 
-### Open questions (OPEN-29)
+### Decisions (OPEN-29)
 
-1. Is the 90 days counted from the last message of a conversation (assumed) or from each
-   message?
-2. Is storing chats on by default, or does each user switch it on? Is there a "do not save this
-   conversation" mode?
-3. When a user is deactivated: delete their conversations at once, or let the 90 days run?
-4. Hide the whole answer when one of its sources is no longer readable (assumed, safest), or
-   show the parts that cite only readable contracts?
-5. Are the chat tables included in backups, and for how long do backups keep deleted chats?
-6. Is column-level encryption of chat text required, given that administrators must not read
-   chats and the database owner technically can?
-7. Limits: conversations per user, messages per conversation.
-8. Does a legal or audit duty require keeping any chat longer than 90 days? (Assumed no.)
+1. 90 days from the last message of the conversation.
+2. Saving is on by default. Each conversation has the option «لا تحفظ هذه المحادثة»: such a
+   conversation is never written (`POST /chat` with `save: false` stores nothing and takes no
+   `conversation_id`).
+3. A user's conversations are deleted when the user is deactivated (inside the function that
+   deactivates the user; counts only in the audit row).
+4. The whole answer is hidden when any cited contract is no longer readable.
+5. Chats are in backups; backups keep 30 days. So a deleted chat can exist in a backup for up to
+   30 days more; stated in the security document.
+6. No column encryption now. Revisit with server disk encryption.
+7. Limits: 200 conversations per user, 100 messages per conversation. At the limit a new
+   conversation is refused with a fixed code until the user deletes one; nothing is deleted
+   silently.
+8. No retention beyond 90 days.
 
 ---
 
@@ -423,11 +425,11 @@ forbid commercial use, or whose weight license cannot be established, is exclude
   ADR-0009). The spike code lives outside the runtime packages and adds no dependency to the
   runtime or ingest locks.
 
-### What the spike needs approved before it starts
+### Approval
 
-- Downloading the packages and model files of the candidates into throwaway containers on the
-  development machine (each named in the request, with size and source).
-- Nothing is added to `requirements/` and no image of the project changes.
+Approved on 2026-12-23: the candidates' packages and models are downloaded into an isolated
+container, synthetic data only, licenses verified. Nothing is added to `requirements/` and no
+image of the project changes.
 
 ### Limits of the result
 
@@ -439,7 +441,7 @@ scans inside the environment where real contracts may be processed (OPEN-7).
 
 ## Order and size
 
-1. #64 (e2e model cache), then P-21 (three PRs, see its plan).
+1. #64 (e2e model cache), then P-21 (three PRs, see its plan), then P-22, P-23, P-24.
 2. P-22 with P-21's confirmation step (one migration, small).
 3. P-23 in three PRs: the two views; the upload path (migration, definer function, API, mover);
    the frontend screens (frontend agent).

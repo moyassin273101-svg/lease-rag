@@ -30,6 +30,9 @@ After it, the confirmed values are the contract's values; extraction never overw
 4. A reprocessing that reads a different value keeps the confirmed value in effect and flags the
    contract «يحتاج مراجعة» until an administrator decides.
 5. The Hijri start date and end date are confirmed too, when the document has them.
+6. Only administrators do the first confirmation, as it now confirms the terms: the
+   confirmation requires `contract:confirm_terms` (administrator role only) in addition to
+   `contract:assign_city`.
 
 ## Data (one additive migration)
 
@@ -57,8 +60,9 @@ After it, the confirmed values are the contract's values; extraction never overw
 
 - `authz.confirm_contract(p_contract_id, p_city_id, p_contract_number, p_terms jsonb)` replaces
   the three-argument function. `p_terms` has fixed keys only: `start_date`, `end_date`,
-  `annual_rent`, `start_hijri`, `end_hijri`, `end_not_stated`, `rent_not_stated`. Same
-  permission (`contract:assign_city`), same order of checks, same answers, plus:
+  `annual_rent`, `start_hijri`, `end_hijri`, `end_not_stated`, `rent_not_stated`. It
+  requires `contract:assign_city` and `contract:confirm_terms` (decision 6); same order of
+  checks, same answers, plus:
   `invalid_terms` (unknown key, wrong type), `invalid_dates` (no start date, end before start,
   a year outside 1950–2100, a Hijri date outside the pattern), `invalid_rent` (negative or out
   of range), `terms_incomplete` (no end date and no mark, or no rent and no mark, or both a
@@ -139,9 +143,3 @@ administrator confirms the terms again (keeping or changing them).
 2. API (pending items, confirm, terms list, terms update, `needs_review`, `unconfirmed` with
    rent) and loader call; frontend-api-needs.md updated for the frontend agent.
 3. Chat rows `unconfirmed` and the model text, together with the frontend parser change.
-
-## Still open
-
-- Whether the confirmation of a contract's city and number may still be done by a holder of
-  `contract:assign_city` who is not an administrator, now that it also confirms the terms
-  (today the administrator role holds it; the plan keeps the existing permission).
