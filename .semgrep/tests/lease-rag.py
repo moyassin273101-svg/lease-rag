@@ -213,3 +213,32 @@ def http_examples(http_client, make_client, url, ca_bundle):
     http_client.get(url, verify=ca_bundle)
     # ok: lease-rag-no-tls-verify-false
     make_client(verify=True)
+
+
+# ------------------------------------------------------------ lease-rag-no-pil-imagemath
+# ruleid: lease-rag-no-pil-imagemath
+from PIL import ImageMath
+# ruleid: lease-rag-no-pil-imagemath
+import PIL.ImageMath
+# ruleid: lease-rag-no-pil-imagemath
+from PIL.ImageMath import lambda_eval
+# ok: lease-rag-no-pil-imagemath
+from PIL import Image, ImageDraw, ImageFilter
+
+
+def imagemath_examples(a, b):
+    # ruleid: lease-rag-no-pil-imagemath
+    ImageMath.lambda_eval(lambda args: args["a"] // args["b"], a=a, b=b)
+    # ruleid: lease-rag-no-pil-imagemath
+    PIL.ImageMath.unsafe_eval("a % b", a=a, b=b)
+    # ok: lease-rag-no-pil-imagemath
+    Image.open(a)
+
+
+class LocalImageMath:
+    pass
+
+
+def local_examples(ImageMath):  # a parameter, not Pillow's module
+    # ok: lease-rag-no-pil-imagemath
+    ImageMath.resize(1)

@@ -270,3 +270,21 @@ rules:
       - pattern: ssl._create_unverified_context(...)
       - pattern: $CTX.check_hostname = False
       - pattern: $CTX.verify_mode = ssl.CERT_NONE
+
+  # ---------------------------------------------------------------- F-137 (Pillow advisory)
+  - id: lease-rag-no-pil-imagemath
+    languages: [python]
+    severity: ERROR
+    message: >-
+      PIL.ImageMath is used. GHSA-rr9w-vmjp-9cg9 (Pillow <= 13.0.0, no patched version yet): its
+      integer division and modulo can crash the process. Do not use ImageMath (F-137).
+    metadata:
+      finding: F-137
+      advisory: GHSA-rr9w-vmjp-9cg9
+    pattern-either:
+      - pattern: import PIL.ImageMath
+      - pattern: from PIL import ImageMath
+      - pattern: from PIL.ImageMath import $X
+      # Also matches ImageMath.f(...) after `from PIL import ImageMath` (import resolution); a
+      # local name ImageMath that is not Pillow's is not flagged.
+      - pattern: PIL.ImageMath.$F(...)
