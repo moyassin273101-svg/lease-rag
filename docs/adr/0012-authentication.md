@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted |
+| Status | Accepted; decision 3 amended by [ADR-0015](0015-interim-password-login-and-user-import.md) (conditional) |
 | Date | 2026-12-14 |
 | Deciders | Project lead (business decision); Architect (design) |
 | Related | OPEN-14, OPEN-7, OPEN-15, [ADR-0010](0010-right-sized-scalability.md), [ADR-0011](0011-v1-technology-stack-and-repository-layout.md) |

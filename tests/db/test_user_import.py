@@ -1,0 +1,379 @@
+"""User import from the employee sheet (feat/user-import, migration 0032, ADR-0015).
+
+Synthetic rows only: made-up employee numbers and names. ``authz.import_users`` runs as
+``lease_app`` with an administrator as the actor; it validates every row before it writes, sets
+a password only for new users (or with reset), and audits counts only.
+"""
+
+import json
+import logging
+import stat
+from pathlib import Path
+from typing import Any, Final
+from uuid import UUID, uuid4
+
+import pytest
+from dbsupport import ENV, ORIGIN, Owner, Sql, city_id, login, role_id, user_id
+
+from lease_rag.infrastructure.user_import import ImportSettings, main
+from lease_rag.services.passwords import hash_password
+
+IMPORT: Final = "SELECT authz.import_users($1::jsonb, $2)"
+RIYADH: Final = "\u0627\u0644\u0631\u064a\u0627\u0636"
+JEDDAH: Final = "\u062c\u062f\u0629"
+ALL: Final = "\u0627\u0644\u0643\u0644"
+
+
+def number() -> str:
+    return f"e{uuid4().hex[:8]}"
+
+
+def row(
+    employee: str, *, role: str = "user", cities: tuple[str, ...] = (RIYADH,)
+) -> dict[str, Any]:
+    return {
+        "employee_number": employee,
+        "name": f"Synthetic {employee}",
+        "role": role,
+        "all_cities": cities == (ALL,),
+        "cities": [] if cities == (ALL,) else list(cities),
+        "hash": hash_password("synthetic-temporary-1"),
+    }
+
+
+def run_import(sql: Sql, rows: list[dict[str, Any]], *, reset: bool = False) -> dict[str, Any]:
+    answer = sql.call(user_id("admin"), IMPORT, json.dumps(rows), reset)
+    return json.loads(answer) if isinstance(answer, str) else answer
+
+
+def user_of(owner: Owner, employee: str) -> dict[str, Any] | None:
+    rows = owner.run(
+        ("app.users",),
+        "SELECT id, display_name, email, is_active FROM app.users WHERE external_subject = $1",
+        f"pw:{employee}",
+    )
+    return dict(rows[0]) if rows else None
+
+
+def roles_of(owner: Owner, user: UUID) -> set[UUID]:
+    rows = owner.run(
+        ("app.user_roles",), "SELECT role_id FROM app.user_roles WHERE user_id = $1", user
+    )
+    return {r["role_id"] for r in rows}
+
+
+def cities_of(owner: Owner, user: UUID) -> set[UUID]:
+    rows = owner.run(
+        ("app.user_cities",), "SELECT city_id FROM app.user_cities WHERE user_id = $1", user
+    )
+    return {r["city_id"] for r in rows}
+
+
+def credential(owner: Owner, user: UUID) -> dict[str, Any] | None:
+    rows = owner.run(
+        ("app.user_credentials",),
+        "SELECT login_name, password_hash, must_change FROM app.user_credentials "
+        "WHERE user_id = $1",
+        user,
+    )
+    return dict(rows[0]) if rows else None
+
+
+def test_new_users_are_created_with_role_cities_and_a_temporary_password(
+    app_sql: Sql, owner: Owner
+) -> None:
+    reader, admin = number(), number()
+    answer = run_import(app_sql, [row(reader, cities=(RIYADH, JEDDAH)), row(admin, role="admin")])
+    assert answer["result"] == "ok"
+    assert (answer["created"], answer["updated"]) == (2, 0)
+    assert sorted(answer["passwords"]) == sorted([reader, admin])
+    user = user_of(owner, reader)
+    assert user is not None
+    assert user["email"] == f"{reader}@users.invalid"
+    assert roles_of(owner, user["id"]) == {role_id("city_reader")}
+    assert cities_of(owner, user["id"]) == {city_id("RIYADH"), city_id("JEDDAH")}
+    stored = credential(owner, user["id"])
+    assert stored is not None
+    assert stored["login_name"] == reader
+    assert stored["password_hash"].startswith("$argon2id$")
+    assert stored["must_change"] is True
+    promoted = user_of(owner, admin)
+    assert promoted is not None
+    assert roles_of(owner, promoted["id"]) == {role_id("administrator")}
+
+
+def test_all_cities_grants_every_city_active_at_import_time(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    assert run_import(app_sql, [row(employee, cities=(ALL,))])["result"] == "ok"
+    user = user_of(owner, employee)
+    assert user is not None
+    active = owner.run(
+        ("app.cities",), "SELECT id FROM app.cities WHERE is_active AND NOT is_system"
+    )
+    assert cities_of(owner, user["id"]) == {r["id"] for r in active}
+
+
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        (
+            {"cities": ["\u0645\u062f\u064a\u0646\u0629 \u0645\u062c\u0647\u0648\u0644\u0629"]},
+            "unknown_city",
+        ),
+        ({"role": "owner"}, "invalid_role"),
+        ({"employee_number": "e1"}, "invalid_row"),
+        ({"all_cities": True}, "invalid_cities"),
+    ],
+)
+def test_one_bad_row_applies_nothing(
+    app_sql: Sql, owner: Owner, bad: dict[str, Any], reason: str
+) -> None:
+    good, wrong = number(), number()
+    marker = owner.audit_marker()
+    answer = run_import(app_sql, [row(good), {**row(wrong), **bad}])
+    assert answer == {"result": f"rejected:{reason}", "row": 2}
+    assert user_of(owner, good) is None
+    assert user_of(owner, wrong) is None
+    [entry] = owner.audit_since(marker)
+    assert (entry["action"], entry["outcome"], entry["reason_code"]) == (
+        "user.import",
+        "rejected",
+        reason,
+    )
+
+
+def test_a_duplicate_employee_number_applies_nothing(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    answer = run_import(app_sql, [row(employee), row(employee)])
+    assert answer == {"result": "rejected:duplicate", "row": 2}
+    assert user_of(owner, employee) is None
+
+
+def test_a_second_import_updates_without_a_new_password(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    assert run_import(app_sql, [row(employee)])["result"] == "ok"
+    user = user_of(owner, employee)
+    assert user is not None
+    first = credential(owner, user["id"])
+    changed = {**row(employee, role="admin", cities=(JEDDAH,)), "name": "Synthetic renamed"}
+    answer = run_import(app_sql, [changed])
+    assert (answer["result"], answer["created"], answer["updated"]) == ("ok", 0, 1)
+    assert answer["passwords"] == []
+    again = user_of(owner, employee)
+    assert again is not None
+    assert again["id"] == user["id"]
+    assert again["display_name"] == "Synthetic renamed"
+    assert roles_of(owner, user["id"]) == {role_id("administrator")}
+    assert cities_of(owner, user["id"]) == {city_id("JEDDAH")}
+    assert credential(owner, user["id"]) == first
+
+
+def test_reset_password_sets_a_new_one_and_ends_sessions(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    assert run_import(app_sql, [row(employee)])["result"] == "ok"
+    user = user_of(owner, employee)
+    assert user is not None
+    owner.run(
+        ("app.user_credentials",),
+        "UPDATE app.user_credentials SET must_change = false WHERE user_id = $1",
+        user["id"],
+    )
+    owner.run(
+        ("app.sessions",),
+        "INSERT INTO app.sessions (token_hash, user_id, absolute_expires_at, idle_seconds, "
+        "idle_expires_at) VALUES (sha256(gen_random_uuid()::text::bytea), $1, "
+        "now() + interval '8 hours', 3600, now() + interval '1 hour')",
+        user["id"],
+    )
+    answer = run_import(app_sql, [row(employee)], reset=True)
+    assert answer["passwords"] == [employee]
+    stored = credential(owner, user["id"])
+    assert stored is not None
+    assert stored["must_change"] is True
+    sessions = owner.run(
+        ("app.sessions",), "SELECT 1 FROM app.sessions WHERE user_id = $1", user["id"]
+    )
+    assert sessions == []
+
+
+def test_the_audit_holds_the_importer_and_counts_only(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    marker = owner.audit_marker()
+    assert run_import(app_sql, [row(employee)])["result"] == "ok"
+    [entry] = owner.audit_since(marker)
+    assert entry["actor_user_id"] == user_id("admin")
+    assert entry["action"] == "user.import"
+    assert entry["detail"] == {
+        "rows": 1,
+        "created": 1,
+        "updated": 0,
+        "passwords_set": 1,
+        "reset_password": False,
+    }
+    assert employee not in json.dumps(entry, default=str)
+
+
+def test_a_reader_cannot_import(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    answer = json.loads(app_sql.call(user_id("city_a"), IMPORT, json.dumps([row(employee)]), False))
+    assert answer["result"].startswith("denied:")
+    assert user_of(owner, employee) is None
+
+
+def test_the_importer_cannot_demote_themselves(app_sql: Sql, owner: Owner) -> None:
+    employee = number()
+    assert run_import(app_sql, [row(employee, role="admin")])["result"] == "ok"
+    imported = user_of(owner, employee)
+    assert imported is not None
+    answer = json.loads(
+        app_sql.call(imported["id"], IMPORT, json.dumps([row(employee, role="user")]), False)
+    )
+    assert answer == {"result": "rejected:self", "row": 1}
+    assert roles_of(owner, imported["id"]) == {role_id("administrator")}
+
+
+# ------------------------------------------------------------------------ the CLI end to end
+def settings() -> ImportSettings:
+    return ImportSettings(
+        db_host=ENV["LEASE_DB_HOST"],
+        db_port=int(ENV.get("LEASE_DB_PORT", "5432")),
+        db_name=ENV.get("LEASE_DB_NAME", "lease_rag"),
+        db_sslmode="disable",
+        db_app_password=ENV["LEASE_DB_APP_PASSWORD"],
+    )
+
+
+def give_admin_a_login(owner: Owner) -> str:
+    login_name = f"adm{uuid4().hex[:6]}"
+    owner.run(
+        ("app.user_credentials",),
+        "INSERT INTO app.user_credentials (user_id, login_name, password_hash, must_change) "
+        "VALUES ($1, $2, $3, false)",
+        user_id("admin"),
+        login_name,
+        hash_password("synthetic-admin-1"),
+    )
+    return login_name
+
+
+def sheet(tmp_path: Path, *employees: str) -> Path:
+    lines = ["employee_number,name,cities,role"] + [
+        f"{e},Synthetic {e},{RIYADH},user" for e in employees
+    ]
+    path = tmp_path / "employees.csv"
+    path.write_bytes(("\ufeff" + "\n".join(lines) + "\n").encode())
+    return path
+
+
+def test_the_cli_writes_passwords_only_to_a_private_file(
+    owner: Owner,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    admin_login = give_admin_a_login(owner)
+    first, second = number(), number()
+    passwords = tmp_path / "out" / "passwords.csv"
+    passwords.parent.mkdir()
+    caplog.set_level(logging.DEBUG)
+    code = main(
+        [
+            "import-users",
+            str(sheet(tmp_path, first, second)),
+            "--as",
+            admin_login,
+            "--password-file",
+            str(passwords),
+        ],
+        settings(),
+    )
+    assert code == 0
+    assert stat.S_IMODE(passwords.stat().st_mode) == 0o600
+    written = passwords.read_text().splitlines()
+    assert written[0] == "employee_number,temporary_password"
+    temporary = [line.split(",")[1] for line in written[1:]]
+    assert len(temporary) == 2
+    shown = capsys.readouterr()
+    logged = caplog.text
+    for secret in temporary:
+        assert secret not in shown.out + shown.err + logged
+    for employee in (first, second):
+        assert employee not in shown.out + shown.err + logged
+    assert "2 created" in shown.out
+
+
+def test_the_cli_refuses_an_existing_password_file_before_any_change(
+    owner: Owner, tmp_path: Path
+) -> None:
+    admin_login = give_admin_a_login(owner)
+    employee = number()
+    passwords = tmp_path / "passwords.csv"
+    passwords.write_text("keep me\n")
+    code = main(
+        [
+            "import-users",
+            str(sheet(tmp_path, employee)),
+            "--as",
+            admin_login,
+            "--password-file",
+            str(passwords),
+        ],
+        settings(),
+    )
+    assert code == 2
+    assert passwords.read_text() == "keep me\n"
+    assert user_of(owner, employee) is None
+
+
+def test_a_dry_run_changes_nothing(owner: Owner, tmp_path: Path) -> None:
+    admin_login = give_admin_a_login(owner)
+    employee = number()
+    code = main(
+        ["import-users", str(sheet(tmp_path, employee)), "--as", admin_login, "--dry-run"],
+        settings(),
+    )
+    assert code == 0
+    assert user_of(owner, employee) is None
+
+
+def test_a_refused_import_removes_the_empty_password_file(owner: Owner, tmp_path: Path) -> None:
+    admin_login = give_admin_a_login(owner)
+    path = tmp_path / "employees.csv"
+    path.write_text(f"employee_number,name,cities,role\n{number()},Synthetic,Unknown city,user\n")
+    passwords = tmp_path / "passwords.csv"
+    code = main(
+        ["import-users", str(path), "--as", admin_login, "--password-file", str(passwords)],
+        settings(),
+    )
+    assert code == 1
+    assert not passwords.exists()
+
+
+# ------------------------------------------------------------------------ deactivation (item 4)
+def test_an_administrator_deactivates_an_imported_user_and_their_session_ends(
+    app_sql: Sql, owner: Owner, make_client: Any
+) -> None:
+    employee = number()
+    assert run_import(app_sql, [row(employee)])["result"] == "ok"
+    user = user_of(owner, employee)
+    assert user is not None
+    owner.run(
+        ("app.sessions",),
+        "INSERT INTO app.sessions (token_hash, user_id, absolute_expires_at, idle_seconds, "
+        "idle_expires_at) VALUES (sha256(gen_random_uuid()::text::bytea), $1, "
+        "now() + interval '8 hours', 3600, now() + interval '1 hour')",
+        user["id"],
+    )
+    with make_client() as client:
+        login(client, "admin")
+        response = client.patch(
+            f"/admin/users/{user['id']}", json={"is_active": False}, headers={"Origin": ORIGIN}
+        )
+        assert response.status_code == 200
+    again = user_of(owner, employee)
+    assert again is not None
+    assert again["is_active"] is False
+    sessions = owner.run(
+        ("app.sessions",), "SELECT 1 FROM app.sessions WHERE user_id = $1", user["id"]
+    )
+    assert sessions == []
