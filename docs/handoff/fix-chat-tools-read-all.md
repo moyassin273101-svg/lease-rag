@@ -63,5 +63,5 @@
   frontend parser accepts exact row keys only, so a new key would hide the results table; it
   ships with the frontend change in P-21.
 - Plan for the admin confirmation of dates and rent: `docs/design/p21-confirm-dates-rent-plan.md`
-  (plan only), questions in OPEN-26 (OPEN-25 is taken by #61).
+  (plan only), questions in OPEN-26 (the number 25 is taken by #61).
 - Next, separate small PR after #63: optional city filter for `search_passages`.
