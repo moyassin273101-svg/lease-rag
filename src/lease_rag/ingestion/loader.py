@@ -8,10 +8,11 @@ the job it has claimed. For each job:
 2. A scratch directory of this attempt (mode 0700, a new name per claim) gets a read-only copy
    of the stored file and a request; the Stage A sandboxes (no credentials, no network) write
    their results there. The loader heartbeats while it waits, with a deadline.
-3. Cross-check: A0 and A1 page counts and the pages produced must agree, and A0's SHA-256 must be
-   the job's; otherwise ``integrity_mismatch`` and nothing is loaded (T22).
-4. One transaction: extraction run, pages, page count, fields, chunks, city suggestion, run
-   succeeded, ``finish_job``. A failure rolls it back and fails the job.
+3. Cross-check: A0 and A1 page counts and the pages produced must agree, A0's SHA-256 must be
+   the job's, and every page must have its view image (checked without decoding it);
+   otherwise ``integrity_mismatch`` and nothing is loaded (T22, F-141).
+4. One transaction: extraction run, pages, page count, page images, fields, chunks, city
+   suggestion, run succeeded, ``finish_job``. A failure rolls it back and fails the job.
 5. The scratch directory is deleted in every case; one left by a loader that was stopped hard
    is removed by the next loader once no attempt can still own it.
 
@@ -51,6 +52,7 @@ from lease_rag.ingestion.stage_a import (
     real_directories,
     write_atomic,
 )
+from lease_rag.ingestion.view_image import ViewRefused, check_view, view_name
 from lease_rag.log import configure_logging
 from lease_rag.ports.llm import EmbeddingProvider
 from lease_rag.providers.embedding import EmbeddingSettings, build_embedder
@@ -141,6 +143,21 @@ _EMBEDDINGS: Final = (
     "JOIN app.contract_chunks ch ON ch.extraction_run_id = $3 AND ch.chunk_index = v.chunk_index "
     "WHERE ch.contract_id = $1 AND ch.document_id = $2"
 )
+# The picture of a page (0035): per document page, not per run. A reprocessing of the same
+# file renders the same bytes and changes nothing; other bytes (changed render settings)
+# replace the stored ones.
+_PAGE_IMAGE: Final = (
+    "INSERT INTO app.page_images (contract_id, city_id, archived, document_id, page_number, "
+    "sha256, byte_size, width, height, image) "
+    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) "
+    # The parameters again, not EXCLUDED: reading EXCLUDED.image would need SELECT on the
+    # image column, which the loader does not have.
+    "ON CONFLICT (document_id, page_number) DO UPDATE SET sha256 = $6, byte_size = $7, "
+    "width = $8, height = $9, image = $10 WHERE page_images.sha256 IS DISTINCT FROM $6"
+)
+# Table, TOAST and indexes: what the images take in the database.
+_PAGE_IMAGE_BYTES: Final = "SELECT pg_total_relation_size('app.page_images'::regclass)"
+_ALERT_EVERY_SECONDS: Final = 3600.0
 _SUGGESTION: Final = (
     "INSERT INTO app.city_suggestions (contract_id, city_id, archived, suggested_city_id, method, "
     "source, confidence) VALUES ($1, $2, $3, $4, 'label_anchored', $5, $6)"
@@ -183,6 +200,7 @@ class Loader:
         self._between_polls = between_polls
         self._sleep = sleep
         self._last_beat = 0.0  # one heartbeat clock per claimed job, across the Stage A waits
+        self._last_size_check: float | None = None
 
     async def _in_context(self, statement: str, *arguments: object) -> Any:
         async with principal_transaction(self._db, SERVICE_FOLDER_SYNC):
@@ -208,8 +226,10 @@ class Loader:
             self._prepare(job_dir, job_id, sha256)
             pages, a0_pages = await self._wait_for_stage_a(job_dir, job_id, sha256)
             self._cross_check(a0_pages, pages)
-            await self._load(job, pages)
+            views = self._check_views(job_dir, pages)
+            await self._load(job, pages, job_dir, views)
             outcome = "succeeded"
+            await self._warn_when_images_are_large()
         except JobFailure as failure:
             outcome = (
                 await self._in_context(
@@ -222,6 +242,25 @@ class Loader:
             shutil.rmtree(job_dir, ignore_errors=True)
         logger.info("job %s: %s", job_id, outcome)
         return str(outcome)
+
+    async def _warn_when_images_are_large(self) -> None:
+        """A log line, at most once an hour, while the page images take more than the
+        configured size. It is a log line only: nothing is notified by it."""
+        now = time.monotonic()
+        if self._last_size_check is not None and now - self._last_size_check < _ALERT_EVERY_SECONDS:
+            return
+        self._last_size_check = now
+        try:
+            size = int(await self._in_context(_PAGE_IMAGE_BYTES))
+        except Exception as error:  # the job is done; a failed measurement must not undo it
+            logger.warning("page image size not measured: %s", type(error).__name__)
+            return
+        if size > self._settings.ingest_page_image_alert_bytes:
+            logger.warning(
+                "page images take %d MB, over the alert size of %d MB",
+                size // 2**20,
+                self._settings.ingest_page_image_alert_bytes // 2**20,
+            )
 
     def _sweep(self) -> None:
         """Remove directories no attempt can still own: left by a loader that was stopped hard
@@ -307,6 +346,8 @@ class Loader:
             ocr_text = {page.number: (page.text, page.confidence) for page in a2.pages}
         pages: list[PageText] = []
         for page in a1.pages:
+            if page.view != view_name(page.number):  # the loader reads by number only
+                raise JobFailure("integrity_mismatch", retryable=False)
             if page.source == "ocr":
                 if page.number not in ocr_text:
                     raise JobFailure("integrity_mismatch", retryable=False)
@@ -324,7 +365,41 @@ class Loader:
         if sorted(page.number for page in pages) != list(range(1, a0_pages + 1)):
             raise JobFailure("integrity_mismatch", retryable=False)
 
-    async def _load(self, job: Any, pages: list[PageText]) -> None:
+    @staticmethod
+    def _check_views(job_dir: Path, pages: list[PageText]) -> dict[int, bytes]:
+        """The SHA-256 of every page's view image. A page without an acceptable image fails
+        the job: a contract is never loaded with a page that cannot be shown (F-141). The
+        bytes are read again at the insert, one page at a time, and must still be these."""
+        try:
+            return {page.number: check_view(job_dir, page.number).sha256 for page in pages}
+        except ViewRefused as error:
+            raise JobFailure("integrity_mismatch", retryable=False) from error
+
+    async def _store_views(
+        self, key: tuple[Any, Any, Any], document: UUID, job_dir: Path, views: dict[int, bytes]
+    ) -> None:
+        for number, expected in sorted(views.items()):
+            try:
+                view = check_view(job_dir, number)
+            except ViewRefused as error:
+                raise JobFailure("integrity_mismatch", retryable=False) from error
+            if view.sha256 != expected:  # replaced since it was checked
+                raise JobFailure("integrity_mismatch", retryable=False)
+            await self._db.execute(
+                _PAGE_IMAGE,
+                *key,
+                document,
+                number,
+                view.sha256,
+                len(view.data),
+                view.width,
+                view.height,
+                view.data,
+            )
+
+    async def _load(
+        self, job: Any, pages: list[PageText], job_dir: Path, views: dict[int, bytes]
+    ) -> None:
         texts = [(page.number, page.text) for page in pages]
         by_number = {page.number: page for page in pages}
         fields = extract_fields(texts)
@@ -375,6 +450,7 @@ class Loader:
                     ],
                 )
                 await self._db.execute(_PAGE_COUNT, document, len(pages))
+                await self._store_views(key, document, job_dir, views)
                 await self._db.executemany(
                     _FIELD,
                     [

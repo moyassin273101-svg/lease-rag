@@ -6,6 +6,7 @@ except in CI (``LEASE_REQUIRE_OCR_TESTS=1``), where a missing Tesseract is a fai
 """
 
 import errno
+import hashlib
 import io
 import json
 import os
@@ -44,6 +45,12 @@ from lease_rag.ingestion.stage_a import (
     real_directories,
     result_path,
     write_atomic,
+)
+from lease_rag.ingestion.view_image import (
+    MAX_VIEW_BYTES,
+    MAX_VIEW_SIDE,
+    ViewRefused,
+    check_view,
 )
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic"
@@ -84,7 +91,13 @@ def test_models_are_strict() -> None:
         A0Result.model_validate({"ok": True, "page_count": MAX_PAGES + 1})
     with pytest.raises(ValidationError):
         A1Page.model_validate(
-            {"number": 1, "source": "ocr", "image": "../etc/passwd", "reason": "x_y"}
+            {
+                "number": 1,
+                "source": "ocr",
+                "image": "../etc/passwd",
+                "view": "view-001.png",
+                "reason": "x_y",
+            }
         )
     with pytest.raises(ValidationError):
         Request.model_validate({"job_id": "not a uuid; rm -rf /"})
@@ -199,6 +212,12 @@ def test_a1_reads_the_text_layer_in_logical_order(tmp_path: Path) -> None:
     assert [p.source for p in result.pages] == ["text_layer_repaired"] * 3
     assert truth["contract_number"] in result.pages[0].text
     assert not list((tmp_path / JOB).glob("page-*.png"))
+    # Every page has a picture for viewing, a text-layer page too (F-141).
+    assert [p.view for p in result.pages] == ["view-001.png", "view-002.png", "view-003.png"]
+    for number in (1, 2, 3):
+        view = check_view(tmp_path / JOB, number)
+        assert (view.width, view.height) == (1241, 1754)  # A4 at 150 dpi
+        assert len(view.data) < 200_000
 
 
 def test_a1_sends_a_page_without_text_to_ocr(tmp_path: Path) -> None:
@@ -210,6 +229,8 @@ def test_a1_sends_a_page_without_text_to_ocr(tmp_path: Path) -> None:
     assert image.startswith(b"\x89PNG\r\n\x1a\n")
     width, height, depth, colour = struct.unpack(">IIBB", image[16:26])
     assert (width, height, depth, colour) == (834, 834, 8, 0)  # 200 pt at 300 dpi, grayscale
+    view = check_view(tmp_path / JOB, 1)
+    assert (page.view, view.width, view.height) == ("view-001.png", 417, 417)  # 150 dpi
 
 
 def test_gray_png_rows_ignore_the_stride_padding(tmp_path: Path) -> None:
@@ -248,7 +269,13 @@ def test_a2_refuses_a_page_text_over_the_limit_instead_of_cutting_it(
 ) -> None:
     directory = job_dir(tmp_path, TEXT_PDF)
     (directory / "page-001.png").write_bytes(b"synthetic")
-    page = A1Page(number=1, source="ocr", image="page-001.png", reason="too_few_letters_or_broken")
+    page = A1Page(
+        number=1,
+        source="ocr",
+        image="page-001.png",
+        view="view-001.png",
+        reason="too_few_letters_or_broken",
+    )
     write_atomic(result_path(directory, "a1"), A1Result(ok=True, page_count=1, pages=[page]))
     monkeypatch.setattr(steps, "_tesseract", lambda: "tesseract")
     length = {"value": steps.MAX_PAGE_TEXT + 1}
@@ -360,7 +387,9 @@ def test_ready_follows_the_step_order(tmp_path: Path) -> None:
     result_path(directory, "a0").unlink()
     write_atomic(result_path(directory, "a0"), A0Result(ok=True, page_count=1))
     assert sandbox.ready(directory, "a1")
-    text_page = A1Page(number=1, source="text_layer_repaired", text="نص", reason="text_layer")
+    text_page = A1Page(
+        number=1, source="text_layer_repaired", text="نص", view="view-001.png", reason="text_layer"
+    )
     write_atomic(result_path(directory, "a1"), A1Result(ok=True, page_count=1, pages=[text_page]))
     assert not sandbox.ready(directory, "a2")  # nothing to OCR
 
@@ -547,3 +576,107 @@ def test_entries_planted_in_the_scratch_root_stop_nobody(tmp_path: Path) -> None
     os.mkfifo(scratch / "fifo")
     assert [path.name for path, _ in real_directories(scratch)] == ["job"]
     assert sandbox.poll_once(scratch, "a0") == 0
+
+
+# --- view images (F-141) ---------------------------------------------------------------------
+
+
+def png(
+    width: int = 2, height: int = 2, *, form: tuple[int, ...] = (8, 0, 0, 0, 0), extra: bytes = b""
+) -> bytes:
+    """A PNG as the A1 writer builds it, with room to break one thing at a time."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    rows = b"".join(b"\x00" + bytes(width) for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, *form))
+        + extra
+        + chunk(b"IDAT", zlib.compress(rows, 1))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_a_view_as_a1_writes_it_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "view-007.png").write_bytes(png(3, 5))
+    view = check_view(tmp_path, 7)
+    assert (view.width, view.height, view.data) == (3, 5, png(3, 5))
+    assert view.sha256 == hashlib.sha256(png(3, 5)).digest()
+
+
+TEXT_CHUNK = struct.pack(">I", 4) + b"tEXt" + b"a\x00bc" + struct.pack(">I", 0)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b"%PDF-1.7",
+        png()[:-4],  # cut inside the last chunk
+        png() + b"\x00",  # something after the end
+        png() + png()[8:],  # a second image appended
+        png(extra=TEXT_CHUNK),  # a chunk the writer never writes
+        png(form=(8, 2, 0, 0, 0)),  # colour
+        png(form=(16, 0, 0, 0, 0)),  # 16 bits
+        png(form=(8, 0, 0, 0, 1)),  # interlaced
+        png(0, 2),
+        png(MAX_VIEW_SIDE + 1, 1),
+        png(1, MAX_VIEW_SIDE + 1),
+        png()[: 8 + 25] + png()[-12:],  # no pixel data
+    ],
+)
+def test_a_file_that_is_not_such_a_view_is_refused(tmp_path: Path, data: bytes) -> None:
+    (tmp_path / "view-001.png").write_bytes(data)
+    with pytest.raises(ViewRefused):
+        check_view(tmp_path, 1)
+
+
+def test_a_view_over_the_size_cap_is_refused_before_it_is_read_whole(tmp_path: Path) -> None:
+    with (tmp_path / "view-001.png").open("wb") as handle:
+        handle.write(png())
+        handle.truncate(MAX_VIEW_BYTES + 1)
+    with pytest.raises(ViewRefused, match="too large"):
+        check_view(tmp_path, 1)
+
+
+def test_a_missing_view_a_directory_and_a_link_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(ViewRefused):
+        check_view(tmp_path, 1)
+    (tmp_path / "view-002.png").mkdir()
+    with pytest.raises(ViewRefused):
+        check_view(tmp_path, 2)
+    (tmp_path / "elsewhere.png").write_bytes(png())
+    try:
+        (tmp_path / "view-003.png").symlink_to(tmp_path / "elsewhere.png")
+    except OSError:  # no links on this file system
+        return
+    with pytest.raises(ViewRefused):
+        check_view(tmp_path, 3)
+    # A second name for a file elsewhere is not "directly inside this attempt's directory".
+    os.link(tmp_path / "elsewhere.png", tmp_path / "view-004.png")
+    with pytest.raises(ViewRefused):
+        check_view(tmp_path, 4)
+
+
+def test_a_large_page_is_rendered_smaller_to_fit_the_bound(tmp_path: Path) -> None:
+    import pypdfium2 as pdfium
+
+    document = pdfium.PdfDocument.new()
+    document.new_page(3000, 1000)  # points: 6250 pixels wide at 150 dpi
+    target = tmp_path / "wide.pdf"
+    document.save(target)
+    document.close()
+    result = steps.run_a1(job_dir(tmp_path, target))
+    assert result.ok
+    view = check_view(tmp_path / JOB, 1)
+    assert view.width <= MAX_VIEW_SIDE and view.width > MAX_VIEW_SIDE - 10
+    assert view.height == pytest.approx(view.width / 3, abs=2)
+
+
+@pytest.mark.parametrize("name", ["page-001.png", "view-1.png", "../view-001.png", "view-001.PNG"])
+def test_the_model_refuses_another_view_name(name: str) -> None:
+    with pytest.raises(ValidationError):
+        A1Page(number=1, source="ocr", image="page-001.png", view=name, reason="x_y")

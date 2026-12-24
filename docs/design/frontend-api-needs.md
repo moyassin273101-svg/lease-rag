@@ -483,6 +483,37 @@ not see, a missing page, a malformed UUID, and a page outside the document all r
 `404`. The page text is as sensitive as the contract; no excerpt is cached by the frontend beyond
 the open panel, and the panel is closed by Escape or its close button.
 
+### Page images (F-141, backend built; migration 0035)
+
+For the frontend agent. The picture of a page is the independent source beside a value on
+the terms screen; the page text endpoint above is still not built.
+
+- `GET /api/contracts/{contract_id}/pages/{page_number}/image` — permission
+  `contract:read`. `200` with `Content-Type: image/png` (8-bit grayscale, 150 dpi; an A4
+  page is 1241 × 1754 pixels, about 50 to 220 KB): the page of the contract's **current**
+  document. `page_number` is 1 to the contract's `page_count`; the `page` of each reading
+  of `GET /api/admin/contracts/{id}/terms` is such a number.
+- One `404`, with the usual body, for a malformed ID or page number, an unknown contract,
+  one the caller cannot read (also a waiting one, for a reader), a page the document does
+  not have, and a picture that is not stored yet. Show «لا توجد صورة لهذه الصفحة»; never
+  show extracted text in its place.
+- `Cache-Control: private, no-store`. Fetch it with the session cookie, show it from an
+  object URL and revoke that URL when the panel closes; write nothing to storage or to a
+  cache. Every served picture is audited as a read of the contract, so fetch a page when
+  it is shown, not all pages in advance.
+- **New `409` on the confirmation routes:** `PUT /api/admin/contracts/{id}/terms` and
+  `POST /api/admin/pending/{id}/confirm` answer `409` with `error.code` `no_page_images`
+  while the contract's current document has no picture of every page (a document loaded
+  before this change, or not loaded yet). It is not the stale-form `409` (`error.code`
+  `conflict`): do not reload and retry; say that the pages are not ready and that an
+  administrator must run the backfill.
+- `POST /api/admin/page-images/backfill` — permission `contract:reprocess`. Body
+  `{"limit": 1 to 500}` (default 50). `200` `{"queued": n, "missing": m}`: `n` jobs were
+  queued by this call; `m` current documents the caller can read still lack pictures
+  (those already queued included). Call it again until `missing` is 0. No screen uses it yet.
+- In development the seeded contracts have an empty gray placeholder as every page: the
+  seed has no PDF to render. Contracts that went through ingestion have real pictures.
+
 ## 7. Mocks and their files
 
 | File | Stands in for | Screen |

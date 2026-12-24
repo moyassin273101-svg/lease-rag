@@ -16,7 +16,9 @@ import asyncio
 import datetime
 import hashlib
 import logging
+import struct
 import sys
+import zlib
 from typing import Any, Final
 from uuid import UUID
 
@@ -47,6 +49,7 @@ _LIFT_FORCE: Final = (
     "ALTER TABLE app.user_cities NO FORCE ROW LEVEL SECURITY",
     "ALTER TABLE app.contracts NO FORCE ROW LEVEL SECURITY",
     "ALTER TABLE app.contract_pages NO FORCE ROW LEVEL SECURITY",
+    "ALTER TABLE app.page_images NO FORCE ROW LEVEL SECURITY",
     "ALTER TABLE app.city_suggestions NO FORCE ROW LEVEL SECURITY",
     "ALTER TABLE app.contract_documents NO FORCE ROW LEVEL SECURITY",
     "ALTER TABLE app.ingestion_jobs NO FORCE ROW LEVEL SECURITY",
@@ -141,6 +144,29 @@ async def _seed_contract_row(
     return contract_id
 
 
+def _placeholder_page() -> bytes:
+    """An empty light-gray page (A4 at 75 dpi) in the format A1 writes. The seeded documents
+    have no PDF, so there is no page to render: the picture says nothing, and the seeded
+    contracts can still be confirmed in development (migration 0035 asks for an image of
+    every page). Never a substitute for a rendered page outside this seed."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    width, height = 620, 877
+    rows = (b"\x00" + b"\xeb" * width) * height
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+_PLACEHOLDER_PAGE: Final = _placeholder_page()
+
+
 async def _seed_document_and_pages(connection: Any, contract: DevContract) -> UUID:
     """Document version 1 and its pages. Provenance values are synthetic."""
     contract_id = dev_id("contract", contract.number)
@@ -175,6 +201,18 @@ async def _seed_document_and_pages(connection: Any, contract: DevContract) -> UU
             page_number,
             "ocr" if is_ocr else "text_layer_repaired",
             0.9 if is_ocr else None,
+        )
+        await connection.execute(
+            "INSERT INTO app.page_images (contract_id, city_id, archived, document_id, "
+            "page_number, sha256, byte_size, width, height, image) "
+            "SELECT c.id, c.city_id, c.archived, $2, $3, $4, $5, 620, 877, $6 "
+            "FROM app.contracts c WHERE c.id = $1 ON CONFLICT DO NOTHING",
+            contract_id,
+            document_id,
+            page_number,
+            hashlib.sha256(_PLACEHOLDER_PAGE).digest(),
+            len(_PLACEHOLDER_PAGE),
+            _PLACEHOLDER_PAGE,
         )
     return document_id
 

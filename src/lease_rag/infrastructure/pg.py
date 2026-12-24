@@ -70,6 +70,9 @@ class IngestSettings(DatabaseTarget):
     ingest_lease_seconds: int = Field(default=300, ge=30, le=3600)
     ingest_stage_a_timeout_seconds: int = Field(default=1800, ge=10, le=7200)
     ingest_poll_seconds: float = Field(default=2.0, ge=0.05, le=60)
+    # The loader logs a warning while the stored page images take more than this (OPEN-30:
+    # 15 GB; the question of where the bytes live goes back to the Architect at 20 GB).
+    ingest_page_image_alert_bytes: int = Field(default=15 * 1024**3, ge=1)
 
 
 class FetchSettings(DatabaseTarget):

@@ -48,6 +48,7 @@ JOB_SCOPED_RUNS: Final = _job_scoped("extraction_runs.contract_id")
 JOB_SCOPED_FIELDS: Final = _job_scoped("contract_fields.contract_id")
 JOB_SCOPED_CHUNKS: Final = _job_scoped("contract_chunks.contract_id")
 JOB_SCOPED_EMBEDDINGS: Final = _job_scoped("chunk_embeddings.contract_id")
+JOB_SCOPED_PAGE_IMAGES: Final = _job_scoped("page_images.contract_id")
 # The loader sees open jobs only (it reads no submitter and changes nothing: no UPDATE grant).
 LOADER_OPEN_JOBS: Final = (
     f"({_holds('contract:ingest')} AND (status = ANY (ARRAY['queued'::text, 'running'::text])))"
@@ -119,6 +120,7 @@ APPROVED: Final = {
     "JOB_SCOPED_FIELDS": JOB_SCOPED_FIELDS,
     "JOB_SCOPED_CHUNKS": JOB_SCOPED_CHUNKS,
     "JOB_SCOPED_EMBEDDINGS": JOB_SCOPED_EMBEDDINGS,
+    "JOB_SCOPED_PAGE_IMAGES": JOB_SCOPED_PAGE_IMAGES,
     "LOADER_OPEN_JOBS": LOADER_OPEN_JOBS,
     "VIA_INGEST": VIA_INGEST,
     "VIA_INGEST_NO_ACTOR": VIA_INGEST_NO_ACTOR,
