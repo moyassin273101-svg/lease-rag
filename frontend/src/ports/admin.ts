@@ -45,6 +45,8 @@ export interface ConfirmPending {
   readonly contractNumber: string
   /** The contract this one renews (#26). Sent only when given. */
   readonly renewsContractId?: string
+  /** The terms and the `version` of GET terms they were based on: always together (P-21). */
+  readonly terms?: { readonly terms: Terms; readonly version: string }
 }
 
 export interface AttentionItem {
@@ -145,6 +147,11 @@ export interface ContractTerms {
   readonly confirmedAt: string | null
   readonly needsReview: boolean
   readonly readings: Readonly<Record<TermsField, TermsReading | null>>
+  /**
+   * Opaque (32 characters): the state shown. Sent back unchanged with the confirmation; a stale
+   * one is a 409. Never built or changed here.
+   */
+  readonly version: string
 }
 
 /** GET /contracts/{id}/pages/{n} (§6): the page text shown beside the values. */
@@ -188,8 +195,16 @@ export interface AdminPort {
     signal?: AbortSignal,
   ) => Promise<ApiResult<Page<TermsQueueItem>>>
   readonly getTerms: (contractId: string, signal?: AbortSignal) => Promise<ApiResult<ContractTerms>>
-  /** `reason` is sent only when given; the server requires it when a confirmed value changes. */
-  readonly saveTerms: (contractId: string, terms: Terms, reason: string | null) => Promise<ApiResult<true>>
+  /**
+   * `reason` is sent only when given; the server requires it when a confirmed value changes.
+   * `version` is the one GET terms returned, unchanged.
+   */
+  readonly saveTerms: (
+    contractId: string,
+    terms: Terms,
+    reason: string | null,
+    version: string,
+  ) => Promise<ApiResult<true>>
   readonly getPageText: (
     contractId: string,
     page: number,

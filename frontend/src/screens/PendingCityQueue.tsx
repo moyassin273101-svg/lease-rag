@@ -3,7 +3,7 @@ import { useId, useRef, useState, type SyntheticEvent } from 'react'
 import type { ApiResult } from '../api/client'
 import { isContractId } from '../api/contracts'
 import type { City } from '../api/session'
-import type { AdminPort, Page, PendingContract } from '../ports/admin'
+import type { AdminPort, ContractTerms, Page, PendingContract } from '../ports/admin'
 import { formatDate, formatNumber } from '../utils/format'
 import {
   AdminLoadStatus,
@@ -12,6 +12,15 @@ import {
   failureText,
   useAdminData,
 } from './admin/common'
+import {
+  PagePanel,
+  TermsFields,
+  checkDraft,
+  draftFrom,
+  firstReadingPage,
+  type Draft,
+  type DraftErrors,
+} from './admin/terms'
 
 interface QueueData {
   readonly page: Page<PendingContract>
@@ -63,10 +72,22 @@ interface PendingRowProps {
   readonly onSessionEnded: () => void
 }
 
+interface TermsStep {
+  readonly terms: ContractTerms
+  readonly draft: Draft
+  readonly errors: DraftErrors
+  readonly page: number | null
+}
+
+function stepFrom(terms: ContractTerms): TermsStep {
+  return { terms, draft: draftFrom(terms), errors: {}, page: firstReadingPage(terms) }
+}
+
 function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnded }: PendingRowProps) {
   const cityId = useId()
   const numberId = useId()
   const problemId = useId()
+  const termsId = useId()
   const suggested = contract.suggestion?.city.id ?? ''
   const [choice, setChoice] = useState(cities.some((city) => city.id === suggested) ? suggested : '')
   const renewsId = useId()
@@ -74,32 +95,93 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
   const [renews, setRenews] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  // The second step: the contract's terms, loaded from GET terms. A contract is never confirmed
+  // from this screen without them (P-21).
+  const [step, setStep] = useState<TermsStep | null>(null)
+  const termsHeadingRef = useRef<HTMLHeadingElement>(null)
 
-  async function confirm(event: SyntheticEvent) {
-    event.preventDefault()
+  /** City, number and link as typed, checked first so a typo costs no request. */
+  function checkedFields(): { city: City; contractNumber: string; renewsValue: string } | null {
     const city = cities.find((item) => item.id === choice)
     if (city === undefined) {
       setProblem('اختر مدينة.')
-      return
+      return null
     }
     const local = numberProblem(number)
     if (local !== null) {
       setProblem(local)
-      return
+      return null
     }
     const renewsValue = renews.trim()
     if (renewsValue !== '' && !isContractId(renewsValue)) {
       setProblem('معرّف العقد المجدَّد غير صالح.')
+      return null
+    }
+    return { city, contractNumber: number.trim(), renewsValue }
+  }
+
+  async function loadTerms(): Promise<boolean> {
+    const result = await port.getTerms(contract.id)
+    if (result.kind === 'ok') {
+      setStep(stepFrom(result.data))
+      return true
+    }
+    if (result.kind === 'unauthorized') {
+      onSessionEnded()
+      return false
+    }
+    setProblem(
+      failureText(result, {
+        forbidden: 'لا تملك صلاحية تأكيد شروط العقد، ولا يُؤكَّد العقد من هنا دون شروطه.',
+        notFound: 'لم يعد هذا العقد بانتظار التأكيد. حُدّثت القائمة.',
+      }),
+    )
+    if (result.kind === 'notFound') {
+      onGone()
+    }
+    return false
+  }
+
+  async function openTerms(event: SyntheticEvent) {
+    event.preventDefault()
+    if (checkedFields() === null) {
       return
     }
     setBusy(true)
     setProblem(null)
-    const contractNumber = number.trim()
+    const loaded = await loadTerms()
+    setBusy(false)
+    if (loaded) {
+      requestAnimationFrame(() => termsHeadingRef.current?.focus())
+    }
+  }
+
+  async function confirm(event: SyntheticEvent) {
+    event.preventDefault()
+    if (step === null || busy) {
+      return
+    }
+    const fields = checkedFields()
+    if (fields === null) {
+      return
+    }
+    // The first confirmation has no reason field: the API takes none here.
+    const checked = checkDraft({ ...step.draft, reason: '' }, null)
+    if ('errors' in checked) {
+      setStep({ ...step, errors: checked.errors })
+      setProblem('راجع حقول الشروط المشار إليها.')
+      return
+    }
+    setStep({ ...step, errors: {} })
+    setBusy(true)
+    setProblem(null)
+    const { city, contractNumber, renewsValue } = fields
+    const terms = { terms: checked.terms, version: step.terms.version }
     const result = await port.confirmPending(
       contract.id,
       renewsValue === ''
-        ? { cityId: city.id, contractNumber }
-        : { cityId: city.id, contractNumber, renewsContractId: renewsValue },
+        ? { cityId: city.id, contractNumber, terms }
+        : { cityId: city.id, contractNumber, renewsContractId: renewsValue, terms },
     )
     if (result.kind === 'ok') {
       onConfirmed(contract, city, contractNumber)
@@ -112,118 +194,178 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
     }
     setProblem(
       failureText(result, {
-        conflict: renewsValue === '' ? 'رقم العقد مستخدم لعقد آخر.' : 'تعارض: رقم العقد مستخدم، أو العقد المجدَّد مرتبط بتجديد آخر.',
-        invalid: 'رقم العقد أو المدينة غير صالحة.',
+        conflict:
+          'تعارض: رقم العقد مستخدم لعقد آخر، أو العقد المجدَّد مرتبط بتجديد آخر، أو تغيّرت شروط العقد منذ فتحها. أُعيد تحميل الشروط؛ راجعها ثم أكّد من جديد. لم يُرسل شيء.',
+        invalid: 'رفض الخادم القيم: تحقق من المدينة والرقم والشروط.',
         notFound:
           renewsValue === ''
             ? 'لم يعد هذا العقد بانتظار التأكيد. حُدّثت القائمة.'
             : 'العقد لم يعد بانتظار التأكيد، أو العقد المجدَّد غير موجود أو خارج صلاحيتك.',
       }),
     )
+    if (result.kind === 'conflict') {
+      // Current terms and version; never resend on our own.
+      await loadTerms()
+    }
     if (result.kind === 'notFound' && renewsValue === '') {
       onGone()
     }
   }
 
+  const problemText =
+    problem === null ? null : (
+      <p id={problemId} className="problem" role="alert">
+        {problem}
+      </p>
+    )
+
   return (
-    <tr>
-      <td dir="ltr" className="table__code">
-        {contract.contractNumber}
-      </td>
-      <td>
-        {contract.suggestion === null ? (
-          <span className="muted">لا يوجد اقتراح</span>
-        ) : (
-          <>
-            {contract.suggestion.city.nameAr}
-            <span className="table__secondary">الثقة {percent(contract.suggestion.confidence)}</span>
-          </>
-        )}
-      </td>
-      <td>
-        {contract.numberReading === null ? (
-          <span className="muted">لم يُستخرج رقم</span>
-        ) : (
-          <>
-            <bdi dir="ltr" className="table__code">
-              {contract.numberReading.value}
-            </bdi>
-            <span className="table__secondary">
-              صفحة {formatNumber(contract.numberReading.page)} · الثقة{' '}
-              {percent(contract.numberReading.confidence)}
-            </span>
-          </>
-        )}
-      </td>
-      <td>{formatNumber(contract.pageCount)}</td>
-      <td>{formatDate(contract.receivedAt)}</td>
-      <td>
-        <form className="row-form" onSubmit={(event) => void confirm(event)} noValidate>
-          <label className="form__label" htmlFor={cityId}>
-            المدينة
-          </label>
-          <select
-            id={cityId}
-            className="select"
-            value={choice}
-            disabled={busy}
-            aria-describedby={problem === null ? undefined : problemId}
-            onChange={(event) => {
-              setChoice(event.target.value)
-            }}
-          >
-            <option value="">اختر مدينة…</option>
-            {cities.map((city) => (
-              <option key={city.id} value={city.id}>
-                {city.nameAr}
-              </option>
-            ))}
-          </select>
-          <label className="form__label" htmlFor={numberId}>
-            رقم العقد
-          </label>
-          <input
-            id={numberId}
-            className="form__input"
-            dir="ltr"
-            autoComplete="off"
-            maxLength={MAX_NUMBER_LENGTH}
-            value={number}
-            disabled={busy}
-            aria-invalid={problem !== null}
-            aria-describedby={problem === null ? undefined : problemId}
-            onChange={(event) => {
-              setNumber(event.target.value)
-            }}
-          />
-          <label className="form__label" htmlFor={renewsId}>
-            يجدد عقد رقم (اختياري)
-          </label>
-          <input
-            id={renewsId}
-            className="form__input"
-            dir="ltr"
-            autoComplete="off"
-            maxLength={36}
-            placeholder="معرّف العقد"
-            value={renews}
-            disabled={busy}
-            aria-describedby={problem === null ? undefined : problemId}
-            onChange={(event) => {
-              setRenews(event.target.value)
-            }}
-          />
-          <button type="submit" className="button button--primary" disabled={busy}>
-            تأكيد المدينة والرقم
-          </button>
-          {problem !== null && (
-            <p id={problemId} className="problem" role="alert">
-              {problem}
-            </p>
+    <>
+      <tr>
+        <td dir="ltr" className="table__code">
+          {contract.contractNumber}
+        </td>
+        <td>
+          {contract.suggestion === null ? (
+            <span className="muted">لا يوجد اقتراح</span>
+          ) : (
+            <>
+              {contract.suggestion.city.nameAr}
+              <span className="table__secondary">الثقة {percent(contract.suggestion.confidence)}</span>
+            </>
           )}
-        </form>
-      </td>
-    </tr>
+        </td>
+        <td>
+          {contract.numberReading === null ? (
+            <span className="muted">لم يُستخرج رقم</span>
+          ) : (
+            <>
+              <bdi dir="ltr" className="table__code">
+                {contract.numberReading.value}
+              </bdi>
+              <span className="table__secondary">
+                صفحة {formatNumber(contract.numberReading.page)} · الثقة{' '}
+                {percent(contract.numberReading.confidence)}
+              </span>
+            </>
+          )}
+        </td>
+        <td>{formatNumber(contract.pageCount)}</td>
+        <td>{formatDate(contract.receivedAt)}</td>
+        <td>
+          <form className="row-form" onSubmit={(event) => void openTerms(event)} noValidate>
+            <label className="form__label" htmlFor={cityId}>
+              المدينة
+            </label>
+            <select
+              id={cityId}
+              className="select"
+              value={choice}
+              disabled={busy}
+              aria-describedby={problem === null ? undefined : problemId}
+              onChange={(event) => {
+                setChoice(event.target.value)
+              }}
+            >
+              <option value="">اختر مدينة…</option>
+              {cities.map((city) => (
+                <option key={city.id} value={city.id}>
+                  {city.nameAr}
+                </option>
+              ))}
+            </select>
+            <label className="form__label" htmlFor={numberId}>
+              رقم العقد
+            </label>
+            <input
+              id={numberId}
+              className="form__input"
+              dir="ltr"
+              autoComplete="off"
+              maxLength={MAX_NUMBER_LENGTH}
+              value={number}
+              disabled={busy}
+              aria-invalid={problem !== null}
+              aria-describedby={problem === null ? undefined : problemId}
+              onChange={(event) => {
+                setNumber(event.target.value)
+              }}
+            />
+            <label className="form__label" htmlFor={renewsId}>
+              يجدد عقد رقم (اختياري)
+            </label>
+            <input
+              id={renewsId}
+              className="form__input"
+              dir="ltr"
+              autoComplete="off"
+              maxLength={36}
+              placeholder="معرّف العقد"
+              value={renews}
+              disabled={busy}
+              aria-describedby={problem === null ? undefined : problemId}
+              onChange={(event) => {
+                setRenews(event.target.value)
+              }}
+            />
+            {step === null && (
+              <button type="submit" className="button button--primary" disabled={busy}>
+                متابعة إلى الشروط
+              </button>
+            )}
+            {step === null && problemText}
+          </form>
+        </td>
+      </tr>
+      {step !== null && (
+        <tr className="pending__terms">
+          <td colSpan={6}>
+            <section className="terms__editor" aria-labelledby={`${termsId}-title`}>
+              <div className="panel__head">
+                <h4 id={`${termsId}-title`} ref={termsHeadingRef} tabIndex={-1} className="admin__subtitle">
+                  شروط العقد <bdi dir="ltr">{contract.contractNumber}</bdi>
+                </h4>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setStep(null)
+                    setProblem(null)
+                  }}
+                >
+                  إلغاء
+                </button>
+              </div>
+              {problemText}
+              <div className="terms__layout">
+                <form className="terms__form" noValidate onSubmit={(event) => void confirm(event)}>
+                  <TermsFields
+                    idPrefix={termsId}
+                    terms={step.terms}
+                    draft={step.draft}
+                    errors={step.errors}
+                    withReason={false}
+                    onShowPage={(page) => {
+                      setStep((current) => (current === null ? current : { ...current, page }))
+                    }}
+                    onChange={(change) => {
+                      setStep((current) =>
+                        current === null ? current : { ...current, draft: { ...current.draft, ...change } },
+                      )
+                    }}
+                  />
+                  <button type="submit" className="button button--primary" disabled={busy}>
+                    تأكيد العقد مع الشروط
+                  </button>
+                </form>
+                <PagePanel port={port} contractId={contract.id} page={step.page} onSessionEnded={onSessionEnded} />
+              </div>
+            </section>
+          </td>
+        </tr>
+      )}
+    </>
   )
 }
 

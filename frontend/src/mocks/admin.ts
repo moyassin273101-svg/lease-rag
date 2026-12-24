@@ -104,6 +104,7 @@ const termsById: Record<string, ContractTerms> = {
       start_hijri: null,
       end_hijri: null,
     },
+    version: 'mockversionmockversionmockvers01',
   },
   [TERMS_B]: {
     contractNumber: 'SYN-MOCK-202',
@@ -125,6 +126,7 @@ const termsById: Record<string, ContractTerms> = {
       start_hijri: null,
       end_hijri: null,
     },
+    version: 'mockversionmockversionmockvers02',
   },
 }
 
@@ -203,7 +205,27 @@ export const mockAdminPort: AdminPort = {
   listTerms: () => ok({ items: [...termsQueue], nextCursor: null }),
   getTerms: (contractId) => {
     const terms = termsById[contractId]
-    return terms === undefined ? fail('notFound') : ok(terms)
+    if (terms !== undefined) {
+      return ok(terms)
+    }
+    // A pending contract: nothing confirmed yet, one sample reading.
+    const waiting = pending.find((item) => item.id === contractId)
+    return waiting === undefined
+      ? fail('notFound')
+      : ok({
+          contractNumber: waiting.contractNumber,
+          confirmed: null,
+          confirmedAt: null,
+          needsReview: false,
+          readings: {
+            start_date: { value: '2025-06-01', page: 1, confidence: 0.8 },
+            end_date: null,
+            annual_rent: null,
+            start_hijri: null,
+            end_hijri: null,
+          },
+          version: 'mockversionmockversionmockvers00',
+        })
   },
   saveTerms: (contractId, terms) => {
     const current = termsById[contractId]

@@ -214,13 +214,18 @@ export function parseTemporaryPassword(body: unknown): TemporaryPassword | null 
   return { loginName, temporaryPassword }
 }
 
-export function confirmBody(body: ConfirmPending): Record<string, string> {
-  const payload: Record<string, string> = {
+export function confirmBody(body: ConfirmPending): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
     city_id: body.cityId,
     contract_number: body.contractNumber,
   }
   if (body.renewsContractId !== undefined) {
     payload['renews_contract_id'] = body.renewsContractId
+  }
+  if (body.terms !== undefined) {
+    // Together or not at all: one without the other is a 422 (P-21).
+    payload['terms'] = termsBody(body.terms.terms)
+    payload['terms_version'] = body.terms.version
   }
   return payload
 }
@@ -355,7 +360,9 @@ export function parseContractTerms(body: unknown): ContractTerms | null {
     !isString(body['contract_number']) ||
     typeof body['needs_review'] !== 'boolean' ||
     !isOptional(body['confirmed_at'], isString) ||
-    !isRecord(body['readings'])
+    !isRecord(body['readings']) ||
+    !isString(body['version']) ||
+    body['version'].length !== 32
   ) {
     return null
   }
@@ -384,6 +391,7 @@ export function parseContractTerms(body: unknown): ContractTerms | null {
     confirmedAt: body['confirmed_at'],
     needsReview: body['needs_review'],
     readings: readings as Record<TermsField, TermsReading | null>,
+    version: body['version'],
   }
 }
 
@@ -427,9 +435,9 @@ export function termsBody(terms: Terms): Record<string, unknown> {
   }
 }
 
-/** `{terms, reason}`; `reason` only when given. */
-export function saveTermsBody(terms: Terms, reason: string | null): Record<string, unknown> {
-  const body: Record<string, unknown> = { terms: termsBody(terms) }
+/** `{terms, reason, version}`; `reason` only when given, `version` always and unchanged. */
+export function saveTermsBody(terms: Terms, reason: string | null, version: string): Record<string, unknown> {
+  const body: Record<string, unknown> = { terms: termsBody(terms), version }
   if (reason !== null) {
     body['reason'] = reason
   }
@@ -495,11 +503,11 @@ export const realAdminPort: AdminPort = {
     isContractId(contractId)
       ? request(`/admin/contracts/${contractId}/terms`, parseContractTerms, withSignal(signal))
       : NOT_FOUND,
-  saveTerms: (contractId, terms, reason): Promise<ApiResult<true>> =>
+  saveTerms: (contractId, terms, reason, version): Promise<ApiResult<true>> =>
     isContractId(contractId)
       ? request(`/admin/contracts/${contractId}/terms`, done, {
           method: 'PUT',
-          body: saveTermsBody(terms, reason),
+          body: saveTermsBody(terms, reason, version),
         })
       : NOT_FOUND,
   getPageText: (contractId, page, signal): Promise<ApiResult<PageText>> =>

@@ -31,7 +31,13 @@ const QUEUE_BODY = {
 const reading = (value: string, n: number) => ({ value, page: n, confidence: 0.8 })
 const NO_READINGS = { start_date: null, end_date: null, annual_rent: null, start_hijri: null, end_hijri: null }
 
+// Opaque, 32 characters; sent back unchanged.
+const V1 = 'v1v1v1v1v1v1v1v1v1v1v1v1v1v1v1v1'
+const V2 = 'v2v2v2v2v2v2v2v2v2v2v2v2v2v2v2v2'
+const VR = 'vrvrvrvrvrvrvrvrvrvrvrvrvrvrvrvr'
+
 const UNCONFIRMED = {
+  version: V1,
   contract_number: 'SYN-5001',
   confirmed: null,
   confirmed_at: null,
@@ -55,6 +61,7 @@ const CONFIRMED_TERMS = {
 }
 
 const NEEDS_REVIEW = {
+  version: VR,
   contract_number: 'SYN-5002',
   confirmed: CONFIRMED_TERMS,
   confirmed_at: '2026-11-01T09:00:00Z',
@@ -152,6 +159,7 @@ describe('terms editor', () => {
         end_not_stated: false,
         rent_not_stated: false,
       },
+      version: V1,
     })
   })
 
@@ -208,6 +216,7 @@ describe('terms editor', () => {
     expect(bodyOf(fetchMock, PUT_REVIEW)).toEqual({
       terms: { ...CONFIRMED_TERMS, annual_rent: 62000 },
       reason: 'الأجرة في الملحق',
+      version: VR,
     })
   })
 
@@ -216,12 +225,12 @@ describe('terms editor', () => {
     await openContract('SYN-5002')
     fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
     expect(await screen.findByText('حُفظت شروط العقد SYN-5002.')).toBeInTheDocument()
-    expect(bodyOf(fetchMock, PUT_REVIEW)).toEqual({ terms: CONFIRMED_TERMS })
+    expect(bodyOf(fetchMock, PUT_REVIEW)).toEqual({ terms: CONFIRMED_TERMS, version: VR })
   })
 
   it('on 409 says the contract changed, reloads the values, and never resends', async () => {
     let served = 0
-    const fresh = { ...UNCONFIRMED, readings: { ...UNCONFIRMED.readings, annual_rent: reading('50000', 2) } }
+    const fresh = { ...UNCONFIRMED, version: V2, readings: { ...UNCONFIRMED.readings, annual_rent: reading('50000', 2) } }
     const fetchMock = stubApi(
       routes({
         [TERMS]: () => {
@@ -238,6 +247,37 @@ describe('terms editor', () => {
     expect(await screen.findByDisplayValue('50000')).toBeInTheDocument()
     expect(calls(fetchMock).filter((call) => call === PUT)).toHaveLength(1)
     expect(calls(fetchMock).filter((call) => call === TERMS)).toHaveLength(2)
+    expect(bodyOf(fetchMock, PUT)).toMatchObject({ version: V1 })
+  })
+
+  it('after a 409 the next save sends the new version, only when the administrator saves again', async () => {
+    let served = 0
+    let puts = 0
+    const fetchMock = stubApi(
+      routes({
+        [TERMS]: () => {
+          served += 1
+          return new Response(JSON.stringify(served === 1 ? UNCONFIRMED : { ...UNCONFIRMED, version: V2 }), {
+            status: 200,
+          })
+        },
+        [PUT]: () => {
+          puts += 1
+          return new Response(null, { status: puts === 1 ? 409 : 204 })
+        },
+      }),
+    )
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText(/تغيّر هذا العقد منذ فتحه/)).toBeInTheDocument()
+    await screen.findByRole('button', { name: 'تأكيد الشروط' })
+    expect(puts).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5001.')).toBeInTheDocument()
+    const bodies = fetchMock.mock.calls
+      .filter(([input, init]) => `${init?.method ?? 'GET'} ${urlOf(input)}` === PUT)
+      .map(([, init]) => JSON.parse(init?.body as string) as { version: string })
+    expect(bodies.map((body) => body.version)).toEqual([V1, V2])
   })
 
   it.each([
@@ -274,10 +314,25 @@ describe('terms parsers', () => {
     expect(parseContractTerms(UNCONFIRMED)).not.toBeNull()
   })
 
+  it.each([
+    ['missing', undefined],
+    ['not a string', 123],
+    ['too short', 'abc'],
+  ])('refuses terms whose version is %s', (_name, version) => {
+    expect(parseContractTerms({ ...UNCONFIRMED, version })).toBeNull()
+  })
+
+  it('labels the page panel as extracted text', async () => {
+    stubApi(routes())
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحة العقد ١' })
+    expect(within(panel).getByText('النص المستخرج آليًا — راجع الأصل')).toBeInTheDocument()
+  })
+
   it('sends reason only when given', () => {
     const terms = parseTerms(CONFIRMED_TERMS)
     if (terms === null) throw new Error('terms')
-    expect(saveTermsBody(terms, null)).toEqual({ terms: CONFIRMED_TERMS })
-    expect(saveTermsBody(terms, 'سبب')).toEqual({ terms: CONFIRMED_TERMS, reason: 'سبب' })
+    expect(saveTermsBody(terms, null, V1)).toEqual({ terms: CONFIRMED_TERMS, version: V1 })
+    expect(saveTermsBody(terms, 'سبب', V1)).toEqual({ terms: CONFIRMED_TERMS, reason: 'سبب', version: V1 })
   })
 })
