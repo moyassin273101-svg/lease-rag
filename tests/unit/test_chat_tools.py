@@ -15,6 +15,7 @@ from lease_rag.chat.tools import (
     AggregateArgs,
     Filters,
     ListArgs,
+    SearchArgs,
     ToolInputError,
     ToolSession,
     _exact,
@@ -55,6 +56,17 @@ def test_every_tool_schema_is_strict() -> None:
 def test_arguments_outside_the_schema_are_refused(raw: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         ListArgs.model_validate(raw)
+
+
+def test_search_takes_an_optional_city_and_nothing_else() -> None:
+    assert SearchArgs.model_validate({"query": "x"}).city is None
+    assert SearchArgs.model_validate({"query": "x", "city": " جدة "}).city == "جدة"
+    for bad in ({"city": ""}, {"city": "x" * 61}, {"city_id": "x"}, {"city": ["x"]}):
+        with pytest.raises(ValidationError):
+            SearchArgs.model_validate({"query": "x", **bad})
+    (spec,) = [s["function"] for s in TOOL_SPECS if s["function"]["name"] == "search_passages"]
+    assert spec["parameters"]["required"] == ["query"]
+    assert set(spec["parameters"]["properties"]) == {"query", "city"}
 
 
 def test_an_aggregate_needs_a_known_operation() -> None:

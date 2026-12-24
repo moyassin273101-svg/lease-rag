@@ -354,6 +354,8 @@ def test_the_tools_prompt_routes_content_questions_to_search_passages() -> None:
     assert "search_passages" in rule
     assert "list_contracts" in rule
     assert "يدفع" in rule
+    # A city the question names goes to the search too.
+    assert "city" in rule
 
 
 def test_the_tools_prompt_counts_all_statuses_once_with_any() -> None:

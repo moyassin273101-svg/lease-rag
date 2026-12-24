@@ -1392,3 +1392,10 @@ input:focus-visible,
   align-items: center;
   gap: 0.5rem;
 }
+
+/* An extracted date no person has confirmed (F-139). */
+.unconfirmed {
+  color: var(--color-checking);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
