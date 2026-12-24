@@ -159,7 +159,8 @@ Also new:
 
 - `GET /api/admin/needs-attention` (`contract:assign_city`): `{items: [{contract_id,
   contract_number, city, version, reason, since}], next_cursor}`. `reason` is a code
-  (`no_searchable_text`, or the error class of the last attempt).
+  (`no_searchable_text`, or the error class of the last attempt; `a1_page_image_too_large`
+  is a page whose picture is over the size cap even at the lowest resolution).
 - `GET /api/contracts` and `GET /api/contracts/{id}`: `status` is `active`, `expired` or
   `renewed` (derived, OPEN-24); `renewed_by` is `{contract_id, contract_number}` or `null`. It is
   `null` for a renewed contract whose renewing contract the caller cannot read.

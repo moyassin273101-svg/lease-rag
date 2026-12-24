@@ -19,6 +19,11 @@ from pathlib import Path
 from typing import Final
 
 VIEW_DPI: Final = 150
+# A page whose picture is over the size cap at the viewing resolution is rendered again at
+# these, in order; a page still over the cap at the last one stops the job (A1).
+VIEW_DPI_FALLBACK: Final = (120, 100)
+# What A1 reports for that page; the loader stores it with the ``a1_`` prefix.
+VIEW_TOO_LARGE: Final = "page_image_too_large"
 # 4 MB per page image (OPEN-30); also the check of the column.
 MAX_VIEW_BYTES: Final = 4 * 1024 * 1024
 # 4000 pixels are about 68 cm at 150 dpi; A1 renders a larger page smaller, to fit.
