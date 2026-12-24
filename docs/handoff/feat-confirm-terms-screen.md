@@ -53,3 +53,6 @@
 - Round 5 (2026-12-24): #69 was merged at e67f6d2, before round 4 was pushed; round 4 goes in
   a follow-up PR. `dbSetup.ts` now refuses unless `E2E_DB_SETUP=1` and `E2E_COMPOSE_ARGS` names
   the project `lease-rag-e2e`, and deletes only the rows it created (ID and number).
+  In CI the three terms tests met 429: the admin's 120 requests a minute were spent by the
+  earlier specs (CI runs the suite in 47 s). `terms.spec.ts` now waits once for the window the
+  server names in Retry-After before its first test; it retries nothing.

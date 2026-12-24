@@ -58,6 +58,28 @@ const BASE: TermsBody = {
 }
 
 test.describe('P-21 contract terms (real API)', () => {
+  // The API allows 120 requests a minute per user (rate_limit_api_per_minute). Earlier specs use
+  // the same admin, and on a fast runner they can spend that budget just before this spec starts.
+  // So wait for the window the server names in Retry-After (at most once, at most 65 s) before
+  // the first test. This waits for real state; it does not retry a test or hide a failure.
+  test.beforeAll(async ({ request, baseURL }) => {
+    test.setTimeout(90_000)
+    const origin = new URL(baseURL ?? 'http://localhost:5173').origin
+    const login = await request.post('/api/auth/dev-login', {
+      data: { username: userFrom('E2E_ADMIN') },
+      headers: { Origin: origin },
+    })
+    expect(login.status()).toBe(204)
+    const first = await request.get('/api/me')
+    if (first.status() === 429) {
+      const wait = Math.min(Number(first.headers()['retry-after'] ?? '60'), 65)
+      await new Promise((resolve) => setTimeout(resolve, (wait + 1) * 1000))
+      expect((await request.get('/api/me')).status()).toBe(200)
+    } else {
+      expect(first.status()).toBe(200)
+    }
+  })
+
   test.beforeEach(async ({ page }) => {
     await signIn(page, userFrom('E2E_ADMIN'))
     expect((await me(page)).permissions).toContain('contract:confirm_terms')
