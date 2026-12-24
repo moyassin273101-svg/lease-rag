@@ -45,6 +45,8 @@ export interface ConfirmPending {
   readonly contractNumber: string
   /** The contract this one renews (#26). Sent only when given. */
   readonly renewsContractId?: string
+  /** The terms and the `version` of GET terms they were based on: always together (P-21). */
+  readonly terms?: { readonly terms: Terms; readonly version: string }
 }
 
 export interface AttentionItem {
@@ -101,6 +103,61 @@ export interface TemporaryPassword {
 /** The server's login-name rule (lower case after trimming). */
 export const LOGIN_NAME = /^[a-z0-9_.-]{3,64}$/
 
+/**
+ * Contract terms an administrator confirms (P-21, F-139; "Contract terms" in
+ * docs/design/frontend-api-needs.md). Dates are `YYYY-MM-DD`. `endDate` / `annualRent` are null
+ * only with their «غير مذكور في العقد» mark, and a value only without it.
+ */
+export interface Terms {
+  readonly startDate: string
+  readonly endDate: string | null
+  /** Riyals, at most two decimals, 0 or more. */
+  readonly annualRent: number | null
+  readonly startHijri: string | null
+  readonly endHijri: string | null
+  readonly endNotStated: boolean
+  readonly rentNotStated: boolean
+}
+
+export type TermsField = 'start_date' | 'end_date' | 'annual_rent' | 'start_hijri' | 'end_hijri'
+
+export const TERMS_FIELDS: readonly TermsField[] = ['start_date', 'end_date', 'annual_rent', 'start_hijri', 'end_hijri']
+
+/** What extraction read from the current version, and the page to show beside it. */
+export interface TermsReading {
+  /** Text as read: dates `YYYY-MM-DD`, the rent digits only. */
+  readonly value: string
+  readonly page: number
+  readonly confidence: number
+}
+
+/** `unconfirmed`: never confirmed. `needs_review` («يحتاج مراجعة»): a later reading differs. */
+export type TermsState = 'unconfirmed' | 'needs_review'
+
+export interface TermsQueueItem {
+  readonly id: string
+  readonly contractNumber: string
+  readonly city: City
+  readonly state: TermsState
+}
+
+export interface ContractTerms {
+  readonly contractNumber: string
+  readonly confirmed: Terms | null
+  readonly confirmedAt: string | null
+  readonly needsReview: boolean
+  readonly readings: Readonly<Record<TermsField, TermsReading | null>>
+  /**
+   * Opaque (32 characters): the state shown. Sent back unchanged with the confirmation; a stale
+   * one is a 409. Never built or changed here.
+   */
+  readonly version: string
+}
+
+/** The server's reason rule for changing a confirmed value: 3 to 300 characters. */
+export const REASON_MIN = 3
+export const REASON_MAX = 300
+
 export interface AdminPort {
   /** True for the development mock: the screens then label their data as sample data. */
   readonly mock: boolean
@@ -125,6 +182,22 @@ export interface AdminPort {
     userId: string,
     loginName: string,
   ) => Promise<ApiResult<TemporaryPassword>>
+  /** Contracts whose terms wait for an administrator (contract:confirm_terms). */
+  readonly listTerms: (
+    cursor: string | null,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<Page<TermsQueueItem>>>
+  readonly getTerms: (contractId: string, signal?: AbortSignal) => Promise<ApiResult<ContractTerms>>
+  /**
+   * `reason` is sent only when given; the server requires it when a confirmed value changes.
+   * `version` is the one GET terms returned, unchanged.
+   */
+  readonly saveTerms: (
+    contractId: string,
+    terms: Terms,
+    reason: string | null,
+    version: string,
+  ) => Promise<ApiResult<true>>
 }
 
 export async function loadAdminPort(): Promise<AdminPort | null> {

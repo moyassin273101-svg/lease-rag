@@ -1,0 +1,327 @@
+// Contract terms screen (P-21). Every value is synthetic (CLAUDE.md rule 15).
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { App } from '../App'
+import { parseContractTerms, parseTerms, saveTermsBody } from '../api/admin'
+import { calls, empty, json, stubApi, urlOf, type Routes } from '../test/stubApi'
+
+const LIVE = 'GET /api/health/live'
+const ME = 'GET /api/me'
+const QUEUE = 'GET /api/admin/terms?limit=20'
+const ID = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'
+const REVIEW_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
+const TERMS = `GET /api/admin/contracts/${ID}/terms`
+const REVIEW_TERMS = `GET /api/admin/contracts/${REVIEW_ID}/terms`
+const PUT = `PUT /api/admin/contracts/${ID}/terms`
+const PUT_REVIEW = `PUT /api/admin/contracts/${REVIEW_ID}/terms`
+
+const RIYADH = { id: '11111111-1111-4111-8111-111111111111', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
+const ADMIN = { display_name: 'مسؤول تجريبي', cities: [], permissions: ['contract:confirm_terms'] }
+
+const QUEUE_BODY = {
+  items: [
+    { id: ID, contract_number: 'SYN-5001', city: RIYADH, state: 'unconfirmed' },
+    { id: REVIEW_ID, contract_number: 'SYN-5002', city: RIYADH, state: 'needs_review' },
+  ],
+  next_cursor: null,
+}
+
+const reading = (value: string, n: number) => ({ value, page: n, confidence: 0.8 })
+const NO_READINGS = { start_date: null, end_date: null, annual_rent: null, start_hijri: null, end_hijri: null }
+
+// Opaque, 32 characters; sent back unchanged.
+const V1 = 'v1v1v1v1v1v1v1v1v1v1v1v1v1v1v1v1'
+const V2 = 'v2v2v2v2v2v2v2v2v2v2v2v2v2v2v2v2'
+const VR = 'vrvrvrvrvrvrvrvrvrvrvrvrvrvrvrvr'
+
+const UNCONFIRMED = {
+  version: V1,
+  contract_number: 'SYN-5001',
+  confirmed: null,
+  confirmed_at: null,
+  needs_review: false,
+  readings: {
+    ...NO_READINGS,
+    start_date: reading('2025-01-01', 1),
+    end_date: reading('2025-12-31', 1),
+    annual_rent: reading('48000', 2),
+  },
+}
+
+const CONFIRMED_TERMS = {
+  start_date: '2024-03-01',
+  end_date: null,
+  annual_rent: 60000,
+  start_hijri: null,
+  end_hijri: null,
+  end_not_stated: true,
+  rent_not_stated: false,
+}
+
+const NEEDS_REVIEW = {
+  version: VR,
+  contract_number: 'SYN-5002',
+  confirmed: CONFIRMED_TERMS,
+  confirmed_at: '2026-11-01T09:00:00Z',
+  needs_review: true,
+  readings: { ...NO_READINGS, annual_rent: reading('62000', 3) },
+}
+
+function routes(extra: Routes = {}): Routes {
+  return {
+    [LIVE]: json({ status: 'ok' }),
+    [ME]: json(ADMIN),
+    [QUEUE]: json(QUEUE_BODY),
+    [TERMS]: json(UNCONFIRMED),
+    [REVIEW_TERMS]: json(NEEDS_REVIEW),
+    ...extra,
+  }
+}
+
+function bodyOf(fetchMock: ReturnType<typeof stubApi>, key: string): unknown {
+  const call = fetchMock.mock.calls.find(([input, init]) => `${init?.method ?? 'GET'} ${urlOf(input)}` === key)
+  const body = call?.[1]?.body
+  return typeof body === 'string' ? (JSON.parse(body) as unknown) : undefined
+}
+
+async function openContract(number: string) {
+  window.history.replaceState(null, '', '/admin/terms')
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: `مراجعة شروط العقد ${number}` }))
+  return screen.findByRole('heading', { name: new RegExp(`شروط العقد ${number}`) })
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('terms queue and permission', () => {
+  it('lists contracts waiting for confirmation or «يحتاج مراجعة»', async () => {
+    stubApi(routes())
+    window.history.replaceState(null, '', '/admin/terms')
+    render(<App />)
+    const table = await screen.findByRole('table', { name: 'العقود بانتظار تأكيد الشروط' })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows[0]).toHaveTextContent('SYN-5001')
+    expect(rows[0]).toHaveTextContent('بانتظار التأكيد')
+    expect(rows[1]).toHaveTextContent('يحتاج مراجعة')
+    expect(screen.getByRole('link', { name: 'تأكيد التواريخ والأجرة' })).toBeInTheDocument()
+  })
+
+  it('shows neither the tab nor the screen without contract:confirm_terms', async () => {
+    const fetchMock = stubApi({
+      [LIVE]: json({ status: 'ok' }),
+      [ME]: json({ ...ADMIN, permissions: ['city:manage'] }),
+      'GET /api/admin/cities': json({ items: [] }),
+    })
+    window.history.replaceState(null, '', '/admin/terms')
+    render(<App />)
+    expect(await screen.findByText(/لا تملك صلاحية/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'تأكيد التواريخ والأجرة' })).not.toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(QUEUE)
+  })
+})
+
+describe('terms editor', () => {
+  it('prefills from the readings, shows the page number of each reading, and fetches no page', async () => {
+    const fetchMock = stubApi(routes())
+    await openContract('SYN-5001')
+    expect(screen.getByLabelText('تاريخ البداية (ميلادي)')).toHaveValue('2025-01-01')
+    expect(screen.getByLabelText('تاريخ النهاية (ميلادي)')).toHaveValue('2025-12-31')
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('48000')
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveAccessibleDescription('المقروء آليًا: 48000 · صفحة ٢')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    expect(within(panel).getByRole('note')).toHaveTextContent(
+      'صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد',
+    )
+    expect(panel).toHaveTextContent('القيم المقروءة آليًا من الصفحات: ١، ٢')
+    expect(screen.queryByRole('button', { name: /عرض صفحة/ })).not.toBeInTheDocument()
+    expect(calls(fetchMock).some((call) => call.includes('/pages/'))).toBe(false)
+  })
+
+  it('first confirmation sends exactly the terms object, without a reason', async () => {
+    const fetchMock = stubApi(routes({ [PUT]: empty(204) }))
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5001.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PUT)).toEqual({
+      terms: {
+        start_date: '2025-01-01',
+        end_date: '2025-12-31',
+        annual_rent: 48000,
+        start_hijri: null,
+        end_hijri: null,
+        end_not_stated: false,
+        rent_not_stated: false,
+      },
+      version: V1,
+    })
+  })
+
+  it('never sends an empty end date or rent: it must be a value or «غير مذكور في العقد»', async () => {
+    const fetchMock = stubApi(routes({ [PUT]: empty(204) }))
+    await openContract('SYN-5001')
+    fireEvent.change(screen.getByLabelText('تاريخ النهاية (ميلادي)'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('الأجرة السنوية (ريال)'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText(/أدخل تاريخ النهاية/)).toBeInTheDocument()
+    expect(screen.getByText(/أدخل الأجرة السنوية/)).toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(PUT)
+
+    fireEvent.click(screen.getByLabelText('تاريخ النهاية غير مذكور في العقد'))
+    fireEvent.click(screen.getByLabelText('الأجرة السنوية غير مذكور في العقد'))
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5001.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PUT)).toMatchObject({
+      terms: { end_date: null, end_not_stated: true, annual_rent: null, rent_not_stated: true },
+    })
+  })
+
+  it.each([
+    ['a date that does not exist', 'تاريخ البداية (ميلادي)', '2025-02-30', /أدخل تاريخ البداية/],
+    ['a rent with three decimals', 'الأجرة السنوية (ريال)', '100.123', /أدخل الأجرة السنوية/],
+    ['a malformed Hijri date', 'تاريخ البداية (هجري، اختياري)', '1446-13-01', /التاريخ الهجري/],
+  ])('refuses %s before any request', async (_name, label, value, message) => {
+    const fetchMock = stubApi(routes())
+    await openContract('SYN-5001')
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(PUT)
+  })
+
+  it('a confirmed contract shows «يحتاج مراجعة»; changing a value needs a reason of 3 to 300 characters', async () => {
+    const fetchMock = stubApi(routes({ [PUT_REVIEW]: empty(204) }))
+    await openContract('SYN-5002')
+    expect(screen.getByText(/يحتاج مراجعة: قراءة أحدث/)).toHaveAttribute('role', 'note')
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('60000')
+    expect(screen.getByLabelText('تاريخ النهاية غير مذكور في العقد')).toBeChecked()
+
+    fireEvent.change(screen.getByLabelText('الأجرة السنوية (ريال)'), { target: { value: '62000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText(/يحتاج سببًا من/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/سبب التعديل/), { target: { value: 'ab' } })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText(/يحتاج سببًا من/)).toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(PUT_REVIEW)
+
+    fireEvent.change(screen.getByLabelText(/سبب التعديل/), { target: { value: 'الأجرة في الملحق' } })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5002.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PUT_REVIEW)).toEqual({
+      terms: { ...CONFIRMED_TERMS, annual_rent: 62000 },
+      reason: 'الأجرة في الملحق',
+      version: VR,
+    })
+  })
+
+  it('keeping the confirmed values after a review needs no reason', async () => {
+    const fetchMock = stubApi(routes({ [PUT_REVIEW]: empty(204) }))
+    await openContract('SYN-5002')
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5002.')).toBeInTheDocument()
+    expect(bodyOf(fetchMock, PUT_REVIEW)).toEqual({ terms: CONFIRMED_TERMS, version: VR })
+  })
+
+  it('on 409 says the contract changed, reloads the values, and never resends', async () => {
+    let served = 0
+    const fresh = { ...UNCONFIRMED, version: V2, readings: { ...UNCONFIRMED.readings, annual_rent: reading('50000', 2) } }
+    const fetchMock = stubApi(
+      routes({
+        [TERMS]: () => {
+          served += 1
+          return new Response(JSON.stringify(served === 1 ? UNCONFIRMED : fresh), { status: 200 })
+        },
+        [PUT]: empty(409),
+      }),
+    )
+    await openContract('SYN-5001')
+    fireEvent.change(screen.getByLabelText('الأجرة السنوية (ريال)'), { target: { value: '49000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText(/تغيّر هذا العقد منذ فتحه/)).toBeInTheDocument()
+    expect(await screen.findByDisplayValue('50000')).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === PUT)).toHaveLength(1)
+    expect(calls(fetchMock).filter((call) => call === TERMS)).toHaveLength(2)
+    expect(bodyOf(fetchMock, PUT)).toMatchObject({ version: V1 })
+  })
+
+  it('after a 409 the next save sends the new version, only when the administrator saves again', async () => {
+    let served = 0
+    let puts = 0
+    const fetchMock = stubApi(
+      routes({
+        [TERMS]: () => {
+          served += 1
+          return new Response(JSON.stringify(served === 1 ? UNCONFIRMED : { ...UNCONFIRMED, version: V2 }), {
+            status: 200,
+          })
+        },
+        [PUT]: () => {
+          puts += 1
+          return new Response(null, { status: puts === 1 ? 409 : 204 })
+        },
+      }),
+    )
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText(/تغيّر هذا العقد منذ فتحه/)).toBeInTheDocument()
+    await screen.findByRole('button', { name: 'تأكيد الشروط' })
+    expect(puts).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5001.')).toBeInTheDocument()
+    const bodies = fetchMock.mock.calls
+      .filter(([input, init]) => `${init?.method ?? 'GET'} ${urlOf(input)}` === PUT)
+      .map(([, init]) => JSON.parse(init?.body as string) as { version: string })
+    expect(bodies.map((body) => body.version)).toEqual([V1, V2])
+  })
+
+  it.each([
+    [403, /لا تملك صلاحية تأكيد/],
+    [404, /العقد غير موجود/],
+    [422, /رفض الخادم القيم/],
+  ])('shows a neutral message for %s', async (status, message) => {
+    stubApi(routes({ [PUT]: empty(status) }))
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText(message)).toBeInTheDocument()
+  })
+})
+
+describe('terms parsers', () => {
+  it.each([
+    ['null end without its mark', { ...CONFIRMED_TERMS, end_not_stated: false }],
+    ['a value with its mark', { ...CONFIRMED_TERMS, end_date: '2025-01-01' }],
+    ['a rent with three decimals', { ...CONFIRMED_TERMS, annual_rent: 1.005 }],
+    ['a negative rent', { ...CONFIRMED_TERMS, annual_rent: -1 }],
+    ['a missing mark', { ...CONFIRMED_TERMS, rent_not_stated: undefined }],
+    ['an impossible date', { ...CONFIRMED_TERMS, start_date: '2025-02-29' }],
+  ])('refuses terms with %s', (_name, value) => {
+    expect(parseTerms(value)).toBeNull()
+  })
+
+  it('refuses readings with a missing key or a bad page', () => {
+    const missing: Record<string, unknown> = { ...UNCONFIRMED.readings }
+    delete missing['end_hijri']
+    expect(parseContractTerms({ ...UNCONFIRMED, readings: missing })).toBeNull()
+    expect(
+      parseContractTerms({ ...UNCONFIRMED, readings: { ...UNCONFIRMED.readings, start_date: reading('x', 0) } }),
+    ).toBeNull()
+    expect(parseContractTerms(UNCONFIRMED)).not.toBeNull()
+  })
+
+  it.each([
+    ['missing', undefined],
+    ['not a string', 123],
+    ['too short', 'abc'],
+  ])('refuses terms whose version is %s', (_name, version) => {
+    expect(parseContractTerms({ ...UNCONFIRMED, version })).toBeNull()
+  })
+
+  it('sends reason only when given', () => {
+    const terms = parseTerms(CONFIRMED_TERMS)
+    if (terms === null) throw new Error('terms')
+    expect(saveTermsBody(terms, null, V1)).toEqual({ terms: CONFIRMED_TERMS, version: V1 })
+    expect(saveTermsBody(terms, 'سبب', V1)).toEqual({ terms: CONFIRMED_TERMS, reason: 'سبب', version: V1 })
+  })
+})

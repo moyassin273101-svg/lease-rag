@@ -1,0 +1,45 @@
+### Admin screen: confirm contract dates and rent (P-21, frontend) — 2026-12-24
+- Branch `feat/confirm-terms-screen` from `main`. API as documented on `origin/feat/p21-confirm-terms`
+  (PR #68, not merged), `docs/design/frontend-api-needs.md` "Contract terms".
+- Tab «تأكيد التواريخ والأجرة» (`/admin/terms`), shown only with `contract:confirm_terms`; the
+  server enforces it.
+- Queue (`GET /api/admin/terms`): «بانتظار التأكيد» or «يحتاج مراجعة»; one contract at a time.
+- Editor (`GET` / `PUT /api/admin/contracts/{id}/terms`): start and end date, Hijri dates, annual
+  rent. Prefilled from the confirmed values, or else from the readings. Each reading has
+  «عرض صفحة N»; the page text (`GET /api/contracts/{id}/pages/{n}`, §6) is shown beside the
+  form. The API has no page image, so the panel shows the page text.
+- Rules: end date and rent are a value or «غير مذكور في العقد», never a silent empty value. A
+  reason of 3 to 300 characters is required when a confirmed value changes; keeping the values
+  after a review needs none. On 409: «تغيّر هذا العقد منذ فتحه…», the values are reloaded, and
+  nothing is resent.
+- Strict parsers: terms (real calendar dates, Hijri `YYYY-MM-DD`, rent ≥ 0 with at most two
+  decimals, null only with its mark), readings (all five keys, page ≥ 1), queue state.
+- Tests: Vitest `src/screens/Terms.test.tsx` (22; suite 269 passed); tsc and ESLint clean. Axe:
+  `e2e/terms-axe.spec.ts` with every API answer mocked (queue, editor with a validation error,
+  needs-review editor): none.
+- Round 2 (2026-12-24): merged `origin/main` (CSS conflict: both blocks kept).
+  - Version token from the #68 doc: GET terms returns `version` (opaque, 32 characters, parsed
+    strictly); PUT sends it (required); sent back unchanged, never built.
+  - First confirmation from the city queue: «متابعة إلى الشروط» checks city, number and link, then
+    loads GET terms for the contract and opens a terms step below the row (prefilled, the page
+    beside it). «تأكيد العقد مع الشروط» sends city, number, link, `terms` and `terms_version` in one
+    `POST …/confirm`. Without the terms (for example GET terms refused) the contract is not
+    confirmed from this screen. A 409 there (number taken, link taken, or stale terms: the body
+    does not say which) reloads the terms and version and resends nothing.
+  - Page panel: labelled «النص المستخرج آليًا — راجع الأصل»; one component (`PagePanel` in
+    `frontend/src/screens/admin/terms.tsx`) with a fixed interface, so the planned page-image
+    endpoint changes only its body. The form fields and checks are shared there too.
+  - E2E `app.spec.ts` test 11 now takes the terms step and expects `terms` and `terms_version`. It
+    needs the P-21 backend, so it fails on a stack without #68 (the e2e job is not required).
+  - Tests: Vitest 286 passed (version round trip after a 409, pending terms step, no confirmation
+    without terms, «غير مذكور في العقد» in the first confirmation); tsc and ESLint clean; axe
+    (mocked API) none on the terms screen and on the pending terms step.
+- Round 3 (2026-12-24): correction from the backend. No page endpoint exists today, neither text
+  nor image (§6 not built, F-125). The screen no longer calls one, and `getPageText` is gone from
+  the port, the client and the mock. Each reading shows its page number («المقروء آليًا: … · صفحة
+  N»). `PagePanel` shows the fixed note «صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل
+  التأكيد» and the pages the readings come from. It stays the one place for the page image of
+  `docs/design/page-images-plan.md` (PR #71). Vitest 285 passed (no `/pages/` request in either
+  form); axe (mocked) none on both screens.
+- Open: E2E against the real API after #68 merges (confirm, correct with a reason, 409, not
+  stated); then ready for review.

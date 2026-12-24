@@ -26,6 +26,7 @@ import { NoPermission, NotFound } from './screens/Messages'
 import { NeedsAttention } from './screens/NeedsAttention'
 import { PendingCityQueue } from './screens/PendingCityQueue'
 import { SearchScreen } from './screens/SearchScreen'
+import { TermsScreen } from './screens/TermsScreen'
 import { UsersScreen } from './screens/UsersScreen'
 
 type Session =
@@ -217,6 +218,16 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           element={
             hasAnyPermission(me, [PERMISSION.contractAssignCity]) ? (
               <NeedsAttention onSessionEnded={onSessionEnded} />
+            ) : (
+              <NoPermission />
+            )
+          }
+        />
+        <Route
+          path="terms"
+          element={
+            hasAnyPermission(me, [PERMISSION.contractConfirmTerms]) ? (
+              <TermsScreen onSessionEnded={onSessionEnded} />
             ) : (
               <NoPermission />
             )

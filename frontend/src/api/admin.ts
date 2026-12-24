@@ -8,13 +8,18 @@ import type {
   AttentionItem,
   CityChange,
   ConfirmPending,
+  ContractTerms,
   NewCity,
   Page,
   PendingContract,
   TemporaryPassword,
+  Terms,
+  TermsField,
+  TermsQueueItem,
+  TermsReading,
   UserChange,
 } from '../ports/admin'
-import { LOGIN_NAME } from '../ports/admin'
+import { LOGIN_NAME, TERMS_FIELDS } from '../ports/admin'
 import { isRecord, isString, request, type ApiResult, type Parser } from './client'
 import { isContractId } from './contracts'
 import { parseCity, parseList, type City } from './session'
@@ -208,13 +213,18 @@ export function parseTemporaryPassword(body: unknown): TemporaryPassword | null 
   return { loginName, temporaryPassword }
 }
 
-export function confirmBody(body: ConfirmPending): Record<string, string> {
-  const payload: Record<string, string> = {
+export function confirmBody(body: ConfirmPending): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
     city_id: body.cityId,
     contract_number: body.contractNumber,
   }
   if (body.renewsContractId !== undefined) {
     payload['renews_contract_id'] = body.renewsContractId
+  }
+  if (body.terms !== undefined) {
+    // Together or not at all: one without the other is a 422 (P-21).
+    payload['terms'] = termsBody(body.terms.terms)
+    payload['terms_version'] = body.terms.version
   }
   return payload
 }
@@ -243,6 +253,180 @@ export function userChangeBody(change: UserChange): Record<string, unknown> {
   }
   if (change.cityIds !== undefined) {
     body['city_ids'] = [...change.cityIds]
+  }
+  return body
+}
+
+// --- Contract terms (P-21). Strict: a value that breaks the documented rules is a malformed
+// answer, never a silently empty or confirmed value.
+
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/** A real Gregorian calendar day written `YYYY-MM-DD`. */
+export function isIsoDate(value: unknown): value is string {
+  if (!isString(value)) {
+    return false
+  }
+  const match = ISO_DAY.exec(value)
+  if (match === null) {
+    return false
+  }
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+/** A Hijri day written `YYYY-MM-DD` (month 1 to 12, day 1 to 30). */
+export function isHijriDate(value: unknown): value is string {
+  if (!isString(value)) {
+    return false
+  }
+  const match = ISO_DAY.exec(value)
+  if (match === null) {
+    return false
+  }
+  const [month, day] = [Number(match[2]), Number(match[3])]
+  return month >= 1 && month <= 12 && day >= 1 && day <= 30
+}
+
+/** 0 or more, at most two decimals. */
+export function isRent(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return false
+  }
+  const cents = value * 100
+  return Math.abs(cents - Math.round(cents)) < 1e-6
+}
+
+function isOptional<T>(value: unknown, check: (item: unknown) => item is T): value is T | null {
+  return value === null || check(value)
+}
+
+export function parseTerms(value: unknown): Terms | null {
+  if (!isRecord(value)) {
+    return null
+  }
+  const endNotStated = value['end_not_stated']
+  const rentNotStated = value['rent_not_stated']
+  const endDate = value['end_date']
+  const annualRent = value['annual_rent']
+  const startHijri = value['start_hijri']
+  const endHijri = value['end_hijri']
+  if (
+    !isIsoDate(value['start_date']) ||
+    typeof endNotStated !== 'boolean' ||
+    typeof rentNotStated !== 'boolean' ||
+    !isOptional(endDate, isIsoDate) ||
+    !isOptional(annualRent, isRent) ||
+    !isOptional(startHijri, isHijriDate) ||
+    !isOptional(endHijri, isHijriDate) ||
+    // null only with its mark, a value only without it
+    (endDate === null) !== endNotStated ||
+    (annualRent === null) !== rentNotStated
+  ) {
+    return null
+  }
+  return {
+    startDate: value['start_date'],
+    endDate,
+    annualRent,
+    startHijri,
+    endHijri,
+    endNotStated,
+    rentNotStated,
+  }
+}
+
+function parseReading(value: unknown): TermsReading | null | undefined {
+  if (value === null) {
+    return null
+  }
+  if (
+    !isRecord(value) ||
+    !isString(value['value']) ||
+    !isInteger(value['page']) ||
+    value['page'] < 1 ||
+    !isConfidence(value['confidence'])
+  ) {
+    return undefined
+  }
+  return { value: value['value'], page: value['page'], confidence: value['confidence'] }
+}
+
+export function parseContractTerms(body: unknown): ContractTerms | null {
+  if (
+    !isRecord(body) ||
+    !isString(body['contract_number']) ||
+    typeof body['needs_review'] !== 'boolean' ||
+    !isOptional(body['confirmed_at'], isString) ||
+    !isRecord(body['readings']) ||
+    !isString(body['version']) ||
+    body['version'].length !== 32
+  ) {
+    return null
+  }
+  const rawReadings = body['readings']
+  const readings: Partial<Record<TermsField, TermsReading | null>> = {}
+  for (const field of TERMS_FIELDS) {
+    if (!(field in rawReadings)) {
+      return null
+    }
+    const reading = parseReading(rawReadings[field])
+    if (reading === undefined) {
+      return null
+    }
+    readings[field] = reading
+  }
+  let confirmed: Terms | null = null
+  if (body['confirmed'] !== null) {
+    confirmed = parseTerms(body['confirmed'])
+    if (confirmed === null) {
+      return null
+    }
+  }
+  return {
+    contractNumber: body['contract_number'],
+    confirmed,
+    confirmedAt: body['confirmed_at'],
+    needsReview: body['needs_review'],
+    readings: readings as Record<TermsField, TermsReading | null>,
+    version: body['version'],
+  }
+}
+
+function parseTermsQueueItem(value: unknown): TermsQueueItem | null {
+  if (
+    !isRecord(value) ||
+    !isString(value['id']) ||
+    !isString(value['contract_number']) ||
+    (value['state'] !== 'unconfirmed' && value['state'] !== 'needs_review')
+  ) {
+    return null
+  }
+  const city = parseCity(value['city'])
+  return city === null
+    ? null
+    : { id: value['id'], contractNumber: value['contract_number'], city, state: value['state'] }
+}
+
+/** Exactly the documented terms object (snake_case). */
+export function termsBody(terms: Terms): Record<string, unknown> {
+  return {
+    start_date: terms.startDate,
+    end_date: terms.endDate,
+    annual_rent: terms.annualRent,
+    start_hijri: terms.startHijri,
+    end_hijri: terms.endHijri,
+    end_not_stated: terms.endNotStated,
+    rent_not_stated: terms.rentNotStated,
+  }
+}
+
+/** `{terms, reason, version}`; `reason` only when given, `version` always and unchanged. */
+export function saveTermsBody(terms: Terms, reason: string | null, version: string): Record<string, unknown> {
+  const body: Record<string, unknown> = { terms: termsBody(terms), version }
+  if (reason !== null) {
+    body['reason'] = reason
   }
   return body
 }
@@ -300,4 +484,17 @@ export const realAdminPort: AdminPort = {
       body: { login_name: name },
     })
   },
+  listTerms: (cursor, signal) =>
+    request(`/admin/terms?${pageQuery(cursor)}`, pageOf(parseTermsQueueItem), withSignal(signal)),
+  getTerms: (contractId, signal): Promise<ApiResult<ContractTerms>> =>
+    isContractId(contractId)
+      ? request(`/admin/contracts/${contractId}/terms`, parseContractTerms, withSignal(signal))
+      : NOT_FOUND,
+  saveTerms: (contractId, terms, reason, version): Promise<ApiResult<true>> =>
+    isContractId(contractId)
+      ? request(`/admin/contracts/${contractId}/terms`, done, {
+          method: 'PUT',
+          body: saveTermsBody(terms, reason, version),
+        })
+      : NOT_FOUND,
 }
