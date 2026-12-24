@@ -276,7 +276,7 @@ export function isIsoDate(value: unknown): value is string {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
-/** A Hijri day written `YYYY-MM-DD` (month 1 to 12, day 1 to 30). */
+/** A Hijri day written `YYYY-MM-DD`: year 1300 to 1599, month 1 to 12, day 1 to 30 (the server's rule). */
 export function isHijriDate(value: unknown): value is string {
   if (!isString(value)) {
     return false
@@ -285,8 +285,8 @@ export function isHijriDate(value: unknown): value is string {
   if (match === null) {
     return false
   }
-  const [month, day] = [Number(match[2]), Number(match[3])]
-  return month >= 1 && month <= 12 && day >= 1 && day <= 30
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  return year >= 1300 && year <= 1599 && month >= 1 && month <= 12 && day >= 1 && day <= 30
 }
 
 /** 0 or more, at most two decimals. */
