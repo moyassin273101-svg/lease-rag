@@ -50,5 +50,6 @@
   `scripts/ci/ingest_smoke.sh` does) and deletes it afterwards. Local fresh stack: 30 passed,
   7 skipped (agentic/password specs that need other settings), test 11 and the 3 terms tests ran.
   Hijri check aligned to the server (years 1300 to 1599).
-- Open: E2E against the real API after #68 merges (confirm, correct with a reason, 409, not
-  stated); then ready for review.
+- Round 5 (2026-12-24): #69 was merged at e67f6d2, before round 4 was pushed; round 4 goes in
+  a follow-up PR. `dbSetup.ts` now refuses unless `E2E_DB_SETUP=1` and `E2E_COMPOSE_ARGS` names
+  the project `lease-rag-e2e`, and deletes only the rows it created (ID and number).

@@ -332,7 +332,7 @@ test('11. admin confirms city, number and terms of a waiting contract in one req
   const pending = (await (await page.request.get('/api/admin/pending?limit=20')).json()) as { items: unknown[] }
   if (pending.items.length === 0) {
     // The seed's waiting contract was used by an earlier run on this stack.
-    expect(dbSetupAllowed(), 'no contract waits on this stack: use a fresh stack or set E2E_DB_SETUP=1').toBe(true)
+    expect(dbSetupAllowed(), 'no contract waits on this stack: use a fresh stack, or E2E_DB_SETUP=1 with E2E_COMPOSE_ARGS="-p lease-rag-e2e ..."').toBe(true)
     created = createWaitingContract(`DOC-E2E-${RUN}`)
   }
   try {
