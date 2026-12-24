@@ -68,7 +68,15 @@ class Field:
 _NUMBER = r"([A-Za-z]{1,4}-?\d{3,12}|\d{3,12})"
 _DATE = r"(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})"
 _LINE_REST = r"([^\n:]{2,120}?)\s*$"
-_DATE_LINE = r"([^\n]{0,120})"
+# The rest of a date line, up to the next date label: the date of another label later on the
+# line is never taken for this one (review of #68).
+_NOT_A_LABEL = r"(?:(?!" + _f("تاريخ") + r")[^\n])"
+_DATE_LINE = "(" + _NOT_A_LABEL + "{0,120})"
+# The same, and the line after it when that line starts with «الموافق»: a scan may break the
+# line between the Gregorian date and the Hijri one.
+_DATE_LINE_AND_EQUIVALENT = (
+    "(" + _NOT_A_LABEL + r"{0,120}(?:\n[ \t]*" + _f("الموافق") + _NOT_A_LABEL + "{0,60})?)"
+)
 _DATE_RE: Final = re.compile(_DATE)
 # After a date label: one word and the colon (the colon may be on the next line), or, when a
 # scan lost the colon, at most a few non-digit characters and then the date itself, so the date
@@ -87,8 +95,17 @@ _RULES: Final = (
     # م"): the whole line is read and the first date of the right calendar is taken.
     ("start_date_gregorian", _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE, "gregorian"),
     ("end_date_gregorian", _f("تاريخ نهاية") + _DATE_LABEL_REST + _DATE_LINE, "gregorian"),
-    ("start_date_hijri", _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE, "hijri"),
-    ("start_date_hijri", _f("الموافق") + r"\s*" + _DATE, "hijri"),
+    (
+        "start_date_hijri",
+        _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE_AND_EQUIVALENT,
+        "hijri",
+    ),
+    # P-21: the Hijri end date is confirmed with the other terms when the document has it.
+    (
+        "end_date_hijri",
+        _f("تاريخ نهاية") + _DATE_LABEL_REST + _DATE_LINE_AND_EQUIVALENT,
+        "hijri",
+    ),
     (
         "annual_rent",
         _f("قيمة الإيجار") + r"[^:\n]{0,20}:\s*(\d{1,3}(?:[,٬]\d{3})+|\d{3,9})",

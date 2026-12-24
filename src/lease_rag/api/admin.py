@@ -1,4 +1,5 @@
-"""Administration: the confirmation queue, versions that need attention, cities and users.
+"""Administration: the confirmation queue, contract terms, versions that need attention,
+cities and users.
 
 Every route declares its permission; the ``authz`` function behind a change checks it again,
 validates, and writes the audit row (who, when, old and new values). Nothing in a request names
@@ -15,8 +16,9 @@ permissions, never by a role name (role names in the user list are display data)
 import base64
 import binascii
 import datetime
+from decimal import Decimal
 from http import HTTPStatus
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -56,9 +58,24 @@ _CONFLICTS: Final = frozenset(
         "login_name_taken",
         # authz.link_renewal (0027)
         "not_confirmed",
+        # authz.confirm_contract_terms (0033): the terms changed, or were read again, since the
+        # administrator loaded them.
+        "stale",
         "already_links",
         "already_renewed",
         "cycle",
+    }
+)
+# Refused values. authz.confirm_contract_terms (0033): the terms themselves, and a changed
+# confirmed value without a reason. The response does not say which.
+_INVALID: Final = frozenset(
+    {
+        "invalid_argument",
+        "invalid_terms",
+        "invalid_dates",
+        "invalid_rent",
+        "terms_incomplete",
+        "reason_required",
     }
 )
 
@@ -72,6 +89,7 @@ _Name = Annotated[
     ),
 ]
 _ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function")
+_TERMS = Depends(require_permission(Permission.CONTRACT_CONFIRM_TERMS), scope="function")
 _CITIES = Depends(require_permission(Permission.CITY_MANAGE), scope="function")
 _USER_MANAGE = Depends(require_permission(Permission.USER_MANAGE), scope="function")
 _USERS = Depends(
@@ -114,6 +132,127 @@ class PendingListOut(BaseModel):
     next_cursor: str | None
 
 
+_Hijri = Annotated[
+    str, StringConstraints(pattern=r"^1[3-5][0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|30)$")
+]
+_MIN_YEAR: Final = 1950
+_MAX_YEAR: Final = 2100
+
+
+class TermsIn(BaseModel):
+    """The terms an administrator confirms (P-21, OPEN-26). An end date or a rent is either
+    given or explicitly marked as not stated in the contract: never silently empty."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: datetime.date
+    end_date: datetime.date | None
+    annual_rent: Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=2)] | None
+    # Hijri dates as YYYY-MM-DD, when the document has them.
+    start_hijri: _Hijri | None = None
+    end_hijri: _Hijri | None = None
+    end_not_stated: StrictBool
+    rent_not_stated: StrictBool
+
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        if not _MIN_YEAR <= self.start_date.year <= _MAX_YEAR:
+            raise ValueError("start date out of range")
+        if self.end_date is not None and (
+            self.end_date < self.start_date or self.end_date.year > _MAX_YEAR
+        ):
+            raise ValueError("end date out of range")
+        if (self.end_date is None) != self.end_not_stated:
+            raise ValueError("an end date or its mark, not both")
+        if (self.annual_rent is None) != self.rent_not_stated:
+            raise ValueError("a rent or its mark, not both")
+        return self
+
+    def row(self) -> store.Terms:
+        return store.Terms(
+            start_date=self.start_date,
+            end_date=self.end_date,
+            annual_rent=self.annual_rent,
+            start_hijri=self.start_hijri,
+            end_hijri=self.end_hijri,
+            end_not_stated=self.end_not_stated,
+            rent_not_stated=self.rent_not_stated,
+        )
+
+
+_Reason = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=3, max_length=300, pattern=r"^[^\x00-\x1f\x7f]+$"
+    ),
+]
+
+
+# The token of GET /admin/contracts/{id}/terms, sent back unchanged.
+_Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+class TermsUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    terms: TermsIn
+    # What the administrator saw: refused with 409 when the terms were confirmed by someone
+    # else, or the document was read again, since.
+    version: _Version
+    # Required when a confirmed value changes (OPEN-26, decision 1); stored in the audit row.
+    reason: _Reason | None = None
+
+
+class TermsOut(BaseModel):
+    start_date: datetime.date
+    end_date: datetime.date | None
+    annual_rent: float | None
+    start_hijri: str | None
+    end_hijri: str | None
+    end_not_stated: bool
+    rent_not_stated: bool
+
+
+class ReadingOut(BaseModel):
+    # A value as read from the current document version, and the page to show beside it.
+    value: str
+    page: int
+    confidence: float
+
+
+class ReadingsOut(BaseModel):
+    start_date: ReadingOut | None
+    end_date: ReadingOut | None
+    annual_rent: ReadingOut | None
+    start_hijri: ReadingOut | None
+    end_hijri: ReadingOut | None
+
+
+class ContractTermsOut(BaseModel):
+    contract_number: str
+    # Null until an administrator confirmed the terms.
+    confirmed: TermsOut | None
+    confirmed_at: datetime.datetime | None
+    # A later processing read a value that differs from the confirmed one; the confirmed
+    # value stays in effect until an administrator decides.
+    needs_review: bool
+    readings: ReadingsOut
+    # Opaque; send it back with the confirmation of what is shown here.
+    version: str
+
+
+class TermsQueueOut(BaseModel):
+    id: UUID
+    contract_number: str
+    city: CityOut
+    state: Literal["unconfirmed", "needs_review"]
+
+
+class TermsQueueListOut(BaseModel):
+    items: list[TermsQueueOut]
+    next_cursor: str | None
+
+
 class ConfirmIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -141,6 +280,17 @@ class ConfirmIn(BaseModel):
     # parsed by the route, so a value that is not a UUID is not a 422 with details: review of
     # #26); a conflict: a neutral 409.
     renews_contract_id: str | None = None
+    # The terms (P-21). Without them the contract is confirmed as before and waits in the terms
+    # queue; its dates stay marked as unconfirmed.
+    terms: TermsIn | None = None
+    # Required with ``terms``: the ``version`` of GET /admin/contracts/{id}/terms.
+    terms_version: _Version | None = None
+
+    @model_validator(mode="after")
+    def _terms_with_their_version(self) -> Self:
+        if (self.terms is None) != (self.terms_version is None):
+            raise ValueError("terms and terms_version go together")
+        return self
 
 
 class AttentionOut(BaseModel):
@@ -266,7 +416,7 @@ def _refusal(result: str) -> JSONResponse | None:
     kind, _, reason = result.partition(":")
     if kind == "denied" or reason == "self":
         return error_response(HTTPStatus.FORBIDDEN)
-    if reason == "invalid_argument":
+    if reason in _INVALID:
         return error_response(HTTPStatus.UNPROCESSABLE_ENTITY)
     if reason in _CONFLICTS:
         # Neutral: nothing about the other contract or city, readable by the caller or not.
@@ -351,8 +501,119 @@ async def confirm_pending_contract(
     renews = None if body.renews_contract_id is None else _uuid(body.renews_contract_id)
     if parsed is None or (body.renews_contract_id is not None and renews is None):
         raise HTTPException(HTTPStatus.NOT_FOUND)
-    result = await store.confirm_contract(
-        context.tx, parsed, body.city_id, body.contract_number, renews
+    if body.terms is None or body.terms_version is None:
+        result = await store.confirm_contract(
+            context.tx, parsed, body.city_id, body.contract_number, renews
+        )
+    else:
+        result = await store.confirm_contract_with_terms(
+            context.tx,
+            parsed,
+            body.city_id,
+            body.contract_number,
+            renews,
+            body.terms.row(),
+            body.terms_version,
+        )
+    return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------- contract terms
+@router.get("/admin/terms")
+async def list_terms_queue(
+    context: Annotated[RequestContext, _TERMS],
+    limit: _Limit = DEFAULT_PAGE_SIZE,
+    cursor: _Cursor = None,
+) -> TermsQueueListOut:
+    """Contracts with a confirmed number whose terms are not confirmed, or that a later
+    processing put up for review. One contract at a time: there is no bulk confirmation."""
+    rows = await store.list_terms_queue(context.tx, _decode_cursor(cursor), limit + 1)
+    page = rows[:limit]
+    await store.audit_terms_queue(context.tx, page)
+    return TermsQueueListOut(
+        items=[
+            TermsQueueOut(
+                id=row.id,
+                contract_number=row.contract_number,
+                city=_city(row.city),
+                state="unconfirmed" if row.state == "unconfirmed" else "needs_review",
+            )
+            for row in page
+        ],
+        next_cursor=_encode_cursor(page[-1].confirmed_number_at, page[-1].id)
+        if len(rows) > limit
+        else None,
+    )
+
+
+def _reading(row: store.ReadingRow | None) -> ReadingOut | None:
+    if row is None:
+        return None
+    return ReadingOut(value=row.value, page=row.page, confidence=row.confidence)
+
+
+@router.get("/admin/contracts/{contract_id}/terms")
+async def get_contract_terms(
+    contract_id: str, context: Annotated[RequestContext, _TERMS]
+) -> ContractTermsOut:
+    """The confirmed terms of one contract and what the current version's extraction read,
+    with page numbers, for a waiting contract as well as a confirmed one."""
+    parsed = _uuid(contract_id)
+    held = context.principal.permissions
+    row = (
+        None
+        if parsed is None
+        else await store.get_terms(
+            context.tx,
+            parsed,
+            assign_city=Permission.CONTRACT_ASSIGN_CITY in held,
+            archive=Permission.CONTRACT_ARCHIVE in held,
+        )
+    )
+    if row is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    terms = row.confirmed
+    return ContractTermsOut(
+        contract_number=row.contract_number,
+        confirmed=None
+        if terms is None
+        else TermsOut(
+            start_date=terms.start_date,
+            end_date=terms.end_date,
+            annual_rent=None if terms.annual_rent is None else float(terms.annual_rent),
+            start_hijri=terms.start_hijri,
+            end_hijri=terms.end_hijri,
+            end_not_stated=terms.end_not_stated,
+            rent_not_stated=terms.rent_not_stated,
+        ),
+        confirmed_at=row.confirmed_at,
+        needs_review=row.needs_review,
+        version=row.version,
+        readings=ReadingsOut(
+            start_date=_reading(row.readings.get("start_date")),
+            end_date=_reading(row.readings.get("end_date")),
+            annual_rent=_reading(row.readings.get("annual_rent")),
+            start_hijri=_reading(row.readings.get("start_hijri")),
+            end_hijri=_reading(row.readings.get("end_hijri")),
+        ),
+    )
+
+
+@router.put(
+    "/admin/contracts/{contract_id}/terms",
+    status_code=HTTPStatus.NO_CONTENT,
+    response_model=None,
+)
+async def confirm_contract_terms(
+    contract_id: str, body: TermsUpdateIn, context: Annotated[RequestContext, _TERMS]
+) -> Response:
+    """Confirm or correct the terms of a contract whose number is confirmed. Changing a
+    confirmed value needs a reason; old and new values are audited."""
+    parsed = _uuid(contract_id)
+    if parsed is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    result = await store.confirm_terms(
+        context.tx, parsed, body.terms.row(), body.reason, body.version
     )
     return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
 

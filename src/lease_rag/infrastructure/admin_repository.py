@@ -8,7 +8,9 @@ permission again, validates, and writes the audit row. Those functions answer ``
 """
 
 import datetime
+import json
 from dataclasses import dataclass
+from decimal import Decimal
 from uuid import UUID
 
 from lease_rag.domain.permissions import Permission
@@ -38,6 +40,52 @@ class PendingRow:
     page_count: int
     suggestion: SuggestionRow | None
     number_reading: NumberReadingRow | None
+
+
+@dataclass(frozen=True)
+class Terms:
+    """A contract's terms as an administrator confirms them (P-21). Hijri dates: YYYY-MM-DD."""
+
+    start_date: datetime.date
+    end_date: datetime.date | None
+    annual_rent: Decimal | None
+    start_hijri: str | None
+    end_hijri: str | None
+    end_not_stated: bool
+    rent_not_stated: bool
+
+
+@dataclass(frozen=True)
+class ReadingRow:
+    """A value as extraction read it from the current version, with the page it is on."""
+
+    value: str
+    page: int
+    confidence: float
+
+
+@dataclass(frozen=True)
+class ContractTermsRow:
+    contract_number: str
+    # None until an administrator confirmed the terms.
+    confirmed: Terms | None
+    confirmed_at: datetime.datetime | None
+    needs_review: bool
+    # Opaque: the state shown (current run, last confirmation); sent back with a confirmation.
+    version: str
+    # By name: start_date, end_date, annual_rent, start_hijri, end_hijri.
+    readings: dict[str, ReadingRow]
+
+
+@dataclass(frozen=True)
+class TermsQueueRow:
+    id: UUID
+    contract_number: str
+    city: CityRow
+    confirmed_number_at: datetime.datetime
+    # "unconfirmed" or "needs_review".
+    state: str
+    own_access: bool
 
 
 @dataclass(frozen=True)
@@ -168,6 +216,102 @@ _VERSIONS = (
 )
 
 
+# P-21. needs_review (OPEN-26, decision 4), written out in both statements (c is the contract):
+# the terms are confirmed, the current version was extracted by another run than the one they
+# were confirmed against, and that run read a value that differs from the confirmed one. A
+# value the run did not read is not a different value. The confirmed values stay in effect.
+# Under RLS: none for a contract the caller cannot read.
+# The queue: contracts with a confirmed number whose terms are not confirmed or need review,
+# oldest confirmation of the number first ($4: user, own_access as above; a contract with a
+# confirmed number is never in the reserved city).
+_TERMS_QUEUE = (
+    "SELECT q.* FROM ("
+    " SELECT c.id, c.contract_number, c.number_confirmed_at, c.terms_confirmed_at, "
+    " ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
+    " (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $4)) "
+    "   AS own_access, "
+    " (c.terms_confirmed_at IS NOT NULL AND EXISTS ("
+    "   SELECT 1 FROM app.contract_documents d JOIN app.contract_fields x "
+    "     ON x.document_id = d.id AND x.extraction_run_id = d.current_run_id "
+    "   WHERE d.contract_id = c.id AND d.is_current "
+    "     AND d.current_run_id IS DISTINCT FROM c.terms_confirmed_run_id "
+    "     AND CASE x.field_name "
+    "       WHEN 'start_date_gregorian' "
+    "         THEN x.value_text IS DISTINCT FROM to_char(c.effective_from, 'YYYY-MM-DD') "
+    "       WHEN 'end_date_gregorian' "
+    "         THEN x.value_text IS DISTINCT FROM to_char(c.effective_to, 'YYYY-MM-DD') "
+    "       WHEN 'start_date_hijri' THEN x.value_text IS DISTINCT FROM c.start_hijri "
+    "       WHEN 'end_date_hijri' THEN x.value_text IS DISTINCT FROM c.end_hijri "
+    "       WHEN 'annual_rent' THEN CASE "
+    "         WHEN x.value_text ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$' "
+    "         THEN x.value_text::numeric IS DISTINCT FROM c.annual_rent ELSE false END "
+    "       ELSE false END)) AS needs_review "
+    " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
+    " WHERE c.number_confirmed_at IS NOT NULL AND NOT c.archived) q "
+    "WHERE (q.terms_confirmed_at IS NULL OR q.needs_review) "
+    "AND ($1::timestamptz IS NULL OR (q.number_confirmed_at, q.id) > ($1, $2::uuid)) "
+    "ORDER BY q.number_confirmed_at, q.id LIMIT $3"
+)
+# One contract's terms ($2: user, $3: assign_city, $4: archive, own_access as _VERSIONS).
+_TERMS = (
+    "SELECT c.contract_number, c.effective_from, c.effective_to, c.annual_rent, c.start_hijri, "
+    "c.end_hijri, c.end_not_stated, c.rent_not_stated, c.terms_confirmed_at, "
+    "authz.terms_version(c.id) AS version, "
+    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $2) "
+    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $3::boolean))) "
+    " OR (c.archived AND $4::boolean)) AS own_access, "
+    "(c.terms_confirmed_at IS NOT NULL AND EXISTS ("
+    "  SELECT 1 FROM app.contract_documents d JOIN app.contract_fields x "
+    "    ON x.document_id = d.id AND x.extraction_run_id = d.current_run_id "
+    "  WHERE d.contract_id = c.id AND d.is_current "
+    "    AND d.current_run_id IS DISTINCT FROM c.terms_confirmed_run_id "
+    "    AND CASE x.field_name "
+    "      WHEN 'start_date_gregorian' "
+    "        THEN x.value_text IS DISTINCT FROM to_char(c.effective_from, 'YYYY-MM-DD') "
+    "      WHEN 'end_date_gregorian' "
+    "        THEN x.value_text IS DISTINCT FROM to_char(c.effective_to, 'YYYY-MM-DD') "
+    "      WHEN 'start_date_hijri' THEN x.value_text IS DISTINCT FROM c.start_hijri "
+    "      WHEN 'end_date_hijri' THEN x.value_text IS DISTINCT FROM c.end_hijri "
+    "      WHEN 'annual_rent' THEN CASE "
+    "        WHEN x.value_text ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$' "
+    "        THEN x.value_text::numeric IS DISTINCT FROM c.annual_rent ELSE false END "
+    "      ELSE false END)) AS needs_review, "
+    # What the current run read for the terms: the best reading of each field, with its page,
+    # for the administrator to compare with the document. No other contract text is read. In
+    # this statement, not a second one: the token, the review flag and the readings are then of
+    # one snapshot, also when a reprocessing ends meanwhile (review of #68).
+    "COALESCE((SELECT jsonb_agg(jsonb_build_object("
+    "  'field', r.field_name, 'value', r.value_text, "
+    "  'page', r.page_number, 'confidence', r.confidence)) "
+    " FROM (SELECT DISTINCT ON (x.field_name) "
+    "              x.field_name, x.value_text, x.page_number, x.confidence "
+    "       FROM app.contract_fields x "
+    "       JOIN app.contract_documents d ON d.id = x.document_id "
+    "        AND d.is_current AND d.current_run_id = x.extraction_run_id "
+    "       WHERE x.contract_id = c.id AND x.field_name = ANY ($5::text[]) "
+    "       ORDER BY x.field_name, x.confidence DESC, x.page_number, x.char_start, x.id"
+    "      ) r), '[]'::jsonb)::text AS readings "
+    "FROM app.contracts c WHERE c.id = $1"
+)
+_AUDIT_TERMS = (
+    "INSERT INTO app.audit_log "
+    "  (actor_user_id, action, outcome, reason_code, target_type, target_id, detail) "
+    "SELECT $1, 'contract.read', 'ok', 'read_all', 'contract', t.id::text, "
+    "       jsonb_build_object('operation', 'terms') "
+    "FROM unnest($2::uuid[]) AS t(id)"
+)
+# Field name of a reading -> its name among the terms.
+_TERM_FIELDS = {
+    "start_date_gregorian": "start_date",
+    "end_date_gregorian": "end_date",
+    "annual_rent": "annual_rent",
+    "start_date_hijri": "start_hijri",
+    "end_date_hijri": "end_hijri",
+}
+
+
 async def list_pending(
     tx: UserTransaction, after: tuple[datetime.datetime, UUID] | None, limit: int
 ) -> list[PendingRow]:
@@ -281,6 +425,127 @@ async def confirm_contract(
         renews_contract_id,
     )
     return linked
+
+
+def _terms_json(terms: Terms) -> str:
+    """The object the authz functions take: every key, dates as ISO text, the rent a number."""
+    rent = terms.annual_rent
+    return json.dumps(
+        {
+            "start_date": terms.start_date.isoformat(),
+            "end_date": None if terms.end_date is None else terms.end_date.isoformat(),
+            # Two decimals at most and below 10^12 (validated by the route): exact as a float.
+            "annual_rent": None if rent is None else float(rent),
+            "start_hijri": terms.start_hijri,
+            "end_hijri": terms.end_hijri,
+            "end_not_stated": terms.end_not_stated,
+            "rent_not_stated": terms.rent_not_stated,
+        }
+    )
+
+
+async def confirm_contract_with_terms(
+    tx: UserTransaction,
+    contract_id: UUID,
+    city_id: UUID,
+    contract_number: str,
+    renews_contract_id: UUID | None,
+    terms: Terms,
+    version: str,
+) -> str:
+    """Confirm a waiting contract's city, number, optional renewal link and terms: all or
+    nothing (authz.confirm_contract_with_terms, 0033). ``version``: the token of the readings
+    the administrator saw; a stale one is refused."""
+    result: str = await tx.fetchval(
+        "SELECT authz.confirm_contract_with_terms($1, $2, $3, $4, $5::jsonb, $6)",
+        contract_id,
+        city_id,
+        contract_number,
+        renews_contract_id,
+        _terms_json(terms),
+        version,
+    )
+    return result
+
+
+async def confirm_terms(
+    tx: UserTransaction, contract_id: UUID, terms: Terms, reason: str | None, version: str
+) -> str:
+    """Confirm or correct the terms of a contract whose number is confirmed
+    (authz.confirm_contract_terms, 0033)."""
+    result: str = await tx.fetchval(
+        "SELECT authz.confirm_contract_terms($1, $2::jsonb, $3, $4)",
+        contract_id,
+        _terms_json(terms),
+        reason,
+        version,
+    )
+    return result
+
+
+async def list_terms_queue(
+    tx: UserTransaction, after: tuple[datetime.datetime, UUID] | None, limit: int
+) -> list[TermsQueueRow]:
+    """Confirmed contracts whose terms wait for an administrator, after the given position."""
+    when, last = (None, None) if after is None else after
+    rows = await tx.fetch(_TERMS_QUEUE, when, last, limit, tx.user_id)
+    return [
+        TermsQueueRow(
+            id=row["id"],
+            contract_number=row["contract_number"],
+            city=CityRow(row["city_id"], row["city_code"], row["city_name"], row["city_name_ar"]),
+            confirmed_number_at=row["number_confirmed_at"],
+            state="unconfirmed" if row["terms_confirmed_at"] is None else "needs_review",
+            own_access=bool(row["own_access"]),
+        )
+        for row in rows
+    ]
+
+
+async def audit_terms_queue(tx: UserTransaction, rows: list[TermsQueueRow]) -> None:
+    """Audit the returned rows that only contract:read_all let the caller read (OPEN-16)."""
+    ids = sorted({row.id for row in rows if not row.own_access})
+    if ids:
+        await tx.execute(_AUDIT_TERMS, tx.user_id, ids)
+
+
+async def get_terms(
+    tx: UserTransaction, contract_id: UUID, *, assign_city: bool, archive: bool
+) -> ContractTermsRow | None:
+    """The confirmed terms of one contract and what the current run read; None when the
+    caller cannot read the contract, whatever the reason."""
+    row = await tx.fetchrow(
+        _TERMS, contract_id, tx.user_id, assign_city, archive, list(_TERM_FIELDS)
+    )
+    if row is None:
+        return None
+    if not row["own_access"]:
+        await tx.execute(_AUDIT_TERMS, tx.user_id, [contract_id])
+    readings = json.loads(row["readings"])
+    confirmed = None
+    if row["terms_confirmed_at"] is not None:
+        confirmed = Terms(
+            start_date=row["effective_from"],
+            end_date=row["effective_to"],
+            annual_rent=row["annual_rent"],
+            start_hijri=row["start_hijri"],
+            end_hijri=row["end_hijri"],
+            end_not_stated=bool(row["end_not_stated"]),
+            rent_not_stated=bool(row["rent_not_stated"]),
+        )
+    return ContractTermsRow(
+        contract_number=row["contract_number"],
+        confirmed=confirmed,
+        confirmed_at=row["terms_confirmed_at"],
+        needs_review=bool(row["needs_review"]),
+        version=row["version"],
+        readings={
+            _TERM_FIELDS[reading["field"]]: ReadingRow(
+                reading["value"], int(reading["page"]), float(reading["confidence"])
+            )
+            for reading in readings
+        },
+    )
 
 
 async def list_active_cities(tx: UserTransaction) -> list[CityRow]:
