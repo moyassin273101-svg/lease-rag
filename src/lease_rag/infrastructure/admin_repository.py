@@ -53,6 +53,10 @@ class Terms:
     end_hijri: str | None
     end_not_stated: bool
     rent_not_stated: bool
+    # P-22. names_showroom: the confirmation names the showroom (None then clears it); without
+    # it the contract's showroom name stays as it is.
+    showroom_name: str | None = None
+    names_showroom: bool = False
 
 
 @dataclass(frozen=True)
@@ -75,6 +79,9 @@ class ContractTermsRow:
     version: str
     # By name: start_date, end_date, annual_rent, start_hijri, end_hijri.
     readings: dict[str, ReadingRow]
+    # P-22: the contract's showroom name, and the one the current version's file name suggests.
+    showroom_name: str | None = None
+    showroom_suggested: str | None = None
 
 
 @dataclass(frozen=True)
@@ -245,7 +252,18 @@ _TERMS_QUEUE = (
     "       WHEN 'annual_rent' THEN CASE "
     "         WHEN x.value_text ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$' "
     "         THEN x.value_text::numeric IS DISTINCT FROM c.annual_rent ELSE false END "
-    "       ELSE false END)) AS needs_review "
+    "       ELSE false END) "
+    # P-22 (OPEN-27, 3): a version that arrived after the confirmation under another file
+    # name. The confirmed name stays; the contract asks for review until someone decides.
+    "  OR c.terms_confirmed_at IS NOT NULL AND EXISTS ("
+    "   SELECT 1 FROM app.contract_documents d "
+    "   WHERE d.contract_id = c.id AND d.is_current "
+    "     AND d.created_at > c.terms_confirmed_at AND d.showroom_suggested IS NOT NULL "
+    "     AND d.showroom_suggested IS DISTINCT FROM c.showroom_name "
+    "     AND d.showroom_suggested IS DISTINCT FROM ("
+    "       SELECT p.showroom_suggested FROM app.contract_documents p "
+    "       WHERE p.contract_id = c.id AND p.created_at <= c.terms_confirmed_at "
+    "       ORDER BY p.version DESC LIMIT 1))) AS needs_review "
     " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     " WHERE c.number_confirmed_at IS NOT NULL AND NOT c.archived) q "
     "WHERE (q.terms_confirmed_at IS NULL OR q.needs_review) "
@@ -277,7 +295,20 @@ _TERMS = (
     "      WHEN 'annual_rent' THEN CASE "
     "        WHEN x.value_text ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$' "
     "        THEN x.value_text::numeric IS DISTINCT FROM c.annual_rent ELSE false END "
-    "      ELSE false END)) AS needs_review, "
+    "      ELSE false END) "
+    # The showroom rule of the queue above, word for word.
+    " OR c.terms_confirmed_at IS NOT NULL AND EXISTS ("
+    "  SELECT 1 FROM app.contract_documents d "
+    "  WHERE d.contract_id = c.id AND d.is_current "
+    "    AND d.created_at > c.terms_confirmed_at AND d.showroom_suggested IS NOT NULL "
+    "    AND d.showroom_suggested IS DISTINCT FROM c.showroom_name "
+    "    AND d.showroom_suggested IS DISTINCT FROM ("
+    "      SELECT p.showroom_suggested FROM app.contract_documents p "
+    "      WHERE p.contract_id = c.id AND p.created_at <= c.terms_confirmed_at "
+    "      ORDER BY p.version DESC LIMIT 1))) AS needs_review, "
+    "c.showroom_name, "
+    "(SELECT d.showroom_suggested FROM app.contract_documents d "
+    " WHERE d.contract_id = c.id AND d.is_current) AS showroom_suggested, "
     # What the current run read for the terms: the best reading of each field, with its page,
     # for the administrator to compare with the document. No other contract text is read. In
     # this statement, not a second one: the token, the review flag and the readings are then of
@@ -440,6 +471,8 @@ def _terms_json(terms: Terms) -> str:
             "end_hijri": terms.end_hijri,
             "end_not_stated": terms.end_not_stated,
             "rent_not_stated": terms.rent_not_stated,
+            # Present only when the confirmation names the showroom (0034).
+            **({"showroom_name": terms.showroom_name} if terms.names_showroom else {}),
         }
     )
 
@@ -545,6 +578,8 @@ async def get_terms(
             )
             for reading in readings
         },
+        showroom_name=row["showroom_name"],
+        showroom_suggested=row["showroom_suggested"],
     )
 
 

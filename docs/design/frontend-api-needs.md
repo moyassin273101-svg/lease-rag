@@ -229,6 +229,40 @@ end date confirmed as not stated is `null` with `unconfirmed: []`.
 To ship together later (not built, needs the frontend parser change in the same release):
 `unconfirmed` on chat `results` rows, and `needs_review` on the contracts list.
 
+### Showroom name (P-22, backend built; migration 0034)
+
+The file name of a contract's PDF suggests its showroom name. An administrator confirms or
+corrects it with the terms; until then the suggestion is shown as unconfirmed.
+
+- `GET /api/contracts` and `GET /api/contracts/{id}`: new key `showroom_name` (text or `null`).
+  `unconfirmed` may now also contain `"showroom_name"`: the name shown is what the file name
+  suggests and no person confirmed it. After the terms are confirmed, `showroom_name` is the
+  confirmed name (or `null` when the administrator set none) and is never in `unconfirmed`.
+  **Built in the same PR on the frontend:** the contracts parser accepts the key and the new
+  `unconfirmed` name, and the list and the contract page show the name with the existing mark.
+- `GET /api/admin/contracts/{id}/terms`: new top-level key
+  `showroom: {"name": text or null, "suggested": text or null}`. `name` is the contract's
+  showroom name; `suggested` is what the current version's file name suggests. **The terms
+  screen (#69) must accept this key** and offer one text field, prefilled with `name`, or with
+  `suggested` when `name` is `null`.
+- The terms object in `PUT …/terms` and in `terms` of `POST /api/admin/pending/{id}/confirm`
+  takes one more, optional key `showroom_name`: text (1 to 120 characters) sets the name,
+  `null` clears it, and a body without the key leaves the name as it is (so a client that does
+  not know the key changes nothing). The server normalizes the text (NFC, single spaces, no
+  tatweel) and answers `422` for a control or format character (line breaks, bidirectional
+  marks, zero-width characters) or a path separator. A changed showroom name alone needs no
+  `reason`. `confirmed` in the `GET` answer does not contain the key; read `showroom.name`.
+- `needs_review` and the `needs_review` state of `GET /api/admin/terms` are also set when a
+  new version of the document arrived after the confirmation under another file name. The
+  confirmed name stays in effect; the screen shows `showroom.name` beside
+  `showroom.suggested` and the administrator confirms again (keeping or changing the name).
+- Chat: the tools take a `showroom` filter and the rows the model reads name the showroom.
+  The `results` event is unchanged: no new key on rows, and `filters` never echoes the typed
+  showroom text.
+- Not built: no showroom on the pending list (`GET /api/admin/pending`); the terms `GET`
+  works for a waiting contract and carries it. No list of showrooms and no autocomplete
+  (OPEN-27 decision 1).
+
 ### Used by the frontend (P-19F)
 
 The admin screens call these routes through `src/api/admin.ts`; the typed mock is used only by a

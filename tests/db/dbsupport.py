@@ -344,6 +344,8 @@ class Owner:
                     "annual_rent = NULL, start_hijri = NULL, end_hijri = NULL, "
                     "end_not_stated = false, rent_not_stated = false, terms_confirmed_at = NULL, "
                     "terms_confirmed_by = NULL, terms_confirmed_run_id = NULL, "
+                    # The showroom name (P-22, 0034).
+                    "showroom_name = NULL, "
                     "number_confirmed_by = NULL, "
                     "number_confirmed_at = CASE WHEN $7 THEN coalesce(number_confirmed_at, now()) "
                     "END WHERE id = $1",

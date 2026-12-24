@@ -636,6 +636,7 @@ def test_the_terms_of_a_contract_show_the_readings_with_their_pages(
             "start_hijri": {"value": "1445-08-20", "page": 1, "confidence": 0.9},
             "end_hijri": None,
         },
+        "showroom": {"name": None, "suggested": None},
     }
     assert put(client, CONTRACT, {"terms": terms()}).status_code == 204
     body = client.get(f"/admin/contracts/{CONTRACT}/terms").json()
