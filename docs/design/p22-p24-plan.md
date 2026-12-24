@@ -325,6 +325,12 @@ their state, no content; see "Upload is asynchronous");
 `GET /admin/contracts`; `GET /contracts` gains the showroom name. Granting and revoking the
 uploader role uses the existing user management endpoints.
 
+The exact contract (fields, codes, filters) is in `docs/design/frontend-api-needs.md`,
+"Contracts access and upload (P-23)" (Architect decisions, 2026-12-24). Where it differs
+from this part it holds: `city_id` is sent for `new` only (a version or renewal uses the
+target's city); a duplicate of the caller's own upload answers `200` with it, any other
+duplicate becomes `rejected: duplicate`; the reader list has no `needs_review`.
+
 ### Threats
 
 | Threat | Control |
