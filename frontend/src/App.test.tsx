@@ -41,6 +41,7 @@ function contract(number: string, city = RIYADH, status = 'active') {
     status,
     effective_from: '2024-01-01',
     effective_to: '2024-12-31',
+    unconfirmed: [],
     city,
   }
 }
@@ -403,6 +404,22 @@ describe('signed-in user', () => {
     expect(await screen.findByText('لا توجد عقود متاحة لك.')).toBeInTheDocument()
     expect(screen.getByText('لا توجد مدن مسندة إليك.')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('marks an unconfirmed date in the contracts list, and only that one', async () => {
+    stubApi({
+      ...SIGNED_IN,
+      [CONTRACTS]: json({
+        items: [{ ...contract('SYN-0001'), unconfirmed: ['effective_from', 'effective_to'] }, contract('SYN-0004')],
+        next_cursor: null,
+      }),
+    })
+    render(<App />)
+    const rows = within(await screen.findByRole('table')).getAllByRole('row').slice(1)
+    expect(rows[0]).toHaveTextContent(
+      '١ يناير ٢٠٢٤ (مستخرج آليًا — غير مؤكد) – ٣١ ديسمبر ٢٠٢٤ (مستخرج آليًا — غير مؤكد)',
+    )
+    expect(rows[1]).not.toHaveTextContent('غير مؤكد')
   })
 
   it('shows «كل المدن» in the header for a user with contract:read_all', async () => {
