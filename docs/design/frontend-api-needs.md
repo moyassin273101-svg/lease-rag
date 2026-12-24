@@ -167,6 +167,57 @@ Also new:
   page_count, state}]}`, newest first; `state` is `current`, `previous` (label «نسخة سابقة»),
   `pending` or `needs_attention`.
 
+### Contract terms — dates and rent confirmed by an administrator (P-21, backend built)
+
+For the frontend agent. Permission for all of these: `contract:confirm_terms` (administrators).
+Nothing here changes a shape the frontend already parses.
+
+The terms object, used in every body and response below:
+
+```json
+{"start_date": "2024-03-01", "end_date": "2026-02-28", "annual_rent": 120000.5,
+ "start_hijri": "1445-08-20", "end_hijri": null,
+ "end_not_stated": false, "rent_not_stated": false}
+```
+
+- `start_date` is required. `end_date` and `annual_rent` are a value or `null`; `null` is
+  accepted only with its mark (`end_not_stated` / `rent_not_stated`: «غير مذكور في العقد»), and a
+  value only without it. Both marks are required booleans.
+- Dates are `YYYY-MM-DD`; Hijri dates too (optional, `null` when the document has none).
+  `annual_rent` is a number with at most two decimals, `0` or more.
+
+Routes:
+
+- `GET /api/admin/terms` (`limit`, `cursor`): `{items: [{id, contract_number, city, state}],
+  next_cursor}`. Contracts with a confirmed number whose terms wait for an administrator.
+  `state` is `unconfirmed` (never confirmed) or `needs_review` («يحتاج مراجعة»: a later
+  processing read a value that differs from the confirmed one). No bulk action: one contract
+  at a time.
+- `GET /api/admin/contracts/{id}/terms`: `{contract_number, confirmed, confirmed_at,
+  needs_review, readings}`. `confirmed` is the terms object or `null`. `readings` has the keys
+  `start_date`, `end_date`, `annual_rent`, `start_hijri`, `end_hijri`, each `{value, page,
+  confidence}` or `null`: what the current version's extraction read and the page to show
+  beside it (the existing page panel, §6). `value` is text as read (dates `YYYY-MM-DD`, the
+  rent digits only). Works for a waiting contract too, to prefill the first confirmation.
+- `PUT /api/admin/contracts/{id}/terms`, body `{terms, reason}`: `204`. For a contract whose
+  number is confirmed. `reason` (3 to 300 characters) is required when a confirmed value
+  changes, optional otherwise (first confirmation, or keeping the values after a review).
+- `POST /api/admin/pending/{id}/confirm` accepts `terms` beside `city_id`, `contract_number`
+  and `renews_contract_id`: city, number, link and terms are confirmed together or not at all.
+  `terms` is optional for now and becomes required once the frontend sends it.
+
+Errors: `422` for a malformed body, terms that are not acceptable, or a change without a
+reason (the body does not say which; the form knows the confirmed values); `404` for an
+unknown, unreadable or malformed contract ID; `409` on `PUT` for a contract that still waits
+for its city and number; `403` without the permission.
+
+Effect on what the frontend already shows: once the terms are confirmed, `effective_from` /
+`effective_to` of `GET /api/contracts` are the confirmed values and `unconfirmed` is `[]`; an
+end date confirmed as not stated is `null` with `unconfirmed: []`.
+
+To ship together later (not built, needs the frontend parser change in the same release):
+`unconfirmed` on chat `results` rows, and `needs_review` on the contracts list.
+
 ### Used by the frontend (P-19F)
 
 The admin screens call these routes through `src/api/admin.ts`; the typed mock is used only by a

@@ -284,3 +284,13 @@ def test_a_longer_word_does_not_count_as_a_second_city() -> None:
     one = suggest_city([(1, "موقع العقار: جدة، شارع الرياضيين")], CITIES)
     assert one is not None
     assert one.city_id == "c-jeddah"
+
+
+def test_the_hijri_end_date_is_read_beside_the_gregorian_one() -> None:
+    """P-21: the administrator confirms the Hijri end date when the document has it."""
+    pages = [(1, "تاريخ نهاية العقد: 2027/08/10 م الموافق 1449/03/07 هـ")]
+    found = {f.name: f.value for f in extract_fields(pages)}
+    assert found["end_date_gregorian"] == "2027-08-10"
+    assert found["end_date_hijri"] == "1449-03-07"
+    only_gregorian = extract_fields([(1, "تاريخ نهاية العقد: 2027/08/10 م")])
+    assert {f.name for f in only_gregorian} == {"end_date_gregorian"}
