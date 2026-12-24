@@ -61,6 +61,8 @@ export interface AppliedFilters {
 export type ChatResult = ChatResultBody & { readonly filters: AppliedFilters | null }
 
 type ChatResultBody =
+  /** A passage search limited to a city: no rows, only the applied filters. */
+  | { readonly tool: 'search_passages'; readonly rows: readonly [] }
   | { readonly tool: 'list_contracts'; readonly rows: readonly ResultRow[] }
   | {
       readonly tool: 'count_contracts'

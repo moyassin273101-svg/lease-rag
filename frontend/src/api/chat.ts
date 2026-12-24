@@ -238,7 +238,10 @@ export function parseResults(data: unknown): ChatResult | null {
     return null
   }
   const tool = data['tool']
-  const keys = tool === 'list_contracts' ? ['tool', 'rows'] : ['tool', 'rows', 'summary']
+  const keys =
+    tool === 'list_contracts' || tool === 'search_passages'
+      ? ['tool', 'rows']
+      : ['tool', 'rows', 'summary']
   // F-135: the server's applied filters, shown read-only above the result.
   let filters: AppliedFilters | null = null
   if (Object.hasOwn(data, 'filters')) {
@@ -265,6 +268,10 @@ export function parseResults(data: unknown): ChatResult | null {
   }
   if (tool === 'list_contracts') {
     return { tool, rows, filters }
+  }
+  if (tool === 'search_passages') {
+    // Sent only for a search limited to a city: the applied filters, never rows.
+    return rows.length === 0 && filters !== null ? { tool, rows: [], filters } : null
   }
   const summary = data['summary']
   if (!isRecord(summary)) {
