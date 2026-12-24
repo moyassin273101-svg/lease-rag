@@ -143,3 +143,24 @@ administrator confirms the terms again (keeping or changing them).
 2. API (pending items, confirm, terms list, terms update, `needs_review`, `unconfirmed` with
    rent) and loader call; frontend-api-needs.md updated for the frontend agent.
 3. Chat rows `unconfirmed` and the model text, together with the frontend parser change.
+
+## As built (PR `feat/p21-confirm-terms`, migration 0033)
+
+Built in one PR (migration, functions, API, read side). Where it differs from the plan above:
+
+| Plan | As built | Why |
+|---|---|---|
+| The loader calls `authz.flag_terms_review`; a stored flag | No stored flag and no loader call. The row keeps the extraction run the terms were confirmed against (`terms_confirmed_run_id`); "needs review" is derived at read time: the current run is another one and it read a value that differs from the confirmed one | The loader gets no new privilege and cannot forget the call; a reprocessing that reads the same values flags nothing. A value the new run did not read is not a difference |
+| `POST /admin/pending/{id}/confirm` requires the terms | `terms` is optional for now. Without it the contract is confirmed as before, its dates stay `unconfirmed`, and it waits in `GET /admin/terms` | The current frontend sends no terms; making it required would break the confirmation screen on the day this merges. To be made required when the frontend sends terms |
+| `GET /admin/pending` items gain the extracted terms | New `GET /admin/contracts/{id}/terms` (confirmed terms and the readings with page numbers), for waiting and confirmed contracts alike | The frontend parser of the pending list accepts exact keys only; a new key would drop every row |
+| `needs_review` on the contracts list and page; `unconfirmed` gains `annual_rent` | Not in this PR. `needs_review` is on `GET /admin/contracts/{id}/terms` and as `state` in `GET /admin/terms` | Same exact-keys parser on the contracts list; the contracts API returns no rent (OPEN-28: readers do not see it) |
+| Chat `results` rows gain `unconfirmed` | Not in this PR (build order step 3) | Needs the frontend parser change in the same release |
+| The audit row holds old, new and extracted values | Old and new values and the reason. Not the extracted values | The function would need to read `app.contract_fields`; the definer has no access to that table and none was added (rule 12). The extracted values stay in `contract_fields` with their run |
+| `contract:assign_city` alone may confirm (was "still open") | Decided (OPEN-26, 6): `authz.confirm_contract` also requires `contract:confirm_terms` | — |
+| (not in the plan) | A version token: `GET …/terms` returns `version` (opaque, over the current extraction run and the last confirmation, from `authz.terms_version`); `PUT …/terms` and the first confirmation with terms must send it; the function compares it under the row lock and refuses a stale one (`409`). The run recorded as confirmed is the run the token was checked against | Architect review of #68: without it a reprocessing that ended between loading and sending was recorded as reviewed (decision 4 broken), and two administrators could overwrite each other |
+
+Also built: the Hijri end date is extracted (`end_date_hijri`), so decision 5 has a reading to
+show; the rent sub-query of the chat facts reads the current run only.
+
+Not built, still needed before F-139 can close: the frontend screen (page beside the values,
+decision 3), `terms` required on the first confirmation, the chat rows' `unconfirmed` mark.
