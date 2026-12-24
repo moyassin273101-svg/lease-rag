@@ -232,6 +232,9 @@ async def audit(
 # reprocessing keeps the fields of earlier runs). Read under RLS: the fields follow the
 # contract's policy.
 # from_unconfirmed / to_unconfirmed: the date shown is an extracted one that no person verified.
+# Confirmed terms (P-21, 0033): once an administrator confirmed the terms
+# (c.terms_confirmed_at), only the row's values count: the extracted dates are not read at all,
+# so an end date confirmed as "not stated" stays empty and nothing is marked unconfirmed.
 # Written out in each statement (c is the contract).
 # status is derived, never stored (OPEN-24): renewed when a contract with a confirmed number
 # renews this one (authz.is_renewed answers that also when the caller cannot read the renewing
@@ -265,6 +268,7 @@ _LIST_CONTRACTS = (
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
     "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
+    "    AND c.terms_confirmed_at IS NULL "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
     "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
@@ -272,6 +276,7 @@ _LIST_CONTRACTS = (
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
     "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
+    "    AND c.terms_confirmed_at IS NULL "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
     "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
@@ -321,6 +326,7 @@ _GET_CONTRACT = (
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
     "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
+    "    AND c.terms_confirmed_at IS NULL "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
     "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
@@ -328,6 +334,7 @@ _GET_CONTRACT = (
     "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
     "    AND ef.extraction_run_id = ed.current_run_id "
     "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
+    "    AND c.terms_confirmed_at IS NULL "
     "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
     "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
@@ -745,6 +752,8 @@ async def set_password(
 # One statement: the matching rows (sorted by $14 among fixed CASE branches, unknown values by
 # number; at most $13) and, as window aggregates computed before the LIMIT, the count and rent
 # totals over EVERY matching row.
+# The rent is the confirmed one (c.annual_rent, empty when confirmed as "not stated") once the
+# terms are confirmed (P-21); before that, the rent extracted by the current run.
 _FACTS = (
     "WITH f AS ("
     " SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
@@ -756,13 +765,15 @@ _FACTS = (
     "  (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $11) "
     "   OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $12::boolean)) "
     "    AS own_access, "
+    "  CASE WHEN c.terms_confirmed_at IS NOT NULL THEN c.annual_rent ELSE "
     "  (SELECT substring(translate(replace(replace(cf.value_text, ',', ''), '٬', ''), "
     "                              '٠١٢٣٤٥٦٧٨٩', '0123456789') "
     "                    FROM '[0-9]+(?:\\.[0-9]+)?')::numeric "
     "   FROM app.contract_fields cf JOIN app.contract_documents d "
     "     ON d.id = cf.document_id AND d.is_current "
+    "     AND cf.extraction_run_id = d.current_run_id "
     "   WHERE cf.contract_id = c.id AND cf.field_name = 'annual_rent' "
-    "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS annual_rent, "
+    "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) END AS annual_rent, "
     "  (SELECT cf.value_text FROM app.contract_fields cf JOIN app.contract_documents d "
     "     ON d.id = cf.document_id AND d.is_current "
     "   WHERE cf.contract_id = c.id AND cf.field_name = 'lessee_name' "
@@ -776,12 +787,14 @@ _FACTS = (
     "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
     "     AND ef.extraction_run_id = ed.current_run_id "
     "   WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
+    "     AND c.terms_confirmed_at IS NULL "
     "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
     " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
     "     AND ef.extraction_run_id = ed.current_run_id "
     "   WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
+    "     AND c.terms_confirmed_at IS NULL "
     "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
     "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
     " WHERE NOT c.archived"

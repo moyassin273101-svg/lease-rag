@@ -67,6 +67,11 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
 - Moving a contract between cities: **only** `authz.move_contract(contract_id, target_city_id)`.
   It checks `contract:change_city` for the actor, rejects inactive actors and unknown cities, and
   audits in the same transaction. `lease_app` has no `UPDATE` on `contracts.city_id`.
+- Contract terms (start date, end date, annual rent, Hijri dates; P-21, F-139): **only**
+  `authz.confirm_contract_terms` and `authz.confirm_contract_with_terms`
+  (`contract:confirm_terms`, administrators). `lease_app` and the loader have no `UPDATE` on
+  those columns. An extracted value is never written to them by itself; once the terms are
+  confirmed, reads use the row only.
 - Renewal links: **only** `authz.link_renewal` (`contract:assign_city`, F-120), after a user confirms a
   suggestion; the actor must be able to access both contracts (ADR-0006).
 - Re-processing: **only** `authz.request_reprocess` (`contract:reprocess`), audited; it opens an

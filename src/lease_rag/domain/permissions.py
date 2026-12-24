@@ -15,6 +15,7 @@ class Permission(StrEnum):
     CONTRACT_READ = "contract:read"
     CONTRACT_READ_ALL = "contract:read_all"
     CONTRACT_ASSIGN_CITY = "contract:assign_city"
+    CONTRACT_CONFIRM_TERMS = "contract:confirm_terms"
     CONTRACT_CHANGE_CITY = "contract:change_city"
     CONTRACT_ARCHIVE = "contract:archive"
     CONTRACT_REPROCESS = "contract:reprocess"

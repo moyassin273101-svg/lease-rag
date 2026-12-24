@@ -340,6 +340,10 @@ class Owner:
                     # may also change what a contract renews and when it starts and ends.
                     "contract_number = $5, renews_contract_id = $6, effective_to = $8, "
                     "effective_from = $9, "
+                    # Confirmed terms (P-21, 0033).
+                    "annual_rent = NULL, start_hijri = NULL, end_hijri = NULL, "
+                    "end_not_stated = false, rent_not_stated = false, terms_confirmed_at = NULL, "
+                    "terms_confirmed_by = NULL, terms_confirmed_run_id = NULL, "
                     "number_confirmed_by = NULL, "
                     "number_confirmed_at = CASE WHEN $7 THEN coalesce(number_confirmed_at, now()) "
                     "END WHERE id = $1",

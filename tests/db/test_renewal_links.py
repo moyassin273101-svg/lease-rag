@@ -173,7 +173,10 @@ def test_a_refused_link_confirms_nothing(
 
 
 def test_a_target_the_caller_cannot_read_is_404(client: TestClient, owner: Owner) -> None:
-    only_permissions(owner, "city_a", "contract:read", "contract:assign_city")
+    # The first confirmation also needs contract:confirm_terms (0033, OPEN-26 decision 6).
+    only_permissions(
+        owner, "city_a", "contract:read", "contract:assign_city", "contract:confirm_terms"
+    )
     login(client, "city_a")
     assert confirm(client, contract_id("SYN-0006")).status_code == 404  # Dammam
     assert still_waiting(owner)
