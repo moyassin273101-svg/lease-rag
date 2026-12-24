@@ -1,6 +1,6 @@
 // Shared pieces of the admin screens: loading through the admin port, the messages for refused
 // requests, and the confirmation step for actions that take something away.
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import type { ApiResult } from '../../api/client'
 import { MockBadge } from '../../components/MockBadge'
@@ -152,7 +152,10 @@ export function failureText(result: Failure, texts: FailureTexts = {}): string {
  */
 export function DoneNotice({ message, round }: { message: string | null; round: number }) {
   const ref = useRef<HTMLParagraphElement>(null)
-  useEffect(() => {
+  // A layout effect: focus moves in the same commit that removes the button that had it, so it
+  // never rests on the page in between (a passive effect runs in a later task; a test, or a
+  // keyboard user, could meet focus on <body> there).
+  useLayoutEffect(() => {
     if (round > 0) {
       ref.current?.focus()
     }
@@ -182,7 +185,8 @@ interface ConfirmStepProps {
 export function useFocusReturn<E extends HTMLElement>(idle: boolean) {
   const container = useRef<E>(null)
   const opener = useRef<string | null>(null)
-  useEffect(() => {
+  // In the commit that renders the idle row again (see DoneNotice for why not a passive effect).
+  useLayoutEffect(() => {
     if (!idle || opener.current === null) {
       return
     }
@@ -213,7 +217,8 @@ export function useFocusReturn<E extends HTMLElement>(idle: boolean) {
 export function ConfirmStep({ question, confirmLabel, onConfirm, onCancel }: ConfirmStepProps) {
   const questionId = useId()
   const confirmRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
+  // In the commit that shows the step, so focus never rests on the removed opener.
+  useLayoutEffect(() => {
     confirmRef.current?.focus()
   }, [])
   return (

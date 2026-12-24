@@ -496,11 +496,23 @@ describe('cities', () => {
     expect(calls(fetchMock)).not.toContain(PATCH_RIYADH)
 
     fireEvent.click(screen.getByRole('button', { name: 'إيقاف مدينة الرياض' }))
+    // Focus when the message first enters the DOM: a MutationObserver callback runs right after
+    // that commit, before any passive effect. Focus must already be on the message there (it is
+    // moved in the same commit), never on <body> for a while.
+    const focusAtInsert: (Element | null)[] = []
+    const observer = new MutationObserver(() => {
+      if (screen.queryByText('أُوقفت مدينة الرياض.') !== null && focusAtInsert.length === 0) {
+        focusAtInsert.push(document.activeElement)
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإيقاف' }))
-    expect(await screen.findByText('أُوقفت مدينة الرياض.')).toBeInTheDocument()
+    const notice = await screen.findByText('أُوقفت مدينة الرياض.')
+    observer.disconnect()
     expect(bodyOf(fetchMock, PATCH_RIYADH)).toEqual({ is_active: false })
     // The row is rebuilt by the reload: focus goes to the outcome message, not to the page.
-    expect(screen.getByText('أُوقفت مدينة الرياض.')).toHaveFocus()
+    expect(focusAtInsert).toEqual([notice])
+    expect(notice).toHaveFocus()
   })
 
   it('the confirmation step keeps focus inside and returns it to its button on cancel', async () => {
