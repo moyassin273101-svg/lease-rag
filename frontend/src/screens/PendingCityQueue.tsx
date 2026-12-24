@@ -13,10 +13,12 @@ import {
   useAdminData,
 } from './admin/common'
 import {
+  PAGES_NOT_READY,
   PagePanel,
   TermsFields,
   checkDraft,
   draftFrom,
+  firstPage,
   type Draft,
   type DraftErrors,
 } from './admin/terms'
@@ -96,6 +98,8 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
   // The second step: the contract's terms, loaded from GET terms. A contract is never confirmed
   // from this screen without them (P-21).
   const [step, setStep] = useState<TermsStep | null>(null)
+  // The page shown beside the terms: the first reading's page until one is chosen.
+  const [page, setPage] = useState<number | null>(null)
   const termsHeadingRef = useRef<HTMLHeadingElement>(null)
 
   /** City, number and link as typed, checked first so a typo costs no request. */
@@ -188,6 +192,11 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
     setBusy(false)
     if (result.kind === 'unauthorized') {
       onSessionEnded()
+      return
+    }
+    if (result.kind === 'conflict' && result.code === 'no_page_images') {
+      // Not a stale form: the terms are not reloaded and nothing is resent.
+      setProblem(PAGES_NOT_READY)
       return
     }
     setProblem(
@@ -344,6 +353,7 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                     draft={step.draft}
                     errors={step.errors}
                     withReason={false}
+                    onShowPage={setPage}
                     onChange={(change) => {
                       setStep((current) =>
                         current === null ? current : { ...current, draft: { ...current.draft, ...change } },
@@ -354,7 +364,14 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                     تأكيد العقد مع الشروط
                   </button>
                 </form>
-                <PagePanel terms={step.terms} />
+                <PagePanel
+                  port={port}
+                  contractId={contract.id}
+                  page={page ?? firstPage(step.terms)}
+                  onPage={setPage}
+                  pageCount={contract.pageCount}
+                  onSessionEnded={onSessionEnded}
+                />
               </div>
             </section>
           </td>

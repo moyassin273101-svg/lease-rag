@@ -9,3 +9,6 @@ declare module 'node:child_process' {
     options: { readonly cwd: string; readonly input: string; readonly stdio: readonly string[] },
   ): unknown
 }
+
+// Node's Buffer, for a mocked binary answer (route.fulfill takes a Buffer, not a Uint8Array).
+declare const Buffer: { from(data: string, encoding: 'base64'): never }

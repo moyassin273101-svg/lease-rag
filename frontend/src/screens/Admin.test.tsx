@@ -7,7 +7,9 @@ import {
   empty,
   json,
   jsonResponse,
+  png,
   stubApi,
+  stubObjectUrls,
   urlOf,
   type Handler,
   type Routes,
@@ -26,6 +28,7 @@ const USERS = 'GET /api/admin/users'
 const CONTRACT_ID = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'
 const CONFIRM = `POST /api/admin/pending/${CONTRACT_ID}/confirm`
 const PENDING_TERMS_GET = `GET /api/admin/contracts/${CONTRACT_ID}/terms`
+const PAGE_IMAGE = (n: number) => `GET /api/contracts/${CONTRACT_ID}/pages/${String(n)}/image`
 const TERMS_VERSION = 'pendingversionpendingversion0001'
 const PENDING_TERMS = {
   contract_number: 'DOC-0001',
@@ -159,6 +162,8 @@ function open(path: string) {
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/admin')
+  // jsdom has no object URLs; the terms step shows a page picture.
+  stubObjectUrls()
 })
 
 afterEach(() => {
@@ -219,6 +224,8 @@ describe('pending confirmation queue', () => {
       [PENDING]: json({ items: [PENDING_ITEM], next_cursor: null }),
       [CITIES]: json({ items: [RIYADH, JEDDAH] }),
       [PENDING_TERMS_GET]: json(PENDING_TERMS),
+      [PAGE_IMAGE(1)]: png(),
+      [PAGE_IMAGE(2)]: png(),
       ...extra,
     })
   }
@@ -355,16 +362,44 @@ describe('pending confirmation queue', () => {
     })
   })
 
-  it('loads the terms for the contract, prefills them, and says the page image is not available yet', async () => {
+  it('loads the terms for the contract, prefills them, and shows the picture of the first reading\'s page', async () => {
     const fetchMock = stubApi(pendingRoutes())
     open('/admin/pending')
     await confirmWith('SYN-2002', false)
     expect(await screen.findByLabelText('تاريخ البداية (ميلادي)')).toHaveValue('2025-01-01')
     expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('48000')
-    expect(screen.getByRole('complementary', { name: 'صفحات العقد' })).toHaveTextContent('صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد')
-    expect(calls(fetchMock).some((call) => call.includes('/pages/'))).toBe(false)
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    expect(await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })).toBeInTheDocument()
+    expect(panel).toHaveTextContent('الصفحة ١ من ١٢')
+    expect(calls(fetchMock).filter((call) => call.includes('/pages/'))).toEqual([PAGE_IMAGE(1)])
     expect(calls(fetchMock)).toContain(PENDING_TERMS_GET)
     expect(calls(fetchMock)).not.toContain(CONFIRM)
+  })
+
+  it('«الصفحة التالية» stops at the last page of the document', async () => {
+    stubApi(pendingRoutes({ [PENDING]: json({ items: [{ ...PENDING_ITEM, page_count: 2 }], next_cursor: null }) }))
+    open('/admin/pending')
+    await confirmWith('SYN-2002', false)
+    const panel = await screen.findByRole('complementary', { name: 'صفحات العقد' })
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة التالية' }))
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ٢ من العقد' })
+    expect(within(panel).getByRole('button', { name: 'الصفحة التالية' })).toBeDisabled()
+  })
+
+  it('409 no_page_images says the pages are not ready, reloads nothing and resends nothing', async () => {
+    const fetchMock = stubApi(
+      pendingRoutes({
+        [CONFIRM]: json({ error: { code: 'no_page_images', message: 'x', request_id: 'r3' } }, 409),
+      }),
+    )
+    open('/admin/pending')
+    await confirmWith('SYN-2002')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('صور صفحات هذا العقد غير جاهزة بعد')
+    expect(alert).not.toHaveTextContent('أُعيد تحميل الشروط')
+    expect(calls(fetchMock).filter((call) => call === PENDING_TERMS_GET)).toHaveLength(1)
+    expect(calls(fetchMock).filter((call) => call === CONFIRM)).toHaveLength(1)
   })
 
   it('never confirms without the terms: no terms permission, no confirmation', async () => {

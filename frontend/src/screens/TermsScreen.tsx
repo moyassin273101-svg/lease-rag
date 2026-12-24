@@ -11,10 +11,12 @@ import type { AdminPort, ContractTerms, Page, TermsQueueItem } from '../ports/ad
 import { AdminLoadStatus, DoneNotice, SampleBadge, failureText, useAdminData } from './admin/common'
 import {
   NEEDS_REVIEW,
+  PAGES_NOT_READY,
   PagePanel,
   TermsFields,
   checkDraft,
   draftFrom,
+  firstPage,
   type Draft,
   type DraftErrors,
 } from './admin/terms'
@@ -64,6 +66,8 @@ function TermsEditor({
   const [errors, setErrors] = useState<DraftErrors>({})
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // The page shown beside the form: the first reading's page until one is chosen.
+  const [page, setPage] = useState<number | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
@@ -116,6 +120,9 @@ function TermsEditor({
       onSaved(`حُفظت شروط العقد ${terms.contractNumber}.`)
     } else if (result.kind === 'unauthorized') {
       onSessionEnded()
+    } else if (result.kind === 'conflict' && result.code === 'no_page_images') {
+      // Not a stale form: reloading would not help, so nothing is reloaded or resent.
+      setProblem(PAGES_NOT_READY)
     } else {
       setProblem(failureText(result, SAVE_TEXTS))
       if (result.kind === 'conflict') {
@@ -159,6 +166,7 @@ function TermsEditor({
               draft={draft}
               errors={errors}
               withReason
+              onShowPage={setPage}
               onChange={(change) => {
                 setDraft((current) => (current === null ? current : { ...current, ...change }))
               }}
@@ -167,7 +175,14 @@ function TermsEditor({
               {terms.confirmed === null ? 'تأكيد الشروط' : 'حفظ'}
             </button>
           </form>
-          <PagePanel terms={terms} />
+          <PagePanel
+            port={port}
+            contractId={item.id}
+            page={page ?? firstPage(terms)}
+            onPage={setPage}
+            pageCount={null}
+            onSessionEnded={onSessionEnded}
+          />
         </div>
       )}
     </section>
