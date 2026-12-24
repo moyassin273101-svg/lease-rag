@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { App } from '../App'
-import { parseContractTerms, parseTerms, saveTermsBody } from '../api/admin'
+import { isHijriDate, parseContractTerms, parseTerms, saveTermsBody } from '../api/admin'
 import { calls, empty, json, stubApi, urlOf, type Routes } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
@@ -124,6 +124,26 @@ describe('terms queue and permission', () => {
 })
 
 describe('terms editor', () => {
+  it('opens a contract from a link (?contract=), also a confirmed one, and saves with its number', async () => {
+    const fetchMock = stubApi(routes({ [PUT_REVIEW]: empty(204) }))
+    window.history.replaceState(null, '', `/admin/terms?contract=${REVIEW_ID}`)
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /شروط العقد SYN-5002/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5002.')).toBeInTheDocument()
+    expect(calls(fetchMock)).toContain(PUT_REVIEW)
+    expect(window.location.search).toBe('')
+  })
+
+  it('ignores a malformed contract link', async () => {
+    const fetchMock = stubApi(routes())
+    window.history.replaceState(null, '', '/admin/terms?contract=not-an-id')
+    render(<App />)
+    await screen.findByRole('table', { name: 'العقود بانتظار تأكيد الشروط' })
+    expect(screen.queryByRole('heading', { name: /شروط العقد/ })).not.toBeInTheDocument()
+    expect(calls(fetchMock).some((call) => call.includes('not-an-id'))).toBe(false)
+  })
+
   it('prefills from the readings, shows the page number of each reading, and fetches no page', async () => {
     const fetchMock = stubApi(routes())
     await openContract('SYN-5001')
@@ -289,6 +309,12 @@ describe('terms editor', () => {
 })
 
 describe('terms parsers', () => {
+  it('accepts Hijri years 1300 to 1599 only, as the server does', () => {
+    expect(isHijriDate('1446-07-01')).toBe(true)
+    expect(isHijriDate('1299-01-01')).toBe(false)
+    expect(isHijriDate('1600-01-01')).toBe(false)
+  })
+
   it.each([
     ['null end without its mark', { ...CONFIRMED_TERMS, end_not_stated: false }],
     ['a value with its mark', { ...CONFIRMED_TERMS, end_date: '2025-01-01' }],
