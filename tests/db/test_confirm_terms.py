@@ -4,6 +4,7 @@ Seed: SYN-0003 and SYN-0005 have a confirmed number and no confirmed terms; SYN-
 Dammam; SYN-0009 waits for its city and number; SYN-0010 is archived. Synthetic data only."""
 
 import asyncio
+import contextlib
 import datetime
 import json
 from decimal import Decimal
@@ -12,7 +13,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from concurrency import Call, interleave
+from concurrency import Call, begin, blocked_on_lock, connections, interleave
 from dbsupport import (
     ORIGIN,
     Owner,
@@ -483,6 +484,48 @@ def test_two_confirmations_at_once_do_not_both_win(
     assert result.second_waited
     assert (result.first, result.second) == ("ok", "rejected:stale")
     assert row(owner, CONTRACT)["annual_rent"] == Decimal("120000.50")
+
+
+RENEWAL_LOCK: Final = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('contract.link_renewal'))"
+)
+ROW_LOCKS: Final = (
+    "SELECT count(*) FROM pg_catalog.pg_locks "
+    "WHERE pid = $1 AND granted AND locktype = 'relation' "
+    "  AND relation = 'app.contracts'::regclass AND mode = 'RowShareLock'"
+)
+
+
+async def _behind_the_renewal_lock(token: str) -> tuple[bool, int, str]:
+    """A confirmation with terms and a renewal link, started while another transaction holds
+    the links' advisory lock: (it waited, row locks it held on app.contracts then, its answer)."""
+    async with contextlib.AsyncExitStack() as stack:
+        holder, caller, observer = await connections(stack, "app", 3)
+        held = await begin(holder, None)
+        await holder.execute(RENEWAL_LOCK)
+        mine = await begin(caller, ADMIN)
+        arguments = (PENDING, city_id("RIYADH"), "SYN-9009", CONTRACT, json.dumps(TERMS), token)
+        pending = asyncio.ensure_future(caller.fetchval(WITH_TERMS, *arguments))
+        waited = await blocked_on_lock(observer, caller.get_server_pid(), pending)
+        row_locks = await observer.fetchval(ROW_LOCKS, caller.get_server_pid())
+        await held.commit()
+        answer = await pending
+        await mine.rollback()
+        return waited, int(row_locks), str(answer)
+
+
+def test_a_renewal_with_terms_takes_the_links_lock_before_the_row(
+    loop: asyncio.AbstractEventLoop, app_sql: Sql
+) -> None:
+    """The order of authz.confirm_renewal (advisory lock, then rows): while it waits for the
+    advisory lock it holds no row lock, so the two paths cannot wait for each other (review of
+    #68)."""
+    waited, row_locks, answer = loop.run_until_complete(
+        _behind_the_renewal_lock(version(app_sql, PENDING))
+    )
+    assert waited
+    assert row_locks == 0
+    assert answer == "ok"
 
 
 def test_a_reprocessing_after_the_terms_were_loaded_makes_the_token_stale(

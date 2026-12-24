@@ -294,3 +294,24 @@ def test_the_hijri_end_date_is_read_beside_the_gregorian_one() -> None:
     assert found["end_date_hijri"] == "1449-03-07"
     only_gregorian = extract_fields([(1, "تاريخ نهاية العقد: 2027/08/10 م")])
     assert {f.name for f in only_gregorian} == {"end_date_gregorian"}
+
+
+def test_the_hijri_end_date_is_read_from_the_line_after_the_gregorian_one() -> None:
+    """A scan may break the line before «الموافق» (review of #68)."""
+    pages = [(1, "تاريخ نهاية العقد: 2027/08/10 م\nالموافق 1449/03/07 هـ\nقيمة الإيجار")]
+    found = {f.name: f.value for f in extract_fields(pages)}
+    assert found["end_date_gregorian"] == "2027-08-10"
+    assert found["end_date_hijri"] == "1449-03-07"
+    # Only a line that starts with «الموافق» continues the end date.
+    other = [(1, "تاريخ نهاية العقد: 2027/08/10 م\nحرر في 1449/03/07 هـ")]
+    assert "end_date_hijri" not in {f.name for f in extract_fields(other)}
+
+
+def test_a_date_line_stops_at_the_next_date_label() -> None:
+    """The start date on the same line is never taken for an end date that is not stated."""
+    line = "تاريخ نهاية العقد: غير محدد؛ تاريخ بداية العقد: 1445/08/20 هـ الموافق 2024/03/01 م"
+    found = {f.name: f.value for f in extract_fields([(1, line)])}
+    assert "end_date_hijri" not in found
+    assert "end_date_gregorian" not in found
+    assert found["start_date_gregorian"] == "2024-03-01"
+    assert found["start_date_hijri"] == "1445-08-20"

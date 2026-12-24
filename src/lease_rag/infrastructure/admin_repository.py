@@ -277,18 +277,23 @@ _TERMS = (
     "      WHEN 'annual_rent' THEN CASE "
     "        WHEN x.value_text ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$' "
     "        THEN x.value_text::numeric IS DISTINCT FROM c.annual_rent ELSE false END "
-    "      ELSE false END)) AS needs_review "
+    "      ELSE false END)) AS needs_review, "
+    # What the current run read for the terms: the best reading of each field, with its page,
+    # for the administrator to compare with the document. No other contract text is read. In
+    # this statement, not a second one: the token, the review flag and the readings are then of
+    # one snapshot, also when a reprocessing ends meanwhile (review of #68).
+    "COALESCE((SELECT jsonb_agg(jsonb_build_object("
+    "  'field', r.field_name, 'value', r.value_text, "
+    "  'page', r.page_number, 'confidence', r.confidence)) "
+    " FROM (SELECT DISTINCT ON (x.field_name) "
+    "              x.field_name, x.value_text, x.page_number, x.confidence "
+    "       FROM app.contract_fields x "
+    "       JOIN app.contract_documents d ON d.id = x.document_id "
+    "        AND d.is_current AND d.current_run_id = x.extraction_run_id "
+    "       WHERE x.contract_id = c.id AND x.field_name = ANY ($5::text[]) "
+    "       ORDER BY x.field_name, x.confidence DESC, x.page_number, x.char_start, x.id"
+    "      ) r), '[]'::jsonb)::text AS readings "
     "FROM app.contracts c WHERE c.id = $1"
-)
-# What the current run read for the terms: the best reading of each field, with its page, for
-# the administrator to compare with the document. No other contract text is read.
-_TERMS_READINGS = (
-    "SELECT DISTINCT ON (x.field_name) x.field_name, x.value_text, x.page_number, x.confidence "
-    "FROM app.contract_fields x "
-    "JOIN app.contract_documents d ON d.id = x.document_id "
-    " AND d.is_current AND d.current_run_id = x.extraction_run_id "
-    "WHERE x.contract_id = $1 AND x.field_name = ANY ($2::text[]) "
-    "ORDER BY x.field_name, x.confidence DESC, x.page_number, x.char_start, x.id"
 )
 _AUDIT_TERMS = (
     "INSERT INTO app.audit_log "
@@ -509,12 +514,14 @@ async def get_terms(
 ) -> ContractTermsRow | None:
     """The confirmed terms of one contract and what the current run read; None when the
     caller cannot read the contract, whatever the reason."""
-    row = await tx.fetchrow(_TERMS, contract_id, tx.user_id, assign_city, archive)
+    row = await tx.fetchrow(
+        _TERMS, contract_id, tx.user_id, assign_city, archive, list(_TERM_FIELDS)
+    )
     if row is None:
         return None
     if not row["own_access"]:
         await tx.execute(_AUDIT_TERMS, tx.user_id, [contract_id])
-    readings = await tx.fetch(_TERMS_READINGS, contract_id, list(_TERM_FIELDS))
+    readings = json.loads(row["readings"])
     confirmed = None
     if row["terms_confirmed_at"] is not None:
         confirmed = Terms(
@@ -533,8 +540,8 @@ async def get_terms(
         needs_review=bool(row["needs_review"]),
         version=row["version"],
         readings={
-            _TERM_FIELDS[reading["field_name"]]: ReadingRow(
-                reading["value_text"], int(reading["page_number"]), float(reading["confidence"])
+            _TERM_FIELDS[reading["field"]]: ReadingRow(
+                reading["value"], int(reading["page"]), float(reading["confidence"])
             )
             for reading in readings
         },

@@ -46,3 +46,19 @@
   and two interleaved connections where the second waits for the row lock); the document was
   read again in between (confirmed contract and first confirmation). The token of an
   unreadable contract is NULL, as for a missing one.
+
+### Review of #68 after the merge of `main` — 2026-12-24
+- `main` merged after #61, #66 and #67 (no conflict). Three CodeRabbit threads, each checked
+  against the code and fixed:
+  - `authz.confirm_contract_with_terms` locked the contract row before the links' advisory
+    lock; `authz.confirm_renewal` takes them the other way round, so the two could wait for each
+    other. With a renewal link the advisory lock now comes first. Test:
+    `test_a_renewal_with_terms_takes_the_links_lock_before_the_row`.
+  - `get_terms` read the token and the readings in two statements, so a reprocessing ending
+    between them gave the token of one run with the readings of the next (shown only; a write
+    was refused as stale). The readings are now a column of the same statement. No race test:
+    the existing readings test covers the statement.
+  - Date rules: a date line now stops at the next «تاريخ» label (an end date that is not stated
+    no longer takes the start date of the same line; this applies to the Gregorian and Hijri
+    start and end rules), and the Hijri end date is also read from a following line that starts
+    with «الموافق». Two unit tests.

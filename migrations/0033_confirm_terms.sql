@@ -335,6 +335,11 @@ BEGIN
     IF v_problem IS NOT NULL THEN
         RETURN authz._reject(c_action, v_problem, 'contract', p_contract_id::text);
     END IF;
+    -- With a renewal link: the links' advisory lock before the row lock, the order of
+    -- authz.confirm_renewal (0027), so that the two paths cannot wait for each other.
+    IF p_renews_contract_id IS NOT NULL THEN
+        PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('contract.link_renewal'));
+    END IF;
     -- The readings the administrator saw must be those of the current run. Only for a contract
     -- that waits: any other one gets the answer of the confirmation below, whatever the token.
     SELECT c.city_id, c.terms_confirmed_at INTO v_city, v_confirmed_at
