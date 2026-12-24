@@ -93,7 +93,7 @@ function TermsEditor({
     if (terms === null || draft === null || busy) {
       return
     }
-    const checked = checkDraft(draft, terms.confirmed)
+    const checked = checkDraft(draft, terms.confirmed, terms.showroom)
     if ('errors' in checked) {
       setErrors(checked.errors)
       setProblem('راجع الحقول المشار إليها.')

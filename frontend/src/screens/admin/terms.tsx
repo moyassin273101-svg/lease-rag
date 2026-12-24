@@ -5,7 +5,9 @@ import { isHijriDate, isIsoDate, termsBody } from '../../api/admin'
 import {
   REASON_MAX,
   REASON_MIN,
+  SHOWROOM_MAX,
   type ContractTerms,
+  type Showroom,
   type Terms,
   type TermsField,
 } from '../../ports/admin'
@@ -13,6 +15,7 @@ import { formatNumber } from '../../utils/format'
 
 export const NOT_STATED = 'غير مذكور في العقد'
 export const NEEDS_REVIEW = 'يحتاج مراجعة'
+export const SUGGESTED_FROM_FILE = 'مقترح من اسم الملف'
 
 const RENT = /^\d+(\.\d{1,2})?$/
 
@@ -24,10 +27,19 @@ export interface Draft {
   readonly rentNotStated: boolean
   readonly startHijri: string
   readonly endHijri: string
+  /** P-22: the showroom name field (unused when the server reports no showroom). */
+  readonly showroom: string
   readonly reason: string
 }
 
-export type DraftErrors = Partial<Record<'start' | 'end' | 'rent' | 'startHijri' | 'endHijri' | 'reason', string>>
+export type DraftErrors = Partial<
+  Record<'start' | 'end' | 'rent' | 'startHijri' | 'endHijri' | 'showroom' | 'reason', string>
+>
+
+/** The confirmed name, or else the file name's suggestion. */
+function showroomStart(showroom: Showroom | null): string {
+  return showroom?.name ?? showroom?.suggested ?? ''
+}
 
 /** The form starts from the confirmed values, or else from what extraction read. */
 export function draftFrom(terms: ContractTerms): Draft {
@@ -41,6 +53,7 @@ export function draftFrom(terms: ContractTerms): Draft {
       rentNotStated: confirmed.rentNotStated,
       startHijri: confirmed.startHijri ?? '',
       endHijri: confirmed.endHijri ?? '',
+      showroom: showroomStart(terms.showroom),
       reason: '',
     }
   }
@@ -53,13 +66,24 @@ export function draftFrom(terms: ContractTerms): Draft {
     rentNotStated: false,
     startHijri: read('start_hijri'),
     endHijri: read('end_hijri'),
+    showroom: showroomStart(terms.showroom),
     reason: '',
   }
 }
 
+/** Same dates and rent; the showroom name is left out: changing it alone needs no reason (P-22). */
 function sameTerms(a: Terms, b: Terms): boolean {
-  return JSON.stringify(termsBody(a)) === JSON.stringify(termsBody(b))
+  const datesAndRent = (terms: Terms): string => {
+    const body = termsBody(terms)
+    delete body['showroom_name']
+    return JSON.stringify(body)
+  }
+  return datesAndRent(a) === datesAndRent(b)
 }
+
+// What the server refuses (P-22): control and format characters (line breaks, bidirectional
+// marks, zero-width characters) and path separators. Checked here only to explain it early.
+const SHOWROOM_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}/\\]/u
 
 /**
  * The terms to send, or the problems to fix. An empty end date or rent is never sent silently:
@@ -69,6 +93,7 @@ function sameTerms(a: Terms, b: Terms): boolean {
 export function checkDraft(
   draft: Draft,
   confirmed: Terms | null,
+  showroom: Showroom | null,
 ): { terms: Terms; reason: string | null } | { errors: DraftErrors } {
   const errors: DraftErrors = {}
   const start = draft.start.trim()
@@ -91,6 +116,13 @@ export function checkDraft(
   if (endHijri !== '' && !isHijriDate(endHijri)) {
     errors.endHijri = 'التاريخ الهجري بالصيغة سنة-شهر-يوم (مثل 1446-07-01)، أو اتركه فارغًا.'
   }
+  // Single spaces, as the server stores it; an emptied field clears the name (null).
+  const showroomName = draft.showroom.replace(/\s+/gu, ' ').trim()
+  if (showroom !== null && SHOWROOM_FORBIDDEN.test(draft.showroom)) {
+    errors.showroom = 'اسم المعرض فيه حرف غير مسموح (سطر جديد أو علامة اتجاه أو / أو \\).'
+  } else if (showroom !== null && showroomName.length > SHOWROOM_MAX) {
+    errors.showroom = `اسم المعرض أطول من ${formatNumber(SHOWROOM_MAX)} حرفًا.`
+  }
   if (Object.keys(errors).length > 0) {
     return { errors }
   }
@@ -102,6 +134,8 @@ export function checkDraft(
     endHijri: endHijri === '' ? null : endHijri,
     endNotStated: draft.endNotStated,
     rentNotStated: draft.rentNotStated,
+    // Always sent once the server knows the key; never sent to a server that does not.
+    ...(showroom === null ? {} : { showroomName: showroomName === '' ? null : showroomName }),
   }
   const reason = draft.reason.trim()
   const changesConfirmed = confirmed !== null && !sameTerms(terms, confirmed)
@@ -192,6 +226,65 @@ function TermsInput({ id, label, value, onChange, error, reading, disabled, inpu
           المقروء آليًا: <bdi dir="ltr">{reading.value}</bdi> · صفحة {formatNumber(reading.page)}
         </p>
       )}
+      {error !== undefined && (
+        <p id={errorId} className="problem">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+interface ShowroomInputProps {
+  readonly id: string
+  readonly showroom: Showroom
+  readonly needsReview: boolean
+  readonly value: string
+  readonly error: string | undefined
+  readonly onChange: (value: string) => void
+}
+
+/**
+ * «اسم المعرض» (P-22): one text field. A name that only the file name suggests is labelled as
+ * such; on «يحتاج مراجعة» the confirmed name is shown beside the new suggestion.
+ */
+function ShowroomInput({ id, showroom, needsReview, value, error, onChange }: ShowroomInputProps) {
+  const hintId = `${id}-hint`
+  const errorId = `${id}-error`
+  const { name, suggested } = showroom
+  const review = needsReview && name !== null && suggested !== null && suggested !== name
+  const hint = review ? (
+    <>
+      الاسم المؤكد: <bdi>{name}</bdi> · {SUGGESTED_FROM_FILE} الجديد: <bdi>{suggested}</bdi>
+    </>
+  ) : name === null && suggested !== null ? (
+    <>
+      {SUGGESTED_FROM_FILE}: <bdi>{suggested}</bdi>
+    </>
+  ) : null
+  const described = [hint !== null ? hintId : null, error !== undefined ? errorId : null].filter(Boolean).join(' ')
+  return (
+    <div className="field">
+      <label htmlFor={id}>اسم المعرض</label>
+      <input
+        id={id}
+        dir="auto"
+        className="form__input"
+        autoComplete="off"
+        maxLength={SHOWROOM_MAX}
+        value={value}
+        aria-invalid={error !== undefined}
+        {...(described === '' ? {} : { 'aria-describedby': described })}
+        onChange={(event) => {
+          onChange(event.target.value)
+        }}
+      />
+      {hint !== null && (
+        <p id={hintId} className={review ? 'notice' : 'muted'}>
+          {hint}
+        </p>
+      )}
+      <p className="muted">اترك الحقل فارغًا لحذف اسم المعرض.</p>
       {error !== undefined && (
         <p id={errorId} className="problem">
           {error}
@@ -305,6 +398,18 @@ export function TermsFields({ idPrefix, terms, draft, errors, onChange, withReas
         />
         الأجرة السنوية {NOT_STATED}
       </label>
+      {terms.showroom !== null && (
+        <ShowroomInput
+          id={`${idPrefix}-showroom`}
+          showroom={terms.showroom}
+          needsReview={terms.needsReview}
+          value={draft.showroom}
+          error={errors.showroom}
+          onChange={(showroom) => {
+            onChange({ showroom })
+          }}
+        />
+      )}
       {withReason && confirmed !== null && (
         <div className="field">
           <label htmlFor={`${idPrefix}-reason`}>سبب التعديل (مطلوب عند تغيير قيمة مؤكدة)</label>
