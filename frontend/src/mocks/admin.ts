@@ -104,6 +104,7 @@ const termsById: Record<string, ContractTerms> = {
       start_hijri: null,
       end_hijri: null,
     },
+    showroom: { name: null, suggested: 'معرض الحمراء' },
     version: 'mockversionmockversionmockvers01',
   },
   [TERMS_B]: {
@@ -126,6 +127,7 @@ const termsById: Record<string, ContractTerms> = {
       start_hijri: null,
       end_hijri: null,
     },
+    showroom: { name: 'معرض الشاطئ', suggested: 'معرض الشاطئ الجديد' },
     version: 'mockversionmockversionmockvers02',
   },
 }
@@ -224,6 +226,7 @@ export const mockAdminPort: AdminPort = {
             start_hijri: null,
             end_hijri: null,
           },
+          showroom: { name: null, suggested: null },
           version: 'mockversionmockversionmockvers00',
         })
   },
@@ -232,7 +235,16 @@ export const mockAdminPort: AdminPort = {
     if (current === undefined) {
       return fail('notFound')
     }
-    termsById[contractId] = { ...current, confirmed: terms, confirmedAt: new Date().toISOString(), needsReview: false }
+    termsById[contractId] = {
+      ...current,
+      showroom:
+        current.showroom === null || terms.showroomName === undefined
+          ? current.showroom
+          : { ...current.showroom, name: terms.showroomName },
+      confirmed: terms,
+      confirmedAt: new Date().toISOString(),
+      needsReview: false,
+    }
     termsQueue = termsQueue.filter((item) => item.id !== contractId)
     return ok(true as const)
   },

@@ -427,6 +427,23 @@ async def list_versions(
     ]
 
 
+async def request_page_image_backfill(tx: UserTransaction, limit: int) -> int | None:
+    """Queue reprocess jobs for documents without page images (authz, 0035). ``None`` when the
+    caller may not."""
+    queued: int | None = await tx.fetchval("SELECT authz.request_page_image_backfill($1)", limit)
+    return queued
+
+
+async def count_without_page_images(tx: UserTransaction) -> int:
+    """Current documents, readable by the caller (RLS), without an image for every page."""
+    count: int = await tx.fetchval(
+        "SELECT count(*) FROM app.contract_documents d "
+        "WHERE d.is_current AND NOT d.archived AND coalesce(d.page_count, 0) <> "
+        "  (SELECT count(*) FROM app.page_images i WHERE i.document_id = d.id)"
+    )
+    return count
+
+
 async def confirm_contract(
     tx: UserTransaction,
     contract_id: UUID,

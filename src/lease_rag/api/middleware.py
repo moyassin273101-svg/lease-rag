@@ -61,7 +61,9 @@ class SecurityHeadersMiddleware:
                 # Always, for every response of this application (ADR-0010): a value set by a
                 # handler is overwritten. The application serves no static files; if it ever
                 # does, they are excluded here explicitly by path prefix.
-                headers["Cache-Control"] = "no-store"
+                # One exception: "private, no-store", set by the page-image route, is kept.
+                if headers.get("Cache-Control") != "private, no-store":
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self._app(scope, receive, send_with_headers)

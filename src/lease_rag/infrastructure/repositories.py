@@ -409,6 +409,55 @@ def _contract(row: Row, page_count: int | None = None, newer: bool = False) -> C
     )
 
 
+# The picture of one page of a contract's CURRENT document (0035), under RLS: no row for an
+# unknown contract, one the caller cannot read, a page the document does not have, or an image
+# that is not stored. own_access as in _GET_CONTRACT ($3: user, $4: assign_city, $5: archive).
+_PAGE_IMAGE: Final = (
+    "SELECT i.image, "
+    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $3) "
+    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $4::boolean))) "
+    " OR (c.archived AND $5::boolean)) AS own_access "
+    "FROM app.page_images i "
+    "JOIN app.contract_documents d ON d.id = i.document_id AND d.is_current "
+    "JOIN app.contracts c ON c.id = i.contract_id "
+    "WHERE i.contract_id = $1 AND i.page_number = $2"
+)
+# Every served page image is a read of contract content: one row each, with the page.
+_AUDIT_PAGE_IMAGE: Final = (
+    "INSERT INTO app.audit_log "
+    "  (actor_user_id, action, outcome, reason_code, target_type, target_id, detail) "
+    "VALUES ($1, 'contract.read', 'ok', $2, 'contract', $3, "
+    "        jsonb_build_object('operation', 'page_image', 'page', $4::integer))"
+)
+
+
+async def page_image(
+    tx: UserTransaction, principal: Principal, contract_id: UUID, page_number: int
+) -> bytes | None:
+    """The stored PNG of that page of the contract's current document, as far as the current
+    user may read the contract; ``None`` otherwise, for every reason alike. Audits the read."""
+    row = await tx.fetchrow(
+        _PAGE_IMAGE,
+        contract_id,
+        page_number,
+        tx.user_id,
+        Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
+        Permission.CONTRACT_ARCHIVE in principal.permissions,
+    )
+    if row is None:
+        return None
+    await tx.execute(
+        _AUDIT_PAGE_IMAGE,
+        tx.user_id,
+        None if row["own_access"] else "read_all",
+        str(contract_id),
+        page_number,
+    )
+    return bytes(row["image"])
+
+
 async def _audit_read_all(
     tx: UserTransaction, contracts: list[ContractRow], operation: str
 ) -> None:

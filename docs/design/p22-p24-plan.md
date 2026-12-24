@@ -330,6 +330,11 @@ The exact contract (fields, codes, filters) is in `docs/design/frontend-api-need
 from this part it holds: `city_id` is sent for `new` only (a version or renewal uses the
 target's city); a duplicate of the caller's own upload answers `200` with it, any other
 duplicate becomes `rejected: duplicate`; the reader list has no `needs_review`.
+OPEN-31 (decided 2026-12-24) changes "Upload permission" above: the `administrator` role
+holds `contract:upload`, and a caller with both `contract:upload` and
+`contract:assign_city` may upload into any active city that is not the reserved one and
+target any confirmed, not archived contract they can read. Every other uploader stays in
+their own cities; `contract:read_all` alone never widens an upload.
 
 ### Threats
 

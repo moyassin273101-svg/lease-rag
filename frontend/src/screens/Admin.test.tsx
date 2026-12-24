@@ -235,6 +235,30 @@ describe('pending confirmation queue', () => {
     return row
   }
 
+  it('the first confirmation sends the showroom name from the file name suggestion (P-22)', async () => {
+    const fetchMock = stubApi(
+      pendingRoutes({
+        [PENDING_TERMS_GET]: json({ ...PENDING_TERMS, showroom: { name: null, suggested: 'معرض تجريبي' } }),
+        [CONFIRM]: empty(204),
+      }),
+    )
+    open('/admin/pending')
+    const row = rowOf(await screen.findByText('DOC-0001'))
+    fireEvent.change(within(row).getByLabelText('المدينة'), { target: { value: JEDDAH_ID } })
+    fireEvent.click(within(row).getByRole('button', { name: 'متابعة إلى الشروط' }))
+    const field = await screen.findByLabelText('اسم المعرض')
+    expect(field).toHaveValue('معرض تجريبي')
+    expect(field).toHaveAccessibleDescription(/مقترح من اسم الملف/)
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+    await screen.findByText(/تم تأكيد العقد DOC-0001/)
+    expect(bodyOf(fetchMock, CONFIRM)).toEqual({
+      city_id: JEDDAH_ID,
+      contract_number: 'SYN-1001',
+      terms: { ...SENT_TERMS.terms, showroom_name: 'معرض تجريبي' },
+      terms_version: TERMS_VERSION,
+    })
+  })
+
   it('lists the suggestion, the extracted number with its page, and no sample badge', async () => {
     stubApi(pendingRoutes())
     open('/admin/pending')

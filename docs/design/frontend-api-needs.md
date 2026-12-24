@@ -276,9 +276,18 @@ every state-changing request today (`403` otherwise). No endpoint returns "actio
 screen derives the actions from the state and from `/me` permissions, and the server enforces.
 
 **Permissions in `/me`.** Two new codes may appear in `permissions`: `contract:read_details`
-(the admin contracts table) and `contract:upload` (the upload screen). The cities a user may
-upload into are exactly `cities` of `/me`, also for a holder of `contract:read_all`: reading
-everything never widens an upload. A user with `contract:upload` and no city can upload nothing.
+(the admin contracts table) and `contract:upload` (the upload screen).
+
+**Where a user may upload (OPEN-31, decided).** Two cases, told apart by `/me` permissions:
+
+- `contract:upload` **and** `contract:assign_city` (administrators; the `administrator` role
+  holds both): any active city that is not the reserved one. The city list for the form is
+  `GET /api/cities` (it exists: active cities without the reserved one, `{id, code, name,
+  name_ar}`; this caller may read it because of `contract:assign_city`).
+- `contract:upload` without `contract:assign_city` (uploaders): exactly `cities` of `/me`.
+  With no city the user can upload nothing. They do not call `GET /api/cities`.
+
+`contract:read_all` alone never widens an upload, in either case.
 
 #### Terms: field code on `422`, and `showroom`
 
@@ -353,9 +362,11 @@ Two new optional query parameters:
 
 - `q`: as in the table above (contract number or showroom name).
 - `scope=upload_target`: the target picker of a new version or a renewal. Needs
-  `contract:upload` (`403` without it). Only contracts whose number is confirmed, that are not
-  archived, and whose city is one of the caller's own cities (`cities` of `/me`), also for a
-  holder of `contract:read_all`. Use it with `q`. Any other value of `scope` is a `422`.
+  `contract:upload` (`403` without it). Only contracts whose number is confirmed and that
+  are not archived. For a caller who also holds `contract:assign_city`: every such contract
+  the caller can read. For every other uploader: only those in the caller's own cities
+  (`cities` of `/me`), also for a holder of `contract:read_all`. Use it with `q`. Any other
+  value of `scope` is a `422`.
 
 #### `POST /api/uploads`
 
@@ -365,7 +376,7 @@ Permission `contract:upload`; `403` without it. `multipart/form-data`, one file 
 |---|---|
 | `file` | The PDF. Declared type `application/pdf`; 1 byte to 20 MB. Its file name is used only to suggest the showroom name |
 | `kind` | `new`, `version` or `renewal` |
-| `city_id` | For `new`: required, one of the caller's own cities. For `version` and `renewal`: must be left out (the target's city is used) |
+| `city_id` | For `new`: required, a city the caller may upload into (see "Where a user may upload"). For `version` and `renewal`: must be left out (the target's city is used) |
 | `contract_id` | For `version` and `renewal`: required, the target (from the picker above). For `new`: must be left out |
 
 | Answer | When | Body |
@@ -376,7 +387,7 @@ Permission `contract:upload`; `403` without it. `multipart/form-data`, one file 
 | `413` | The file is larger than 20 MB (the server stops reading there) | `error.code` `too_large` |
 | `415` | The declared type is not `application/pdf`, or the file does not begin as a PDF | `error.code` `not_a_pdf` |
 | `429` | A limit: the user's daily uploads (30), the space for unchecked files, or the length of the queue. Header `Retry-After` (seconds). Nothing is stored. The body does not say which limit | `error.code` `upload_limit` |
-| `404` | The city is not one of the caller's cities or is not active; or the target does not exist, cannot be read by the caller, is in a city the caller does not hold, is not confirmed, or is archived | `error.code` `not_found`, the same body for every case |
+| `404` | The city is not one the caller may upload into, is the reserved one, or is not active; or the target does not exist, cannot be read by the caller, is outside the cities the caller may upload into, is not confirmed, or is archived | `error.code` `not_found`, the same body for every case |
 
 A file that already exists in any other way (another user uploaded it, it is already a
 document of a contract, or the caller uploaded it for another target) is accepted like any
@@ -420,8 +431,8 @@ The body accepts one more optional key, `can_upload` (boolean), beside `is_activ
 takes it away; both write an audit row. The existing rule holds: an actor cannot give a
 permission the actor does not hold (`403`), and cannot change their own account (`403`). Each
 item of `GET /api/admin/users`, and the `PATCH` answer, gains `can_upload` (boolean).
-Open on the backend side only (OPEN-31): how an administrator comes to hold the permission
-the rule asks for. It does not change this shape.
+Decided (OPEN-31): the `administrator` role holds `contract:upload`, so an administrator can
+grant it; the rule has no exemption.
 
 ### Used by the frontend (P-19F)
 
@@ -640,6 +651,37 @@ Used by a citation chip. The same scoping as `/contracts/{id}` applies: a contra
 not see, a missing page, a malformed UUID, and a page outside the document all return the same
 `404`. The page text is as sensitive as the contract; no excerpt is cached by the frontend beyond
 the open panel, and the panel is closed by Escape or its close button.
+
+### Page images (F-141, backend built; migration 0035)
+
+For the frontend agent. The picture of a page is the independent source beside a value on
+the terms screen; the page text endpoint above is still not built.
+
+- `GET /api/contracts/{contract_id}/pages/{page_number}/image` — permission
+  `contract:read`. `200` with `Content-Type: image/png` (8-bit grayscale, 150 dpi; an A4
+  page is 1241 × 1754 pixels, about 50 to 220 KB): the page of the contract's **current**
+  document. `page_number` is 1 to the contract's `page_count`; the `page` of each reading
+  of `GET /api/admin/contracts/{id}/terms` is such a number.
+- One `404`, with the usual body, for a malformed ID or page number, an unknown contract,
+  one the caller cannot read (also a waiting one, for a reader), a page the document does
+  not have, and a picture that is not stored yet. Show «لا توجد صورة لهذه الصفحة»; never
+  show extracted text in its place.
+- `Cache-Control: private, no-store`. Fetch it with the session cookie, show it from an
+  object URL and revoke that URL when the panel closes; write nothing to storage or to a
+  cache. Every served picture is audited as a read of the contract, so fetch a page when
+  it is shown, not all pages in advance.
+- **New `409` on the confirmation routes:** `PUT /api/admin/contracts/{id}/terms` and
+  `POST /api/admin/pending/{id}/confirm` answer `409` with `error.code` `no_page_images`
+  while the contract's current document has no picture of every page (a document loaded
+  before this change, or not loaded yet). It is not the stale-form `409` (`error.code`
+  `conflict`): do not reload and retry; say that the pages are not ready and that an
+  administrator must run the backfill.
+- `POST /api/admin/page-images/backfill` — permission `contract:reprocess`. Body
+  `{"limit": 1 to 500}` (default 50). `200` `{"queued": n, "missing": m}`: `n` jobs were
+  queued by this call; `m` current documents the caller can read still lack pictures
+  (those already queued included). Call it again until `missing` is 0. No screen uses it yet.
+- In development the seeded contracts have an empty gray placeholder as every page: the
+  seed has no PDF to render. Contracts that went through ingestion have real pictures.
 
 ## 7. Mocks and their files
 

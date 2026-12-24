@@ -117,7 +117,20 @@ export interface Terms {
   readonly endHijri: string | null
   readonly endNotStated: boolean
   readonly rentNotStated: boolean
+  /**
+   * P-22: sent only when the server reported a showroom (`ContractTerms.showroom`); text sets the
+   * name, null clears it. Absent: the body has no key and the server keeps the name.
+   */
+  readonly showroomName?: string | null
 }
+
+/** P-22: the contract's showroom name and what the current file name suggests. */
+export interface Showroom {
+  readonly name: string | null
+  readonly suggested: string | null
+}
+
+export const SHOWROOM_MAX = 120
 
 export type TermsField = 'start_date' | 'end_date' | 'annual_rent' | 'start_hijri' | 'end_hijri'
 
@@ -147,6 +160,8 @@ export interface ContractTerms {
   readonly confirmedAt: string | null
   readonly needsReview: boolean
   readonly readings: Readonly<Record<TermsField, TermsReading | null>>
+  /** Null when the server sends no `showroom` key (before P-22): the field is then not shown. */
+  readonly showroom: Showroom | null
   /**
    * Opaque (32 characters): the state shown. Sent back unchanged with the confirmation; a stale
    * one is a 409. Never built or changed here.

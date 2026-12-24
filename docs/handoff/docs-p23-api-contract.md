@@ -13,8 +13,13 @@
   `annual_rent`, `created_at`; (5) `total` on every page; (6) `lessee_name` and `unit_number`
   in the admin table are readings no person confirmed; (7) the admin table lists waiting
   contracts (`confirmation: pending`, `city: null`).
-- New open decision OPEN-31: under the exceeds-actor rule an administrator can grant upload
-  only when holding `contract:upload`, and the plan puts that permission in no role by default.
+- OPEN-31 (raised here, decided by the Architect the same day): the `administrator` role
+  holds `contract:upload`; the exceeds-actor rule stays without an exemption. A caller with
+  both `contract:upload` and `contract:assign_city` uploads into any active city that is not
+  the reserved one and targets any confirmed, not archived contract they can read
+  (`scope=upload_target` follows); such a caller takes the city list from `GET /api/cities`.
+  Every other uploader stays in their own cities; `contract:read_all` alone never widens an
+  upload. The other choices below are approved.
 - `q` travels in the query string of a `GET`. The API's request log records the path without
   the query (`api/middleware.py`); a reverse proxy in front must do the same (for the
   deployment plan).

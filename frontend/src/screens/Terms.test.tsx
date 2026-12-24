@@ -351,3 +351,80 @@ describe('terms parsers', () => {
     expect(saveTermsBody(terms, 'سبب', V1)).toEqual({ terms: CONFIRMED_TERMS, reason: 'سبب', version: V1 })
   })
 })
+
+describe('showroom name (P-22)', () => {
+  const SHOWROOM = 'اسم المعرض'
+
+  it('works without the showroom key: no field, and the body has no showroom_name', async () => {
+    const fetchMock = stubApi(routes({ [PUT]: empty(204) }))
+    await openContract('SYN-5001')
+    expect(screen.queryByLabelText(SHOWROOM)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    await screen.findByText('حُفظت شروط العقد SYN-5001.')
+    expect(bodyOf(fetchMock, PUT)).not.toHaveProperty('terms.showroom_name')
+  })
+
+  it('prefills the suggestion, labels it «مقترح من اسم الملف», and always sends showroom_name', async () => {
+    const fetchMock = stubApi(
+      routes({
+        [TERMS]: json({ ...UNCONFIRMED, showroom: { name: null, suggested: 'معرض العليا التجريبي' } }),
+        [PUT]: empty(204),
+      }),
+    )
+    await openContract('SYN-5001')
+    const field = screen.getByLabelText(SHOWROOM)
+    expect(field).toHaveValue('معرض العليا التجريبي')
+    expect(field).toHaveAccessibleDescription(/مقترح من اسم الملف: معرض العليا التجريبي/)
+    fireEvent.change(field, { target: { value: '  معرض   العليا  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    await screen.findByText('حُفظت شروط العقد SYN-5001.')
+    expect(bodyOf(fetchMock, PUT)).toHaveProperty('terms.showroom_name', 'معرض العليا')
+  })
+
+  it('sends null only when the administrator empties the field, and a name change needs no reason', async () => {
+    const fetchMock = stubApi(
+      routes({
+        [REVIEW_TERMS]: json({ ...NEEDS_REVIEW, showroom: { name: 'معرض تجريبي', suggested: null } }),
+        [PUT_REVIEW]: empty(204),
+      }),
+    )
+    await openContract('SYN-5002')
+    expect(screen.getByLabelText(SHOWROOM)).toHaveValue('معرض تجريبي')
+    fireEvent.change(screen.getByLabelText(SHOWROOM), { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    await screen.findByText('حُفظت شروط العقد SYN-5002.')
+    expect(bodyOf(fetchMock, PUT_REVIEW)).toEqual({
+      terms: { ...CONFIRMED_TERMS, showroom_name: null },
+      version: VR,
+    })
+  })
+
+  it('on «يحتاج مراجعة» shows the confirmed name beside the new suggestion', async () => {
+    stubApi(
+      routes({
+        [REVIEW_TERMS]: json({ ...NEEDS_REVIEW, showroom: { name: 'معرض قديم', suggested: 'معرض جديد' } }),
+      }),
+    )
+    await openContract('SYN-5002')
+    const field = screen.getByLabelText(SHOWROOM)
+    expect(field).toHaveValue('معرض قديم')
+    expect(field).toHaveAccessibleDescription('الاسم المؤكد: معرض قديم · مقترح من اسم الملف الجديد: معرض جديد')
+  })
+
+  it('refuses a line break or a path separator before sending', async () => {
+    const fetchMock = stubApi(
+      routes({ [TERMS]: json({ ...UNCONFIRMED, showroom: { name: null, suggested: null } }) }),
+    )
+    await openContract('SYN-5001')
+    fireEvent.change(screen.getByLabelText(SHOWROOM), { target: { value: 'معرض/أ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText(/اسم المعرض فيه حرف غير مسموح/)).toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(PUT)
+  })
+
+  it('rejects a malformed showroom object', () => {
+    expect(parseContractTerms({ ...UNCONFIRMED, showroom: { name: 5, suggested: null } })).toBeNull()
+    expect(parseContractTerms({ ...UNCONFIRMED, showroom: null })).toBeNull()
+    expect(parseContractTerms(UNCONFIRMED)?.showroom).toBeNull()
+  })
+})

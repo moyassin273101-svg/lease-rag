@@ -1,8 +1,8 @@
 # Page images for the confirmation screen — design
 
 Status: **approved by the Architect (2026-12-24)** with the decisions of OPEN-30 below;
-**nothing here is built**. Build order: the measurement (§9 step 1) now; the rest as migration
-0035 after P-22 merges. Closes F-141 (High, blocks real data).
+**built in migration 0035** (`feat/page-images`) except the frontend panel: see "As built" at
+the end. F-141 (High, blocks real data) stays open until the panel shows the picture.
 
 Decisions (OPEN-30, 2026-12-24); where a decision changes the text below, the decision wins:
 
@@ -261,3 +261,25 @@ Database and API, synthetic PDFs only:
 3. The endpoint, its tests, `frontend-api-needs.md`.
 4. Backfill command; the confirmation rule of §6 if approved.
 5. Frontend panel (frontend agent).
+
+## 10. As built (migration 0035, `feat/page-images`)
+
+| Design | As built |
+|---|---|
+| A1 renders every page for viewing | `view-NNN.png` for every page at 150 dpi, 8-bit grayscale, the A1 writer. A page larger than 4000 pixels on a side at that resolution is rendered smaller, to fit, so every page still has a picture |
+| `A1Page.view` | Required, pattern `^view-[0-9]{3}\.png$`; the loader also requires the name of the page's own number and reads by number only |
+| The loader checks without decoding | `ingestion/view_image.py`: opened without following a link; a regular file with one name only; at most 4 MB; signature; one `IHDR` (8-bit grayscale, no interlace, 1 to 4000 pixels a side); then only `IDAT`; one empty `IEND` last; nothing after it. Chunk checksums are not verified and the pixel data is never inflated. Checked before the load and again at the insert (the SHA-256 must be the same) |
+| A page without an acceptable picture | The job ends `integrity_mismatch` and nothing is loaded |
+| Storage (OPEN-30, 1) | `app.page_images`: primary key `(document_id, page_number)`, `image bytea` stored out of line without a second compression, checks on size, dimensions, the SHA-256 length and the PNG signature. Foreign keys to the page row (`ON DELETE CASCADE`), the contract (`ON UPDATE CASCADE`) and the document; an index for each; `ENABLE` and `FORCE` row level security |
+| Access | `lease_app`: `SELECT` under the text of `contract_pages_app_select`. The loader: insert and update inside its running job; **no** `SELECT` on the image column. `lease_authz_definer`: three identifying columns, to count |
+| Same file processed again | The insert changes a row only when the SHA-256 differs |
+| Endpoint | `GET /api/contracts/{contract_id}/pages/{page_number}/image`, as section 4. The middleware keeps `Cache-Control: private, no-store` for exactly that value and overwrites any other, as before |
+| Audit | One `contract.read` row per served picture, detail `{"operation": "page_image", "page": n}`, with `reason_code` `read_all` when only `contract:read_all` allowed the read. None for a `404` |
+| No confirmation without pictures (OPEN-30, 3) | `authz.confirm_contract` (and through it `confirm_renewal`, `confirm_contract_with_terms`) and `authz.confirm_contract_terms` refuse with `no_page_images`; the API answers `409` with `error.code` `no_page_images` |
+| Backfill | `authz.request_page_image_backfill(limit)` behind `POST /api/admin/page-images/backfill` (`contract:reprocess`): one `reprocess` job with reason `page_images` per current document without pictures, oldest first; no owner connection and no lifted `FORCE` |
+| Storage warning (Architect, 2026-12-24: 15 GB) | The loader measures `pg_total_relation_size('app.page_images')` after a load, at most once an hour, and logs a warning above `LEASE_INGEST_PAGE_IMAGE_ALERT_BYTES` (default 15 GB). **A log line only: nothing is notified, and nothing watches the log yet** |
+| Development seed | Each seeded page gets an empty gray placeholder picture, because the seeded documents have no PDF. Without it no seeded contract could be confirmed |
+
+Not built: the frontend panel (section 4, frontend agent); a measurement of A1 with 100-page
+scans in the sandbox container (gap 3: the 300 s limit of A1 is unchanged and unverified for
+that case); a notification for the storage warning.

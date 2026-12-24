@@ -37,6 +37,10 @@ interface AssistantMessage {
   /** A neutral sentence chosen by the screen; never text from the server. */
   readonly problem: string | null
   readonly requestId: string | null
+  /** The question it answers: given back to the input when the user cancels while waiting. */
+  readonly question: string
+  /** When the question was sent (Date.now()): for the elapsed indicator only. */
+  readonly sentAt: number
 }
 
 type DisplayMessage = UserMessage | AssistantMessage
@@ -52,6 +56,39 @@ const PROBLEM = {
 } as const
 
 const RESULT_DROPPED = 'تعذّر عرض جزء من النتائج.'
+
+// The server reports no progress steps before the first event, so the waiting state claims none:
+// only that the question was received and how long the wait has been.
+export const RECEIVED = 'استُلم سؤالك، بانتظار الإجابة…'
+export const ELAPSED_AFTER_SECONDS = 3
+
+/** Sent, and nothing arrived yet: no text, no result, no citation. */
+function isWaiting(message: AssistantMessage): boolean {
+  return (
+    message.state === 'streaming' &&
+    message.text === '' &&
+    message.results.length === 0 &&
+    message.citations.length === 0 &&
+    !message.resultDropped
+  )
+}
+
+/** Whole seconds since `since`, counted once a second while `active`. */
+function useElapsedSeconds(since: number, active: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      setNow(Date.now())
+    }, 1000)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [active])
+  return Math.max(0, Math.floor((now - since) / 1000))
+}
 
 const CLEARED = { text: '', citations: [], results: [], resultDropped: false } as const
 
@@ -119,8 +156,11 @@ function settle(message: AssistantMessage, outcome: ChatOutcome): AssistantMessa
 export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const inputId = useId()
   const hintId = useId()
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const nextId = useRef(0)
   const controllers = useRef(new Map<string, AbortController>())
+  // Answers cancelled while waiting: their request ends as aborted and leaves nothing behind.
+  const cancelled = useRef(new Set<string>())
   const panelTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>([])
   const [question, setQuestion] = useState('')
@@ -134,6 +174,9 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const inFlight = messages.filter(
     (message) => message.role === 'assistant' && message.state === 'streaming',
   ).length
+  const generating = messages.some(
+    (message) => message.role === 'assistant' && message.state === 'streaming' && !isWaiting(message),
+  )
   const full = inFlight >= CHAT_MAX_IN_FLIGHT
 
   useEffect(() => {
@@ -156,6 +199,27 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         message.id === id && message.role === 'assistant' ? update(message) : message,
       ),
     )
+  }
+
+  /**
+   * Cancel while nothing arrived yet: abort the request, take the question and its empty answer
+   * off the list, and give the question back to the input (unless the user typed another).
+   */
+  function cancel(answerId: string) {
+    cancelled.current.add(answerId)
+    controllers.current.get(answerId)?.abort()
+    let text = ''
+    setMessages((current) => {
+      const index = current.findIndex((message) => message.id === answerId)
+      const answer = current[index]
+      if (answer?.role !== 'assistant') {
+        return current
+      }
+      text = answer.question
+      return current.filter((_, i) => i !== index && i !== index - 1)
+    })
+    setQuestion((current) => (current === '' ? text : current))
+    inputRef.current?.focus()
   }
 
   function closePanel() {
@@ -187,6 +251,8 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         state: 'streaming',
         problem: null,
         requestId: null,
+        question: text,
+        sentAt: Date.now(),
       },
     ])
 
@@ -228,6 +294,10 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
       controller.signal,
     )
     controllers.current.delete(answerId)
+    if (cancelled.current.delete(answerId)) {
+      // Cancelled while waiting: the pair is already gone and the question is back in the input.
+      return
+    }
     if (outcome.kind === 'unauthorized') {
       onSessionEnded()
       return
@@ -269,6 +339,9 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
                   <Answer
                     message={message}
                     onStop={() => controllers.current.get(message.id)?.abort()}
+                    onCancel={() => {
+                      cancel(message.id)
+                    }}
                     onOpen={(citation, trigger) => {
                       panelTrigger.current = trigger
                       setSelected({ answerId: message.id, citation })
@@ -279,7 +352,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
             ))}
           </ol>
         )}
-        {inFlight > 0 && (
+        {generating && (
           <p className="muted" role="status">
             جارٍ إنشاء الإجابة…
           </p>
@@ -298,6 +371,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         </label>
         <textarea
           id={inputId}
+          ref={inputRef}
           className="form__textarea"
           rows={3}
           maxLength={CHAT_MAX_TURN_CHARS}
@@ -330,6 +404,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
 interface AnswerProps {
   readonly message: AssistantMessage
   readonly onStop: () => void
+  readonly onCancel: () => void
   readonly onOpen: (citation: Citation, trigger: HTMLButtonElement) => void
 }
 
@@ -355,7 +430,10 @@ function segments(message: AssistantMessage): Segment[] {
   return out
 }
 
-function Answer({ message, onStop, onOpen }: AnswerProps) {
+function Answer({ message, onStop, onCancel, onOpen }: AnswerProps) {
+  if (isWaiting(message)) {
+    return <Waiting sentAt={message.sentAt} onCancel={onCancel} />
+  }
   return (
     <>
       {segments(message).map((segment, index) =>
@@ -412,6 +490,28 @@ function Answer({ message, onStop, onOpen }: AnswerProps) {
         </p>
       )}
     </>
+  )
+}
+
+/**
+ * Shown at once when the question is sent, until the first event. The list around it is a polite
+ * live region, so «استُلم سؤالك…» is announced once; the seconds are visible only (aria-hidden),
+ * so a screen reader is not interrupted every second.
+ */
+function Waiting({ sentAt, onCancel }: { readonly sentAt: number; readonly onCancel: () => void }) {
+  const seconds = useElapsedSeconds(sentAt, true)
+  return (
+    <div className="chat__waiting">
+      <p className="message__text">{RECEIVED}</p>
+      {seconds >= ELAPSED_AFTER_SECONDS && (
+        <p className="muted" aria-hidden="true" data-testid="chat-elapsed">
+          مضى {formatNumber(seconds)} ثانية
+        </p>
+      )}
+      <button type="button" className="button" onClick={onCancel}>
+        إلغاء السؤال
+      </button>
+    </div>
   )
 }
 

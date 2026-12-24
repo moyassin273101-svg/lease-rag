@@ -548,6 +548,17 @@
    ]
   },
   {
+   "name": "app.page_images",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=r/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_rw=a/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.permissions",
    "owner": "lease_db_owner",
    "rls": true,
@@ -1143,6 +1154,57 @@
    "name": "app.ingestion_jobs.updated_at",
    "acl": [
     "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.byte_size",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.contract_id",
+   "acl": [
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.document_id",
+   "acl": [
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.height",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.image",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.page_number",
+   "acl": [
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_ingest_rw=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.sha256",
+   "acl": [
+    "lease_ingest_rw=rw/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.page_images.width",
+   "acl": [
+    "lease_ingest_rw=w/lease_db_owner"
    ]
   },
   {
@@ -1928,6 +1990,61 @@
    "with_check": null
   },
   {
+   "table": "app.page_images",
+   "name": "page_images_app_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(((NOT archived) AND ((city_id IN ( SELECT uc.city_id\n   FROM (app.user_cities uc\n     JOIN app.users u ON ((u.id = uc.user_id)))\n  WHERE ((uc.user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))) OR ((city_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:assign_city'::text))))))) OR (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:read_all'::text)))) OR (archived AND (EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:archive'::text))))))",
+   "with_check": null
+  },
+  {
+   "table": "app.page_images",
+   "name": "page_images_authz_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.page_images",
+   "name": "page_images_loader_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = page_images.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.page_images",
+   "name": "page_images_loader_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = page_images.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": null
+  },
+  {
+   "table": "app.page_images",
+   "name": "page_images_loader_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_rw"
+   ],
+   "cmd": "UPDATE",
+   "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = page_images.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
+   "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = page_images.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
    "table": "app.permissions",
    "name": "permissions_app_select",
    "permissive": "PERMISSIVE",
@@ -2614,6 +2731,18 @@
    ]
   },
   {
+   "name": "authz._has_page_images(p_contract_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz._holds(p_user_id uuid, p_code text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -3186,6 +3315,19 @@
   },
   {
    "name": "authz.rehash_password(p_user_id uuid, p_old_hash text, p_new_hash text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.request_page_image_backfill(p_limit integer)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
