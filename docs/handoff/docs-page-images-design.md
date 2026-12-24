@@ -13,3 +13,7 @@
 - 2026-12-24, later: the Architect approved the design and decided OPEN-30 (PostgreSQL under
   RLS, 150 dpi grayscale PNG pending the measurement, no confirmation without images);
   recorded in the design, in OPEN-30 and in the F-141 row.
+- Measurement (§9 step 1) done on 40 synthetic contracts at 100, 150 and 200 dpi; the table
+  and its limits are in the design, §2. At 150 dpi: scan about 150-170 KB per page, text layer
+  about 50 KB; 80-90 ms per scanned page. Measured in the development container, not in the
+  sandbox container; the script was a scratch file and is not in the repository.

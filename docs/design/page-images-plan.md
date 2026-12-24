@@ -72,11 +72,52 @@ Proposal, **to be measured before it is fixed** (OPEN-30):
 | Colour | none | A stamp or a signature is still visible in gray. Colour triples the raw data |
 | Cap | 4 MB per page image, refused above | Bounds a response and a row |
 
-Not measured: no size or time figure exists yet. A scanned page compresses badly as PNG (scan
+Written before the measurement below (kept for the record): no size or time figure existed. A scanned page compresses badly as PNG (scan
 noise); an estimate of 0.3–1.5 MB per scanned page at 150 dpi is a guess from the format, not a
 result. The measurement (first step of the build, synthetic scans only): bytes per page and
 render time per page at 100, 150 and 200 dpi, for the synthetic text-layer and scanned sets;
 then the legibility of rent digits and dates at each, judged on the screen.
+
+### Measurement (2026-12-24, synthetic PDFs only)
+
+40 synthetic contracts of `lease_rag.dev.synthetic.build_set` (seed 7), 3 pages each, A4: 40
+text-layer PDFs (120 pages), and the same contracts as scans (32 plain, 96 pages; 8 with
+handwritten-style parts, 24 pages). Rendered as A1 renders (pypdfium2 5.15.2, grayscale) and
+written by the A1 PNG writer (zlib level 1). Time is render plus write for one page, one
+thread, in the development container on a 16-core workstation: **not** the sandbox container
+and not the server.
+
+| Set | dpi | Pixels | Median bytes | p95 bytes | Max bytes | Median time | p95 time |
+|---|---|---|---|---|---|---|---|
+| Text layer | 100 | 827 x 1170 | 25 KB | 31 KB | 32 KB | 4 ms | 7 ms |
+| Text layer | 150 | 1241 x 1754 | 48 KB | 59 KB | 63 KB | 8 ms | 13 ms |
+| Text layer | 200 | 1654 x 2339 | 71 KB | 89 KB | 94 KB | 13 ms | 21 ms |
+| Scan | 100 | 827 x 1170 | 77 KB | 96 KB | 100 KB | 55 ms | 67 ms |
+| Scan | 150 | 1241 x 1754 | 148 KB | 185 KB | 193 KB | 80 ms | 100 ms |
+| Scan | 200 | 1654 x 2339 | 231 KB | 293 KB | 303 KB | 98 ms | 188 ms |
+| Scan, handwritten-style | 100 | 827 x 1170 | 87 KB | 110 KB | 111 KB | 76 ms | 117 ms |
+| Scan, handwritten-style | 150 | 1241 x 1754 | 168 KB | 217 KB | 219 KB | 86 ms | 143 ms |
+| Scan, handwritten-style | 200 | 1654 x 2339 | 268 KB | 350 KB | 353 KB | 102 ms | 120 ms |
+
+What the numbers say:
+
+- At 150 dpi a scanned page is about 150–170 KB (largest seen: 219 KB), a text-layer page
+  about 50 KB. zlib level 6 instead of 1 makes the first pages about 30–35 % smaller (scan at
+  150 dpi: about 100 KB); not chosen here, the time cost was not measured.
+- Estimate for 1,000 contracts at 150 dpi, every page a scan at 170 KB: 10 pages per contract
+  on average gives about 1.7 GB; 30 pages, about 5 GB; the limit of 100 pages for every
+  contract, about 17 GB. All are under the 20 GB of OPEN-30 decision 1. The average page count
+  of the real contracts is not known.
+- Rendering a 100-page scan for viewing adds about 8–15 s to A1 at these times; the A1 limit
+  is 300 s. To be measured again in the sandbox container.
+- Legibility: the top of one handwritten-style scan was looked at at 100 and 150 dpi; names,
+  the contract number and the unit number read without effort at both. The synthetic pages use
+  a large, clean typeface, so this says little about small print, stamps or handwriting.
+
+Limits of this measurement: the synthetic scans are cleaner than real scans are likely to be
+(noise makes PNG larger), all pages are A4, and no real contract was read (OPEN-7). The 4 MB
+cap per page and the 20 GB question stay as they are; the first batch of real documents, when
+real data is allowed, is measured before it is loaded.
 
 ## 3. Storage
 
