@@ -10,6 +10,9 @@ contract only when the caller can read it as well.
 
 ``GET /contracts/{id}/versions`` lists the document versions for holders of
 ``contract:assign_city``: numbers, dates and states, no source path and no person.
+
+``GET /contracts/{id}/pages/{n}/image`` serves the stored picture of a page of the current
+document (F-141): the bytes as the loader stored them, never parsed or decoded here.
 """
 
 import base64
@@ -19,7 +22,7 @@ from http import HTTPStatus
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from lease_rag.api.deps import RequestContext, require_permission
@@ -31,6 +34,7 @@ from lease_rag.infrastructure.repositories import (
     audit_listed,
     get_contract,
     list_contracts,
+    page_image,
 )
 
 router = APIRouter(prefix="/contracts", tags=["contracts"])
@@ -38,6 +42,7 @@ router = APIRouter(prefix="/contracts", tags=["contracts"])
 MAX_PAGE_SIZE: Final = 100
 DEFAULT_PAGE_SIZE: Final = 20
 _MAX_CURSOR_LENGTH: Final = 128
+_MAX_PAGE_NUMBER: Final = 100
 
 
 class RenewedByOut(BaseModel):
@@ -204,4 +209,46 @@ async def list_contract_versions(
                 archive=Permission.CONTRACT_ARCHIVE in context.principal.permissions,
             )
         ]
+    )
+
+
+@router.get("/{contract_id}/pages/{page_number}/image", response_class=Response)
+async def get_page_image(
+    contract_id: str,
+    page_number: str,
+    context: Annotated[
+        RequestContext, Depends(require_permission(Permission.CONTRACT_READ), scope="function")
+    ],
+) -> Response:
+    """The picture of one page of the contract's current document, as a PNG.
+
+    One ``404`` for a malformed ID or page number, an unknown contract, one the caller cannot
+    read, a page the document does not have, and an image that is not stored yet. The content
+    type is fixed; nothing of the response comes from the request or from the source file's
+    name. Each served image is audited as a read of the contract.
+    """
+    try:
+        parsed = UUID(contract_id)
+    except ValueError:
+        parsed = None
+    number = (
+        int(page_number)
+        if page_number.isascii() and page_number.isdigit() and len(page_number) <= 3
+        else 0
+    )
+    image = (
+        None
+        if parsed is None or not 1 <= number <= _MAX_PAGE_NUMBER
+        else await page_image(context.tx, context.principal, parsed, number)
+    )
+    if image is None:
+        raise HTTPException(HTTPStatus.NOT_FOUND)
+    return Response(
+        content=image,
+        media_type="image/png",
+        headers={
+            # The middleware keeps exactly this value; it sets nosniff and the other headers.
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": "inline",
+        },
     )

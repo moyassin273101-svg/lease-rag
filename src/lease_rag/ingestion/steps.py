@@ -39,6 +39,7 @@ from lease_rag.ingestion.stage_a import (
     result_path,
     write_atomic,
 )
+from lease_rag.ingestion.view_image import MAX_VIEW_SIDE, VIEW_DPI, view_name
 
 RENDER_DPI: Final = 300
 OCR_TIMEOUT_SECONDS: Final = 120
@@ -184,6 +185,17 @@ def run_a1(job_dir: Path) -> A1Result:
             raw_pages = []
         pages: list[A1Page] = []
         for index in range(count):
+            # Every page is rendered for viewing, text-layer pages too: the administrator
+            # compares a value with the page itself, whatever its text came from. A page
+            # larger than the bound at the viewing resolution is rendered smaller, to fit.
+            page = document[index]
+            longest = max(page.get_size())
+            view_scale = min(VIEW_DPI / 72, (MAX_VIEW_SIDE - 1) / max(longest, 1.0))
+            view = view_name(index + 1)
+            shown = page.render(scale=view_scale, grayscale=True)
+            write_gray_png(
+                job_dir / view, bytes(shown.buffer), shown.width, shown.height, shown.stride
+            )
             raw = raw_pages[index] if index < len(raw_pages) else ""
             reason = "text_layer"
             text = ""
@@ -195,11 +207,17 @@ def run_a1(job_dir: Path) -> A1Result:
                     reason, text = "reading_order_gate", ""
             if text:
                 pages.append(
-                    A1Page(number=index + 1, source="text_layer_repaired", text=text, reason=reason)
+                    A1Page(
+                        number=index + 1,
+                        source="text_layer_repaired",
+                        text=text,
+                        view=view,
+                        reason=reason,
+                    )
                 )
                 continue
             image_name = f"page-{index + 1:03d}.png"
-            bitmap = document[index].render(scale=RENDER_DPI / 72, grayscale=True)
+            bitmap = page.render(scale=RENDER_DPI / 72, grayscale=True)
             write_gray_png(
                 job_dir / image_name,
                 bytes(bitmap.buffer),
@@ -207,7 +225,9 @@ def run_a1(job_dir: Path) -> A1Result:
                 bitmap.height,
                 bitmap.stride,
             )
-            pages.append(A1Page(number=index + 1, source="ocr", image=image_name, reason=reason))
+            pages.append(
+                A1Page(number=index + 1, source="ocr", image=image_name, view=view, reason=reason)
+            )
         return A1Result(ok=True, page_count=count, pages=pages)
     finally:
         document.close()

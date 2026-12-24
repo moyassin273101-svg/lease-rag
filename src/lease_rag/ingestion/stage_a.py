@@ -28,6 +28,7 @@ Hex64 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Reason = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,40}$")]
 PageText = Annotated[str, StringConstraints(max_length=MAX_PAGE_TEXT)]
 ImageName = Annotated[str, StringConstraints(pattern=r"^page-[0-9]{3}\.png$")]
+ViewName = Annotated[str, StringConstraints(pattern=r"^view-[0-9]{3}\.png$")]
 
 
 class _Strict(BaseModel):
@@ -57,6 +58,8 @@ class A1Page(_Strict):
     # The repaired, display-normalized text of a text-layer page; empty for an OCR page.
     text: PageText = ""
     image: ImageName | None = None
+    # The picture of the page for viewing (page-images-plan.md): every page has one.
+    view: ViewName
     reason: Reason
 
 

@@ -34,7 +34,7 @@ from pydantic import (
 )
 
 from lease_rag.api.deps import RequestContext, require_any_permission, require_permission
-from lease_rag.api.errors import error_response
+from lease_rag.api.errors import error_body, error_response
 from lease_rag.api.me import CityOut
 from lease_rag.domain.permissions import Permission
 from lease_rag.domain.showroom import showroom_from_file_name
@@ -92,6 +92,7 @@ _Name = Annotated[
 ]
 _ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function")
 _TERMS = Depends(require_permission(Permission.CONTRACT_CONFIRM_TERMS), scope="function")
+_REPROCESS = Depends(require_permission(Permission.CONTRACT_REPROCESS), scope="function")
 _CITIES = Depends(require_permission(Permission.CITY_MANAGE), scope="function")
 _USER_MANAGE = Depends(require_permission(Permission.USER_MANAGE), scope="function")
 _USERS = Depends(
@@ -447,6 +448,12 @@ def _refusal(result: str) -> JSONResponse | None:
         return error_response(HTTPStatus.FORBIDDEN)
     if reason in _INVALID:
         return error_response(HTTPStatus.UNPROCESSABLE_ENTITY)
+    if reason == "no_page_images":
+        # F-141 (0035): the current document has no picture of every page, so nothing can be
+        # compared with it. A code of its own: the screen must not treat it as a stale form.
+        return JSONResponse(
+            error_body("no_page_images", "Conflict"), status_code=HTTPStatus.CONFLICT
+        )
     if reason in _CONFLICTS:
         # Neutral: nothing about the other contract or city, readable by the caller or not.
         return error_response(HTTPStatus.CONFLICT)
@@ -545,6 +552,34 @@ async def confirm_pending_contract(
             body.terms_version,
         )
     return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------- page images
+class BackfillIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: Annotated[int, Field(ge=1, le=500)] = 50
+
+
+class BackfillOut(BaseModel):
+    # Jobs queued by this call.
+    queued: int
+    # Current documents the caller can read that still lack page images (queued ones too).
+    missing: int
+
+
+@router.post("/admin/page-images/backfill", response_model=BackfillOut)
+async def backfill_page_images(
+    body: BackfillIn, context: Annotated[RequestContext, _REPROCESS]
+) -> BackfillOut | JSONResponse:
+    """Queue the rendering of page images for documents loaded before they existed: one
+    reprocess job per document, oldest first, at most ``limit`` per call."""
+    queued = await store.request_page_image_backfill(context.tx, body.limit)
+    if queued is None:
+        # Returned, not raised: the function audited the refusal in this transaction, and a
+        # raised error would roll that row back.
+        return error_response(HTTPStatus.FORBIDDEN)
+    return BackfillOut(queued=queued, missing=await store.count_without_page_images(context.tx))
 
 
 # ---------------------------------------------------------------------------- contract terms

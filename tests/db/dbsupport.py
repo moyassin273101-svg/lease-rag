@@ -117,6 +117,7 @@ _LIFT_FORCE: Final = {
     "app.city_variants": "ALTER TABLE app.city_variants NO FORCE ROW LEVEL SECURITY",
     "app.contracts": "ALTER TABLE app.contracts NO FORCE ROW LEVEL SECURITY",
     "app.contract_pages": "ALTER TABLE app.contract_pages NO FORCE ROW LEVEL SECURITY",
+    "app.page_images": "ALTER TABLE app.page_images NO FORCE ROW LEVEL SECURITY",
     "app.city_suggestions": "ALTER TABLE app.city_suggestions NO FORCE ROW LEVEL SECURITY",
     "app.audit_log": "ALTER TABLE app.audit_log NO FORCE ROW LEVEL SECURITY",
     "app.sessions": "ALTER TABLE app.sessions NO FORCE ROW LEVEL SECURITY",
@@ -307,6 +308,7 @@ class Owner:
                 "DELETE FROM app.extraction_runs WHERE true",
                 "DELETE FROM app.ingestion_jobs WHERE true",
                 "DELETE FROM app.city_suggestions WHERE true",
+                "DELETE FROM app.page_images WHERE true",
                 "DELETE FROM app.contract_pages WHERE true",
                 "DELETE FROM app.contract_documents WHERE true",
                 # The trigger refuses a move back to the reserved city for every role; only the

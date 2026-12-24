@@ -471,6 +471,46 @@ POLICIES: Final = (
         None,
     ),
     (
+        "app.page_images",
+        "page_images_app_select",
+        "SELECT",
+        "lease_app_rw",
+        "ARCHIVE_AWARE_SELECT",
+        None,
+    ),
+    (
+        "app.page_images",
+        "page_images_authz_select",
+        "SELECT",
+        "lease_authz_definer",
+        "VIA_AUTHZ",
+        None,
+    ),
+    (
+        "app.page_images",
+        "page_images_loader_insert",
+        "INSERT",
+        "lease_ingest_rw",
+        None,
+        "JOB_SCOPED_PAGE_IMAGES",
+    ),
+    (
+        "app.page_images",
+        "page_images_loader_select",
+        "SELECT",
+        "lease_ingest_rw",
+        "JOB_SCOPED_PAGE_IMAGES",
+        None,
+    ),
+    (
+        "app.page_images",
+        "page_images_loader_update",
+        "UPDATE",
+        "lease_ingest_rw",
+        "JOB_SCOPED_PAGE_IMAGES",
+        "JOB_SCOPED_PAGE_IMAGES",
+    ),
+    (
         "app.permissions",
         "permissions_app_select",
         "SELECT",
@@ -806,7 +846,7 @@ def test_t3_every_table_has_rls_enabled_and_forced(app_sql: Sql) -> None:
         "WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('app', "
         "'authz', 'maint', 'migrate', 'ext', 'public')"
     )
-    assert len(tables) == 24
+    assert len(tables) == 25
     for table in tables:
         assert table["relrowsecurity"], table["name"]
         assert table["relforcerowsecurity"], table["name"]
