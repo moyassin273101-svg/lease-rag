@@ -185,6 +185,7 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
             <ContractDetailScreen
               onSessionEnded={onSessionEnded}
               showVersions={hasAnyPermission(me, [PERMISSION.contractAssignCity])}
+              canConfirmTerms={hasAnyPermission(me, [PERMISSION.contractConfirmTerms])}
             />
           ) : (
             <NoPermission />
