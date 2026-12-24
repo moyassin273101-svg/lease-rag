@@ -11,11 +11,28 @@ export type ApiResult<T> =
   /** 403: the server refused the action (no permission, or a change to oneself). */
   | { kind: 'forbidden' }
   | { kind: 'notFound'; requestId?: string }
-  /** 409: a duplicate or a conflict. The body names nothing and is never shown. */
-  | { kind: 'conflict' }
+  /**
+   * 409: a duplicate or a conflict. The body is never shown; only a known `error.code` is kept:
+   * `no_page_images` (the pages of the contract have no picture yet), which is not a stale form.
+   */
+  | { kind: 'conflict'; code?: ConflictCode }
   /** 422: the server rejected the request body. Its details are never shown. */
   | { kind: 'invalid' }
   | { kind: 'error'; requestId?: string }
+
+export type ConflictCode = 'no_page_images'
+
+async function conflictOf(response: Response): Promise<{ kind: 'conflict'; code?: ConflictCode }> {
+  try {
+    const body: unknown = await response.json()
+    const error = isRecord(body) ? body['error'] : undefined
+    return isRecord(error) && error['code'] === 'no_page_images'
+      ? { kind: 'conflict', code: 'no_page_images' }
+      : { kind: 'conflict' }
+  } catch {
+    return { kind: 'conflict' }
+  }
+}
 
 export type Parser<T> = (body: unknown) => T | null
 
@@ -89,7 +106,7 @@ export async function request<T>(
       return { kind: 'forbidden' }
     }
     if (response.status === 409) {
-      return { kind: 'conflict' }
+      return await conflictOf(response)
     }
     if (response.status === 404) {
       const requestId = await requestIdOf(response)
@@ -114,6 +131,44 @@ export async function request<T>(
     }
     const data = parse(body)
     return data === null ? errorOf(await requestIdOf(response)) : { kind: 'ok', data }
+  } catch {
+    return { kind: 'error' }
+  }
+}
+
+/**
+ * A picture (page images, F-141). Same origin and cookie, `no-store`; the body is checked to be a
+ * PNG by its type and kept only as a Blob in memory. Nothing is written to storage or a cache.
+ */
+export async function requestImage(path: string, signal?: AbortSignal): Promise<ApiResult<Blob>> {
+  const init: RequestInit = {
+    method: 'GET',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { Accept: 'image/png' },
+  }
+  if (signal !== undefined) {
+    init.signal = signal
+  }
+  try {
+    const response = await fetch(`${API_BASE}${path}`, init)
+    if (response.status === 401) {
+      return { kind: 'unauthorized' }
+    }
+    if (response.status === 429) {
+      return { kind: 'limited' }
+    }
+    if (response.status === 403) {
+      return { kind: 'forbidden' }
+    }
+    if (response.status === 404) {
+      const requestId = await requestIdOf(response)
+      return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
+    }
+    if (!response.ok || response.headers.get('Content-Type')?.split(';')[0]?.trim() !== 'image/png') {
+      return errorOf(await requestIdOf(response))
+    }
+    return { kind: 'ok', data: await response.blob() }
   } catch {
     return { kind: 'error' }
   }

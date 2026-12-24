@@ -86,14 +86,17 @@ test.describe('P-21 contract terms (real API)', () => {
     const row = table.locator('tbody tr', { hasText: 'بانتظار التأكيد' }).first()
     await row.getByRole('button', { name: /^مراجعة شروط العقد / }).click()
 
-    const start = page.getByLabel('تاريخ البداية (ميلادي)')
+    const start = page.getByLabel('تاريخ البداية (ميلادي)', { exact: true })
     await expect(start).toBeVisible()
     if ((await start.inputValue()) === '') {
       await start.fill('2025-01-01')
     }
     await page.getByLabel('تاريخ النهاية غير مذكور في العقد').check()
     await page.getByLabel('الأجرة السنوية غير مذكور في العقد').check()
-    await expect(page.getByText('صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد')).toBeVisible()
+    // The seeded contracts have a gray placeholder picture of every page (no PDF to render).
+    const pageImage = page.getByRole('complementary', { name: 'صفحات العقد' }).getByRole('img', { name: /^صورة الصفحة / })
+    await expect(pageImage).toBeVisible()
+    expect(await pageImage.evaluate((image: HTMLImageElement) => image.naturalWidth > 0)).toBe(true)
 
     const put = page.waitForRequest((r) => r.method() === 'PUT' && TERMS_PUT.test(r.url()))
     const answer = page.waitForResponse((r) => r.request().method() === 'PUT' && TERMS_PUT.test(r.url()))
@@ -126,7 +129,7 @@ test.describe('P-21 contract terms (real API)', () => {
     const newRent = (confirmed.annual_rent ?? 0) + 1000
 
     await page.goto(`/admin/terms?contract=${id}`)
-    const rent = page.getByLabel('الأجرة السنوية (ريال)')
+    const rent = page.getByLabel('الأجرة السنوية (ريال)', { exact: true })
     await expect(page.getByRole('button', { name: 'حفظ' })).toBeVisible()
     if (await page.getByLabel('الأجرة السنوية غير مذكور في العقد').isChecked()) {
       await page.getByLabel('الأجرة السنوية غير مذكور في العقد').uncheck()
@@ -163,7 +166,7 @@ test.describe('P-21 contract terms (real API)', () => {
         puts.push(r.url())
       }
     })
-    const start = page.getByLabel('تاريخ البداية (ميلادي)')
+    const start = page.getByLabel('تاريخ البداية (ميلادي)', { exact: true })
     if ((await start.inputValue()) === '') {
       await start.fill('2025-01-01')
     }
@@ -182,7 +185,7 @@ test.describe('P-21 contract terms (real API)', () => {
     expect((await answer).status()).toBe(409)
     await expect(page.getByRole('alert').filter({ hasText: 'تغيّر هذا العقد منذ فتحه' })).toBeVisible()
     // Reloaded: the other administrator's value is shown, and nothing was sent again.
-    await expect(page.getByLabel('الأجرة السنوية (ريال)')).toHaveValue('77777')
+    await expect(page.getByLabel('الأجرة السنوية (ريال)', { exact: true })).toHaveValue('77777')
     expect(puts).toHaveLength(1)
   })
 })

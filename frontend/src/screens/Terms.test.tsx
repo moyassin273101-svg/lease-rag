@@ -1,10 +1,10 @@
 // Contract terms screen (P-21). Every value is synthetic (CLAUDE.md rule 15).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { App } from '../App'
 import { isHijriDate, parseContractTerms, parseTerms, saveTermsBody } from '../api/admin'
-import { calls, empty, json, stubApi, urlOf, type Routes } from '../test/stubApi'
+import { calls, empty, json, png, stubApi, stubObjectUrls, urlOf, type Routes } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -15,6 +15,7 @@ const TERMS = `GET /api/admin/contracts/${ID}/terms`
 const REVIEW_TERMS = `GET /api/admin/contracts/${REVIEW_ID}/terms`
 const PUT = `PUT /api/admin/contracts/${ID}/terms`
 const PUT_REVIEW = `PUT /api/admin/contracts/${REVIEW_ID}/terms`
+const IMAGE = (id: string, n: number) => `GET /api/contracts/${id}/pages/${String(n)}/image`
 
 const RIYADH = { id: '11111111-1111-4111-8111-111111111111', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
 const ADMIN = { display_name: 'مسؤول تجريبي', cities: [], permissions: ['contract:confirm_terms'] }
@@ -75,6 +76,10 @@ function routes(extra: Routes = {}): Routes {
     [QUEUE]: json(QUEUE_BODY),
     [TERMS]: json(UNCONFIRMED),
     [REVIEW_TERMS]: json(NEEDS_REVIEW),
+    [IMAGE(ID, 1)]: png(),
+    [IMAGE(ID, 2)]: png(),
+    [IMAGE(ID, 3)]: json({ error: { code: 'not_found', message: 'Not found', request_id: 'r1' } }, 404),
+    [IMAGE(REVIEW_ID, 3)]: png(),
     ...extra,
   }
 }
@@ -91,6 +96,11 @@ async function openContract(number: string) {
   fireEvent.click(await screen.findByRole('button', { name: `مراجعة شروط العقد ${number}` }))
   return screen.findByRole('heading', { name: new RegExp(`شروط العقد ${number}`) })
 }
+
+beforeEach(() => {
+  // jsdom has no object URLs; every test that opens a contract shows a page picture.
+  stubObjectUrls()
+})
 
 afterEach(() => {
   cleanup()
@@ -144,20 +154,91 @@ describe('terms editor', () => {
     expect(calls(fetchMock).some((call) => call.includes('not-an-id'))).toBe(false)
   })
 
-  it('prefills from the readings, shows the page number of each reading, and fetches no page', async () => {
+  it('prefills from the readings and opens the picture of the first reading\'s page, only that page', async () => {
+    const urls = stubObjectUrls()
     const fetchMock = stubApi(routes())
     await openContract('SYN-5001')
     expect(screen.getByLabelText('تاريخ البداية (ميلادي)')).toHaveValue('2025-01-01')
     expect(screen.getByLabelText('تاريخ النهاية (ميلادي)')).toHaveValue('2025-12-31')
     expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('48000')
-    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveAccessibleDescription('المقروء آليًا: 48000 · صفحة ٢')
     const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
-    expect(within(panel).getByRole('note')).toHaveTextContent(
-      'صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد',
+    const image = await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    expect(image).toHaveAttribute('src', urls.made[0])
+    expect(panel).not.toHaveTextContent('غير متاحة بعد')
+    expect(calls(fetchMock).filter((call) => call.includes('/pages/'))).toEqual([IMAGE(ID, 1)])
+  })
+
+  it('previous and next fetch only the page shown and revoke the URL of the page left; closing revokes the last', async () => {
+    const urls = stubObjectUrls()
+    const fetchMock = stubApi(routes())
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    expect(within(panel).getByRole('button', { name: 'الصفحة السابقة' })).toBeDisabled()
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة التالية' }))
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ٢ من العقد' })
+    expect(urls.revoked).toEqual([urls.made[0]])
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة السابقة' }))
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    expect(urls.revoked).toEqual([urls.made[0], urls.made[1]])
+    expect(calls(fetchMock).filter((call) => call.includes('/pages/'))).toEqual([IMAGE(ID, 1), IMAGE(ID, 2), IMAGE(ID, 1)])
+    fireEvent.click(screen.getByRole('button', { name: 'إغلاق' }))
+    expect(urls.revoked).toEqual(urls.made)
+  })
+
+  it('a 404 says there is no picture of the page, and never shows text in its place', async () => {
+    stubObjectUrls()
+    stubApi(routes())
+    await openContract('SYN-5002')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ٣ من العقد' })
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة السابقة' }))
+    // REVIEW_ID page 2 has no route: an error, not a picture.
+    expect(await within(panel).findByText('تعذّر تحميل صورة الصفحة.')).toBeInTheDocument()
+    expect(within(panel).queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('a reading\'s button opens its page; a missing page says «لا توجد صورة لهذه الصفحة»', async () => {
+    stubObjectUrls()
+    const fetchMock = stubApi(
+      routes({ [TERMS]: json({ ...UNCONFIRMED, readings: { ...UNCONFIRMED.readings, annual_rent: reading('48000', 3) } }) }),
     )
-    expect(panel).toHaveTextContent('القيم المقروءة آليًا من الصفحات: ١، ٢')
-    expect(screen.queryByRole('button', { name: /عرض صفحة/ })).not.toBeInTheDocument()
-    expect(calls(fetchMock).some((call) => call.includes('/pages/'))).toBe(false)
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    fireEvent.click(screen.getByRole('button', { name: 'اعرض الصفحة ٣ لقيمة الأجرة السنوية (ريال)' }))
+    expect(await within(panel).findByText('لا توجد صورة لهذه الصفحة')).toBeInTheDocument()
+    expect(within(panel).queryByRole('img')).not.toBeInTheDocument()
+    expect(panel).not.toHaveTextContent('48000')
+    expect(calls(fetchMock)).toContain(IMAGE(ID, 3))
+  })
+
+  it('zoom enlarges the picture and stops at its limits', async () => {
+    stubObjectUrls()
+    stubApi(routes())
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    const image = await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    expect(within(panel).getByRole('button', { name: 'تصغير' })).toBeDisabled()
+    fireEvent.click(within(panel).getByRole('button', { name: 'تكبير' }))
+    expect(image.style.inlineSize).toBe('150%')
+    fireEvent.click(within(panel).getByRole('button', { name: 'تكبير' }))
+    fireEvent.click(within(panel).getByRole('button', { name: 'تكبير' }))
+    expect(within(panel).getByRole('button', { name: 'تكبير' })).toBeDisabled()
+    expect(image.style.inlineSize).toBe('300%')
+  })
+
+  it('409 no_page_images says the pages are not ready and reloads nothing', async () => {
+    stubObjectUrls()
+    const fetchMock = stubApi(
+      routes({ [PUT]: json({ error: { code: 'no_page_images', message: 'x', request_id: 'r2' } }, 409) }),
+    )
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('صور صفحات هذا العقد غير جاهزة بعد')
+    expect(screen.queryByText(/تغيّر هذا العقد منذ فتحه/)).not.toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === TERMS)).toHaveLength(1)
+    expect(calls(fetchMock).filter((call) => call === PUT)).toHaveLength(1)
   })
 
   it('first confirmation sends exactly the terms object, without a reason', async () => {
