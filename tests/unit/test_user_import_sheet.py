@@ -164,3 +164,84 @@ def test_a_sheet_with_errors_touches_neither_database_nor_password_file(
     out = capsys.readouterr().out
     assert "row 2: unknown_role" in out
     assert "e1001" not in out
+
+
+def test_a_nul_character_is_a_row_error() -> None:
+    """The csv module accepts a NUL; the database's jsonb does not. Refused with the row."""
+    employees, errors = parse(sheet(f"e1001,Synthetic\x00 Person,{RIYADH},user"))
+    assert (employees, errors) == ([], [RowError(2, "unreadable_row")])
+    employees, errors = parse(sheet(f"e1001,Synthetic Person,{RIYADH},user\x00"))
+    assert (employees, errors) == ([], [RowError(2, "unreadable_row")])
+
+
+def test_a_settings_error_never_shows_the_database_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from pydantic import ValidationError
+
+    from lease_rag.infrastructure.user_import import ImportSettings
+
+    secret = "synthetic-not-a-real-password"  # noqa: S105
+    for name in ("LEASE_DB_HOST", "LEASE_DB_PORT", "LEASE_DB_NAME", "LEASE_DB_SSLMODE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LEASE_DB_APP_PASSWORD", secret)
+    monkeypatch.setenv("LEASE_DB_PORT", "not-a-port")
+    with pytest.raises(ValidationError) as raised:
+        ImportSettings()
+    assert secret not in str(raised.value)
+    assert "not-a-port" not in str(raised.value)
+    employees = tmp_path / "employees.csv"
+    employees.write_bytes(sheet(f"e1001,Synthetic Person,{RIYADH},user"))
+    passwords = tmp_path / "passwords.csv"
+    code = main(["import-users", str(employees), "--as", "adm", "--password-file", str(passwords)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "db_host" in captured.err
+    assert secret not in captured.err + captured.out
+    assert not passwords.exists()
+
+
+def _run_main_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, store_first: bool
+) -> tuple[Path, type[Exception]]:
+    import lease_rag.infrastructure.user_import as cli
+
+    class ConnectionLost(Exception):
+        pass
+
+    async def run(*_arguments: object, store_passwords: object, **_options: object) -> None:
+        if store_first:
+            assert callable(store_passwords)
+            store_passwords({"e1001": "synthetic-temporary-1"})
+        raise ConnectionLost
+
+    monkeypatch.setattr(cli, "run", run)
+    employees = tmp_path / "employees.csv"
+    employees.write_bytes(sheet(f"e1001,Synthetic Person,{RIYADH},user"))
+    passwords = tmp_path / "passwords.csv"
+    settings = cli.ImportSettings(db_host="db.invalid", db_app_password="synthetic")  # noqa: S106
+    with pytest.raises(ConnectionLost):
+        main(
+            ["import-users", str(employees), "--as", "adm", "--password-file", str(passwords)],
+            settings,
+        )
+    return passwords, ConnectionLost
+
+
+def test_the_password_file_is_kept_when_the_result_of_the_commit_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The passwords were written, then the connection was lost: the transaction may have
+    committed, and the file is then the only copy of the passwords."""
+    passwords, _ = _run_main_with(tmp_path, monkeypatch, store_first=True)
+    assert passwords.read_text(encoding="utf-8").count("e1001") == 1
+    captured = capsys.readouterr()
+    assert "password file was kept" in captured.err
+    assert "synthetic-temporary-1" not in captured.err + captured.out
+
+
+def test_the_empty_password_file_is_removed_when_nothing_was_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    passwords, _ = _run_main_with(tmp_path, monkeypatch, store_first=False)
+    assert not passwords.exists()

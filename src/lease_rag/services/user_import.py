@@ -74,8 +74,8 @@ def parse(content: bytes) -> tuple[list[Employee], list[RowError]]:
         try:
             item = next(rows, None)
         except csv.Error:
-            # The csv module refused the row (a field over its size limit, a stray NUL): the
-            # row after the last one read. Reading stops here; nothing of the sheet is applied.
+            # The csv module refused the row (a field over its size limit): the row after the
+            # last one read. Reading stops here; nothing of the sheet is applied.
             errors.append(RowError(row_number + 1, UNREADABLE))
             break
         if item is None:
@@ -102,6 +102,10 @@ def parse(content: bytes) -> tuple[list[Employee], list[RowError]]:
 def _employee(row: list[str]) -> tuple[Employee | None, str | None]:
     if len(row) != len(COLUMNS):
         return None, "wrong_column_count"
+    if any("\x00" in cell for cell in row):
+        # The csv module accepts a NUL; the database's jsonb does not. Refused here, with the
+        # row number, not later as a database error.
+        return None, UNREADABLE
     number, name, cities, role = (cell.strip() for cell in row)
     number = number.lower()
     if not _NUMBER.fullmatch(number):

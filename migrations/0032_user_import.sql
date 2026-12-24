@@ -22,17 +22,18 @@ GRANT CREATE ON SCHEMA authz TO lease_authz_definer;
 SET LOCAL ROLE lease_authz_definer;
 
 -- The active, non-reserved city an Arabic name (or a recorded variant) names; NULL otherwise.
+-- NULL also when the name fits more than one city (two names that differ only in what the
+-- normalization folds): an ambiguous name is refused as unknown, never resolved by chance.
 CREATE FUNCTION authz._import_city(p_name text) RETURNS uuid
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
-    SELECT c.id
+    SELECT CASE WHEN count(*) = 1 THEN (array_agg(c.id))[1] END
     FROM app.cities c
     WHERE c.is_active AND NOT c.is_system
       AND (authz.normalize_city_name(c.name_ar) = authz.normalize_city_name(p_name)
            OR EXISTS (SELECT 1 FROM app.city_variants v
                       WHERE v.city_id = c.id
                         AND v.normalized = authz.normalize_city_name(p_name)))
-    LIMIT 1
 $$;
 
 -- p_rows: a JSON array of {"employee_number", "name", "role" ("admin"|"user"),
@@ -123,6 +124,17 @@ BEGIN
             RETURN jsonb_build_object(
                 'result', authz._reject(c_action, 'invalid_role', 'user', NULL), 'row', v_index);
         END IF;
+        -- As authz.grant_role (0015): nobody gives a role that holds a permission they do not
+        -- hold themselves. Holding user:manage and user:manage_cities alone creates no
+        -- administrator.
+        IF EXISTS (SELECT 1 FROM app.role_permissions rp
+                   JOIN app.permissions p ON p.id = rp.permission_id
+                   WHERE rp.role_id = CASE v_role WHEN 'admin' THEN v_admin_role
+                                                  ELSE v_reader_role END
+                     AND NOT authz._holds(v_actor, p.code)) THEN
+            RETURN jsonb_build_object(
+                'result', authz._reject(c_action, 'exceeds_actor', 'user', NULL), 'row', v_index);
+        END IF;
         IF v_number = ANY (v_seen) THEN
             RETURN jsonb_build_object(
                 'result', authz._reject(c_action, 'duplicate', 'user', NULL), 'row', v_index);
@@ -155,6 +167,8 @@ BEGIN
         END IF;
         -- The importing administrator cannot take administration away from themselves, and
         -- cannot change their own cities (as authz.grant_city and authz.revoke_city: `self`).
+        -- A grant of a city that is switched off is not counted: the sheet cannot name such a
+        -- city, and the grant stays (F-104).
         IF v_user = v_actor THEN
             IF (v_row -> 'all_cities')::boolean THEN
                 SELECT coalesce(array_agg(c.id), '{}') INTO v_city_ids
@@ -166,6 +180,7 @@ BEGIN
             END IF;
             IF v_role <> 'admin'
                OR EXISTS (SELECT 1 FROM app.user_cities uc
+                          JOIN app.cities c ON c.id = uc.city_id AND c.is_active
                           WHERE uc.user_id = v_user AND uc.city_id <> ALL (v_city_ids))
                OR EXISTS (SELECT 1 FROM unnest(v_city_ids) AS t(city_id)
                           WHERE NOT EXISTS (SELECT 1 FROM app.user_cities uc
@@ -223,11 +238,19 @@ BEGIN
             SELECT coalesce(array_agg(DISTINCT authz._import_city(t.name)), '{}') INTO v_city_ids
             FROM jsonb_array_elements_text(v_row -> 'cities') AS t(name);
         END IF;
-        DELETE FROM app.user_cities uc
-        WHERE uc.user_id = v_user AND uc.city_id <> ALL (v_city_ids);
-        INSERT INTO app.user_cities (user_id, city_id, granted_by)
-        SELECT v_user, t.city_id, v_actor FROM unnest(v_city_ids) AS t(city_id)
-        ON CONFLICT DO NOTHING;
+        -- The importer's own cities are never written: step 1 found them equal to the row, and
+        -- another administrator may have changed them since (that change is not under the
+        -- locks held here), so the sheet must not put the old ones back.
+        -- A grant of a city that is switched off stays (F-104: its contracts stay readable to
+        -- those who hold it); the sheet cannot name such a city.
+        IF v_user IS DISTINCT FROM v_actor THEN
+            DELETE FROM app.user_cities uc
+            WHERE uc.user_id = v_user AND uc.city_id <> ALL (v_city_ids)
+              AND EXISTS (SELECT 1 FROM app.cities c WHERE c.id = uc.city_id AND c.is_active);
+            INSERT INTO app.user_cities (user_id, city_id, granted_by)
+            SELECT v_user, t.city_id, v_actor FROM unnest(v_city_ids) AS t(city_id)
+            ON CONFLICT DO NOTHING;
+        END IF;
         -- A password for a new user, a user without one, or every row with p_reset_password.
         IF v_new OR p_reset_password
            OR NOT EXISTS (SELECT 1 FROM app.user_credentials c WHERE c.user_id = v_user) THEN

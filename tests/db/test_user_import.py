@@ -5,6 +5,8 @@ Synthetic rows only: made-up employee numbers and names. ``authz.import_users`` 
 a password only for new users (or with reset), and audits counts only.
 """
 
+import asyncio
+import contextlib
 import json
 import logging
 import stat
@@ -13,6 +15,7 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 import pytest
+from concurrency import begin, blocked_on_lock, connections
 from dbsupport import ENV, ORIGIN, Owner, Sql, city_id, login, role_id, user_id
 
 from lease_rag.infrastructure.user_import import ImportSettings, main
@@ -292,6 +295,114 @@ def test_a_user_with_a_reserved_role_is_refused_and_left_untouched(
     assert (roles_of(owner, user["id"]), cities_of(owner, user["id"])) == before
     assert role_id(reserved) in roles_of(owner, user["id"])
     assert user_of(owner, other) is None  # all or nothing
+
+
+# ------------------------------------------------------------------------ review of #61
+def test_a_name_that_fits_two_cities_is_refused(app_sql: Sql, owner: Owner) -> None:
+    """A spelling recorded for Jeddah that normalizes like Riyadh's name: the name is ambiguous,
+    and the import does not pick one of the two."""
+    owner.run(
+        ("app.city_variants",),
+        "INSERT INTO app.city_variants (city_id, variant, normalized) "
+        "VALUES ($1, $2, $2) RETURNING 1",  # this name is its own normalized form
+        city_id("JEDDAH"),
+        RIYADH,
+    )
+    employee = number()
+    assert run_import(app_sql, [row(employee, cities=(RIYADH,))]) == {
+        "result": "rejected:unknown_city",
+        "row": 1,
+    }
+    assert user_of(owner, employee) is None
+    # A name that fits one city only still works.
+    assert run_import(app_sql, [row(employee, cities=(JEDDAH,))])["result"] == "ok"
+
+
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_nobody_imports_a_role_that_holds_more_than_they_do(
+    app_sql: Sql, owner: Owner, role: str
+) -> None:
+    """user:manage and user:manage_cities alone create neither an administrator nor a reader
+    (as authz.grant_role: exceeds_actor)."""
+    from test_api_admin import only_permissions
+
+    only_permissions(owner, "city_b", "user:manage", "user:manage_cities")
+    employee = number()
+    marker = owner.audit_marker()
+    answer = json.loads(
+        app_sql.call(user_id("city_b"), IMPORT, json.dumps([row(employee, role=role)]), False)
+    )
+    assert answer == {"result": "rejected:exceeds_actor", "row": 1}
+    assert user_of(owner, employee) is None
+    assert [
+        (entry["outcome"], entry["reason_code"])
+        for entry in owner.audit_since(marker)
+        if entry["action"] == "user.import"
+    ] == [("rejected", "exceeds_actor")]
+
+
+def test_a_grant_of_a_city_that_is_switched_off_stays(app_sql: Sql, owner: Owner) -> None:
+    """F-104: a city that is switched off stays readable to those who hold it; the sheet cannot
+    name it, so an import must not take it away."""
+    employee, importer = number(), number()
+    rows = [row(employee, cities=(ALL,)), row(importer, role="admin", cities=(ALL,))]
+    assert run_import(app_sql, rows)["result"] == "ok"
+    user, admin = user_of(owner, employee), user_of(owner, importer)
+    assert user is not None and admin is not None
+    owner.run(
+        ("app.cities",),
+        "UPDATE app.cities SET is_active = false WHERE id = $1 RETURNING 1",
+        city_id("TAIF"),
+    )
+    before = cities_of(owner, user["id"])
+    assert city_id("TAIF") in before
+    # The second administrator imports the same sheet again: their own row («الكل») still fits
+    # although they hold the city that is switched off, and nobody loses it.
+    again = json.loads(app_sql.call(admin["id"], IMPORT, json.dumps(rows), False))
+    assert again["result"] == "ok"
+    assert cities_of(owner, user["id"]) == before
+    assert city_id("TAIF") in cities_of(owner, admin["id"])
+    # A list of cities replaces the active ones only.
+    assert run_import(app_sql, [row(employee, cities=(RIYADH,))])["result"] == "ok"
+    assert cities_of(owner, user["id"]) == {city_id("RIYADH"), city_id("TAIF")}
+
+
+async def _import_while_the_importers_cities_change(
+    importer: UUID, other: UUID, rows: list[dict[str, Any]]
+) -> tuple[Any, bool]:
+    """The seed administrator holds the row of ``other`` and changes the importer's cities; the
+    import (by ``importer``) has validated its rows and waits for that row in its apply step."""
+    update = "SELECT authz.update_user($1, NULL, $2::uuid[])"
+    async with contextlib.AsyncExitStack() as stack:
+        a, b, observer = await connections(stack, "app", 3)
+        tb = await begin(b, user_id("admin"))
+        assert await b.fetchval(update, other, [city_id("RIYADH")]) == "ok"
+        ta = await begin(a, importer)
+        pending = asyncio.ensure_future(a.fetchval(IMPORT, json.dumps(rows), False))
+        waited = await blocked_on_lock(observer, a.get_server_pid(), pending)
+        assert await b.fetchval(update, importer, [city_id("JEDDAH")]) == "ok"
+        await tb.commit()
+        answer = await pending
+        await ta.commit()
+        return answer, waited
+
+
+def test_the_import_never_writes_the_importers_own_cities(
+    loop: asyncio.AbstractEventLoop, app_sql: Sql, owner: Owner
+) -> None:
+    """Another administrator changes the importer's cities after the import checked the
+    importer's own row: the sheet does not put the old cities back."""
+    employee, importer = number(), number()
+    rows = [row(employee), row(importer, role="admin")]  # both: Riyadh
+    assert run_import(app_sql, rows)["result"] == "ok"
+    user, admin = user_of(owner, employee), user_of(owner, importer)
+    assert user is not None and admin is not None
+    answer, waited = loop.run_until_complete(
+        _import_while_the_importers_cities_change(admin["id"], user["id"], rows)
+    )
+    assert waited
+    assert json.loads(answer)["result"] == "ok"
+    assert cities_of(owner, admin["id"]) == {city_id("JEDDAH")}
 
 
 # ------------------------------------------------------------------------ the CLI end to end
