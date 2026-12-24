@@ -8,6 +8,7 @@ export const PERMISSION = {
   contractReadAll: 'contract:read_all',
   contractAssignCity: 'contract:assign_city',
   contractChangeCity: 'contract:change_city',
+  contractConfirmTerms: 'contract:confirm_terms',
   userManage: 'user:manage',
   userManageCities: 'user:manage_cities',
   cityManage: 'city:manage',
@@ -46,6 +47,11 @@ export const ADMIN_TABS: readonly AdminTab[] = [
     path: '/admin/attention',
     label: 'بحاجة إلى متابعة',
     permissions: [PERMISSION.contractAssignCity],
+  },
+  {
+    path: '/admin/terms',
+    label: 'تأكيد التواريخ والأجرة',
+    permissions: [PERMISSION.contractConfirmTerms],
   },
   { path: '/admin/cities', label: 'المدن', permissions: [PERMISSION.cityManage] },
   {

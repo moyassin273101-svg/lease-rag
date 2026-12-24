@@ -51,7 +51,7 @@ function errorOf(requestId: string | undefined): { kind: 'error'; requestId?: st
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH'
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
   body?: unknown
   signal?: AbortSignal
 }
