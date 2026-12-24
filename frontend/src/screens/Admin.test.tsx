@@ -25,6 +25,35 @@ const USERS = 'GET /api/admin/users'
 
 const CONTRACT_ID = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e'
 const CONFIRM = `POST /api/admin/pending/${CONTRACT_ID}/confirm`
+const PENDING_TERMS_GET = `GET /api/admin/contracts/${CONTRACT_ID}/terms`
+const TERMS_VERSION = 'pendingversionpendingversion0001'
+const PENDING_TERMS = {
+  contract_number: 'DOC-0001',
+  confirmed: null,
+  confirmed_at: null,
+  needs_review: false,
+  readings: {
+    start_date: { value: '2025-01-01', page: 1, confidence: 0.9 },
+    end_date: { value: '2025-12-31', page: 1, confidence: 0.9 },
+    annual_rent: { value: '48000', page: 2, confidence: 0.8 },
+    start_hijri: null,
+    end_hijri: null,
+  },
+  version: TERMS_VERSION,
+}
+// The terms the first confirmation sends with city and number (P-21), from the readings above.
+const SENT_TERMS = {
+  terms: {
+    start_date: '2025-01-01',
+    end_date: '2025-12-31',
+    annual_rent: 48000,
+    start_hijri: null,
+    end_hijri: null,
+    end_not_stated: false,
+    rent_not_stated: false,
+  },
+  terms_version: TERMS_VERSION,
+}
 const RIYADH_ID = '11111111-1111-4111-8111-111111111111'
 const JEDDAH_ID = '22222222-2222-4222-8222-222222222222'
 const SYSTEM_ID = '99999999-9999-4999-8999-999999999999'
@@ -189,15 +218,20 @@ describe('pending confirmation queue', () => {
     return routesFor(ADMIN, {
       [PENDING]: json({ items: [PENDING_ITEM], next_cursor: null }),
       [CITIES]: json({ items: [RIYADH, JEDDAH] }),
+      [PENDING_TERMS_GET]: json(PENDING_TERMS),
       ...extra,
     })
   }
 
-  async function confirmWith(number: string) {
+  /** Step 1 (city, number), then, unless refused before any request, step 2 (the terms). */
+  async function confirmWith(number: string, withTerms = true) {
     const row = rowOf(await screen.findByText('DOC-0001'))
     fireEvent.change(within(row).getByLabelText('رقم العقد'), { target: { value: number } })
     fireEvent.change(within(row).getByLabelText('المدينة'), { target: { value: JEDDAH_ID } })
-    fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'متابعة إلى الشروط' }))
+    if (withTerms) {
+      fireEvent.click(await screen.findByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+    }
     return row
   }
 
@@ -231,7 +265,7 @@ describe('pending confirmation queue', () => {
 
     await confirmWith('  SYN-2002 ')
     expect(await screen.findByText(/تم تأكيد العقد DOC-0001: المدينة جدة، الرقم SYN-2002/)).toBeInTheDocument()
-    expect(bodyOf(fetchMock, CONFIRM)).toEqual({ city_id: JEDDAH_ID, contract_number: 'SYN-2002' })
+    expect(bodyOf(fetchMock, CONFIRM)).toEqual({ city_id: JEDDAH_ID, contract_number: 'SYN-2002', ...SENT_TERMS })
     expect(await screen.findByText('لا توجد عقود بانتظار المدينة.')).toBeInTheDocument()
     expect(calls(fetchMock).filter((call) => call === PENDING)).toHaveLength(2)
   })
@@ -239,12 +273,15 @@ describe('pending confirmation queue', () => {
   describe('renews contract (optional, #26)', () => {
     const RENEWED = '66666666-6666-4666-8666-666666666666'
 
-    async function confirmRenewing(renews: string) {
+    async function confirmRenewing(renews: string, withTerms = true) {
       const row = rowOf(await screen.findByText('DOC-0001'))
       fireEvent.change(within(row).getByLabelText('يجدد عقد رقم (اختياري)'), {
         target: { value: renews },
       })
-      fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+      fireEvent.click(within(row).getByRole('button', { name: 'متابعة إلى الشروط' }))
+      if (withTerms) {
+        fireEvent.click(await screen.findByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+      }
       return row
     }
 
@@ -258,6 +295,7 @@ describe('pending confirmation queue', () => {
         city_id: RIYADH_ID,
         contract_number: 'SYN-1001',
         renews_contract_id: RENEWED,
+        ...SENT_TERMS,
       })
     })
 
@@ -267,52 +305,119 @@ describe('pending confirmation queue', () => {
 
       await confirmRenewing('')
       expect(await screen.findByText(/تم تأكيد العقد DOC-0001/)).toBeInTheDocument()
-      expect(bodyOf(fetchMock, CONFIRM)).toEqual({ city_id: RIYADH_ID, contract_number: 'SYN-1001' })
+      expect(bodyOf(fetchMock, CONFIRM)).toEqual({ city_id: RIYADH_ID, contract_number: 'SYN-1001', ...SENT_TERMS })
     })
 
     it('refuses a malformed ID without calling the server', async () => {
       const fetchMock = stubApi(pendingRoutes())
       open('/admin/pending')
 
-      const row = await confirmRenewing('not-an-id')
+      const row = await confirmRenewing('not-an-id', false)
       expect(await within(row).findByRole('alert')).toHaveTextContent('معرّف العقد المجدَّد غير صالح.')
       expect(calls(fetchMock)).not.toContain(CONFIRM)
     })
 
     it.each([
       [404, 'العقد المجدَّد غير موجود أو خارج صلاحيتك'],
-      [409, 'تعارض: رقم العقد مستخدم، أو العقد المجدَّد مرتبط بتجديد آخر.'],
+      [409, 'أو العقد المجدَّد مرتبط بتجديد آخر، أو تغيّرت شروط العقد منذ فتحها'],
     ])('a %i shows a neutral message without the ID', async (status, text) => {
       stubApi(pendingRoutes({ [CONFIRM]: json(ERROR_BODY, status) }))
       open('/admin/pending')
 
-      const row = await confirmRenewing(RENEWED)
-      const alert = await within(row).findByRole('alert')
+      await confirmRenewing(RENEWED)
+      const alert = await screen.findByRole('alert')
       expect(alert).toHaveTextContent(text)
       expect(alert).not.toHaveTextContent(RENEWED)
     })
+  })
+
+  it('loads the terms for the contract, prefills them, and says the page image is not available yet', async () => {
+    const fetchMock = stubApi(pendingRoutes())
+    open('/admin/pending')
+    await confirmWith('SYN-2002', false)
+    expect(await screen.findByLabelText('تاريخ البداية (ميلادي)')).toHaveValue('2025-01-01')
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('48000')
+    expect(screen.getByRole('complementary', { name: 'صفحات العقد' })).toHaveTextContent('صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد')
+    expect(calls(fetchMock).some((call) => call.includes('/pages/'))).toBe(false)
+    expect(calls(fetchMock)).toContain(PENDING_TERMS_GET)
+    expect(calls(fetchMock)).not.toContain(CONFIRM)
+  })
+
+  it('never confirms without the terms: no terms permission, no confirmation', async () => {
+    const fetchMock = stubApi(pendingRoutes({ [PENDING_TERMS_GET]: json(ERROR_BODY, 403) }))
+    open('/admin/pending')
+    await confirmWith('SYN-2002', false)
+    expect(await screen.findByRole('alert')).toHaveTextContent('لا يُؤكَّد العقد من هنا دون شروطه')
+    expect(screen.queryByRole('button', { name: 'تأكيد العقد مع الشروط' })).not.toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(CONFIRM)
+  })
+
+  it('an empty rent is refused before any request until it is a value or «غير مذكور في العقد»', async () => {
+    const fetchMock = stubApi(pendingRoutes({ [CONFIRM]: empty(204) }))
+    open('/admin/pending')
+    await confirmWith('SYN-2002', false)
+    fireEvent.change(await screen.findByLabelText('الأجرة السنوية (ريال)'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+    expect(await screen.findByText(/أدخل الأجرة السنوية/)).toBeInTheDocument()
+    expect(calls(fetchMock)).not.toContain(CONFIRM)
+    fireEvent.click(screen.getByLabelText('الأجرة السنوية غير مذكور في العقد'))
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+    expect(await screen.findByText(/تم تأكيد العقد DOC-0001/)).toBeInTheDocument()
+    expect(bodyOf(fetchMock, CONFIRM)).toMatchObject({
+      terms: { annual_rent: null, rent_not_stated: true },
+      terms_version: TERMS_VERSION,
+    })
+  })
+
+  it('a 409 reloads the terms and their version and never resends', async () => {
+    const NEW_VERSION = 'pendingversionpendingversion0002'
+    let served = 0
+    const fetchMock = stubApi(
+      pendingRoutes({
+        [PENDING_TERMS_GET]: () => {
+          served += 1
+          return jsonResponse(served === 1 ? PENDING_TERMS : { ...PENDING_TERMS, version: NEW_VERSION })
+        },
+        [CONFIRM]: json(ERROR_BODY, 409),
+      }),
+    )
+    open('/admin/pending')
+    await confirmWith('SYN-2002')
+    expect(await screen.findByRole('alert')).toHaveTextContent('أُعيد تحميل الشروط')
+    await vi.waitFor(() => {
+      expect(served).toBe(2)
+    })
+    expect(calls(fetchMock).filter((call) => call === CONFIRM)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+    await vi.waitFor(() => {
+      expect(calls(fetchMock).filter((call) => call === CONFIRM)).toHaveLength(2)
+    })
+    const versions = fetchMock.mock.calls
+      .filter(([input, init]) => `${init?.method ?? 'GET'} ${urlOf(input)}` === CONFIRM)
+      .map(([, init]) => (JSON.parse(init?.body as string) as { terms_version: string }).terms_version)
+    expect(versions).toEqual([TERMS_VERSION, NEW_VERSION])
   })
 
   it('refuses a provisional DOC- number without calling the server', async () => {
     const fetchMock = stubApi(pendingRoutes())
     open('/admin/pending')
 
-    await confirmWith('DOC-7')
+    await confirmWith('DOC-7', false)
     expect(await screen.findByRole('alert')).toHaveTextContent('الرقم المؤقت')
     expect(calls(fetchMock)).not.toContain(CONFIRM)
   })
 
   it.each([
-    [409, 'رقم العقد مستخدم لعقد آخر.'],
-    [422, 'رقم العقد أو المدينة غير صالحة.'],
+    [409, 'تعارض: رقم العقد مستخدم لعقد آخر'],
+    [422, 'رفض الخادم القيم: تحقق من المدينة والرقم والشروط.'],
     [429, 'حاولت كثيرًا، انتظر قليلًا ثم أعد المحاولة.'],
     [403, 'لا تملك صلاحية تنفيذ هذا الإجراء.'],
   ])('shows a neutral message for %i without echoing the input', async (status, text) => {
     stubApi(pendingRoutes({ [CONFIRM]: json({ error: { code: 'x', message: 'SECRET-DETAIL' } }, status) }))
     open('/admin/pending')
 
-    const row = await confirmWith('SYN-ECHO-9')
-    const alert = await within(row).findByRole('alert')
+    await confirmWith('SYN-ECHO-9')
+    const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(text)
     expect(alert).not.toHaveTextContent('SYN-ECHO-9')
     expect(screen.queryByText(/SECRET-DETAIL/)).not.toBeInTheDocument()
@@ -620,6 +725,7 @@ describe('cities', () => {
         ),
         [CITIES]: json({ items: [RIYADH] }),
         [CONFIRM]: empty(204),
+        [PENDING_TERMS_GET]: json(PENDING_TERMS),
         'GET /api/admin/pending?limit=20&cursor=old': hold('old'),
         'GET /api/admin/pending?limit=20&cursor=new': hold('new'),
       }),
@@ -629,7 +735,8 @@ describe('cities', () => {
     // Page load 1 is in flight; a confirmation refreshes the queue meanwhile.
     fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
     const row = rowOf(screen.getByText('DOC-0001'))
-    fireEvent.click(within(row).getByRole('button', { name: 'تأكيد المدينة والرقم' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'متابعة إلى الشروط' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'تأكيد العقد مع الشروط' }))
     expect(await screen.findByText('DOC-0003')).toBeInTheDocument()
 
     // Page load 2 starts; the stale answer of page load 1 arrives last.

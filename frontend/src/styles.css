@@ -1342,6 +1342,57 @@ input:focus-visible,
   box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
 }
 
+/* Contract terms (P-21): the form and the contract page side by side; stacked on narrow screens. */
+.terms__editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-block-start: 1rem;
+}
+
+.terms__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (width < 60rem) {
+  .terms__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.terms__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.terms__page {
+  position: sticky;
+  inset-block-start: 1rem;
+}
+
+.terms__page-text {
+  margin: 0;
+  padding: 0.75rem;
+  max-block-size: 70vh;
+  overflow-y: auto;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 0.4rem;
+  line-height: 2;
+  white-space: pre-wrap;
+}
+
+.terms__reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 /* An extracted date no person has confirmed (F-139). */
 .unconfirmed {
   color: var(--color-checking);

@@ -320,7 +320,7 @@ test('10. one failed login shows a generic message', async ({ page }) => {
 /** A suffix that makes names unique per run: upper-case letters and digits. */
 const RUN = Date.now().toString(36).toUpperCase()
 
-test('11. admin confirms city and number of a waiting contract in one request', async ({ page }) => {
+test('11. admin confirms city, number and terms of a waiting contract in one request', async ({ page }) => {
   await signIn(page, userFrom('E2E_ADMIN'))
   test.skip(
     !(await me(page)).permissions.includes('contract:assign_city'),
@@ -342,11 +342,25 @@ test('11. admin confirms city and number of a waiting contract in one request', 
   const number = `SYN-E2E-${RUN}`
   await row.getByLabel('رقم العقد').fill(number)
 
+  // Step 2 (P-21): the contract's terms, prefilled from the readings; empty ones are filled or
+  // marked «غير مذكور في العقد» so nothing empty is sent.
+  await row.getByRole('button', { name: 'متابعة إلى الشروط' }).click()
+  const start = page.getByLabel('تاريخ البداية (ميلادي)')
+  await expect(start).toBeVisible()
+  if ((await start.inputValue()) === '') {
+    await start.fill('2025-01-01')
+  }
+  if ((await page.getByLabel('تاريخ النهاية (ميلادي)').inputValue()) === '') {
+    await page.getByLabel('تاريخ النهاية غير مذكور في العقد').check()
+  }
+  if ((await page.getByLabel('الأجرة السنوية (ريال)').inputValue()) === '') {
+    await page.getByLabel('الأجرة السنوية غير مذكور في العقد').check()
+  }
   const confirm = page.waitForRequest((r) => /\/api\/admin\/pending\/[0-9a-f-]{36}\/confirm$/.test(r.url()))
   const answer = page.waitForResponse((r) => /\/confirm$/.test(r.url()))
-  await row.getByRole('button', { name: 'تأكيد المدينة والرقم' }).click()
+  await page.getByRole('button', { name: 'تأكيد العقد مع الشروط' }).click()
   const body = (await confirm).postDataJSON() as Record<string, unknown>
-  expect(Object.keys(body).sort()).toEqual(['city_id', 'contract_number'])
+  expect(Object.keys(body).sort()).toEqual(['city_id', 'contract_number', 'terms', 'terms_version'])
   expect(body['contract_number']).toBe(number)
   expect((await answer).status()).toBe(204)
 
