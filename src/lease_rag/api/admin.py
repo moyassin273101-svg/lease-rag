@@ -568,15 +568,17 @@ class BackfillOut(BaseModel):
     missing: int
 
 
-@router.post("/admin/page-images/backfill")
+@router.post("/admin/page-images/backfill", response_model=BackfillOut)
 async def backfill_page_images(
     body: BackfillIn, context: Annotated[RequestContext, _REPROCESS]
-) -> BackfillOut:
+) -> BackfillOut | JSONResponse:
     """Queue the rendering of page images for documents loaded before they existed: one
     reprocess job per document, oldest first, at most ``limit`` per call."""
     queued = await store.request_page_image_backfill(context.tx, body.limit)
     if queued is None:
-        raise HTTPException(HTTPStatus.FORBIDDEN)
+        # Returned, not raised: the function audited the refusal in this transaction, and a
+        # raised error would roll that row back.
+        return error_response(HTTPStatus.FORBIDDEN)
     return BackfillOut(queued=queued, missing=await store.count_without_page_images(context.tx))
 
 

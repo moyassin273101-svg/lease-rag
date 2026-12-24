@@ -26,6 +26,7 @@ from dbsupport import (
     document_id,
     error_without_request_id,
     login,
+    role_id,
     user_id,
 )
 from fastapi.testclient import TestClient
@@ -498,6 +499,20 @@ def test_the_backfill_is_for_holders_of_the_reprocess_permission(
         assert app_sql.call(user_id(reader), "SELECT authz.request_page_image_backfill(10)") is None
     assert open_jobs(owner) == []
     assert client.post("/admin/page-images/backfill", json={}).status_code == 403  # no Origin
+    # The function's own refusal is audited, and the API answers it without undoing that row.
+    marker = owner.audit_marker()
+    as_user(client, "admin")
+    owner.run(
+        ("app.user_roles",),
+        "DELETE FROM app.user_roles WHERE user_id = $1 AND role_id = $2 RETURNING 1",
+        user_id("admin"),
+        role_id("administrator"),
+    )
+    assert app_sql.call(user_id("admin"), "SELECT authz.request_page_image_backfill(10)") is None
+    denied = [row for row in owner.audit_since(marker) if row["action"] == "contract.reprocess"]
+    assert [(row["outcome"], row["actor_user_id"]) for row in denied] == [
+        ("denied", user_id("admin"))
+    ]
 
 
 def test_the_backfill_brings_the_pictures_back_through_the_loader(

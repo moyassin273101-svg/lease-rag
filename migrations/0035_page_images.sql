@@ -147,6 +147,10 @@ BEGIN
         SELECT m.contract_id, m.city_id, false, m.id, m.content_sha256, 'reprocess',
                'page_images', v_actor
         FROM missing m
+        -- Another transaction (authz.request_reprocess does not take the lock above) may open
+        -- a job for the same content after this one looked: that document is skipped, and
+        -- the rest of the batch is queued.
+        ON CONFLICT (content_sha256) WHERE status IN ('queued', 'running') DO NOTHING
         RETURNING 1
     )
     SELECT count(*) INTO v_queued FROM queued;
