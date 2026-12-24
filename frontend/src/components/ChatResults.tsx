@@ -26,10 +26,14 @@ const FILTER_STATUS: Readonly<Record<AppliedFilters['status'], string>> = {
   any: 'الكل',
 }
 
+function hasText(value: string | undefined): value is string {
+  return value !== undefined && value.trim() !== ''
+}
+
 /** The chips' text, exactly from the server's filters; dates as sent (ISO), rents in riyals. */
 export function filterChips(filters: AppliedFilters): string[] {
   const chips = [`الحالة: ${FILTER_STATUS[filters.status]}`]
-  for (const city of filters.cities ?? []) {
+  for (const city of (filters.cities ?? []).filter(hasText)) {
     chips.push(`المدينة: ${city}`)
   }
   const dates: readonly [string | undefined, string][] = [
@@ -39,14 +43,15 @@ export function filterChips(filters: AppliedFilters): string[] {
     [filters.endTo, 'تنتهي حتى'],
   ]
   for (const [value, label] of dates) {
-    if (value !== undefined) {
-      chips.push(`${label} ${value}`)
+    // Never a chip with a label and no value («تبدأ من» alone).
+    if (hasText(value)) {
+      chips.push(`${label} ${value.trim()}`)
     }
   }
-  if (filters.rentMin !== undefined) {
+  if (filters.rentMin !== undefined && Number.isFinite(filters.rentMin)) {
     chips.push(`الإيجار من ${formatRiyal(filters.rentMin)}`)
   }
-  if (filters.rentMax !== undefined) {
+  if (filters.rentMax !== undefined && Number.isFinite(filters.rentMax)) {
     chips.push(`الإيجار حتى ${formatRiyal(filters.rentMax)}`)
   }
   return chips
