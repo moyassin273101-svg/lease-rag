@@ -72,6 +72,10 @@ returns a user ID for an active user, else `NULL` (unknown and inactive look the
   (`contract:confirm_terms`, administrators). `lease_app` and the loader have no `UPDATE` on
   those columns. An extracted value is never written to them by itself; once the terms are
   confirmed, reads use the row only.
+- Showroom name (P-22, 0034): the file name only **suggests** it
+  (`contract_documents.showroom_suggested`, written only by `ingest.enqueue_document` /
+  `ingest.enqueue_version`); `contracts.showroom_name` is written only by the two terms
+  functions above. The file name is never a path or an item ID, and is never logged.
 - Renewal links: **only** `authz.link_renewal` (`contract:assign_city`, F-120), after a user confirms a
   suggestion; the actor must be able to access both contracts (ADR-0006).
 - Re-processing: **only** `authz.request_reprocess` (`contract:reprocess`), audited; it opens an

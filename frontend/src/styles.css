@@ -740,6 +740,12 @@ input:focus-visible,
 
 .fields dd {
   margin: 0;
+  min-width: 0;
+}
+
+/* A showroom name may be 120 characters without a space: it wraps inside its cell. */
+.showroom-name {
+  overflow-wrap: anywhere;
 }
 
 .panel__title:focus {

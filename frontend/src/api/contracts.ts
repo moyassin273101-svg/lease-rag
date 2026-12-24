@@ -16,10 +16,15 @@ export interface Contract {
   effectiveFrom: string | null
   effectiveTo: string | null
   /**
-   * The dates above that were read from the document by extraction and not verified by a person
-   * (F-139, `unconfirmed` of ContractOut). Shown with a mark, never as confirmed data.
+   * The showroom name (P-22): confirmed by an administrator, or, while it is listed in
+   * `unconfirmed`, the name the file name suggests. Null when the contract has none.
    */
-  unconfirmed: readonly UnconfirmedDate[]
+  showroomName: string | null
+  /**
+   * The values above that were read from the document or its file name and not verified by a
+   * person (F-139, P-22; `unconfirmed` of ContractOut). Shown with a mark, never as confirmed data.
+   */
+  unconfirmed: readonly UnconfirmedField[]
   city: City
   /** Reported as true only to holders of contract:archive or contract:read_all. */
   archived: boolean
@@ -33,25 +38,29 @@ export interface ContractDetail extends Contract {
 }
 
 export type UnconfirmedDate = 'effective_from' | 'effective_to'
+export type UnconfirmedField = UnconfirmedDate | 'showroom_name'
 
-const UNCONFIRMED_DATES: readonly string[] = ['effective_from', 'effective_to']
+const UNCONFIRMED_FIELDS: readonly string[] = ['effective_from', 'effective_to', 'showroom_name']
 
 /**
- * Strict: an array of the known date names, each at most once, each naming a date that is
- * present. Anything else (missing, unknown name, duplicate, a flag on an empty date) is a
- * malformed contract, not a silently confirmed date.
+ * Strict: an array of the known names, each at most once, each naming a value that is present.
+ * Anything else (missing, unknown name, duplicate, a flag on an empty value) is a malformed
+ * contract, not a silently confirmed value.
  */
-function parseUnconfirmed(value: unknown, from: string | null, to: string | null): UnconfirmedDate[] | null {
+function parseUnconfirmed(
+  value: unknown,
+  present: Readonly<Record<UnconfirmedField, string | null>>,
+): UnconfirmedField[] | null {
   if (!Array.isArray(value)) {
     return null
   }
-  const names: UnconfirmedDate[] = []
+  const names: UnconfirmedField[] = []
   for (const item of value as unknown[]) {
-    if (!isString(item) || !UNCONFIRMED_DATES.includes(item) || names.includes(item as UnconfirmedDate)) {
+    if (!isString(item) || !UNCONFIRMED_FIELDS.includes(item) || names.includes(item as UnconfirmedField)) {
       return null
     }
-    const name = item as UnconfirmedDate
-    if ((name === 'effective_from' ? from : to) === null) {
+    const name = item as UnconfirmedField
+    if (present[name] === null) {
       return null
     }
     names.push(name)
@@ -81,8 +90,17 @@ function parseContract(value: unknown): Contract | null {
   ) {
     return null
   }
+  // An API without the field (before P-22) has no showroom name; any other non-string is malformed.
+  const showroomName = value['showroom_name'] ?? null
+  if (!isOptionalString(showroomName)) {
+    return null
+  }
   const city = parseCity(value['city'])
-  const unconfirmed = parseUnconfirmed(value['unconfirmed'], value['effective_from'], value['effective_to'])
+  const unconfirmed = parseUnconfirmed(value['unconfirmed'], {
+    effective_from: value['effective_from'],
+    effective_to: value['effective_to'],
+    showroom_name: showroomName,
+  })
   if (city === null || unconfirmed === null) {
     return null
   }
@@ -102,6 +120,7 @@ function parseContract(value: unknown): Contract | null {
     renewedBy,
     effectiveFrom: value['effective_from'],
     effectiveTo: value['effective_to'],
+    showroomName,
     unconfirmed,
     city,
     archived: value['archived'] === true,

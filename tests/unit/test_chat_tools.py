@@ -18,13 +18,15 @@ from lease_rag.chat.tools import (
     SearchArgs,
     ToolInputError,
     ToolSession,
+    _applied,
     _exact,
+    applied_filters,
     match_cities,
     parse_date,
 )
 from lease_rag.domain.hijri import from_hijri, to_hijri
 from lease_rag.domain.permissions import Permission
-from lease_rag.infrastructure.repositories import CityRow, Principal
+from lease_rag.infrastructure.repositories import CityRow, FactRow, Principal
 
 
 def test_every_tool_schema_is_strict() -> None:
@@ -196,3 +198,42 @@ def test_a_minimum_rent_of_zero_is_no_filter(asked: float, applied: float | None
     assert filters.rent_min == applied
     assert filters.rent_max == 0.0  # a maximum of 0 stays a filter
     assert cities is None
+
+
+def test_a_showroom_filter_is_passed_as_typed_and_never_echoed() -> None:
+    """P-22: the statement folds and escapes the text; the results event names no free text."""
+    session = ToolSession(
+        database=None,  # type: ignore[arg-type]
+        principal=Principal(uuid4(), "مستخدم", frozenset()),
+        embedder_query=None,
+        tuning=None,  # type: ignore[arg-type]
+        passages=5,
+    )
+    asked = Filters(showroom="  معرض 100%_العليا ")
+    filters, _ = asyncio.run(session._filters(None, asked))  # type: ignore[arg-type]
+    assert filters.showroom == "معرض 100%_العليا"
+    assert "معرض" not in str(applied_filters(filters, None))
+    # The model is told which filter was applied, as for the tenant.
+    assert "المعرض: معرض 100%_العليا" in _applied(filters, asked)
+
+
+@pytest.mark.parametrize("showroom", ["", "   ", "x" * 81, 5])
+def test_a_malformed_showroom_filter_is_refused(showroom: object) -> None:
+    with pytest.raises(ValidationError):
+        Filters(showroom=showroom)  # type: ignore[arg-type]
+
+
+def test_a_row_names_its_showroom_when_it_has_one() -> None:
+    session = ToolSession(
+        database=None,  # type: ignore[arg-type]
+        principal=Principal(uuid4(), "مستخدم", frozenset()),
+        embedder_query=None,
+        tuning=None,  # type: ignore[arg-type]
+        passages=5,
+    )
+    row = FactRow(uuid4(), "SYN-0001", "الرياض", "active", None, None, None, None, None, True)
+    assert "المعرض" not in session._row_text(row)
+    named = FactRow(
+        uuid4(), "SYN-0001", "الرياض", "active", None, None, None, None, None, True, "معرض العليا"
+    )
+    assert session._row_text(named).endswith("المعرض: معرض العليا")

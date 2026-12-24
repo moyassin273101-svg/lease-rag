@@ -10,7 +10,7 @@ import {
 } from '../api/contracts'
 import { ContractStatus } from '../components/ContractStatusBadge'
 import { NewerVersionNotice } from '../components/NewerVersionNotice'
-import { ContractDate } from '../components/UnconfirmedDate'
+import { ContractDate, ShowroomName } from '../components/UnconfirmedDate'
 import { formatDate, formatNumber } from '../utils/format'
 
 type DetailState =
@@ -154,6 +154,10 @@ function ContractFields({ contract }: { readonly contract: ContractDetail }) {
       <dt>رقم العقد</dt>
       <dd dir="ltr" className="table__code">
         {contract.contractNumber}
+      </dd>
+      <dt>المعرض</dt>
+      <dd>
+        <ShowroomName contract={contract} />
       </dd>
       <dt>المدينة</dt>
       <dd>{contract.city.nameAr}</dd>

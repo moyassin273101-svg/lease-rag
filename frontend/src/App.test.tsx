@@ -422,6 +422,28 @@ describe('signed-in user', () => {
     expect(rows[1]).not.toHaveTextContent('غير مؤكد')
   })
 
+  it('shows the showroom name in the contracts list, marked while it is unconfirmed', async () => {
+    stubApi({
+      ...SIGNED_IN,
+      [CONTRACTS]: json({
+        items: [
+          { ...contract('SYN-0001'), showroom_name: 'معرض العليا', unconfirmed: ['showroom_name'] },
+          { ...contract('SYN-0004'), showroom_name: 'معرض النخيل' },
+          contract('SYN-0005'),
+        ],
+        next_cursor: null,
+      }),
+    })
+    render(<App />)
+    const table = await screen.findByRole('table')
+    expect(within(table).getByRole('columnheader', { name: 'المعرض' })).toBeInTheDocument()
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows[0]).toHaveTextContent('معرض العليا (مستخرج آليًا — غير مؤكد)')
+    expect(rows[1]).toHaveTextContent('معرض النخيل')
+    expect(rows[1]).not.toHaveTextContent('غير مؤكد')
+    expect(rows[2]).toHaveTextContent('—')
+  })
+
   it('shows «كل المدن» in the header for a user with contract:read_all', async () => {
     stubApi({
       ...SIGNED_IN,
