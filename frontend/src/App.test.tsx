@@ -405,6 +405,17 @@ describe('signed-in user', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
+  it('shows «كل المدن» in the header for a user with contract:read_all', async () => {
+    stubApi({
+      ...SIGNED_IN,
+      [ME]: json({ ...ME_BODY, cities: [], permissions: ['contract:read', 'contract:read_all'] }),
+      [CONTRACTS]: json({ items: [], next_cursor: null }),
+    })
+    render(<App />)
+    expect(await screen.findByText('كل المدن')).toBeInTheDocument()
+    expect(screen.queryByText('لا توجد مدن مسندة إليك.')).not.toBeInTheDocument()
+  })
+
   it('loads the next page with the cursor the server gave', async () => {
     const fetchMock = stubApi({
       ...SIGNED_IN,
