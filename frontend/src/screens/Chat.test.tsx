@@ -222,6 +222,62 @@ describe('chat on POST /api/chat', () => {
     expect(screen.queryByText(CITATION.snippet)).not.toBeInTheDocument()
   })
 
+  it('says at once that the question was received, claiming no step the server did not report', async () => {
+    const live = openStream()
+    stubApi(routesFor(READER, live.handler))
+    render(<App />)
+    await ask('سؤال طويل الانتظار')
+    const list = screen.getByRole('list', { name: 'رسائل المحادثة' })
+    expect(within(list).getByText('استُلم سؤالك، بانتظار الإجابة…')).toBeInTheDocument()
+    // Announced politely by the list's live region; no alert, no "generating" claim yet.
+    expect(list.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('جارٍ إنشاء الإجابة…')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('chat-elapsed')).not.toBeInTheDocument()
+
+    act(() => {
+      live.send(sse('delta', { text: 'أول جزء' }))
+    })
+    expect(await screen.findByText('أول جزء')).toBeInTheDocument()
+    expect(screen.queryByText('استُلم سؤالك، بانتظار الإجابة…')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'إيقاف' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'إلغاء السؤال' })).not.toBeInTheDocument()
+  })
+
+  it('shows the elapsed seconds after three seconds, hidden from screen readers', async () => {
+    const live = openStream()
+    stubApi(routesFor(READER, live.handler))
+    render(<App />)
+    const sent = Date.now()
+    await ask('سؤال')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(sent + 4_500)
+    try {
+      const elapsed = await screen.findByTestId('chat-elapsed', {}, { timeout: 2_500 })
+      expect(elapsed).toHaveTextContent(/مضى [٤٥] ثانية/)
+      expect(elapsed).toHaveAttribute('aria-hidden', 'true')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('cancelling while waiting aborts the request and gives the question back to the input', async () => {
+    const live = openStream()
+    const fetchMock = stubApi(routesFor(READER, live.handler))
+    render(<App />)
+    await ask('سؤال سيُلغى')
+    fireEvent.click(await screen.findByRole('button', { name: 'إلغاء السؤال' }))
+
+    const init = fetchMock.mock.calls.find(([input]) => urlOf(input) === '/api/chat')?.[1]
+    expect(init?.signal?.aborted).toBe(true)
+    const input = screen.getByLabelText('سؤالك')
+    expect(input).toHaveValue('سؤال سيُلغى')
+    expect(input).toHaveFocus()
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('list', { name: 'رسائل المحادثة' })).not.toBeInTheDocument()
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('stops an answer: the request is aborted and the text kept as incomplete', async () => {
     const live = openStream()
     const fetchMock = stubApi(routesFor(READER, live.handler))
@@ -405,7 +461,8 @@ describe('chat on POST /api/chat', () => {
     await vi.waitFor(() => {
       expect(screen.getByLabelText('سؤالك')).toBeDisabled()
     })
-    expect(screen.getAllByRole('button', { name: 'إيقاف' })).toHaveLength(2)
+    // Nothing arrived yet: each answer is waiting and offers to cancel the question.
+    expect(screen.getAllByRole('button', { name: 'إلغاء السؤال' })).toHaveLength(2)
     act(() => {
       first.send(sse('citations', []) + DONE)
       first.end()

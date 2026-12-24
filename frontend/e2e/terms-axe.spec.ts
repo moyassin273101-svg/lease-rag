@@ -52,6 +52,7 @@ const ANSWERS: Record<string, unknown> = {
   [`/api/admin/contracts/${ID}/terms`]: {
     contract_number: 'SYN-5001',
     version: 'axeversionaxeversionaxeversion01',
+    showroom: { name: null, suggested: 'معرض تجريبي' },
     confirmed: null,
     confirmed_at: null,
     needs_review: false,
@@ -64,6 +65,7 @@ const ANSWERS: Record<string, unknown> = {
   [`/api/admin/contracts/${REVIEW_ID}/terms`]: {
     contract_number: 'SYN-5002',
     version: 'axeversionaxeversionaxeversion02',
+    showroom: { name: 'معرض قديم', suggested: 'معرض جديد' },
     confirmed: {
       start_date: '2024-03-01',
       end_date: null,

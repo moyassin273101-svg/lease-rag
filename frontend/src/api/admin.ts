@@ -12,6 +12,7 @@ import type {
   NewCity,
   Page,
   PendingContract,
+  Showroom,
   TemporaryPassword,
   Terms,
   TermsField,
@@ -384,8 +385,17 @@ export function parseContractTerms(body: unknown): ContractTerms | null {
       return null
     }
   }
+  let showroom: Showroom | null = null
+  if ('showroom' in body) {
+    const raw = body['showroom']
+    if (!isRecord(raw) || !isOptional(raw['name'], isString) || !isOptional(raw['suggested'], isString)) {
+      return null
+    }
+    showroom = { name: raw['name'], suggested: raw['suggested'] }
+  }
   return {
     contractNumber: body['contract_number'],
+    showroom,
     confirmed,
     confirmedAt: body['confirmed_at'],
     needsReview: body['needs_review'],
@@ -419,6 +429,7 @@ export function termsBody(terms: Terms): Record<string, unknown> {
     end_hijri: terms.endHijri,
     end_not_stated: terms.endNotStated,
     rent_not_stated: terms.rentNotStated,
+    ...(terms.showroomName === undefined ? {} : { showroom_name: terms.showroomName }),
   }
 }
 
