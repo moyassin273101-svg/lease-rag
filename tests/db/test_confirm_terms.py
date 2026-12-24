@@ -3,6 +3,7 @@
 Seed: SYN-0003 and SYN-0005 have a confirmed number and no confirmed terms; SYN-0006 is in
 Dammam; SYN-0009 waits for its city and number; SYN-0010 is archived. Synthetic data only."""
 
+import asyncio
 import datetime
 import json
 from decimal import Decimal
@@ -11,15 +12,27 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from dbsupport import ORIGIN, Owner, Sql, city_id, contract_id, login, user_id
+from concurrency import Call, interleave
+from dbsupport import (
+    ORIGIN,
+    Owner,
+    Sql,
+    city_id,
+    contract_id,
+    error_without_request_id,
+    login,
+    user_id,
+)
 from fastapi.testclient import TestClient
 from test_api_admin import only_permissions
 
 from lease_rag.dev.data import UNASSIGNED_CITY_ID
 
 HEAD: Final = {"Origin": ORIGIN}
-CONFIRM: Final = "SELECT authz.confirm_contract_terms($1, $2::jsonb, $3)"
-WITH_TERMS: Final = "SELECT authz.confirm_contract_with_terms($1, $2, $3, $4, $5::jsonb)"
+CONFIRM: Final = "SELECT authz.confirm_contract_terms($1, $2::jsonb, $3, $4)"
+WITH_TERMS: Final = "SELECT authz.confirm_contract_with_terms($1, $2, $3, $4, $5::jsonb, $6)"
+VERSION: Final = "SELECT authz.terms_version($1)"
+NO_VERSION: Final = "0" * 32
 ACTION: Final = "contract.terms_confirm"
 ADMIN: Final = user_id("admin")
 CONTRACT: Final = contract_id("SYN-0003")
@@ -44,11 +57,83 @@ def terms(**changes: Any) -> dict[str, Any]:
     return {**TERMS, **changes}
 
 
+def version(app_sql: Sql, contract: UUID | None) -> str:
+    """The token of the contract's terms as the administrator is shown them now."""
+    token: str | None = app_sql.call(ADMIN, VERSION, contract)
+    return token or NO_VERSION
+
+
 def confirm(
-    app_sql: Sql, user: str, contract: UUID | None, value: Any, reason: str | None = None
+    app_sql: Sql,
+    user: str,
+    contract: UUID | None,
+    value: Any,
+    reason: str | None = None,
+    token: str | None = None,
 ) -> str:
-    result: str = app_sql.call(user_id(user), CONFIRM, contract, json.dumps(value), reason)
+    result: str = app_sql.call(
+        user_id(user),
+        CONFIRM,
+        contract,
+        json.dumps(value),
+        reason,
+        token or version(app_sql, contract),
+    )
     return result
+
+
+def with_terms(app_sql: Sql, user: UUID, number: str, value: Any, token: str | None = None) -> str:
+    result: str = app_sql.call(
+        user,
+        WITH_TERMS,
+        PENDING,
+        city_id("JEDDAH"),
+        number,
+        None,
+        json.dumps(value),
+        token or version(app_sql, PENDING),
+    )
+    return result
+
+
+def reprocess(owner: Owner, number: str, **values: str) -> None:
+    """A new extraction run becomes the current one of the contract's current version; it
+    reads the fields of the run before it, with ``values`` (field name -> text) read anew."""
+    contract = contract_id(number)
+    rows = owner.run(
+        ("app.extraction_runs",),
+        "INSERT INTO app.extraction_runs (contract_id, city_id, archived, job_id, document_id, "
+        "stage, status, started_at, finished_at) "
+        "SELECT r.contract_id, r.city_id, r.archived, r.job_id, r.document_id, r.stage, "
+        "r.status, r.started_at, r.finished_at FROM app.extraction_runs r "
+        "JOIN app.contract_documents d ON d.current_run_id = r.id "
+        "WHERE r.contract_id = $1 AND d.is_current RETURNING id",
+        contract,
+    )
+    run = rows[0]["id"]
+    owner.run(
+        ("app.contract_fields", "app.contract_documents"),
+        "INSERT INTO app.contract_fields (contract_id, city_id, archived, document_id, "
+        "extraction_run_id, field_name, value_text, page_number, char_start, char_end, "
+        "confidence, source) "
+        "SELECT f.contract_id, f.city_id, f.archived, f.document_id, $2, f.field_name, "
+        "coalesce($3::jsonb ->> f.field_name, f.value_text), f.page_number, f.char_start, "
+        "f.char_end, f.confidence, f.source FROM app.contract_fields f "
+        "JOIN app.contract_documents d ON d.id = f.document_id AND d.is_current "
+        " AND d.current_run_id = f.extraction_run_id WHERE f.contract_id = $1 RETURNING 1",
+        contract,
+        run,
+        json.dumps(values),
+    )
+    # The guard wants searchable text of the new run; this helper has none to give.
+    for statement in (
+        "ALTER TABLE app.contract_documents DISABLE TRIGGER contract_documents_guard_current",
+        "UPDATE app.contract_documents SET current_run_id = $2 "
+        "WHERE contract_id = $1 AND is_current",
+        "ALTER TABLE app.contract_documents ENABLE TRIGGER contract_documents_guard_current",
+    ):
+        arguments = (contract, run) if statement.startswith("UPDATE") else ()
+        owner.run(("app.contract_documents",), statement, *arguments)
 
 
 def row(owner: Owner, contract: UUID) -> dict[str, Any]:
@@ -136,7 +221,7 @@ def test_only_a_holder_of_the_permission_confirms_terms(app_sql: Sql, owner: Own
         ("denied", user_id("city_a"))
     ]
     assert row(owner, CONTRACT) == before
-    result: str = app_sql.call(None, CONFIRM, CONTRACT, json.dumps(TERMS), None)
+    result: str = app_sql.call(None, CONFIRM, CONTRACT, json.dumps(TERMS), None, NO_VERSION)
     assert result.startswith("denied:")
 
 
@@ -305,10 +390,7 @@ def test_the_runtime_role_cannot_write_the_terms_itself(app_sql: Sql) -> None:
 # ------------------------------------------------------------------ the first confirmation
 def test_a_waiting_contract_is_confirmed_with_its_terms(app_sql: Sql, owner: Owner) -> None:
     marker = owner.audit_marker()
-    result = app_sql.call(
-        ADMIN, WITH_TERMS, PENDING, city_id("JEDDAH"), "SYN-9009", None, json.dumps(TERMS)
-    )
-    assert result == "ok"
+    assert with_terms(app_sql, ADMIN, "SYN-9009", TERMS) == "ok"
     after = row(owner, PENDING)
     assert (after["city_id"], after["contract_number"]) == (city_id("JEDDAH"), "SYN-9009")
     assert after["number_confirmed_at"] is not None
@@ -332,10 +414,7 @@ def test_a_refused_part_confirms_nothing(
     app_sql: Sql, owner: Owner, number: str, value: Any, answer: str
 ) -> None:
     before = row(owner, PENDING)
-    result = app_sql.call(
-        ADMIN, WITH_TERMS, PENDING, city_id("JEDDAH"), number, None, json.dumps(value)
-    )
-    assert result == answer
+    assert with_terms(app_sql, ADMIN, number, value) == answer
     assert row(owner, PENDING) == before
     assert before["city_id"] == UNASSIGNED_CITY_ID
 
@@ -354,15 +433,111 @@ def test_the_first_confirmation_is_for_administrators_only(app_sql: Sql, owner: 
             "SELECT authz.confirm_renewal($1, $2, $3, $4)",
             (PENDING, city_id("RIYADH"), "SYN-9009", CONTRACT),
         ),
-        (WITH_TERMS, (PENDING, city_id("JEDDAH"), "SYN-9009", None, json.dumps(TERMS))),
+        (
+            WITH_TERMS,
+            (
+                PENDING,
+                city_id("JEDDAH"),
+                "SYN-9009",
+                None,
+                json.dumps(TERMS),
+                version(app_sql, PENDING),
+            ),
+        ),
     ):
         answer: str = app_sql.call(city_a, statement, *arguments)
         assert answer.startswith("denied:"), statement
     assert row(owner, PENDING) == before
 
 
+# ------------------------------------------------------------------ the version token
+def test_a_confirmation_by_someone_else_makes_the_token_stale(app_sql: Sql, owner: Owner) -> None:
+    """Two administrators load the same terms; the second confirmation does not overwrite the
+    first."""
+    seen = version(app_sql, CONTRACT)
+    assert confirm(app_sql, "admin", CONTRACT, TERMS, token=seen) == "ok"
+    after = row(owner, CONTRACT)
+    marker = owner.audit_marker()
+    other = terms(annual_rent=1)
+    assert confirm(app_sql, "admin", CONTRACT, other, "synthetic", seen) == "rejected:stale"
+    assert row(owner, CONTRACT) == after
+    assert [(e["outcome"], e["reason_code"]) for e in audits(owner, marker)] == [
+        ("rejected", "stale")
+    ]
+    assert version(app_sql, CONTRACT) != seen
+    for token in (None, "", "x", NO_VERSION):
+        result: str = app_sql.call(ADMIN, CONFIRM, CONTRACT, json.dumps(TERMS), None, token)
+        assert result == "rejected:stale"
+
+
+def test_two_confirmations_at_once_do_not_both_win(
+    loop: asyncio.AbstractEventLoop, app_sql: Sql, owner: Owner
+) -> None:
+    """The second waits for the row lock and then finds its token stale."""
+    seen = version(app_sql, CONTRACT)
+    result = interleave(
+        loop.run_until_complete,
+        Call(ADMIN, CONFIRM, (CONTRACT, json.dumps(TERMS), None, seen)),
+        Call(ADMIN, CONFIRM, (CONTRACT, json.dumps(terms(annual_rent=1)), None, seen)),
+    )
+    assert result.second_waited
+    assert (result.first, result.second) == ("ok", "rejected:stale")
+    assert row(owner, CONTRACT)["annual_rent"] == Decimal("120000.50")
+
+
+def test_a_reprocessing_after_the_terms_were_loaded_makes_the_token_stale(
+    app_sql: Sql, owner: Owner
+) -> None:
+    """OPEN-26, decision 4: values of a run the administrator never saw are not recorded as
+    reviewed. After loading them again, the confirmation names the new run."""
+    add_field(owner, "SYN-0003", "end_date_gregorian", "2026-02-28")
+    seen = version(app_sql, CONTRACT)
+    reprocess(owner, "SYN-0003", end_date_gregorian="2026-12-31")
+    before = row(owner, CONTRACT)
+    assert confirm(app_sql, "admin", CONTRACT, TERMS, token=seen) == "rejected:stale"
+    assert row(owner, CONTRACT) == before
+    assert confirm(app_sql, "admin", CONTRACT, TERMS) == "ok"
+    runs = owner.run(
+        ("app.contract_documents",),
+        "SELECT current_run_id FROM app.contract_documents WHERE contract_id = $1 AND is_current",
+        CONTRACT,
+    )
+    assert row(owner, CONTRACT)["terms_confirmed_run_id"] == runs[0]["current_run_id"]
+
+
+def test_the_first_confirmation_with_terms_refuses_a_stale_token(
+    app_sql: Sql, owner: Owner
+) -> None:
+    add_field(owner, "SYN-0009", "end_date_gregorian", "2026-02-28")
+    seen = version(app_sql, PENDING)
+    reprocess(owner, "SYN-0009", end_date_gregorian="2026-12-31")
+    before = row(owner, PENDING)
+    assert with_terms(app_sql, ADMIN, "SYN-9009", TERMS, seen) == "rejected:stale"
+    assert row(owner, PENDING) == before
+    assert before["city_id"] == UNASSIGNED_CITY_ID
+    assert with_terms(app_sql, ADMIN, "SYN-9009", TERMS) == "ok"
+
+
+def test_the_token_of_an_unreadable_contract_is_the_same_as_of_a_missing_one(
+    app_sql: Sql,
+) -> None:
+    city_a = user_id("city_a")
+    assert app_sql.call(city_a, VERSION, contract_id("SYN-0006")) is None  # Dammam
+    assert app_sql.call(city_a, VERSION, uuid4()) is None
+    assert app_sql.call(None, VERSION, CONTRACT) is None
+    assert len(app_sql.call(city_a, VERSION, CONTRACT)) == 32
+
+
 # ------------------------------------------------------------------ the API
+def loaded(client: TestClient, contract: Any) -> str:
+    """The version the terms screen was loaded with (a placeholder when there is none)."""
+    response = client.get(f"/admin/contracts/{contract}/terms")
+    return str(response.json()["version"]) if response.status_code == 200 else NO_VERSION
+
+
 def put(client: TestClient, contract: Any, body: dict[str, Any]) -> Any:
+    if "terms" in body and "version" not in body:
+        body = {**body, "version": loaded(client, contract)}
     return client.put(f"/admin/contracts/{contract}/terms", json=body, headers=HEAD)
 
 
@@ -405,6 +580,7 @@ def test_the_terms_of_a_contract_show_the_readings_with_their_pages(
     add_field(owner, "SYN-0003", "lessee_name", "synthetic lessee", 1)
     login(client, "admin")
     body = client.get(f"/admin/contracts/{CONTRACT}/terms").json()
+    assert len(body.pop("version")) == 32
     assert body == {
         "contract_number": "SYN-0003",
         "confirmed": None,
@@ -454,6 +630,8 @@ def test_an_unreadable_missing_or_malformed_contract_is_404(
         {"terms": terms(lessee="x")},
         {"terms": terms(), "reason": "ab"},
         {"terms": terms(), "confirmed_by": str(ADMIN)},
+        {"terms": terms(), "version": "not-a-token"},
+        {"terms": terms(), "version": None},
         {},
     ],
 )
@@ -485,10 +663,21 @@ def test_the_confirmation_of_a_waiting_contract_takes_the_terms(
     login(client, "admin")
     body = {"city_id": str(city_id("JEDDAH")), "contract_number": "SYN-9009"}
     path = f"/admin/pending/{PENDING}/confirm"
-    refused = client.post(path, json={**body, "terms": terms(end_date=None)}, headers=HEAD)
-    assert refused.status_code == 422
+    token = loaded(client, PENDING)
+    for bad in (
+        {**body, "terms": terms(end_date=None), "terms_version": token},
+        {**body, "terms": terms()},  # terms without the version they were loaded with
+        {**body, "terms_version": token},
+    ):
+        assert client.post(path, json=bad, headers=HEAD).status_code == 422
     assert row(owner, PENDING)["city_id"] == UNASSIGNED_CITY_ID
-    assert client.post(path, json={**body, "terms": terms()}, headers=HEAD).status_code == 204
+    # The document is read again after the screen was loaded: a neutral conflict, nothing done.
+    reprocess(owner, "SYN-0009")
+    stale = client.post(path, json={**body, "terms": terms(), "terms_version": token}, headers=HEAD)
+    assert stale.status_code == 409
+    assert row(owner, PENDING)["city_id"] == UNASSIGNED_CITY_ID
+    fresh = {**body, "terms": terms(), "terms_version": loaded(client, PENDING)}
+    assert client.post(path, json=fresh, headers=HEAD).status_code == 204
     after = row(owner, PENDING)
     assert after["city_id"] == city_id("JEDDAH")
     assert after["terms_confirmed_by"] == ADMIN
@@ -565,6 +754,34 @@ def test_a_reprocessing_that_reads_another_value_asks_for_review(
     assert put(client, CONTRACT, {"terms": terms()}).status_code == 204
     assert client.get(path).json()["needs_review"] is False
     assert "SYN-0003" not in queue(client)
+
+
+def test_the_api_refuses_a_stale_version_with_a_conflict(client: TestClient, owner: Owner) -> None:
+    """Both races: another administrator confirmed, or the document was read again, between
+    loading the terms and sending them."""
+    add_field(owner, "SYN-0003", "end_date_gregorian", "2026-02-28")
+    login(client, "admin")
+    first = loaded(client, CONTRACT)
+    assert put(client, CONTRACT, {"terms": terms(), "version": first}).status_code == 204
+    second = put(
+        client,
+        CONTRACT,
+        {"terms": terms(annual_rent=1), "reason": "synthetic", "version": first},
+    )
+    assert second.status_code == 409
+    assert error_without_request_id(second.json()) == {
+        "error": {"code": "conflict", "message": "Conflict"}
+    }
+    assert row(owner, CONTRACT)["annual_rent"] == Decimal("120000.50")
+    seen = loaded(client, CONTRACT)
+    reprocess(owner, "SYN-0003", end_date_gregorian="2026-12-31")
+    assert put(client, CONTRACT, {"terms": terms(), "version": seen}).status_code == 409
+    # Loaded again, the new reading is shown and flagged; the decision on it is accepted.
+    body = client.get(f"/admin/contracts/{CONTRACT}/terms").json()
+    assert body["needs_review"] is True
+    assert body["readings"]["end_date"]["value"] == "2026-12-31"
+    assert put(client, CONTRACT, {"terms": terms(), "version": body["version"]}).status_code == 204
+    assert client.get(f"/admin/contracts/{CONTRACT}/terms").json()["needs_review"] is False
 
 
 def test_a_read_through_read_all_only_is_audited(client: TestClient, owner: Owner) -> None:

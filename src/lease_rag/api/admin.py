@@ -58,6 +58,9 @@ _CONFLICTS: Final = frozenset(
         "login_name_taken",
         # authz.link_renewal (0027)
         "not_confirmed",
+        # authz.confirm_contract_terms (0033): the terms changed, or were read again, since the
+        # administrator loaded them.
+        "stale",
         "already_links",
         "already_renewed",
         "cycle",
@@ -185,10 +188,17 @@ _Reason = Annotated[
 ]
 
 
+# The token of GET /admin/contracts/{id}/terms, sent back unchanged.
+_Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
 class TermsUpdateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     terms: TermsIn
+    # What the administrator saw: refused with 409 when the terms were confirmed by someone
+    # else, or the document was read again, since.
+    version: _Version
     # Required when a confirmed value changes (OPEN-26, decision 1); stored in the audit row.
     reason: _Reason | None = None
 
@@ -227,6 +237,8 @@ class ContractTermsOut(BaseModel):
     # value stays in effect until an administrator decides.
     needs_review: bool
     readings: ReadingsOut
+    # Opaque; send it back with the confirmation of what is shown here.
+    version: str
 
 
 class TermsQueueOut(BaseModel):
@@ -271,6 +283,14 @@ class ConfirmIn(BaseModel):
     # The terms (P-21). Without them the contract is confirmed as before and waits in the terms
     # queue; its dates stay marked as unconfirmed.
     terms: TermsIn | None = None
+    # Required with ``terms``: the ``version`` of GET /admin/contracts/{id}/terms.
+    terms_version: _Version | None = None
+
+    @model_validator(mode="after")
+    def _terms_with_their_version(self) -> Self:
+        if (self.terms is None) != (self.terms_version is None):
+            raise ValueError("terms and terms_version go together")
+        return self
 
 
 class AttentionOut(BaseModel):
@@ -481,13 +501,19 @@ async def confirm_pending_contract(
     renews = None if body.renews_contract_id is None else _uuid(body.renews_contract_id)
     if parsed is None or (body.renews_contract_id is not None and renews is None):
         raise HTTPException(HTTPStatus.NOT_FOUND)
-    if body.terms is None:
+    if body.terms is None or body.terms_version is None:
         result = await store.confirm_contract(
             context.tx, parsed, body.city_id, body.contract_number, renews
         )
     else:
         result = await store.confirm_contract_with_terms(
-            context.tx, parsed, body.city_id, body.contract_number, renews, body.terms.row()
+            context.tx,
+            parsed,
+            body.city_id,
+            body.contract_number,
+            renews,
+            body.terms.row(),
+            body.terms_version,
         )
     return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
 
@@ -562,6 +588,7 @@ async def get_contract_terms(
         ),
         confirmed_at=row.confirmed_at,
         needs_review=row.needs_review,
+        version=row.version,
         readings=ReadingsOut(
             start_date=_reading(row.readings.get("start_date")),
             end_date=_reading(row.readings.get("end_date")),
@@ -585,7 +612,9 @@ async def confirm_contract_terms(
     parsed = _uuid(contract_id)
     if parsed is None:
         raise HTTPException(HTTPStatus.NOT_FOUND)
-    result = await store.confirm_terms(context.tx, parsed, body.terms.row(), body.reason)
+    result = await store.confirm_terms(
+        context.tx, parsed, body.terms.row(), body.reason, body.version
+    )
     return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
 
 

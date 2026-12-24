@@ -59,7 +59,8 @@ ROUTES: Final[tuple[tuple[str, str, dict[str, Any] | None], ...]] = (
                 "annual_rent": 90000,
                 "end_not_stated": False,
                 "rent_not_stated": False,
-            }
+            },
+            "version": "0" * 32,
         },
     ),
 )

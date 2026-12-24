@@ -71,6 +71,8 @@ class ContractTermsRow:
     confirmed: Terms | None
     confirmed_at: datetime.datetime | None
     needs_review: bool
+    # Opaque: the state shown (current run, last confirmation); sent back with a confirmation.
+    version: str
     # By name: start_date, end_date, annual_rent, start_hijri, end_hijri.
     readings: dict[str, ReadingRow]
 
@@ -254,6 +256,7 @@ _TERMS_QUEUE = (
 _TERMS = (
     "SELECT c.contract_number, c.effective_from, c.effective_to, c.annual_rent, c.start_hijri, "
     "c.end_hijri, c.end_not_stated, c.rent_not_stated, c.terms_confirmed_at, "
+    "authz.terms_version(c.id) AS version, "
     "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                    WHERE uc.user_id = $2) "
     "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
@@ -443,30 +446,34 @@ async def confirm_contract_with_terms(
     contract_number: str,
     renews_contract_id: UUID | None,
     terms: Terms,
+    version: str,
 ) -> str:
     """Confirm a waiting contract's city, number, optional renewal link and terms: all or
-    nothing (authz.confirm_contract_with_terms, 0033)."""
+    nothing (authz.confirm_contract_with_terms, 0033). ``version``: the token of the readings
+    the administrator saw; a stale one is refused."""
     result: str = await tx.fetchval(
-        "SELECT authz.confirm_contract_with_terms($1, $2, $3, $4, $5::jsonb)",
+        "SELECT authz.confirm_contract_with_terms($1, $2, $3, $4, $5::jsonb, $6)",
         contract_id,
         city_id,
         contract_number,
         renews_contract_id,
         _terms_json(terms),
+        version,
     )
     return result
 
 
 async def confirm_terms(
-    tx: UserTransaction, contract_id: UUID, terms: Terms, reason: str | None
+    tx: UserTransaction, contract_id: UUID, terms: Terms, reason: str | None, version: str
 ) -> str:
     """Confirm or correct the terms of a contract whose number is confirmed
     (authz.confirm_contract_terms, 0033)."""
     result: str = await tx.fetchval(
-        "SELECT authz.confirm_contract_terms($1, $2::jsonb, $3)",
+        "SELECT authz.confirm_contract_terms($1, $2::jsonb, $3, $4)",
         contract_id,
         _terms_json(terms),
         reason,
+        version,
     )
     return result
 
@@ -524,6 +531,7 @@ async def get_terms(
         confirmed=confirmed,
         confirmed_at=row["terms_confirmed_at"],
         needs_review=bool(row["needs_review"]),
+        version=row["version"],
         readings={
             _TERM_FIELDS[reading["field_name"]]: ReadingRow(
                 reading["value_text"], int(reading["page_number"]), float(reading["confidence"])

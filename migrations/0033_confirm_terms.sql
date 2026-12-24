@@ -14,6 +14,10 @@
 --      the extraction run the terms were confirmed against (terms_confirmed_run_id); the review
 --      state is derived at read time from a newer run with different values, so the loader gets
 --      no new privilege.
+--      A confirmation names the state the administrator saw (a version token over the current
+--      run and the last confirmation, from authz.terms_version); it is compared under the row
+--      lock and a stale one is refused, so values of a run nobody saw are never recorded as
+--      reviewed, and two administrators do not overwrite each other.
 --   5. The Hijri start and end date are confirmed too, when present.
 --   6. Only administrators do the first confirmation: authz.confirm_contract now also requires
 --      contract:confirm_terms.
@@ -167,23 +171,49 @@ AS $$
     FROM app.contracts c WHERE c.id = p_contract_id
 $$;
 
+-- The version token of a contract's terms: opaque, and different whenever the current
+-- extraction run or the last confirmation is another one.
+CREATE FUNCTION authz._terms_version(p_contract_id uuid, p_run uuid, p_confirmed_at timestamptz)
+    RETURNS text
+    LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT substr(encode(sha256(convert_to(
+        p_contract_id::text || '|' || coalesce(p_run::text, '-') || '|'
+        || coalesce((extract(epoch FROM p_confirmed_at) * 1000000)::bigint::text, '-'),
+        'UTF8')), 'hex'), 1, 32)
+$$;
+
+-- The token for what the caller is shown now (GET terms). NULL for a contract the caller cannot
+-- read, as for a missing one.
+CREATE FUNCTION authz.terms_version(p_contract_id uuid) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT authz._terms_version(
+        c.id,
+        (SELECT d.current_run_id FROM app.contract_documents d
+         WHERE d.contract_id = c.id AND d.is_current),
+        c.terms_confirmed_at)
+    FROM app.contracts c
+    WHERE c.id = p_contract_id AND authz._can_read_contract(authz._actor(), c.id)
+$$;
+
 -- Writes acceptable terms to a locked contract row and audits old and new values. Internal:
--- the callers have checked the permission, the contract and the terms.
+-- the callers have checked the permission, the contract, the terms and the version token.
+-- p_run is the extraction run the token was checked against: the run the administrator saw.
+-- It is read once by the caller, so a reprocessing that ends after that read leaves a current
+-- run that differs from the one recorded here, and its values ask for review.
 CREATE FUNCTION authz._write_terms(
-    p_actor uuid, p_contract_id uuid, p_terms jsonb, p_action text, p_reason text
+    p_actor uuid, p_contract_id uuid, p_terms jsonb, p_action text, p_reason text, p_run uuid
 ) RETURNS void
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_old jsonb := authz._terms_of(p_contract_id);
     v_first boolean;
-    v_run uuid;
+    v_run uuid := p_run;
 BEGIN
     SELECT c.terms_confirmed_at IS NULL INTO v_first
     FROM app.contracts c WHERE c.id = p_contract_id;
-    -- The extraction run the administrator saw: a later run with other values asks for review.
-    SELECT d.current_run_id INTO v_run
-    FROM app.contract_documents d WHERE d.contract_id = p_contract_id AND d.is_current;
     UPDATE app.contracts c
     SET effective_from = authz._iso_date(p_terms ->> 'start_date'),
         effective_to = authz._iso_date(p_terms ->> 'end_date'),
@@ -209,7 +239,7 @@ $$;
 -- terms (contracts confirmed before this migration, one per call), a correction, or the decision
 -- on a contract that a reprocessing put up for review (the new run becomes the confirmed one).
 CREATE FUNCTION authz.confirm_contract_terms(
-    p_contract_id uuid, p_terms jsonb, p_reason text
+    p_contract_id uuid, p_terms jsonb, p_reason text, p_version text
 ) RETURNS text
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -217,6 +247,7 @@ DECLARE
     c_action CONSTANT text := 'contract.terms_confirm';
     v_actor uuid;
     v_row record;
+    v_run uuid;
     v_problem text;
     v_reason text := NULLIF(btrim(p_reason), '');
     v_denied text := authz._authorize(c_action, 'contract:confirm_terms', 'contract', p_contract_id::text);
@@ -252,6 +283,14 @@ BEGIN
         -- A waiting contract gets its terms with its city and number, in one step.
         RETURN authz._reject(c_action, 'not_confirmed', 'contract', p_contract_id::text);
     END IF;
+    -- The state the administrator saw must be the state now: the same current run and the same
+    -- last confirmation (the row is locked; the run is read once and recorded as it is here).
+    SELECT d.current_run_id INTO v_run
+    FROM app.contract_documents d WHERE d.contract_id = p_contract_id AND d.is_current;
+    IF p_version IS DISTINCT FROM
+       authz._terms_version(p_contract_id, v_run, v_row.terms_confirmed_at) THEN
+        RETURN authz._reject(c_action, 'stale', 'contract', p_contract_id::text);
+    END IF;
     -- Changing a confirmed value needs a reason (decision 1). Confirming for the first time, or
     -- keeping the confirmed values after a review, does not.
     IF v_row.terms_confirmed_at IS NOT NULL AND v_reason IS NULL
@@ -264,7 +303,7 @@ BEGIN
             'rent_not_stated', (p_terms -> 'rent_not_stated')::boolean) THEN
         RETURN authz._reject(c_action, 'reason_required', 'contract', p_contract_id::text);
     END IF;
-    PERFORM authz._write_terms(v_actor, p_contract_id, p_terms, c_action, v_reason);
+    PERFORM authz._write_terms(v_actor, p_contract_id, p_terms, c_action, v_reason, v_run);
     RETURN 'ok';
 END
 $$;
@@ -275,14 +314,18 @@ $$;
 -- terms are written without a further refusal.
 CREATE FUNCTION authz.confirm_contract_with_terms(
     p_contract_id uuid, p_city_id uuid, p_contract_number text, p_renews_contract_id uuid,
-    p_terms jsonb
+    p_terms jsonb, p_version text
 ) RETURNS text
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     c_action CONSTANT text := 'contract.terms_confirm';
+    c_unassigned CONSTANT uuid := '00000000-0000-0000-0000-000000000001';
     v_problem text;
     v_result text;
+    v_city uuid;
+    v_confirmed_at timestamptz;
+    v_run uuid;
     v_denied text := authz._authorize(c_action, 'contract:confirm_terms', 'contract', p_contract_id::text);
 BEGIN
     IF v_denied IS NOT NULL THEN
@@ -291,6 +334,16 @@ BEGIN
     v_problem := authz._terms_problem(p_terms);
     IF v_problem IS NOT NULL THEN
         RETURN authz._reject(c_action, v_problem, 'contract', p_contract_id::text);
+    END IF;
+    -- The readings the administrator saw must be those of the current run. Only for a contract
+    -- that waits: any other one gets the answer of the confirmation below, whatever the token.
+    SELECT c.city_id, c.terms_confirmed_at INTO v_city, v_confirmed_at
+    FROM app.contracts c WHERE c.id = p_contract_id FOR UPDATE;
+    SELECT d.current_run_id INTO v_run
+    FROM app.contract_documents d WHERE d.contract_id = p_contract_id AND d.is_current;
+    IF v_city = c_unassigned AND p_version IS DISTINCT FROM
+       authz._terms_version(p_contract_id, v_run, v_confirmed_at) THEN
+        RETURN authz._reject(c_action, 'stale', 'contract', p_contract_id::text);
     END IF;
     IF p_renews_contract_id IS NULL THEN
         v_result := authz.confirm_contract(p_contract_id, p_city_id, p_contract_number);
@@ -301,7 +354,7 @@ BEGIN
     IF v_result <> 'ok' THEN
         RETURN v_result;
     END IF;
-    PERFORM authz._write_terms(authz._actor(), p_contract_id, p_terms, c_action, NULL);
+    PERFORM authz._write_terms(authz._actor(), p_contract_id, p_terms, c_action, NULL, v_run);
     RETURN 'ok';
 END
 $$;
@@ -396,14 +449,17 @@ REVOKE ALL ON FUNCTION
     authz._iso_date(text),
     authz._terms_problem(jsonb),
     authz._terms_of(uuid),
-    authz._write_terms(uuid, uuid, jsonb, text, text),
-    authz.confirm_contract_terms(uuid, jsonb, text),
-    authz.confirm_contract_with_terms(uuid, uuid, text, uuid, jsonb)
+    authz._terms_version(uuid, uuid, timestamptz),
+    authz.terms_version(uuid),
+    authz._write_terms(uuid, uuid, jsonb, text, text, uuid),
+    authz.confirm_contract_terms(uuid, jsonb, text, text),
+    authz.confirm_contract_with_terms(uuid, uuid, text, uuid, jsonb, text)
 FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION
-    authz.confirm_contract_terms(uuid, jsonb, text),
-    authz.confirm_contract_with_terms(uuid, uuid, text, uuid, jsonb)
+    authz.terms_version(uuid),
+    authz.confirm_contract_terms(uuid, jsonb, text, text),
+    authz.confirm_contract_with_terms(uuid, uuid, text, uuid, jsonb, text)
 TO lease_app_rw;
 
 SET LOCAL ROLE lease_db_owner;
