@@ -154,13 +154,6 @@ export interface ContractTerms {
   readonly version: string
 }
 
-/** GET /contracts/{id}/pages/{n} (§6): the page text shown beside the values. */
-export interface PageText {
-  readonly contractNumber: string
-  readonly pageNumber: number
-  readonly text: string
-}
-
 /** The server's reason rule for changing a confirmed value: 3 to 300 characters. */
 export const REASON_MIN = 3
 export const REASON_MAX = 300
@@ -205,11 +198,6 @@ export interface AdminPort {
     reason: string | null,
     version: string,
   ) => Promise<ApiResult<true>>
-  readonly getPageText: (
-    contractId: string,
-    page: number,
-    signal?: AbortSignal,
-  ) => Promise<ApiResult<PageText>>
 }
 
 export async function loadAdminPort(): Promise<AdminPort | null> {

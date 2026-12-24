@@ -11,7 +11,6 @@ import type {
   ContractTerms,
   NewCity,
   Page,
-  PageText,
   PendingContract,
   TemporaryPassword,
   Terms,
@@ -410,18 +409,6 @@ function parseTermsQueueItem(value: unknown): TermsQueueItem | null {
     : { id: value['id'], contractNumber: value['contract_number'], city, state: value['state'] }
 }
 
-function parsePageText(body: unknown): PageText | null {
-  if (
-    !isRecord(body) ||
-    !isString(body['contract_number']) ||
-    !isInteger(body['page_number']) ||
-    !isString(body['text'])
-  ) {
-    return null
-  }
-  return { contractNumber: body['contract_number'], pageNumber: body['page_number'], text: body['text'] }
-}
-
 /** Exactly the documented terms object (snake_case). */
 export function termsBody(terms: Terms): Record<string, unknown> {
   return {
@@ -509,9 +496,5 @@ export const realAdminPort: AdminPort = {
           method: 'PUT',
           body: saveTermsBody(terms, reason, version),
         })
-      : NOT_FOUND,
-  getPageText: (contractId, page, signal): Promise<ApiResult<PageText>> =>
-    isContractId(contractId) && Number.isInteger(page) && page >= 1
-      ? request(`/contracts/${contractId}/pages/${String(page)}`, parsePageText, withSignal(signal))
       : NOT_FOUND,
 }

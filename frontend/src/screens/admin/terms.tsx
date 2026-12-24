@@ -1,16 +1,11 @@
 // Shared pieces of contract terms (P-21, F-139): the form fields, their checks, and the contract
 // page beside them. Used by the terms screen (a contract whose number is confirmed) and by the
 // pending city queue (the first confirmation: city, number and terms in one request).
-import { useEffect, useState } from 'react'
-
-import type { ApiResult } from '../../api/client'
 import { isHijriDate, isIsoDate, termsBody } from '../../api/admin'
 import {
   REASON_MAX,
   REASON_MIN,
-  type AdminPort,
   type ContractTerms,
-  type PageText,
   type Terms,
   type TermsField,
 } from '../../ports/admin'
@@ -18,8 +13,6 @@ import { formatNumber } from '../../utils/format'
 
 export const NOT_STATED = 'غير مذكور في العقد'
 export const NEEDS_REVIEW = 'يحتاج مراجعة'
-/** The page panel shows machine-extracted text, never the original document. */
-export const EXTRACTED_LABEL = 'النص المستخرج آليًا — راجع الأصل'
 
 const RENT = /^\d+(\.\d{1,2})?$/
 
@@ -62,11 +55,6 @@ export function draftFrom(terms: ContractTerms): Draft {
     endHijri: read('end_hijri'),
     reason: '',
   }
-}
-
-/** The first page any reading points to: the page shown when the form opens. */
-export function firstReadingPage(terms: ContractTerms): number | null {
-  return Object.values(terms.readings).find((reading) => reading !== null)?.page ?? null
 }
 
 function sameTerms(a: Terms, b: Terms): boolean {
@@ -130,57 +118,35 @@ export function checkDraft(
   return { terms, reason: reason === '' ? null : reason }
 }
 
+/** Shown until the page-image endpoint exists (docs/design/page-images-plan.md, F-141). */
+export const NO_PAGE_IMAGE = 'صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد'
+
 export interface PagePanelProps {
-  readonly port: AdminPort
-  readonly contractId: string
-  readonly page: number | null
-  readonly onSessionEnded: () => void
+  readonly terms: ContractTerms
 }
 
 /**
- * The contract page beside the form. Today it shows the page's extracted text (§6), labelled as
- * such so nobody takes it for the original. A page-image endpoint is planned: only the body of
- * this component changes then (same props), the forms stay as they are.
+ * The place beside the form where the page image will go. No page endpoint exists today (neither
+ * text nor image; §6 is not built, F-125), so nothing is fetched: the panel lists the pages the
+ * readings come from and says plainly that the original file must be checked. When the image
+ * endpoint is built, only this component changes.
  */
-export function PagePanel({ port, contractId, page, onSessionEnded }: PagePanelProps) {
-  const [shown, setShown] = useState<{ page: number; result: ApiResult<PageText> } | null>(null)
-
-  useEffect(() => {
-    if (page === null) {
-      return
-    }
-    const controller = new AbortController()
-    void port.getPageText(contractId, page, controller.signal).then((result) => {
-      if (controller.signal.aborted) {
-        return
-      }
-      if (result.kind === 'unauthorized') {
-        onSessionEnded()
-        return
-      }
-      setShown({ page, result })
-    })
-    return () => {
-      controller.abort()
-    }
-  }, [port, contractId, page, onSessionEnded])
-
-  const current = shown !== null && shown.page === page ? shown.result : null
-  const title = page === null ? 'صفحة العقد' : `صفحة العقد ${formatNumber(page)}`
+export function PagePanel({ terms }: PagePanelProps) {
+  const pages = [...new Set(Object.values(terms.readings).flatMap((reading) => (reading === null ? [] : [reading.page])))].sort(
+    (x, y) => x - y,
+  )
   return (
-    <aside className="terms__page" aria-label={title} aria-busy={page !== null && current === null}>
-      <h5 className="admin__subtitle">{title}</h5>
-      <p className="notice terms__page-label">{EXTRACTED_LABEL}</p>
-      {page === null && <p className="muted">لا توجد صفحة مقروءة لهذا العقد.</p>}
-      {page !== null && current === null && (
-        <p className="muted" role="status">
-          جارٍ تحميل الصفحة…
-        </p>
-      )}
-      {current !== null && current.kind === 'ok' && <p className="terms__page-text">{current.data.text}</p>}
-      {current !== null && current.kind !== 'ok' && (
-        <p className="problem" role="alert">
-          تعذّر عرض هذه الصفحة.
+    <aside className="terms__page" aria-label="صفحات العقد">
+      <h5 className="admin__subtitle">صفحات العقد</h5>
+      <p className="notice" role="note">
+        {NO_PAGE_IMAGE}
+      </p>
+      {pages.length === 0 ? (
+        <p className="muted">لا توجد قيمة مقروءة آليًا لهذا العقد.</p>
+      ) : (
+        <p className="muted">
+          القيم المقروءة آليًا من {pages.length === 1 ? 'الصفحة' : 'الصفحات'}:{' '}
+          {pages.map((page) => formatNumber(page)).join('، ')}
         </p>
       )}
     </aside>
@@ -194,13 +160,12 @@ interface InputProps {
   readonly onChange: (value: string) => void
   readonly error: string | undefined
   readonly reading: ContractTerms['readings'][TermsField]
-  readonly onShowPage: (page: number) => void
   readonly disabled?: boolean
   readonly inputMode?: 'decimal' | 'numeric'
   readonly placeholder: string
 }
 
-function TermsInput({ id, label, value, onChange, error, reading, onShowPage, disabled, inputMode, placeholder }: InputProps) {
+function TermsInput({ id, label, value, onChange, error, reading, disabled, inputMode, placeholder }: InputProps) {
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
   const described = [reading !== null ? hintId : null, error !== undefined ? errorId : null].filter(Boolean).join(' ')
@@ -224,16 +189,7 @@ function TermsInput({ id, label, value, onChange, error, reading, onShowPage, di
       />
       {reading !== null && (
         <p id={hintId} className="muted terms__reading">
-          المقروء آليًا: <bdi dir="ltr">{reading.value}</bdi>{' '}
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              onShowPage(reading.page)
-            }}
-          >
-            عرض صفحة {formatNumber(reading.page)}
-          </button>
+          المقروء آليًا: <bdi dir="ltr">{reading.value}</bdi> · صفحة {formatNumber(reading.page)}
         </p>
       )}
       {error !== undefined && (
@@ -252,13 +208,12 @@ export interface TermsFieldsProps {
   readonly draft: Draft
   readonly errors: DraftErrors
   readonly onChange: (change: Partial<Draft>) => void
-  readonly onShowPage: (page: number) => void
   /** The reason field: only where a confirmed value can be changed (PUT). */
   readonly withReason: boolean
 }
 
 /** The terms inputs: dates, Hijri dates, rent, the «غير مذكور في العقد» marks, the reason. */
-export function TermsFields({ idPrefix, terms, draft, errors, onChange, onShowPage, withReason }: TermsFieldsProps) {
+export function TermsFields({ idPrefix, terms, draft, errors, onChange, withReason }: TermsFieldsProps) {
   const confirmed = terms.confirmed
   return (
     <>
@@ -282,7 +237,6 @@ export function TermsFields({ idPrefix, terms, draft, errors, onChange, onShowPa
         }}
         error={errors.start}
         reading={terms.readings.start_date}
-        onShowPage={onShowPage}
       />
       <TermsInput
         id={`${idPrefix}-start-hijri`}
@@ -294,7 +248,6 @@ export function TermsFields({ idPrefix, terms, draft, errors, onChange, onShowPa
         }}
         error={errors.startHijri}
         reading={terms.readings.start_hijri}
-        onShowPage={onShowPage}
       />
       <TermsInput
         id={`${idPrefix}-end`}
@@ -307,7 +260,6 @@ export function TermsFields({ idPrefix, terms, draft, errors, onChange, onShowPa
         }}
         error={errors.end}
         reading={terms.readings.end_date}
-        onShowPage={onShowPage}
       />
       <label className="checks__item">
         <input
@@ -329,7 +281,6 @@ export function TermsFields({ idPrefix, terms, draft, errors, onChange, onShowPa
         }}
         error={errors.endHijri}
         reading={terms.readings.end_hijri}
-        onShowPage={onShowPage}
       />
       <TermsInput
         id={`${idPrefix}-rent`}
@@ -343,7 +294,6 @@ export function TermsFields({ idPrefix, terms, draft, errors, onChange, onShowPa
         }}
         error={errors.rent}
         reading={terms.readings.annual_rent}
-        onShowPage={onShowPage}
       />
       <label className="checks__item">
         <input

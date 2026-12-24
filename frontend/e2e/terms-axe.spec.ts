@@ -1,5 +1,5 @@
-// Contract terms screen (P-21): axe on the queue and on the editor with the page beside the
-// values, every API answer mocked (the documented shapes of docs/design/frontend-api-needs.md,
+// Contract terms screen (P-21): axe on the queue and on the editor with the page panel beside
+// the values, every API answer mocked (the documented shapes of docs/design/frontend-api-needs.md,
 // "Contract terms"). Needs no backend data. The end-to-end flow against the real API follows once
 // the backend PR is merged. Synthetic values only.
 import AxeBuilder from '@axe-core/playwright'
@@ -82,12 +82,6 @@ const ANSWERS: Record<string, unknown> = {
 async function mockApi(page: Page): Promise<void> {
   await page.route((url) => url.pathname.startsWith('/api/'), async (route: Route) => {
     const path = new URL(route.request().url()).pathname
-    const pageMatch = /^\/api\/contracts\/[0-9a-f-]{36}\/pages\/(\d+)$/.exec(path)
-    if (pageMatch !== null) {
-      const n = Number(pageMatch[1])
-      await route.fulfill({ json: { contract_number: 'SYN', page_number: n, text: `نص تجريبي للصفحة ${String(n)}` } })
-      return
-    }
     const body = ANSWERS[path]
     await (body === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: body }))
   })
@@ -105,8 +99,7 @@ test('terms queue and editor pass axe (mocked API)', async ({ page }) => {
   expect(await axeIds(page), 'queue').toEqual([])
 
   await page.getByRole('button', { name: 'مراجعة شروط العقد SYN-5001' }).click()
-  await expect(page.getByText('نص تجريبي للصفحة 1')).toBeVisible()
-  await expect(page.getByText('النص المستخرج آليًا — راجع الأصل')).toBeVisible()
+  await expect(page.getByText('صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد')).toBeVisible()
   // A validation error on screen too.
   await page.getByLabel('الأجرة السنوية (ريال)').fill('')
   await page.getByRole('button', { name: 'تأكيد الشروط' }).click()
@@ -114,7 +107,7 @@ test('terms queue and editor pass axe (mocked API)', async ({ page }) => {
   expect(await axeIds(page), 'editor, first confirmation').toEqual([])
 
   await page.getByRole('button', { name: 'مراجعة شروط العقد SYN-5002' }).click()
-  await expect(page.getByRole('note')).toContainText('يحتاج مراجعة')
+  await expect(page.getByText(/يحتاج مراجعة: قراءة أحدث/)).toBeVisible()
   await expect(page.getByLabel(/سبب التعديل/)).toBeVisible()
   expect(await axeIds(page), 'editor, needs review').toEqual([])
 })
@@ -125,7 +118,7 @@ test('the first confirmation with terms in the city queue passes axe (mocked API
   const row = page.locator('tbody tr').first()
   await row.getByRole('button', { name: 'متابعة إلى الشروط' }).click()
   await expect(page.getByLabel('تاريخ البداية (ميلادي)')).toHaveValue('2025-06-01')
-  await expect(page.getByText('النص المستخرج آليًا — راجع الأصل')).toBeVisible()
+  await expect(page.getByText('صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد')).toBeVisible()
   await page.getByRole('button', { name: 'تأكيد العقد مع الشروط' }).click()
   await expect(page.getByText(/أدخل تاريخ النهاية/)).toBeVisible()
   expect(await axeIds(page), 'pending terms step').toEqual([])

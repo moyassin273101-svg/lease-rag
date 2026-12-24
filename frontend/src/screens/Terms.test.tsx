@@ -15,7 +15,6 @@ const TERMS = `GET /api/admin/contracts/${ID}/terms`
 const REVIEW_TERMS = `GET /api/admin/contracts/${REVIEW_ID}/terms`
 const PUT = `PUT /api/admin/contracts/${ID}/terms`
 const PUT_REVIEW = `PUT /api/admin/contracts/${REVIEW_ID}/terms`
-const page = (id: string, n: number) => `GET /api/contracts/${id}/pages/${String(n)}`
 
 const RIYADH = { id: '11111111-1111-4111-8111-111111111111', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
 const ADMIN = { display_name: 'مسؤول تجريبي', cities: [], permissions: ['contract:confirm_terms'] }
@@ -69,8 +68,6 @@ const NEEDS_REVIEW = {
   readings: { ...NO_READINGS, annual_rent: reading('62000', 3) },
 }
 
-const PAGE_TEXT = (n: number) => ({ contract_number: 'SYN', page_number: n, text: `نص تجريبي ${String(n)}` })
-
 function routes(extra: Routes = {}): Routes {
   return {
     [LIVE]: json({ status: 'ok' }),
@@ -78,9 +75,6 @@ function routes(extra: Routes = {}): Routes {
     [QUEUE]: json(QUEUE_BODY),
     [TERMS]: json(UNCONFIRMED),
     [REVIEW_TERMS]: json(NEEDS_REVIEW),
-    [page(ID, 1)]: json(PAGE_TEXT(1)),
-    [page(ID, 2)]: json(PAGE_TEXT(2)),
-    [page(REVIEW_ID, 3)]: json(PAGE_TEXT(3)),
     ...extra,
   }
 }
@@ -130,18 +124,20 @@ describe('terms queue and permission', () => {
 })
 
 describe('terms editor', () => {
-  it('prefills from the readings and shows the reading page beside the values', async () => {
-    stubApi(routes())
+  it('prefills from the readings, shows the page number of each reading, and fetches no page', async () => {
+    const fetchMock = stubApi(routes())
     await openContract('SYN-5001')
     expect(screen.getByLabelText('تاريخ البداية (ميلادي)')).toHaveValue('2025-01-01')
     expect(screen.getByLabelText('تاريخ النهاية (ميلادي)')).toHaveValue('2025-12-31')
     expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('48000')
-    const panel = screen.getByRole('complementary', { name: 'صفحة العقد ١' })
-    expect(await within(panel).findByText('نص تجريبي 1')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'عرض صفحة ٢' }))
-    expect(await screen.findByText('نص تجريبي 2')).toBeInTheDocument()
-    expect(screen.getByRole('complementary', { name: 'صفحة العقد ٢' })).toBeInTheDocument()
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveAccessibleDescription('المقروء آليًا: 48000 · صفحة ٢')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    expect(within(panel).getByRole('note')).toHaveTextContent(
+      'صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد',
+    )
+    expect(panel).toHaveTextContent('القيم المقروءة آليًا من الصفحات: ١، ٢')
+    expect(screen.queryByRole('button', { name: /عرض صفحة/ })).not.toBeInTheDocument()
+    expect(calls(fetchMock).some((call) => call.includes('/pages/'))).toBe(false)
   })
 
   it('first confirmation sends exactly the terms object, without a reason', async () => {
@@ -198,7 +194,7 @@ describe('terms editor', () => {
   it('a confirmed contract shows «يحتاج مراجعة»; changing a value needs a reason of 3 to 300 characters', async () => {
     const fetchMock = stubApi(routes({ [PUT_REVIEW]: empty(204) }))
     await openContract('SYN-5002')
-    expect(screen.getByRole('note')).toHaveTextContent('يحتاج مراجعة')
+    expect(screen.getByText(/يحتاج مراجعة: قراءة أحدث/)).toHaveAttribute('role', 'note')
     expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('60000')
     expect(screen.getByLabelText('تاريخ النهاية غير مذكور في العقد')).toBeChecked()
 
@@ -320,13 +316,6 @@ describe('terms parsers', () => {
     ['too short', 'abc'],
   ])('refuses terms whose version is %s', (_name, version) => {
     expect(parseContractTerms({ ...UNCONFIRMED, version })).toBeNull()
-  })
-
-  it('labels the page panel as extracted text', async () => {
-    stubApi(routes())
-    await openContract('SYN-5001')
-    const panel = screen.getByRole('complementary', { name: 'صفحة العقد ١' })
-    expect(within(panel).getByText('النص المستخرج آليًا — راجع الأصل')).toBeInTheDocument()
   })
 
   it('sends reason only when given', () => {

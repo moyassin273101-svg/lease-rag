@@ -34,5 +34,12 @@
   - Tests: Vitest 286 passed (version round trip after a 409, pending terms step, no confirmation
     without terms, «غير مذكور في العقد» in the first confirmation); tsc and ESLint clean; axe
     (mocked API) none on the terms screen and on the pending terms step.
+- Round 3 (2026-12-24): correction from the backend. No page endpoint exists today, neither text
+  nor image (§6 not built, F-125). The screen no longer calls one, and `getPageText` is gone from
+  the port, the client and the mock. Each reading shows its page number («المقروء آليًا: … · صفحة
+  N»). `PagePanel` shows the fixed note «صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل
+  التأكيد» and the pages the readings come from. It stays the one place for the page image of
+  `docs/design/page-images-plan.md` (PR #71). Vitest 285 passed (no `/pages/` request in either
+  form); axe (mocked) none on both screens.
 - Open: E2E against the real API after #68 merges (confirm, correct with a reason, 409, not
   stated); then ready for review.

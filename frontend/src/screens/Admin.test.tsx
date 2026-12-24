@@ -219,7 +219,6 @@ describe('pending confirmation queue', () => {
       [PENDING]: json({ items: [PENDING_ITEM], next_cursor: null }),
       [CITIES]: json({ items: [RIYADH, JEDDAH] }),
       [PENDING_TERMS_GET]: json(PENDING_TERMS),
-      [`GET /api/contracts/${CONTRACT_ID}/pages/1`]: json({ contract_number: 'DOC-0001', page_number: 1, text: 'نص تجريبي' }),
       ...extra,
     })
   }
@@ -332,14 +331,14 @@ describe('pending confirmation queue', () => {
     })
   })
 
-  it('loads the terms for the contract, prefills them, and shows the extracted page beside them', async () => {
+  it('loads the terms for the contract, prefills them, and says the page image is not available yet', async () => {
     const fetchMock = stubApi(pendingRoutes())
     open('/admin/pending')
     await confirmWith('SYN-2002', false)
     expect(await screen.findByLabelText('تاريخ البداية (ميلادي)')).toHaveValue('2025-01-01')
     expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('48000')
-    expect(await screen.findByText('نص تجريبي')).toBeInTheDocument()
-    expect(screen.getByText('النص المستخرج آليًا — راجع الأصل')).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'صفحات العقد' })).toHaveTextContent('صورة الصفحة غير متاحة بعد — راجع ملف العقد الأصلي قبل التأكيد')
+    expect(calls(fetchMock).some((call) => call.includes('/pages/'))).toBe(false)
     expect(calls(fetchMock)).toContain(PENDING_TERMS_GET)
     expect(calls(fetchMock)).not.toContain(CONFIRM)
   })
@@ -715,7 +714,6 @@ describe('cities', () => {
         [CITIES]: json({ items: [RIYADH] }),
         [CONFIRM]: empty(204),
         [PENDING_TERMS_GET]: json(PENDING_TERMS),
-        [`GET /api/contracts/${CONTRACT_ID}/pages/1`]: json({ contract_number: 'DOC-0001', page_number: 1, text: 'نص تجريبي' }),
         'GET /api/admin/pending?limit=20&cursor=old': hold('old'),
         'GET /api/admin/pending?limit=20&cursor=new': hold('new'),
       }),

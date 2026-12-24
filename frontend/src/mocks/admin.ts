@@ -236,14 +236,4 @@ export const mockAdminPort: AdminPort = {
     termsQueue = termsQueue.filter((item) => item.id !== contractId)
     return ok(true as const)
   },
-  getPageText: (contractId, page) => {
-    const terms = termsById[contractId]
-    return terms === undefined
-      ? fail('notFound')
-      : ok({
-          contractNumber: terms.contractNumber,
-          pageNumber: page,
-          text: `نص تجريبي للصفحة ${String(page)} من عقد تجريبي. تاريخ البداية والنهاية والأجرة السنوية.`,
-        })
-  },
 }

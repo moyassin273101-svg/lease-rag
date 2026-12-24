@@ -13,7 +13,6 @@ import {
   TermsFields,
   checkDraft,
   draftFrom,
-  firstReadingPage,
   type Draft,
   type DraftErrors,
 } from './admin/terms'
@@ -57,7 +56,6 @@ function TermsEditor({
   const [errors, setErrors] = useState<DraftErrors>({})
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [page, setPage] = useState<number | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
@@ -77,7 +75,6 @@ function TermsEditor({
         // is resent.
         setDraft(draftFrom(result.data))
         setErrors({})
-        setPage(firstReadingPage(result.data))
       }
     })
     return () => {
@@ -154,7 +151,6 @@ function TermsEditor({
               draft={draft}
               errors={errors}
               withReason
-              onShowPage={setPage}
               onChange={(change) => {
                 setDraft((current) => (current === null ? current : { ...current, ...change }))
               }}
@@ -163,7 +159,7 @@ function TermsEditor({
               {terms.confirmed === null ? 'تأكيد الشروط' : 'حفظ'}
             </button>
           </form>
-          <PagePanel port={port} contractId={item.id} page={page} onSessionEnded={onSessionEnded} />
+          <PagePanel terms={terms} />
         </div>
       )}
     </section>

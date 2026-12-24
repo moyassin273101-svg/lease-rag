@@ -17,7 +17,6 @@ import {
   TermsFields,
   checkDraft,
   draftFrom,
-  firstReadingPage,
   type Draft,
   type DraftErrors,
 } from './admin/terms'
@@ -76,11 +75,10 @@ interface TermsStep {
   readonly terms: ContractTerms
   readonly draft: Draft
   readonly errors: DraftErrors
-  readonly page: number | null
 }
 
 function stepFrom(terms: ContractTerms): TermsStep {
-  return { terms, draft: draftFrom(terms), errors: {}, page: firstReadingPage(terms) }
+  return { terms, draft: draftFrom(terms), errors: {} }
 }
 
 function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnded }: PendingRowProps) {
@@ -346,9 +344,6 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                     draft={step.draft}
                     errors={step.errors}
                     withReason={false}
-                    onShowPage={(page) => {
-                      setStep((current) => (current === null ? current : { ...current, page }))
-                    }}
                     onChange={(change) => {
                       setStep((current) =>
                         current === null ? current : { ...current, draft: { ...current.draft, ...change } },
@@ -359,7 +354,7 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                     تأكيد العقد مع الشروط
                   </button>
                 </form>
-                <PagePanel port={port} contractId={contract.id} page={step.page} onSessionEnded={onSessionEnded} />
+                <PagePanel terms={step.terms} />
               </div>
             </section>
           </td>
