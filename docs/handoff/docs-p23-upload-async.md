@@ -10,5 +10,7 @@
 - The gap list was read from the code (`migrations/0011`, `0016`, `0019`, `0022`, `0023`,
   `ingestion/loader.py`, `ingestion/sandbox.py`, `compose.yaml`), not measured: no load test
   was run.
-- For the Architect to decide: gap 4 (FIFO or round-robin per submitter), the value of the cap
-  on unfinished jobs, and the list of reason codes shown to the uploader.
+- Decided (Architect, 2026-12-24): gap 4 is accepted as oldest first, because the per-user
+  limits are low; recorded in the gap table.
+- Still for the Architect to decide: the value of the cap on unfinished jobs, and the list of
+  reason codes shown to the uploader.
