@@ -10,9 +10,9 @@
   `authz.confirm_contract_terms`, `authz.confirm_contract_with_terms` and four helpers;
   `authz.confirm_contract` also requires the new permission (decision 6).
 - The migration lifts FORCE on `app.permissions` and `app.role_permissions` to add the
-  permission row and sets it again in the same transaction, as 0013 did. It is added to
-  `APPROVED_FORCE_LIFT` in `tests/unit/test_migrations.py`. **This entry needs the Architect's
-  approval**; no other way to add a permission exists in the migrations so far.
+  permission row and sets it again in the same transaction, as 0013 did. It is in
+  `APPROVED_FORCE_LIFT` (`tests/unit/test_migrations.py`); approved by the Architect in the
+  review of #68 (2026-12-24), for these two tables only.
 - Only the two functions write the terms: `lease_app` and the loader have no `UPDATE` on the
   columns. The definer got `UPDATE` on those columns only; no new `SELECT`.
 - Reads: once `terms_confirmed_at` is set, the contracts list, the contract page and the chat
@@ -28,8 +28,21 @@
 - Ingestion: `end_date_hijri` is extracted.
 - Tests: `tests/db/test_confirm_terms.py` (every refusal code, permission, unreadable and
   missing contract, constraints, audit, first confirmation, review after another run, API);
-  catalog tests updated (74 functions, snapshot); the test reset clears the new columns.
+  catalog tests updated (76 functions, snapshot); the test reset clears the new columns.
 - Verified locally on an own test database (compose project `lease-rag-p17`): Ruff, mypy, the
   unit suite, and the DB test files touched by the change. The full DB suite was left to CI.
 - F-139 stays open: the frontend screen, `terms` required on the first confirmation and the
   chat rows' mark are not built. HANDOFF.md is not edited here (no new finding).
+
+### Architect review of #68 — 2026-12-24
+- Medium, fixed: the confirmation recorded the document's current run at write time, not the
+  run the administrator saw. Now `GET /admin/contracts/{id}/terms` returns an opaque `version`
+  (`authz.terms_version`: the current run and the last confirmation); `PUT …/terms` and the
+  first confirmation with terms must send it; it is compared under the contract's row lock and
+  a stale one is refused (`stale`, `409`), audited, nothing written. The run stored as
+  confirmed is the one the token was checked against (read once in the function), so a
+  reprocessing that ends later differs from it and asks for review.
+- Tests for both races, DB and API: another administrator confirmed in between (sequential,
+  and two interleaved connections where the second waits for the row lock); the document was
+  read again in between (confirmed contract and first confirmation). The token of an
+  unreadable contract is NULL, as for a missing one.

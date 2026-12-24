@@ -157,6 +157,7 @@ Built in one PR (migration, functions, API, read side). Where it differs from th
 | Chat `results` rows gain `unconfirmed` | Not in this PR (build order step 3) | Needs the frontend parser change in the same release |
 | The audit row holds old, new and extracted values | Old and new values and the reason. Not the extracted values | The function would need to read `app.contract_fields`; the definer has no access to that table and none was added (rule 12). The extracted values stay in `contract_fields` with their run |
 | `contract:assign_city` alone may confirm (was "still open") | Decided (OPEN-26, 6): `authz.confirm_contract` also requires `contract:confirm_terms` | — |
+| (not in the plan) | A version token: `GET …/terms` returns `version` (opaque, over the current extraction run and the last confirmation, from `authz.terms_version`); `PUT …/terms` and the first confirmation with terms must send it; the function compares it under the row lock and refuses a stale one (`409`). The run recorded as confirmed is the run the token was checked against | Architect review of #68: without it a reprocessing that ended between loading and sending was recorded as reviewed (decision 4 broken), and two administrators could overwrite each other |
 
 Also built: the Hijri end date is extracted (`end_date_hijri`), so decision 5 has a reading to
 show; the rent sub-query of the chat facts reads the current run only.

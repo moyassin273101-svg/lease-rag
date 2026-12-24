@@ -101,7 +101,7 @@ def reprocess(owner: Owner, number: str, **values: str) -> None:
     reads the fields of the run before it, with ``values`` (field name -> text) read anew."""
     contract = contract_id(number)
     rows = owner.run(
-        ("app.extraction_runs",),
+        ("app.extraction_runs", "app.contract_documents"),
         "INSERT INTO app.extraction_runs (contract_id, city_id, archived, job_id, document_id, "
         "stage, status, started_at, finished_at) "
         "SELECT r.contract_id, r.city_id, r.archived, r.job_id, r.document_id, r.stage, "

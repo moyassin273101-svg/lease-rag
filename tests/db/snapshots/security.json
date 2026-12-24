@@ -2692,7 +2692,19 @@
    ]
   },
   {
-   "name": "authz._write_terms(p_actor uuid, p_contract_id uuid, p_terms jsonb, p_action text, p_reason text)",
+   "name": "authz._terms_version(p_contract_id uuid, p_run uuid, p_confirmed_at timestamp with time zone)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "i",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._write_terms(p_actor uuid, p_contract_id uuid, p_terms jsonb, p_action text, p_reason text, p_run uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
@@ -2897,7 +2909,7 @@
    ]
   },
   {
-   "name": "authz.confirm_contract_terms(p_contract_id uuid, p_terms jsonb, p_reason text)",
+   "name": "authz.confirm_contract_terms(p_contract_id uuid, p_terms jsonb, p_reason text, p_version text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
@@ -2910,7 +2922,7 @@
    ]
   },
   {
-   "name": "authz.confirm_contract_with_terms(p_contract_id uuid, p_city_id uuid, p_contract_number text, p_renews_contract_id uuid, p_terms jsonb)",
+   "name": "authz.confirm_contract_with_terms(p_contract_id uuid, p_city_id uuid, p_contract_number text, p_renews_contract_id uuid, p_terms jsonb, p_version text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
@@ -3225,6 +3237,19 @@
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.terms_version(p_contract_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],
