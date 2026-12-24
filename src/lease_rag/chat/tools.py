@@ -89,6 +89,7 @@ Sort = Literal[
 class SearchArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    city: Text60 | None = None
 
 
 class ListArgs(BaseModel):
@@ -161,7 +162,14 @@ TOOL_SPECS: Final = (
     _tool(
         "search_passages",
         "Search the text of the lease contracts (clauses, obligations, names, any content).",
-        {"query": {"type": "string", "description": "What to look for, in the user's words"}},
+        {
+            "query": {"type": "string", "description": "What to look for, in the user's words"},
+            "city": {
+                "type": "string",
+                "description": "Optional. City name in Arabic or English, when the question "
+                "names a city: only that city's contracts are searched.",
+            },
+        },
         ["query"],
     ),
     _tool(
@@ -342,19 +350,24 @@ class ToolSession:
         self.outputs.append(output)
         return output
 
+    async def _cities(
+        self, tx: UserTransaction, name: str | None
+    ) -> tuple[list[UUID] | None, list[str] | None]:
+        """The matched cities' IDs and Arabic names (only cities the user may read: the match
+        runs over those); ``None`` for both without a city filter."""
+        if name is None:
+            return None, None
+        held = await list_user_cities(tx)
+        if Permission.CONTRACT_READ_ALL in self.principal.permissions:
+            held = list((await city_catalogue(tx)).values())
+        city_ids = match_cities(name, held)
+        return city_ids, [city.name_ar for city in held if city.id in city_ids]
+
     async def _filters(
         self, tx: UserTransaction, filters: Filters
     ) -> tuple[FactFilters, list[str] | None]:
-        """The normalized filters, and the Arabic names of the matched cities (only cities the
-        user may read: the match runs over those)."""
-        city_ids = None
-        city_names = None
-        if filters.city is not None:
-            held = await list_user_cities(tx)
-            if Permission.CONTRACT_READ_ALL in self.principal.permissions:
-                held = list((await city_catalogue(tx)).values())
-            city_ids = match_cities(filters.city, held)
-            city_names = [city.name_ar for city in held if city.id in city_ids]
+        """The normalized filters, and the Arabic names of the matched cities."""
+        city_ids, city_names = await self._cities(tx, filters.city)
         return FactFilters(
             status=None if filters.status == "any" else filters.status,
             city_ids=city_ids,
@@ -371,7 +384,7 @@ class ToolSession:
 
     async def _dispatch(self, tx: UserTransaction, args: BaseModel) -> str:
         if isinstance(args, SearchArgs):
-            return await self._search(tx, args.query)
+            return await self._search(tx, args)
         if isinstance(args, GetArgs):
             return await self._get(tx, args.ref)
         assert isinstance(args, ListArgs | CountArgs | AggregateArgs)  # noqa: S101
@@ -470,10 +483,28 @@ class ToolSession:
             return "لا توجد عقود مطابقة ضمن العقود المتاحة للمستخدم."
         return header + _data(blocks)
 
-    async def _search(self, tx: UserTransaction, query: str) -> str:
+    async def _search(self, tx: UserTransaction, args: SearchArgs) -> str:
+        query = args.query
+        city_ids, city_names = await self._cities(tx, args.city)
+        applied = ""
+        if city_names is not None:
+            # The applied city is shown to the user as for the other tools (F-135): matched
+            # names only, so a city outside the user's reach is not named, here or to the model.
+            shown = applied_filters(FactFilters(city_ids=city_ids), city_names)
+            self.results.append({"tool": "search_passages", "rows": [], "filters": shown})
+            named = "، ".join(sorted(city_names)) or "لا توجد مدينة مطابقة"
+            applied = f"المرشحات المطبقة: المدينة: {named}\n"
+        if city_ids == []:  # no readable city has this name: nothing to search
+            return applied + _NO_PASSAGES
         terms = query_terms(query)
         hits = await search_chunks(
-            tx, self.principal, terms, self.passages, self.tuning, await self.embedder_query(query)
+            tx,
+            self.principal,
+            terms,
+            self.passages,
+            self.tuning,
+            await self.embedder_query(query),
+            city_ids,
         )
         words = query.replace("؟", " ").split()
         blocks = [
@@ -487,8 +518,8 @@ class ToolSession:
             for hit in hits
         ]
         if not blocks:
-            return "لا توجد مقاطع مطابقة ضمن العقود المتاحة للمستخدم."
-        return _data(blocks)
+            return applied + _NO_PASSAGES
+        return applied + _data(blocks)
 
     async def _get(self, tx: UserTransaction, ref: str) -> str:
         contract_id = self.refs.get(ref)
@@ -506,6 +537,7 @@ class ToolSession:
         return _data([detail])
 
 
+_NO_PASSAGES: Final = "لا توجد مقاطع مطابقة ضمن العقود المتاحة للمستخدم."
 _FILTER_NAMES: Final = (
     ("status", "الحالة"),
     ("start_from", "البداية من"),

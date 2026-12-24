@@ -545,6 +545,8 @@ _KEYWORD_CANDIDATES = (
     "  , 0) AS mask "
     "  FROM app.contract_chunks ch "
     "  WHERE ch.search_keys && (SELECT keys FROM query) AND NOT ch.archived "
+    # Narrows what RLS already allows, never widens it; NULL means every readable city.
+    "    AND ($4::uuid[] IS NULL OR ch.city_id = ANY ($4)) "
     "    AND ((ch.document_id, ch.extraction_run_id) IN ("
     "           SELECT d.id, d.current_run_id FROM app.contract_documents d "
     "           WHERE d.is_current)) IS TRUE), "
@@ -575,6 +577,7 @@ _VECTOR_CANDIDATES = (
     "SELECT e.chunk_id "
     "FROM app.chunk_embeddings e "
     "WHERE NOT e.archived "
+    "  AND ($3::uuid[] IS NULL OR e.city_id = ANY ($3)) "
     "  AND EXISTS (SELECT 1 FROM app.contract_documents d "
     "              WHERE d.id = e.document_id AND d.is_current "
     "                AND d.current_run_id = e.extraction_run_id) "
@@ -614,21 +617,29 @@ _CHUNK_DETAILS = (
 
 
 async def keyword_candidates(
-    tx: UserTransaction, terms: list[str], depth: int, candidates: int
+    tx: UserTransaction,
+    terms: list[str],
+    depth: int,
+    candidates: int,
+    city_ids: list[UUID] | None = None,
 ) -> list[UUID]:
     """The best keyword matches the current user may read, best first."""
     if not terms:
         return []
-    rows = await tx.fetch(_KEYWORD_CANDIDATES, terms, depth, max(depth, candidates))
+    rows = await tx.fetch(_KEYWORD_CANDIDATES, terms, depth, max(depth, candidates), city_ids)
     return [row["id"] for row in rows]
 
 
 async def vector_candidates(
-    tx: UserTransaction, vector_literal: str, depth: int, ef_search: int
+    tx: UserTransaction,
+    vector_literal: str,
+    depth: int,
+    ef_search: int,
+    city_ids: list[UUID] | None = None,
 ) -> list[UUID]:
     """The nearest chunks the current user may read, nearest first."""
     await tx.execute(_VECTOR_SCAN_SETTINGS, str(max(ef_search, depth)))
-    rows = await tx.fetch(_VECTOR_CANDIDATES, vector_literal, depth)
+    rows = await tx.fetch(_VECTOR_CANDIDATES, vector_literal, depth, city_ids)
     return [row["chunk_id"] for row in rows]
 
 
@@ -671,20 +682,25 @@ async def search_chunks(
     limit: int,
     tuning: SearchTuning,
     vector_literal: str | Awaitable[str | None] | None = None,
+    city_ids: list[UUID] | None = None,
 ) -> list[ChunkHit]:
     """The best-matching chunks the current user may read: keyword candidates alone, or fused
     with vector candidates when a query vector is given (Reciprocal Rank Fusion).
 
     ``vector_literal`` may be a pending task (F-118): the query embedding then runs while the
-    keyword statement runs, and is awaited only after it."""
+    keyword statement runs, and is awaited only after it.
+
+    ``city_ids`` narrows the search to those cities inside RLS (None: every readable city)."""
     keyword = await keyword_candidates(
-        tx, terms, max(limit, tuning.depth), tuning.keyword_candidates
+        tx, terms, max(limit, tuning.depth), tuning.keyword_candidates, city_ids
     )
     if vector_literal is not None and not isinstance(vector_literal, str):
         vector_literal = await vector_literal
     if vector_literal is None:
         return await chunk_hits(tx, principal, keyword[:limit])
-    vector = await vector_candidates(tx, vector_literal, max(limit, tuning.depth), tuning.ef_search)
+    vector = await vector_candidates(
+        tx, vector_literal, max(limit, tuning.depth), tuning.ef_search, city_ids
+    )
     chosen = fuse(
         [Ranking(keyword, tuning.keyword_weight), Ranking(vector, tuning.vector_weight)],
         tuning.rrf_k,

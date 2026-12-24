@@ -26,6 +26,7 @@ const CONTRACT = {
   status: 'active',
   effective_from: '2025-02-01',
   effective_to: '2026-01-31',
+  unconfirmed: [],
   city: RIYADH,
   archived: false,
   page_count: 14,
@@ -89,6 +90,33 @@ describe('contract detail', () => {
     // Not archived: no archive row is invented.
     expect(fields.queryByText('مؤرشف')).not.toBeInTheDocument()
     expect(section).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('marks only the dates the API lists as unconfirmed', async () => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, unconfirmed: ['effective_to'] }) }))
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    const start = screen.getByText('بداية السريان').nextElementSibling
+    const end = screen.getByText('نهاية السريان').nextElementSibling
+    expect(start).toHaveTextContent(/^١ فبراير ٢٠٢٥$/)
+    expect(end).toHaveTextContent('٣١ يناير ٢٠٢٦ (مستخرج آليًا — غير مؤكد)')
+    expect(screen.getAllByText(/مستخرج آليًا — غير مؤكد/)).toHaveLength(1)
+  })
+
+  it.each([
+    ['absent', undefined],
+    ['not an array', 'effective_to'],
+    ['an unknown name', ['rent']],
+    ['a duplicate', ['effective_to', 'effective_to']],
+    ['a flag on an empty date', ['effective_from']],
+  ])('refuses a contract whose unconfirmed list is %s', async (_name, unconfirmed) => {
+    const body = { ...CONTRACT, unconfirmed, ...(_name === 'a flag on an empty date' ? { effective_from: null } : {}) }
+    stubApi(base({ [DETAIL]: json(body) }))
+    open(`/contracts/${ID}`)
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('بداية السريان')).not.toBeInTheDocument()
   })
 
   it('shows one identical view for a missing, a forbidden, and a malformed ID', async () => {

@@ -10,6 +10,7 @@ import {
 } from '../api/contracts'
 import { ContractStatus } from '../components/ContractStatusBadge'
 import { NewerVersionNotice } from '../components/NewerVersionNotice'
+import { ContractDate } from '../components/UnconfirmedDate'
 import { formatDate, formatNumber } from '../utils/format'
 
 type DetailState =
@@ -161,9 +162,13 @@ function ContractFields({ contract }: { readonly contract: ContractDetail }) {
         <ContractStatus contract={contract} />
       </dd>
       <dt>بداية السريان</dt>
-      <dd>{formatDate(contract.effectiveFrom)}</dd>
+      <dd>
+        <ContractDate contract={contract} field="effective_from" />
+      </dd>
       <dt>نهاية السريان</dt>
-      <dd>{formatDate(contract.effectiveTo)}</dd>
+      <dd>
+        <ContractDate contract={contract} field="effective_to" />
+      </dd>
       <dt>عدد الصفحات</dt>
       <dd>{formatNumber(contract.pageCount)}</dd>
       {contract.archived && (

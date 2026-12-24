@@ -392,7 +392,11 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
   streams, like an uncited sentence; with nothing left the answer is the "no information"
   sentence. `ungrounded_numbers` is an internal count for evaluation and audit: the client
   validates it as an integer and never shows it (F-130).
-  Unknown events stay ignored, so the P-21F client keeps working without change.
+- `search_passages` sends a `results` event only when the question's city was passed to the
+  search: `{"tool": "search_passages", "rows": [], "filters": {"status": "any", "cities": [...]}}`.
+  `rows` is always empty (the passages are the citations); `cities` as below, `[]` when no city
+  the user may read has that name. The client shows the chips only.
+- Unknown events stay ignored, so the P-21F client keeps working without change.
 
 ### `results.filters` (F-135)
 
