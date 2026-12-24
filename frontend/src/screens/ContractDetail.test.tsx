@@ -126,6 +126,8 @@ describe('contract detail', () => {
     await screen.findByRole('heading', { name: /SYN-3001/ })
     const showroom = screen.getByText('المعرض').nextElementSibling
     expect(showroom).toHaveTextContent('معرض العليا (مستخرج آليًا — غير مؤكد)')
+    // A long name without a space wraps inside its cell (styles.css).
+    expect(screen.getByText('معرض العليا')).toHaveClass('showroom-name')
     expect(screen.getAllByText(/مستخرج آليًا — غير مؤكد/)).toHaveLength(1)
   })
 

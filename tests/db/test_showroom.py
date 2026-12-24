@@ -12,6 +12,7 @@ import asyncpg
 import pytest
 from dbsupport import Owner, Sql, contract_id, login
 from fastapi.testclient import TestClient
+from test_api_admin import add_version
 from test_chat_tools_read_all import LAST, ask, numbers, results
 from test_confirm_terms import (
     ADMIN,
@@ -103,7 +104,25 @@ def test_the_registration_stores_the_suggested_name(fetch_sql: Sql, owner: Owner
 
 @pytest.mark.parametrize(
     "refused",
-    ["a\u202eb", "a\nb", "a/b", "a\\b", " a", "a  b", "", "x" * 121, "a\u200bb", "a\ufeffb"],
+    [
+        "a\u202eb",
+        "a\nb",
+        "a/b",
+        "a\\b",
+        " a",
+        "a  b",
+        "",
+        "x" * 121,
+        "a\u200bb",
+        "a\ufeffb",
+        # What the function of domain/showroom.py never returns is not stored either.
+        "a\u0600b",
+        "a\u00a0b",
+        "a\u0640b",
+        "a\ue000b",
+        "a\U000e0001b",
+        "e\u0301",
+    ],
 )
 def test_a_name_the_table_would_refuse_is_not_stored_and_stops_nothing(
     fetch_sql: Sql, owner: Owner, refused: str
@@ -135,7 +154,22 @@ def test_a_registration_without_a_name_stores_none(fetch_sql: Sql, owner: Owner)
         assert document["showroom_suggested"] is None
 
 
-@pytest.mark.parametrize("value", ["a\u202eb", "a/b", "", " a", "x" * 121])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a\u202eb",
+        "a/b",
+        "",
+        " a",
+        "x" * 121,
+        "a\u0600b",
+        "a\u00a0b",
+        "a\u0640b",
+        "a\ue000b",
+        "a\U000e0001b",
+        "e\u0301",
+    ],
+)
 def test_the_tables_refuse_an_unclean_name(owner: Owner, value: str) -> None:
     with pytest.raises(asyncpg.CheckViolationError):
         suggest(owner, "SYN-0003", value)
@@ -186,7 +220,25 @@ def test_the_confirmation_writes_the_name_and_audits_old_suggested_and_new(
     assert name_of(owner, CONTRACT) is None
 
 
-@pytest.mark.parametrize("value", ["a\u202eb", "a/b", "", " a", "a  b", "x" * 121, 5, ["a"]])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a\u202eb",
+        "a/b",
+        "",
+        " a",
+        "a  b",
+        "x" * 121,
+        5,
+        ["a"],
+        "a\u0600b",
+        "a\u00a0b",
+        "a\u0640b",
+        "a\ue000b",
+        "a\U000e0001b",
+        "e\u0301",
+    ],
+)
 def test_an_unusable_name_refuses_the_confirmation(
     app_sql: Sql, owner: Owner, value: object
 ) -> None:
@@ -323,6 +375,39 @@ def test_a_new_version_under_another_file_name_asks_for_review(
     assert put(client, CONTRACT, {"terms": terms()}).status_code == 204
     assert "SYN-0003" not in queue(client)
     assert name_of(owner, CONTRACT) == "معرض العليا 1"
+
+
+def test_the_review_compares_with_the_name_the_terms_were_confirmed_beside(
+    client: TestClient, app_sql: Sql, owner: Owner
+) -> None:
+    # Version 2 was registered under another file name and never became current: it is not
+    # what the administrator saw at the confirmation.
+    suggest(owner, "SYN-0003", OLAYA)
+    add_version(owner, "SYN-0003", 2)
+    owner.run(
+        DOCUMENTS,
+        "UPDATE app.contract_documents SET showroom_suggested = $2 "
+        "WHERE contract_id = $1 AND version = 2 RETURNING 1",
+        contract_id("SYN-0003"),
+        NAKHEEL,
+    )
+    assert confirm(app_sql, "admin", CONTRACT, terms(showroom_name=OLAYA)) == "ok"
+    login(client, "admin")
+    assert "SYN-0003" not in queue(client)
+    after_the_confirmation(owner, "SYN-0003", NAKHEEL)
+    assert queue(client)["SYN-0003"] == "needs_review"
+    assert client.get(f"/admin/contracts/{CONTRACT}/terms").json()["needs_review"] is True
+
+
+def test_a_new_version_under_the_name_the_administrator_overrode_asks_for_nothing(
+    client: TestClient, app_sql: Sql, owner: Owner
+) -> None:
+    suggest(owner, "SYN-0003", OLAYA)
+    assert confirm(app_sql, "admin", CONTRACT, terms(showroom_name="معرض العليا 1")) == "ok"
+    after_the_confirmation(owner, "SYN-0003", OLAYA)
+    login(client, "admin")
+    assert "SYN-0003" not in queue(client)
+    assert client.get(f"/admin/contracts/{CONTRACT}/terms").json()["needs_review"] is False
 
 
 def test_a_new_version_under_the_confirmed_name_asks_for_nothing(

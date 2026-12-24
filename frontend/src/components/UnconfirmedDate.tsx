@@ -15,7 +15,8 @@ function Mark() {
 
 /**
  * The showroom name (P-22), marked while it is only what the file name suggests. The name is
- * text from a file name: it is isolated from the direction of the text around it.
+ * text from a file name: it is isolated from the direction of the text around it, and it may
+ * break anywhere (120 characters without a space are allowed).
  */
 export function ShowroomName({ contract }: { readonly contract: Contract }) {
   if (contract.showroomName === null) {
@@ -23,7 +24,7 @@ export function ShowroomName({ contract }: { readonly contract: Contract }) {
   }
   return (
     <>
-      <bdi>{contract.showroomName}</bdi>
+      <bdi className="showroom-name">{contract.showroomName}</bdi>
       {contract.unconfirmed.includes('showroom_name') && <Mark />}
     </>
   )

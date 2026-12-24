@@ -4,7 +4,8 @@
   plan is in its "As built" table.
 - Migration `0034_showroom_name.sql`, additive: `app.contract_documents.showroom_suggested`
   and `app.contracts.showroom_name` (text, each with a check: 1 to 120 characters, trimmed,
-  single spaces, no control or format character, no path separator); column privileges for
+  single spaces, NFC, no control, format or private-use character, no path separator) and
+  `app.contracts.showroom_seen`; column privileges for
   the two definer roles only; `ingest.enqueue_document` / `ingest.enqueue_version` with the
   showroom as a last argument (the functions of 0023 stay); `authz._terms_problem` and
   `authz._write_terms` of 0033 restated for the optional `showroom_name` key. No new table, no
@@ -39,5 +40,20 @@
   `test_a_confirmation_that_does_not_name_the_showroom_keeps_the_suggestion_visible`.
   Also: the unit test file is `tests/unit/test_showroom_name.py` (CI collects both test
   folders together; two files named `test_showroom.py` failed the first run).
+- CodeRabbit review of #73 (2026-12-24), four Minor threads, all fixed:
+  (1) the name wraps inside its cell on the list and the contract page (`.showroom-name`);
+  (2) the character rule of the two checks and the two `_showroom_ok` functions now refuses
+  what `domain/showroom.py` never returns: every format (Cf) and private-use (Co) character,
+  a space other than U+0020, tatweel, and text that is not NFC. Unassigned characters are
+  refused by the function only (they depend on the Unicode version).
+  `test_the_tables_accept_a_character_exactly_when_the_function_returns_it` reads the list
+  from the migration and compares the two rules over planes 0, 1 and 14;
+  (3) tatweel is removed before NFC;
+  (4) review after a new version: new column `app.contracts.showroom_seen` (the suggestion
+  the terms were last confirmed beside, written by `authz._write_terms`; `UPDATE` for
+  `lease_authz_definer` only). `needs_review` compares the current document's suggestion
+  with the name and with that column; the comparison with "the last document registered
+  before the confirmation" and its time condition are gone. **A schema change inside the
+  unmerged 0034, for the Architect to see.**
 - Not built here: the reader view of OPEN-28, a showroom filter on the contracts list, the
   name on chat `results` rows, the showroom field of the terms screen (#69).

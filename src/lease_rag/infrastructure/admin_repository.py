@@ -253,17 +253,14 @@ _TERMS_QUEUE = (
     "         WHEN x.value_text ~ '^[0-9]{1,12}(\\.[0-9]{1,2})?$' "
     "         THEN x.value_text::numeric IS DISTINCT FROM c.annual_rent ELSE false END "
     "       ELSE false END) "
-    # P-22 (OPEN-27, 3): a version that arrived after the confirmation under another file
-    # name. The confirmed name stays; the contract asks for review until someone decides.
+    # P-22 (OPEN-27, 3): the current version came under another file name than the one the
+    # terms were confirmed beside (showroom_seen, written by every confirmation). The
+    # confirmed name stays; the contract asks for review until someone decides.
     "  OR c.terms_confirmed_at IS NOT NULL AND EXISTS ("
     "   SELECT 1 FROM app.contract_documents d "
-    "   WHERE d.contract_id = c.id AND d.is_current "
-    "     AND d.created_at > c.terms_confirmed_at AND d.showroom_suggested IS NOT NULL "
+    "   WHERE d.contract_id = c.id AND d.is_current AND d.showroom_suggested IS NOT NULL "
     "     AND d.showroom_suggested IS DISTINCT FROM c.showroom_name "
-    "     AND d.showroom_suggested IS DISTINCT FROM ("
-    "       SELECT p.showroom_suggested FROM app.contract_documents p "
-    "       WHERE p.contract_id = c.id AND p.created_at <= c.terms_confirmed_at "
-    "       ORDER BY p.version DESC LIMIT 1))) AS needs_review "
+    "     AND d.showroom_suggested IS DISTINCT FROM c.showroom_seen)) AS needs_review "
     " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     " WHERE c.number_confirmed_at IS NOT NULL AND NOT c.archived) q "
     "WHERE (q.terms_confirmed_at IS NULL OR q.needs_review) "
@@ -299,13 +296,9 @@ _TERMS = (
     # The showroom rule of the queue above, word for word.
     " OR c.terms_confirmed_at IS NOT NULL AND EXISTS ("
     "  SELECT 1 FROM app.contract_documents d "
-    "  WHERE d.contract_id = c.id AND d.is_current "
-    "    AND d.created_at > c.terms_confirmed_at AND d.showroom_suggested IS NOT NULL "
+    "  WHERE d.contract_id = c.id AND d.is_current AND d.showroom_suggested IS NOT NULL "
     "    AND d.showroom_suggested IS DISTINCT FROM c.showroom_name "
-    "    AND d.showroom_suggested IS DISTINCT FROM ("
-    "      SELECT p.showroom_suggested FROM app.contract_documents p "
-    "      WHERE p.contract_id = c.id AND p.created_at <= c.terms_confirmed_at "
-    "      ORDER BY p.version DESC LIMIT 1))) AS needs_review, "
+    "    AND d.showroom_suggested IS DISTINCT FROM c.showroom_seen)) AS needs_review, "
     "c.showroom_name, "
     "(SELECT d.showroom_suggested FROM app.contract_documents d "
     " WHERE d.contract_id = c.id AND d.is_current) AS showroom_suggested, "

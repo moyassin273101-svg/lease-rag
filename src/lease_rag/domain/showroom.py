@@ -24,13 +24,14 @@ def showroom_from_file_name(file_name: str | None) -> str | None:
     """The showroom name a file name suggests, or ``None`` when it suggests none.
 
     The last path segment (``/`` and ``\\`` both separate), without one trailing ``.pdf``;
-    Unicode NFC; tatweel removed; runs of white space become one space. Refused: a control or
+    tatweel removed; Unicode NFC; runs of white space become one space. Refused: a control or
     format character, an empty result, more than 120 characters.
     """
     if not file_name:
         return None
     name = _PDF.sub("", _SEPARATORS.split(file_name)[-1], count=1)
-    name = unicodedata.normalize("NFC", name).replace(_TATWEEL, "")
+    # Tatweel goes first: removed after NFC it could leave a letter and its mark uncomposed.
+    name = unicodedata.normalize("NFC", name.replace(_TATWEEL, ""))
     # A tab or a line break is a control character: refused here, not turned into a space.
     if any(unicodedata.category(ch) in _REFUSED_CATEGORIES for ch in name):
         return None

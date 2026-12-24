@@ -3,24 +3,29 @@
 -- The file name of an incoming PDF is the showroom name. The registration functions store the
 -- normalized name of each document version as a suggestion; the administrator confirms or
 -- corrects it in the confirmation step of P-21, and only that step writes the contract's name.
--- The file name is never part of a storage path. Additive: two columns, their checks, function
+-- The file name is never part of a storage path. Additive: three columns, two checks, function
 -- overloads; nothing is dropped.
 --
 -- Decisions (OPEN-27, project lead and Architect, 2026-12-23):
 --   1. Free text per contract; no table of showrooms.
 --   2. The showroom never suggests the city.
 --   3. A new version under a different file name keeps the confirmed name; the review state is
---      derived at read time (the current document's suggestion differs from the suggestion of
---      the document the terms were confirmed against), as for the terms of P-21.
+--      derived at read time (the current document's suggestion differs from the name and from
+--      the suggestion the terms were confirmed beside, app.contracts.showroom_seen).
 --   4. City readers see the name: it is a column of app.contracts and follows its policy.
 --
 -- Not added (rule 13): a stored match key and its index. The chat filter is a "contains" match
 -- over at most the contracts the caller can read; no btree serves it, and no plan asks for one.
 
 -- ================================================================ columns
--- A stored name: 1 to 120 characters, trimmed, single spaces, and none of the control or format
--- characters (line breaks, the bidirectional overrides, zero-width characters), no path
--- separator. The application normalizes (domain/showroom.py); the table refuses the rest.
+-- A stored name: 1 to 120 characters, trimmed, single spaces, Unicode NFC, and none of: the
+-- control characters (Cc), the format characters (Cf: the bidirectional overrides, zero-width
+-- characters, the Arabic number signs), the private-use characters (Co), a space other than
+-- U+0020, tatweel, a path separator. This is what domain/showroom.py can return, so a direct
+-- call of the registration functions stores nothing the application would not. One difference
+-- stays: the application also refuses unassigned characters (Cn), which depend on the Unicode
+-- version and are not listed here. tests/unit/test_showroom_name.py compares the two rules
+-- character by character; the four copies of the list below must stay the same.
 ALTER TABLE app.contract_documents
     ADD COLUMN showroom_suggested text,
     ADD CONSTRAINT contract_documents_showroom_suggested_clean CHECK (
@@ -28,7 +33,8 @@ ALTER TABLE app.contract_documents
         OR (char_length(showroom_suggested) BETWEEN 1 AND 120
             AND showroom_suggested = btrim(showroom_suggested)
             AND showroom_suggested !~ '  '
-            AND showroom_suggested !~ '[\u0001-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB/\\]'));
+            AND showroom_suggested IS NFC NORMALIZED
+            AND showroom_suggested !~ '[\u0001-\u001F\u007F-\u00A0\u00AD\u0600-\u0605\u061C\u0640\u06DD\u070F\u0890\u0891\u08E2\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\uE000-\uF8FF\uFEFF\uFFF9-\uFFFB\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F\U000F0000-\U000FFFFD\U00100000-\U0010FFFD/\\]'));
 
 ALTER TABLE app.contracts
     ADD COLUMN showroom_name text,
@@ -37,13 +43,19 @@ ALTER TABLE app.contracts
         OR (char_length(showroom_name) BETWEEN 1 AND 120
             AND showroom_name = btrim(showroom_name)
             AND showroom_name !~ '  '
-            AND showroom_name !~ '[\u0001-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB/\\]'));
+            AND showroom_name IS NFC NORMALIZED
+            AND showroom_name !~ '[\u0001-\u001F\u007F-\u00A0\u00AD\u0600-\u0605\u061C\u0640\u06DD\u070F\u0890\u0891\u08E2\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\uE000-\uF8FF\uFEFF\uFFF9-\uFFFB\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F\U000F0000-\U000FFFFD\U00100000-\U0010FFFD/\\]'));
+
+-- The suggestion of the current document when the terms were last confirmed: what the
+-- administrator saw beside the name. The review state compares a later version's suggestion
+-- with it. Written only by authz._write_terms, from a value the check above already accepted.
+ALTER TABLE app.contracts ADD COLUMN showroom_seen text;
 
 -- ================================================================ privileges of the definers
 -- Only the registration functions write the suggestion; only the confirmation functions write
 -- the name. lease_app, the loader and the fetcher login get no new write.
 GRANT INSERT (showroom_suggested) ON app.contract_documents TO lease_ingest_definer;
-GRANT UPDATE (showroom_name) ON app.contracts TO lease_authz_definer;
+GRANT UPDATE (showroom_name, showroom_seen) ON app.contracts TO lease_authz_definer;
 
 -- ================================================================ registration
 GRANT CREATE ON SCHEMA ingest TO lease_ingest_definer;
@@ -58,7 +70,8 @@ AS $$
        AND char_length(p_name) BETWEEN 1 AND 120
        AND p_name = btrim(p_name)
        AND p_name !~ '  '
-       AND p_name !~ '[\u0001-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB/\\]'
+       AND p_name IS NFC NORMALIZED
+       AND p_name !~ '[\u0001-\u001F\u007F-\u00A0\u00AD\u0600-\u0605\u061C\u0640\u06DD\u070F\u0890\u0891\u08E2\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\uE000-\uF8FF\uFEFF\uFFF9-\uFFFB\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F\U000F0000-\U000FFFFD\U00100000-\U0010FFFD/\\]'
 $$;
 
 -- ingest._enqueue of 0023 with the showroom suggestion. A name the table would refuse is not
@@ -219,7 +232,8 @@ AS $$
        AND char_length(p_name) BETWEEN 1 AND 120
        AND p_name = btrim(p_name)
        AND p_name !~ '  '
-       AND p_name !~ '[\u0001-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB/\\]'
+       AND p_name IS NFC NORMALIZED
+       AND p_name !~ '[\u0001-\u001F\u007F-\u00A0\u00AD\u0600-\u0605\u061C\u0640\u06DD\u070F\u0890\u0891\u08E2\u1680\u180E\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\uE000-\uF8FF\uFEFF\uFFF9-\uFFFB\U000110BD\U000110CD\U00013430-\U0001343F\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0001\U000E0020-\U000E007F\U000F0000-\U000FFFFD\U00100000-\U0010FFFD/\\]'
 $$;
 
 -- authz._terms_problem of 0033 with one more, optional key: showroom_name (text or null). A
@@ -326,6 +340,7 @@ BEGIN
         rent_not_stated = (p_terms -> 'rent_not_stated')::boolean,
         showroom_name = CASE WHEN v_names THEN p_terms ->> 'showroom_name'
                              ELSE c.showroom_name END,
+        showroom_seen = v_suggested,
         terms_confirmed_at = now(), terms_confirmed_by = p_actor, terms_confirmed_run_id = v_run
     WHERE c.id = p_contract_id;
     -- The reason is typed by an administrator: kept in the audit detail only, never logged.

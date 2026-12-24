@@ -1014,6 +1014,12 @@
    ]
   },
   {
+   "name": "app.contracts.showroom_seen",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.contracts.start_hijri",
    "acl": [
     "lease_authz_definer=w/lease_db_owner"
