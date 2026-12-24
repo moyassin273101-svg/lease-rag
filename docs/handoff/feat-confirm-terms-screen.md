@@ -54,5 +54,5 @@
   a follow-up PR. `dbSetup.ts` now refuses unless `E2E_DB_SETUP=1` and `E2E_COMPOSE_ARGS` names
   the project `lease-rag-e2e`, and deletes only the rows it created (ID and number).
   In CI the three terms tests met 429: the admin's 120 requests a minute were spent by the
-  earlier specs (CI runs the suite in 47 s). `terms.spec.ts` now waits once for the window the
-  server names in Retry-After before its first test; it retries nothing.
+  earlier specs (CI runs the suite in 47 s). `terms.spec.ts` now waits 61 s once before its
+  first test (the limit's window is fixed and at most 60 s old); it retries nothing.
