@@ -1111,20 +1111,21 @@
    "name": "app.users.display_name",
    "acl": [
     "lease_app_rw=r/lease_db_owner",
-    "lease_authz_definer=r/lease_db_owner",
+    "lease_authz_definer=arw/lease_db_owner",
     "lease_bootstrap_definer=a/lease_db_owner"
    ]
   },
   {
    "name": "app.users.email",
    "acl": [
+    "lease_authz_definer=a/lease_db_owner",
     "lease_bootstrap_definer=ar/lease_db_owner"
    ]
   },
   {
    "name": "app.users.external_subject",
    "acl": [
-    "lease_authz_definer=r/lease_db_owner",
+    "lease_authz_definer=ar/lease_db_owner",
     "lease_bootstrap_definer=a/lease_db_owner"
    ]
   },
@@ -2290,6 +2291,17 @@
   },
   {
    "table": "app.users",
+   "name": "users_authz_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.users",
    "name": "users_authz_select",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -2525,6 +2537,18 @@
   },
   {
    "name": "authz._holds(p_user_id uuid, p_code text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._import_city(p_name text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "s",
@@ -2818,6 +2842,19 @@
   },
   {
    "name": "authz.grant_role(p_user_id uuid, p_role_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.import_users(p_rows jsonb, p_reset_password boolean)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",

@@ -18,6 +18,13 @@ contracts/
 backups/
 dumps/
 
+# Personal data — the employee sheet of the user import (ADR-0015) and anything exported from it.
+# Keep import files outside the repository; these patterns are a second line of defence.
+*.csv
+*.xlsx
+*.xls
+imports/
+
 # Python
 __pycache__/
 *.py[cod]
