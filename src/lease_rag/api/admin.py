@@ -37,6 +37,7 @@ from lease_rag.api.deps import RequestContext, require_any_permission, require_p
 from lease_rag.api.errors import error_response
 from lease_rag.api.me import CityOut
 from lease_rag.domain.permissions import Permission
+from lease_rag.domain.showroom import showroom_from_file_name
 from lease_rag.infrastructure import admin_repository as store
 from lease_rag.infrastructure.repositories import CityRow, set_password
 from lease_rag.services import passwords
@@ -75,6 +76,7 @@ _INVALID: Final = frozenset(
         "invalid_dates",
         "invalid_rent",
         "terms_incomplete",
+        "invalid_showroom",
         "reason_required",
     }
 )
@@ -135,6 +137,8 @@ class PendingListOut(BaseModel):
 _Hijri = Annotated[
     str, StringConstraints(pattern=r"^1[3-5][0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|30)$")
 ]
+# P-22: the length the column allows; the characters are checked by the validator below.
+_Showroom = Annotated[str, StringConstraints(min_length=1, max_length=120)]
 _MIN_YEAR: Final = 1950
 _MAX_YEAR: Final = 2100
 
@@ -153,6 +157,21 @@ class TermsIn(BaseModel):
     end_hijri: _Hijri | None = None
     end_not_stated: StrictBool
     rent_not_stated: StrictBool
+    # P-22, optional: left out, the contract's showroom name stays as it is; null clears it.
+    showroom_name: _Showroom | None = None
+
+    @field_validator("showroom_name")
+    @classmethod
+    def _clean_showroom(cls, value: str | None) -> str | None:
+        # The rule of the file-name suggestion; a control or format character or a path
+        # separator is refused, never repaired.
+        if value is None:
+            return None
+        name = None if "/" in value or "\\" in value else showroom_from_file_name(value + ".pdf")
+        if name is None:
+            raise ValueError("not a showroom name")
+        # NFC, no tatweel, single spaces: the form the suggestion has.
+        return name
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
@@ -177,6 +196,8 @@ class TermsIn(BaseModel):
             end_hijri=self.end_hijri,
             end_not_stated=self.end_not_stated,
             rent_not_stated=self.rent_not_stated,
+            showroom_name=self.showroom_name,
+            names_showroom="showroom_name" in self.model_fields_set,
         )
 
 
@@ -228,6 +249,13 @@ class ReadingsOut(BaseModel):
     end_hijri: ReadingOut | None
 
 
+class ShowroomOut(BaseModel):
+    # P-22. name: the contract's showroom name (null until an administrator set it).
+    # suggested: what the file name of the current version suggests (null when it suggests none).
+    name: str | None
+    suggested: str | None
+
+
 class ContractTermsOut(BaseModel):
     contract_number: str
     # Null until an administrator confirmed the terms.
@@ -239,6 +267,7 @@ class ContractTermsOut(BaseModel):
     readings: ReadingsOut
     # Opaque; send it back with the confirmation of what is shown here.
     version: str
+    showroom: ShowroomOut
 
 
 class TermsQueueOut(BaseModel):
@@ -596,6 +625,7 @@ async def get_contract_terms(
             start_hijri=_reading(row.readings.get("start_hijri")),
             end_hijri=_reading(row.readings.get("end_hijri")),
         ),
+        showroom=ShowroomOut(name=row.showroom_name, suggested=row.showroom_suggested),
     )
 
 

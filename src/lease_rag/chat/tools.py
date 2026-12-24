@@ -72,6 +72,7 @@ class Filters(BaseModel):
     rent_max: float | None = Field(default=None, ge=0, le=1_000_000_000)
     tenant: Text80 | None = None
     property: Text80 | None = None
+    showroom: Text80 | None = None
 
 
 Sort = Literal[
@@ -135,6 +136,7 @@ _FILTERS_SCHEMA: Final = {
         "rent_max": {"type": "number", "description": "Annual rent at most (SAR)"},
         "tenant": {"type": "string", "description": "Part of the lessee's name"},
         "property": {"type": "string", "description": "Part of the unit number"},
+        "showroom": {"type": "string", "description": "Part of the showroom name (المعرض)"},
     },
     "additionalProperties": False,
 }
@@ -380,6 +382,7 @@ class ToolSession:
             rent_max=filters.rent_max,
             tenant=_like(filters.tenant),
             property=_like(filters.property),
+            showroom=filters.showroom,
         ), city_names
 
     async def _dispatch(self, tx: UserTransaction, args: BaseModel) -> str:
@@ -441,6 +444,8 @@ class ToolSession:
             parts.append(f"المستأجر: {row.lessee_name}")
         if row.unit_number:
             parts.append(f"الوحدة: {row.unit_number}")
+        if row.showroom_name:
+            parts.append(f"المعرض: {row.showroom_name}")
         return "، ".join(parts)
 
     def _rows_result(
@@ -532,7 +537,10 @@ class ToolSession:
             # The same answer for a ref never issued and for a contract that cannot be read.
             return "لا يوجد عقد بهذا المرجع ضمن نتائج هذا السؤال."
         source = next(s for s in self.sources if s.index == int(ref[1:]))
-        text = "\n".join(f"{name}: {value} (صفحة {page})" for name, value, page in fields)
+        text = "\n".join(
+            f"{name}: {value} (صفحة {page})" if page else f"{name}: {value}"
+            for name, value, page in fields
+        )
         detail = self._source(contract_id, source.contract_number, source.city_name, 0, text)
         return _data([detail])
 
@@ -552,7 +560,7 @@ _FILTER_NAMES: Final = (
 def applied_filters(filters: FactFilters, city_names: list[str] | None) -> dict[str, Any]:
     """The applied filters for the ``results`` event (F-135): fixed keys only, from the same
     normalized filters as the «المرشحات المطبقة» text; city names only of cities the user may
-    read; no free text (tenant, unit), no IDs."""
+    read; no free text (tenant, unit, showroom), no IDs."""
     out: dict[str, Any] = {"status": filters.status or "any"}
     if city_names is not None:
         out["cities"] = sorted(city_names)
@@ -579,6 +587,7 @@ def _applied(filters: FactFilters, asked: Filters) -> str:
         ("المدينة", asked.city),
         ("المستأجر", asked.tenant),
         ("الوحدة", asked.property),
+        ("المعرض", asked.showroom),
     ):
         if text is not None:
             parts.append(f"{label}: {text}")

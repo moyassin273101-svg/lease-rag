@@ -208,7 +208,9 @@ def test_new_contract_starts_unassigned_with_a_provisional_number(
     )
     assert audit["target_id"] == str(row["id"])
     assert audit["detail"]["code"] == "new_contract"
-    assert set(audit["detail"]) == {"code", "version", "job"}  # no provenance, no path, no name
+    # No provenance, no path, no name: "showroom" says only whether a name was stored (0034).
+    assert set(audit["detail"]) == {"code", "version", "job", "showroom"}
+    assert audit["detail"]["showroom"] == "none"
 
 
 def test_t30_the_same_content_is_a_duplicate(fetch_sql: Sql, owner: Owner) -> None:

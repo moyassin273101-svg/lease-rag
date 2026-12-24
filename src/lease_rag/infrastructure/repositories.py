@@ -48,8 +48,9 @@ class ContractRow:
     newer_version_pending: bool = False
     # The contract that renews this one, when the caller can read it too.
     renewed_by: "RenewalRow | None" = None
-    # Dates that come from extraction and that no person verified (F-139).
+    # Values that no person verified: extracted dates (F-139), a suggested showroom name (P-22).
     unconfirmed: tuple[str, ...] = ()
+    showroom_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,16 @@ async def audit(
 _LIST_CONTRACTS = (
     "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
+    # P-22: the showroom name. While the contract has none, the name the current version's
+    # file suggests is shown, marked unconfirmed. Also after the terms are confirmed (review of
+    # #73): a confirmation that does not name the showroom leaves the name empty, and the
+    # suggestion must not disappear with it.
+    "COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
+    "  FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
+    "  AS showroom_name, "
+    "(c.showroom_name IS NULL AND EXISTS ("
+    "  SELECT 1 FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current "
+    "    AND sd.showroom_suggested IS NOT NULL)) AS showroom_unconfirmed, "
     "(c.effective_from IS NULL AND fs.day IS NOT NULL AND NOT fs.verified) AS from_unconfirmed, "
     "(c.effective_to IS NULL AND fe.day IS NOT NULL AND NOT fe.verified) AS to_unconfirmed, "
     "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
@@ -299,6 +310,16 @@ _LIST_CONTRACTS = (
 _GET_CONTRACT = (
     "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
+    # P-22: the showroom name. While the contract has none, the name the current version's
+    # file suggests is shown, marked unconfirmed. Also after the terms are confirmed (review of
+    # #73): a confirmation that does not name the showroom leaves the name empty, and the
+    # suggestion must not disappear with it.
+    "COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
+    "  FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
+    "  AS showroom_name, "
+    "(c.showroom_name IS NULL AND EXISTS ("
+    "  SELECT 1 FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current "
+    "    AND sd.showroom_suggested IS NOT NULL)) AS showroom_unconfirmed, "
     "(c.effective_from IS NULL AND fs.day IS NOT NULL AND NOT fs.verified) AS from_unconfirmed, "
     "(c.effective_to IS NULL AND fe.day IS NOT NULL AND NOT fe.verified) AS to_unconfirmed, "
     "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
@@ -375,9 +396,11 @@ def _contract(row: Row, page_count: int | None = None, newer: bool = False) -> C
             for name, key in (
                 ("effective_from", "from_unconfirmed"),
                 ("effective_to", "to_unconfirmed"),
+                ("showroom_name", "showroom_unconfirmed"),
             )
             if row[key]
         ),
+        showroom_name=row["showroom_name"],
         renewed_by=None
         if row["renewed_by_id"] is None
         else RenewalRow(
@@ -781,7 +804,11 @@ _FACTS = (
     "  (SELECT cf.value_text FROM app.contract_fields cf JOIN app.contract_documents d "
     "     ON d.id = cf.document_id AND d.is_current "
     "   WHERE cf.contract_id = c.id AND cf.field_name = 'unit_number' "
-    "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS unit_number "
+    "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS unit_number, "
+    # P-22: the name the contracts list shows (the suggestion while the contract has none).
+    "  COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
+    "    FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
+    "    AS showroom_name "
     " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
@@ -810,6 +837,18 @@ _FACTS = (
     "   AND ($8::numeric IS NULL OR f.annual_rent <= $8) "
     "   AND ($9::text IS NULL OR f.lessee_name ILIKE '%' || $9 || '%' ESCAPE '\\') "
     "   AND ($10::text IS NULL OR f.unit_number ILIKE '%' || $10 || '%' ESCAPE '\\')"
+    # P-22: "contains", on both sides folded as city names are (0007: lower case, alef forms,
+    # alef maqsura, ta marbuta, no diacritics or tatweel, single spaces). The typed text is
+    # folded first and its LIKE wildcards escaped after; a text that folds to nothing matches
+    # nothing. Under RLS like the rest: a showroom of a city the caller cannot read is not found.
+    "   AND ($15::text IS NULL OR (SELECT q.k <> '' AND "
+    "     btrim(regexp_replace(regexp_replace(translate(lower(f.showroom_name), "
+    "       'أإآىة', 'ااايه'), '[\\u064B-\\u0652\\u0640]', '', 'g'), '\\s+', ' ', 'g')) "
+    "     LIKE '%' || replace(replace(replace(q.k, '\\', '\\\\'), '%', '\\%'), '_', '\\_') "
+    "          || '%' ESCAPE '\\' "
+    "     FROM (SELECT btrim(regexp_replace(regexp_replace(translate(lower($15::text), "
+    "       'أإآىة', 'ااايه'), '[\\u064B-\\u0652\\u0640]', '', 'g'), '\\s+', ' ', 'g')) "
+    "       AS k) q))"
     ") "
     "SELECT m.*, count(*) OVER () AS total_n, count(m.annual_rent) OVER () AS total_with_rent, "
     "  min(m.annual_rent) OVER () AS total_min, max(m.annual_rent) OVER () AS total_max, "
@@ -843,6 +882,7 @@ class FactFilters:
     rent_max: float | None = None
     tenant: str | None = None  # already escaped for ILIKE
     property: str | None = None  # already escaped for ILIKE
+    showroom: str | None = None  # as typed; folded and escaped in the statement
 
 
 @dataclass(frozen=True)
@@ -857,6 +897,7 @@ class FactRow:
     lessee_name: str | None
     unit_number: str | None
     own_access: bool
+    showroom_name: str | None = None
 
 
 def _fact_arguments(
@@ -904,7 +945,11 @@ async def contract_facts(
     contract:read_all allowed and that was read: the returned rows, and with ``audit_totals``
     every contract counted in the totals too, beyond the row limit (CodeRabbit #41)."""
     rows = await tx.fetch(
-        _FACTS, *_fact_arguments(tx, principal, filters), min(limit, FACT_ROWS_CAP), sort
+        _FACTS,
+        *_fact_arguments(tx, principal, filters),
+        min(limit, FACT_ROWS_CAP),
+        sort,
+        filters.showroom,
     )
     facts = [
         FactRow(
@@ -918,6 +963,7 @@ async def contract_facts(
             row["lessee_name"],
             row["unit_number"],
             row["own_access"],
+            row["showroom_name"],
         )
         for row in rows
     ]
@@ -948,7 +994,9 @@ async def contract_field_values(
     tx: UserTransaction, principal: Principal, contract_id: UUID
 ) -> list[tuple[str, str, int]]:
     """The extracted fields (name, value, page) of the current version of one contract the
-    caller may read; empty when it may not (or has none). Audited like get_contract."""
+    caller may read; empty when it may not (or has none). Audited like get_contract. When the
+    contract has fields and a showroom name (P-22), the name comes first as ``showroom_name``
+    with page 0: it is the name the contracts list shows, not a value read from a page."""
     contract = await get_contract(tx, principal, contract_id, "chat")
     if contract is None or contract.archived:
         return []
@@ -960,4 +1008,7 @@ async def contract_field_values(
         "ORDER BY cf.field_name, cf.confidence DESC, cf.id",
         contract_id,
     )
-    return [(row["field_name"], row["value_text"], int(row["page_number"])) for row in rows]
+    fields = [(row["field_name"], row["value_text"], int(row["page_number"])) for row in rows]
+    if fields and contract.showroom_name:
+        fields.insert(0, ("showroom_name", contract.showroom_name, 0))
+    return fields

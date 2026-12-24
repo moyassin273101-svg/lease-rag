@@ -134,6 +134,36 @@ describe('contract detail', () => {
     expect(screen.queryByText('بداية السريان')).not.toBeInTheDocument()
   })
 
+  it('shows the showroom name, marked while it is only what the file name suggests', async () => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, showroom_name: 'معرض العليا', unconfirmed: ['showroom_name'] }) }))
+    open(`/contracts/${ID}`)
+
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    const showroom = screen.getByText('المعرض').nextElementSibling
+    expect(showroom).toHaveTextContent('معرض العليا (مستخرج آليًا — غير مؤكد)')
+    // A long name without a space wraps inside its cell (styles.css).
+    expect(screen.getByText('معرض العليا')).toHaveClass('showroom-name')
+    expect(screen.getAllByText(/مستخرج آليًا — غير مؤكد/)).toHaveLength(1)
+  })
+
+  it('shows a confirmed showroom name without a mark, and a dash when there is none', async () => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, showroom_name: 'معرض العليا' }) }))
+    open(`/contracts/${ID}`)
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    expect(screen.getByText('المعرض').nextElementSibling).toHaveTextContent(/^معرض العليا$/)
+  })
+
+  it.each([
+    ['a mark on a missing name', { showroom_name: null, unconfirmed: ['showroom_name'] }],
+    ['a name that is not text', { showroom_name: 7 }],
+  ])('refuses a contract with %s', async (_name, fields) => {
+    stubApi(base({ [DETAIL]: json({ ...CONTRACT, ...fields }) }))
+    open(`/contracts/${ID}`)
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('المعرض')).not.toBeInTheDocument()
+  })
+
   it('shows one identical view for a missing, a forbidden, and a malformed ID', async () => {
     // The server answers missing and forbidden with the same 404; the page must not tell them apart.
     stubApi(base({ [DETAIL]: json(NOT_FOUND_BODY, 404), [OTHER]: json(NOT_FOUND_BODY, 404) }))
