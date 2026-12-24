@@ -121,10 +121,11 @@ def test_embedder_image_matches_the_api_base_is_offline_and_not_root() -> None:
     api = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     embedder = (ROOT / "Dockerfile.embedder").read_text(encoding="utf-8")
     base = re.compile(r"^FROM (\S+)", re.MULTILINE)
-    assert set(base.findall(embedder)) == set(base.findall(api))
+    # "scratch": the empty stage that a CI build replaces with its verified model cache.
+    assert set(base.findall(embedder)) - {"scratch"} == set(base.findall(api))
     assert re.search(r"^USER 10001:10001$", embedder, re.MULTILINE)
     assert "--require-hashes" in embedder
-    assert "fetch_model.py /tmp/model.lock /model" in embedder
+    assert "fetch_model.py /tmp/model.lock /model /cache" in embedder
     for setting in ("HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1"):
         assert setting in embedder
     service = services()["embedder"]

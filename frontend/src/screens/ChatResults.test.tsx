@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
+import { filterChips } from '../components/ChatResults'
 import { parseResults } from '../api/chat'
 import { formatRiyal } from '../utils/format'
 import { json, stubApi, type Handler } from '../test/stubApi'
@@ -410,5 +411,13 @@ describe('parseResults', () => {
     expect(formatRiyal(0)).toBe('٠ ريال')
     expect(formatRiyal(1000000)).toBe('١٬٠٠٠٬٠٠٠ ريال')
     expect(formatRiyal(null)).toBe('—')
+  })
+})
+
+describe('filterChips', () => {
+  it('never makes a range chip whose value is empty', () => {
+    const chips = filterChips({ status: 'any', cities: ['', ' '], startFrom: '', startTo: '  ', endFrom: '2026-01-01' })
+    expect(chips).toEqual(['الحالة: الكل', 'تنتهي من 2026-01-01'])
+    expect(chips.some((chip) => /(من|حتى)\s*$/.test(chip))).toBe(false)
   })
 })

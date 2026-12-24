@@ -448,12 +448,26 @@ jobs:
           node-version: "24"
           # No dependency cache: a shared cache is a way for one run to influence another.
           package-manager-cache: false
+      - name: Model files of earlier runs (used only when they match embedder/model.lock)
+        # The embedding model is about 0.7 GB from Hugging Face, and that download failed runs.
+        # The cache is keyed on the lock (repository, revision, SHA-256 of every file) and is
+        # not trusted: the build verifies every file and downloads any that is missing or wrong.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/embedder-model
+          key: embedder-model-${{ hashFiles('embedder/model.lock') }}
+      - name: Fetch the model files that the cache does not hold (verified, with retries)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/embedder-model"
+          python3 scripts/embedder/fetch_model.py embedder/model.lock "$RUNNER_TEMP/embedder-model"
       - name: Start the development stack (db, migrate, seed, api, embeddings of the seed)
         run: |
           set -euo pipefail
           sh scripts/dev/init-env.sh
           docker build --quiet --tag lease-rag-api:local .
-          docker build --quiet --tag lease-rag-embedder:local --file Dockerfile.embedder .
+          docker build --quiet --tag lease-rag-embedder:local --file Dockerfile.embedder \
+            --build-context "model=$RUNNER_TEMP/embedder-model" .
           docker compose --env-file .env.dev up --detach --wait db
           docker compose --env-file .env.dev run --rm migrate
           docker compose --env-file .env.dev run --rm seed
@@ -549,9 +563,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Model files of earlier runs (used only when they match embedder/model.lock)
+        # The embedding model is about 0.7 GB from Hugging Face, and that download failed runs.
+        # The cache is keyed on the lock (repository, revision, SHA-256 of every file) and is
+        # not trusted: the build verifies every file and downloads any that is missing or wrong.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/embedder-model
+          key: embedder-model-${{ hashFiles('embedder/model.lock') }}
+      - name: Fetch the model files that the cache does not hold (verified, with retries)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/embedder-model"
+          python3 scripts/embedder/fetch_model.py embedder/model.lock "$RUNNER_TEMP/embedder-model"
       - name: Build the embedder image
         id: embedder_image
-        run: docker build --pull --tag lease-rag-embedder:local --file Dockerfile.embedder .
+        run: |
+          docker build --pull --tag lease-rag-embedder:local --file Dockerfile.embedder \
+            --build-context "model=$RUNNER_TEMP/embedder-model" .
       - name: Runs as a non-root user
         run: |
           set -euo pipefail
