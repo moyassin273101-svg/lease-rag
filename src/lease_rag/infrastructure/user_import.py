@@ -31,7 +31,8 @@ from pathlib import Path
 from typing import Any
 
 import asyncpg
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
+from pydantic_settings import SettingsConfigDict
 
 from lease_rag.infrastructure.pg import DatabaseTarget, connect, principal_transaction
 from lease_rag.log import configure_logging
@@ -43,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 class ImportSettings(DatabaseTarget):
     """The runtime role, as the API uses it; no other credential."""
+
+    # A validation error (a missing LEASE_DB_HOST, say) never shows the values that were read:
+    # the password of the runtime role is one of them.
+    model_config = SettingsConfigDict(hide_input_in_errors=True)
 
     db_app_user: str = "lease_app"
     db_app_password: SecretStr
@@ -224,19 +229,29 @@ def main(argv: Sequence[str] | None = None, settings: ImportSettings | None = No
             sys.stderr.write(f"{refusal}; nothing was applied\n")
             return 2
     applied = False
+    stored = False
 
     def store(passwords: dict[str, str]) -> None:
+        nonlocal stored
         if descriptor is not None and passwords:
             try:
                 write_passwords(descriptor, passwords)
             except OSError as failure:
                 raise PasswordsNotWritten(failure.strerror or "write failed") from failure
+            stored = True
 
     try:
         try:
+            target = settings or ImportSettings()
+        except ValidationError as invalid:
+            # Names of the settings only: no value is printed (hide_input_in_errors).
+            names = sorted({str(error["loc"][0]) for error in invalid.errors() if error["loc"]})
+            sys.stderr.write(f"database settings are missing or invalid: {', '.join(names)}\n")
+            return 2
+        try:
             outcome = asyncio.run(
                 run(
-                    settings or ImportSettings(),
+                    target,
                     employees,
                     arguments.actor,
                     reset_password=arguments.reset_password,
@@ -280,9 +295,17 @@ def main(argv: Sequence[str] | None = None, settings: ImportSettings | None = No
     finally:
         if descriptor is not None:
             os.close(descriptor)
-            if not applied:
+            if not applied and not stored:
                 # Nothing was applied: the new, empty password file is removed again.
                 arguments.password_file.unlink(missing_ok=True)
+            elif not applied:
+                # The passwords were written and the transaction then ended in an error (a lost
+                # connection, an interrupt): whether it committed is not known. The file is the
+                # only copy of the passwords if it did, so it stays.
+                sys.stderr.write(
+                    "the result of the import is unknown; the password file was kept: check "
+                    "the users, then delete the file or run again with --reset-password\n"
+                )
     return 0
 
 

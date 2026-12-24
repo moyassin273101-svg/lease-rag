@@ -40,3 +40,17 @@
     longer hides the result. A refusal names the row of the file, also after blank lines.
   - Not covered by a test: the two races (re-check under the lock, bootstrap lock); they need
     two concurrent sessions held at a lock.
+
+### Review round 3 (CodeRabbit, 7 threads) — 2026-12-24
+- `authz._import_city`: a name that fits more than one city is refused (`unknown_city`), never
+  resolved by `LIMIT 1`.
+- `authz.import_users`: refuses `exceeds_actor` when the row's role holds a permission the
+  importer does not hold (as `authz.grant_role`); never writes the importer's own cities (they
+  can change under another administrator between the check and the apply step); keeps a grant
+  of a city that is switched off (F-104), also in the importer's own-row check.
+- The command: a settings error names the settings only, no value (`hide_input_in_errors`,
+  exit 2); the password file is kept, with a message, when the passwords were written and the
+  transaction then ended in an error (commit result unknown).
+- The parser refuses a NUL character as `unreadable_row`.
+- One test per fix (`tests/db/test_user_import.py`, `tests/unit/test_user_import_sheet.py`),
+  including the interleaved one for the importer's cities.
