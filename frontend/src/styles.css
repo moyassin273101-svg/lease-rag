@@ -168,6 +168,13 @@ body {
   border-radius: 0.5rem;
 }
 
+.chat__waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
 .chat__empty {
   margin: 0;
   color: var(--color-muted);
