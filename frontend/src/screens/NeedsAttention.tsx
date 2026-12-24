@@ -12,10 +12,20 @@ const readAttention = (port: AdminPort, signal: AbortSignal): Promise<ApiResult<
 // An error class name such as `OcrError`. Anything else is not shown (it could carry a message).
 const SAFE_CODE = /^[A-Za-z][A-Za-z0-9_.]{0,63}$/
 
-/** `reason` is a code; only the known one gets an Arabic label, the rest show the code itself. */
+/** `reason` is a code; the known ones get an Arabic label, the rest show the code itself. */
 function ReasonText({ reason }: { readonly reason: string }) {
   if (reason === 'no_searchable_text') {
     return <>لا يوجد نص قابل للبحث</>
+  }
+  if (reason === 'a1_page_image_too_large') {
+    // A page whose picture is over the size cap even at the lowest resolution (noise, or a
+    // very large page). Trying again gives the same result: the file itself has to change.
+    return (
+      <>
+        صورة إحدى الصفحات أكبر من الحد المسموح حتى بعد تصغيرها. أعد مسح المستند ضوئيًا بدقة أقل أو
+        بحجم صفحة أصغر، ثم ارفعه من جديد.
+      </>
+    )
   }
   if (!SAFE_CODE.test(reason)) {
     return <>فشلت المعالجة</>

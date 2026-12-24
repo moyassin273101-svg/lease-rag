@@ -270,6 +270,7 @@ Database and API, synthetic PDFs only:
 | `A1Page.view` | Required, pattern `^view-[0-9]{3}\.png$`; the loader also requires the name of the page's own number and reads by number only |
 | The loader checks without decoding | `ingestion/view_image.py`: opened without following a link; a regular file with one name only; at most 4 MB; signature; one `IHDR` (8-bit grayscale, no interlace, 1 to 4000 pixels a side); then only `IDAT`; one empty `IEND` last; nothing after it. Chunk checksums are not verified and the pixel data is never inflated. Checked before the load and again at the insert (the SHA-256 must be the same) |
 | A page without an acceptable picture | The job ends `integrity_mismatch` and nothing is loaded |
+| A page picture over 4 MB (follow-up, `fix/page-image-cap`) | A1 renders the page again at 120 dpi, then at 100 dpi, and keeps the first picture under the cap; a page already made smaller to fit the 4000 pixel bound is reduced in the same proportion (0.8, then 0.67). Only a page still over the cap at the last step stops the job: A1 reports `page_image_too_large`, the job ends `failed` (not tried again: the same file gives the same result) and the version is marked `a1_page_image_too_large`, which the "needs attention" screen shows as a sentence that says what to do. A noisy A4 page cannot reach the cap at 150 dpi (about 2.2 MB of pixels); the fallback matters for pages larger than about A3 |
 | Storage (OPEN-30, 1) | `app.page_images`: primary key `(document_id, page_number)`, `image bytea` stored out of line without a second compression, checks on size, dimensions, the SHA-256 length and the PNG signature. Foreign keys to the page row (`ON DELETE CASCADE`), the contract (`ON UPDATE CASCADE`) and the document; an index for each; `ENABLE` and `FORCE` row level security |
 | Access | `lease_app`: `SELECT` under the text of `contract_pages_app_select`. The loader: insert and update inside its running job; **no** `SELECT` on the image column. `lease_authz_definer`: three identifying columns, to count |
 | Same file processed again | The insert changes a row only when the SHA-256 differs |
@@ -280,6 +281,25 @@ Database and API, synthetic PDFs only:
 | Storage warning (Architect, 2026-12-24: 15 GB) | The loader measures `pg_total_relation_size('app.page_images')` after a load, at most once an hour, and logs a warning above `LEASE_INGEST_PAGE_IMAGE_ALERT_BYTES` (default 15 GB). **A log line only: nothing is notified, and nothing watches the log yet** |
 | Development seed | Each seeded page gets an empty gray placeholder picture, because the seeded documents have no PDF. Without it no seeded contract could be confirmed |
 
-Not built: the frontend panel (section 4, frontend agent); a measurement of A1 with 100-page
-scans in the sandbox container (gap 3: the 300 s limit of A1 is unchanged and unverified for
-that case); a notification for the storage warning.
+Not built: the frontend panel (section 4, frontend agent); a notification for the storage
+warning.
+
+### A1 with 100-page scans (measured 2026-12-24, `fix/page-image-cap`)
+
+Three synthetic PDFs of 100 scanned pages each (JPEG pages, every page goes to OCR, so A1
+renders each page at 150 dpi for viewing and at 300 dpi for OCR). `run_a1` in the development
+container, pinned to one CPU, no other load:
+
+| File (100 pages) | PDF | A1 time | Peak memory | Page pictures (median / total) | OCR images |
+|---|---|---|---|---|---|
+| A4, clean scan | 14.9 MB | 19.7 s | 170 MB | 259 KB / 25 MB | 83 MB |
+| A4, heavy noise | 16.3 MB | 34.6 s | 202 MB | 1.5 MB / 148 MB | 495 MB |
+| A2, heavy noise: every page over the cap at 150 dpi, kept at 120 dpi | 16.6 MB | 83.5 s | 291 MB | 3.7 MB / 365 MB | 511 MB |
+
+The worst case took 28 % of the 300 s limit and 29 % of the sandbox's 1 GB. The limit stays.
+Limits of this measurement: it ran in the development container on the developer's machine
+with the memory use read from the process, not inside the `stage-a1` service with its limits
+enforced, and not on the production machine, whose CPU is not measured yet; the pages are
+synthetic. What it also shows: one job can put about 0.9 GB in the scratch volume while it
+runs, and a contract of 100 large noisy pages takes about 365 MB of `app.page_images`
+(the storage estimate above assumes 170 KB a page).
