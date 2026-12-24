@@ -11,11 +11,14 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from dbsupport import ORIGIN, Owner, contract_id, login, user_id
+from dbsupport import ORIGIN, Owner, api_settings, city_id, contract_id, login, user_id
 from fastapi.testclient import TestClient
 
 from lease_rag.dev.data import SEARCH_PHRASES
 from lease_rag.infrastructure.backfill_embeddings import backfill
+from lease_rag.infrastructure.db import Database
+from lease_rag.infrastructure.repositories import vector_candidates
+from lease_rag.infrastructure.vectors import vector_literal
 from lease_rag.providers.embedding import EMBEDDING_DIMENSION
 from lease_rag.providers.fake import FakeProvider
 from lease_rag.providers.local_embedder import EmbedderUnavailable
@@ -87,6 +90,37 @@ def test_t6_the_vector_arm_returns_only_chunks_the_user_may_read(
     # The vector arm always has nearest neighbours: every visible current chunk is a candidate.
     assert (found != []) == (visible != set())
     assert "SYN-0010" not in found
+
+
+@pytest.mark.parametrize(
+    ("username", "city", "expected"),
+    [
+        ("admin", "DAMMAM", {"SYN-0006", "SYN-0007"}),
+        ("city_b", "DAMMAM", {"SYN-0006", "SYN-0007"}),
+        ("city_a", "DAMMAM", set()),  # the filter never widens access
+    ],
+)
+def test_the_city_filter_narrows_the_vector_arm_inside_rls(
+    embedded: int,
+    loop: asyncio.AbstractEventLoop,
+    username: str,
+    city: str,
+    expected: set[str],
+) -> None:
+    async def run() -> set[str]:
+        vector = vector_literal(await FakeProvider(EMBEDDING_DIMENSION).embed_query(NONSENSE))
+        database = await Database.connect(api_settings(db_pool_min_size=1, db_pool_max_size=1))
+        async with database.user_transaction(user_id(username)) as tx:
+            found = await vector_candidates(tx, vector, 50, 50, [city_id(city)])
+            rows = await tx.fetch(
+                "SELECT DISTINCT c.contract_number FROM app.contract_chunks ch "
+                "JOIN app.contracts c ON c.id = ch.contract_id WHERE ch.id = ANY($1::uuid[])",
+                found,
+            )
+        await database.close()
+        return {row["contract_number"] for row in rows}
+
+    assert loop.run_until_complete(run()) == expected
 
 
 def test_the_response_contract_is_unchanged(hybrid: TestClient) -> None:
