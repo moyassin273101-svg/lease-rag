@@ -92,6 +92,21 @@ describe('contract detail', () => {
     expect(section).toHaveAttribute('aria-busy', 'false')
   })
 
+  it('links to the terms screen only for contract:confirm_terms', async () => {
+    stubApi({
+      ...base({ [DETAIL]: json(CONTRACT) }),
+      [ME]: json({ ...READER, permissions: ['contract:read_all', 'contract:confirm_terms'] }),
+    })
+    open(`/contracts/${ID}`)
+    const link = await screen.findByRole('link', { name: 'تأكيد أو تصحيح التواريخ والأجرة' })
+    expect(link).toHaveAttribute('href', `/admin/terms?contract=${ID}`)
+    cleanup()
+    stubApi(base({ [DETAIL]: json(CONTRACT) }))
+    open(`/contracts/${ID}`)
+    await screen.findByRole('heading', { name: /SYN-3001/ })
+    expect(screen.queryByRole('link', { name: 'تأكيد أو تصحيح التواريخ والأجرة' })).not.toBeInTheDocument()
+  })
+
   it('marks only the dates the API lists as unconfirmed', async () => {
     stubApi(base({ [DETAIL]: json({ ...CONTRACT, unconfirmed: ['effective_to'] }) }))
     open(`/contracts/${ID}`)

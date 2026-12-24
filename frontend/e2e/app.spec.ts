@@ -1,4 +1,6 @@
 // P-16F end-to-end scenarios against the development stack. Synthetic data only.
+import type { Page } from '@playwright/test'
+import { createWaitingContract, dbSetupAllowed, deleteContract } from './dbSetup'
 import {
   ARABIC_DIGIT,
   displayNameOf,
@@ -322,16 +324,31 @@ const RUN = Date.now().toString(36).toUpperCase()
 
 test('11. admin confirms city, number and terms of a waiting contract in one request', async ({ page }) => {
   await signIn(page, userFrom('E2E_ADMIN'))
-  test.skip(
-    !(await me(page)).permissions.includes('contract:assign_city'),
-    'the admin user lacks contract:assign_city',
-  )
+  // Never skipped: the admin must hold both permissions, and a waiting contract must exist.
+  const permissions = (await me(page)).permissions
+  expect(permissions).toContain('contract:assign_city')
+  expect(permissions).toContain('contract:confirm_terms')
+  let created: string | null = null
+  const pending = (await (await page.request.get('/api/admin/pending?limit=20')).json()) as { items: unknown[] }
+  if (pending.items.length === 0) {
+    // The seed's waiting contract was used by an earlier run on this stack.
+    expect(dbSetupAllowed(), 'no contract waits on this stack: use a fresh stack or set E2E_DB_SETUP=1').toBe(true)
+    created = createWaitingContract(`DOC-E2E-${RUN}`)
+  }
+  try {
+    await confirmWaitingContract(page)
+  } finally {
+    if (created !== null) {
+      deleteContract(created)
+    }
+  }
+})
+
+async function confirmWaitingContract(page: Page): Promise<void> {
   await page.goto('/admin/pending')
   const panel = page.getByRole('region', { name: 'العقود بانتظار تأكيد المدينة' })
   const table = panel.getByRole('table', { name: 'عقود بانتظار تأكيد المدينة' })
-  const empty = panel.getByText('لا توجد عقود بانتظار المدينة.')
-  await expect(table.or(empty)).toBeVisible()
-  test.skip(await empty.isVisible(), 'no contract waits for confirmation on this stack')
+  await expect(table).toBeVisible()
 
   const row = table.locator('tbody tr').first()
   const provisional = (await row.locator('td').first().innerText()).trim()
@@ -374,7 +391,7 @@ test('11. admin confirms city, number and terms of a waiting contract in one req
     headers: { Origin: new URL(page.url()).origin },
   })
   expect(gone.status()).toBe(404)
-})
+}
 
 test('12. admin adds a city and deactivates it after a confirmation step', async ({ page }) => {
   await signIn(page, userFrom('E2E_ADMIN'))
