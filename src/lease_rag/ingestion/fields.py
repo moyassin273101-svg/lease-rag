@@ -95,8 +95,11 @@ _RULES: Final = (
     # م"): the whole line is read and the first date of the right calendar is taken.
     ("start_date_gregorian", _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE, "gregorian"),
     ("end_date_gregorian", _f("تاريخ نهاية") + _DATE_LABEL_REST + _DATE_LINE, "gregorian"),
-    ("start_date_hijri", _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE, "hijri"),
-    ("start_date_hijri", _f("الموافق") + r"\s*" + _DATE, "hijri"),
+    (
+        "start_date_hijri",
+        _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE_AND_EQUIVALENT,
+        "hijri",
+    ),
     # P-21: the Hijri end date is confirmed with the other terms when the document has it.
     (
         "end_date_hijri",

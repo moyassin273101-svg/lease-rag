@@ -62,3 +62,9 @@
     no longer takes the start date of the same line; this applies to the Gregorian and Hijri
     start and end rules), and the Hijri end date is also read from a following line that starts
     with «الموافق». Two unit tests.
+- Follow-up asked by the Architect (the same gap at the start date): the Hijri start date is
+  read from a following «الموافق» line too, tied to the start label. The old loose rule (any
+  «الموافق» followed by a date, anywhere on the page, taken as the Hijri start date) is removed:
+  it took the Hijri date of the end line, or of a preamble, for the start date. A document whose
+  only Hijri date is outside the start line now gives no Hijri start reading; the administrator
+  types it. Test: `test_the_hijri_start_date_is_read_from_the_line_after_the_gregorian_one`.
