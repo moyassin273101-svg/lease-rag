@@ -10,3 +10,6 @@
   and confidence.
 - Nothing is built. Next: Architect approval and OPEN-30 (storage in PostgreSQL or files,
   resolution and format, gray or colour, no confirmation without images).
+- 2026-12-24, later: the Architect approved the design and decided OPEN-30 (PostgreSQL under
+  RLS, 150 dpi grayscale PNG pending the measurement, no confirmation without images);
+  recorded in the design, in OPEN-30 and in the F-141 row.

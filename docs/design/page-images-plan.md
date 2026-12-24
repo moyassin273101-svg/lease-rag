@@ -1,7 +1,16 @@
 # Page images for the confirmation screen — design
 
-Status: design only (2026-12-24); **nothing here is built**. Build starts after the Architect
-approves this page and decides OPEN-30. Closes F-141 (High, blocks real data).
+Status: **approved by the Architect (2026-12-24)** with the decisions of OPEN-30 below;
+**nothing here is built**. Build order: the measurement (§9 step 1) now; the rest as migration
+0035 after P-22 merges. Closes F-141 (High, blocks real data).
+
+Decisions (OPEN-30, 2026-12-24); where a decision changes the text below, the decision wins:
+
+1. The image bytes are stored in PostgreSQL under RLS (variant A of §3). If the measured
+   estimate for 1,000 contracts exceeds 20 GB, the question goes back to the Architect.
+2. 150 dpi, 8-bit grayscale PNG; final after the measurement. Grayscale is enough.
+3. No first confirmation and no correction of terms while the contract's current document has
+   no page images: `409`.
 Synthetic data only; local development only.
 
 ## Problem (F-141)
