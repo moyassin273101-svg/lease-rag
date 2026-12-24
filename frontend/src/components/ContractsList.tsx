@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 import { fetchContracts, type Contract } from '../api/contracts'
 import { formatNumber } from '../utils/format'
 import { STATUS_LABELS } from './contractStatus'
-import { ContractDate } from './UnconfirmedDate'
+import { ContractDate, ShowroomName } from './UnconfirmedDate'
 
 type LoadState = 'loading' | 'ready' | 'error' | 'limited'
 
@@ -93,6 +93,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
             <tr>
               <th scope="col">رقم العقد</th>
               <th scope="col">المدينة</th>
+              <th scope="col">المعرض</th>
               <th scope="col">الحالة</th>
               <th scope="col">المدة</th>
             </tr>
@@ -104,6 +105,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
                   <Link to={`/contracts/${contract.id}`} dir="ltr">{contract.contractNumber}</Link>
                 </td>
                 <td>{contract.city.nameAr}</td>
+                <td><ShowroomName contract={contract} /></td>
                 <td>{STATUS_LABELS[contract.status] ?? contract.status}</td>
                 <td className="table__code"><Period contract={contract} /></td>
               </tr>

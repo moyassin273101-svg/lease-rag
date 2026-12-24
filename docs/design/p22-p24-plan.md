@@ -1,7 +1,7 @@
 # P-22 to P-24 plan — showroom name, contracts access and upload, chat archive; OCR spike
 
-Status: approved with the decisions below (project lead and Architect, 2026-12-23); **nothing
-here is built yet.** Requirements decided by the project lead on
+Status: approved with the decisions below (project lead and Architect, 2026-12-23). **P-22 is
+built** (migration 0034, see "As built" in its part); P-23 and P-24 are not. Requirements decided by the project lead on
 2026-12-23. Synthetic data only; local development only. Queue: the e2e model-cache fix (#64)
 and P-21 ([p21-confirm-dates-rent-plan.md](p21-confirm-dates-rent-plan.md)) come first.
 
@@ -107,6 +107,25 @@ audit row. Chat: filter, row text, no echo of the typed text. Catalog tests.
 3. A new version under a different file name keeps the confirmed name and flags the contract
    «يحتاج مراجعة» (the P-21 review flag) until an administrator decides.
 4. City readers see the showroom name.
+
+### As built (PR `feat/p22-showroom-name`, migration 0034)
+
+| Plan | As built | Why |
+|---|---|---|
+| `app.contracts.showroom_key`, generated, with a btree index on `(city_id, showroom_key)` | Not added. The chat filter folds both sides in the statement | The filter is a "contains" match; a btree does not serve it and no query plan asks for the index (rule 13). At 1,000 contracts the fold runs over the rows RLS already allows |
+| The enqueue functions get a new parameter | New overloads with one more argument (`ingest.enqueue_document`, `ingest.enqueue_version`, internal `ingest._enqueue`); the functions of 0023 without it stay and store no suggestion | Additive: nothing is dropped. The registration tool calls the new ones |
+| A rejected name does not stop ingestion | Also in the database: a name the column check would refuse is stored as `NULL`, the registration goes on, and the audit row says `showroom: refused` without the text | The Python rule is the first check, not the only one |
+| The terms object gains `showroom_name` | Optional key: text sets the name, `null` clears it, a missing key leaves it. `authz._terms_problem` and `authz._write_terms` of 0033 are restated; the three confirmation functions are unchanged | The terms screen of #69 sends the seven keys of P-21; it keeps working until it sends the name |
+| Audited with old, suggested and new value | In the audit detail of the terms confirmation, key `showroom`, only when the call named the showroom | As planned |
+| A reason for a correction | A changed showroom name alone needs no reason | The reason rule of OPEN-26 is about the dates and the rent. **For the Architect to confirm** |
+| `unconfirmed` gains `showroom_name` | Yes, on the contracts list and page, whenever the contract has no name and the current version suggests one: the suggestion is shown and marked, also after the terms are confirmed | Architect review of #73: a confirmation without the `showroom_name` key (what the terms screen sends today) leaves the name empty, and the suggestion must not disappear silently |
+| Pending items and the terms screen carry `showroom_suggested` | `GET /api/admin/contracts/{id}/terms` carries `showroom: {name, suggested}`; the pending list is unchanged | As for P-21: the terms `GET` works for a waiting contract, and the pending list's shape is parsed strictly by the frontend |
+| Decision 3: a new version under a different file name flags the contract | Derived at read time: the current document's suggestion differs from the confirmed name and from `app.contracts.showroom_seen`, the suggestion the terms were last confirmed beside (written by `authz._write_terms` at every confirmation) | The first build compared with the last document registered before the confirmation, which is wrong when that document never became current (review of #73). The document of the confirmed run is in `app.extraction_runs`, which `lease_app` cannot read; one column written by the definer needs no new privilege for `lease_app` or the loader |
+| Chat: `Filters.showroom`; rows and `get_contract` show the name; no echo | As planned. The filter and the rows use the name the list shows: the contract's name, or the suggestion while it has none | The chat and the list must not disagree |
+| Frontend | The contracts parser accepts `showroom_name` and the new `unconfirmed` name; the list and the contract page show the name with the existing mark. The terms screen (#69) is not changed here | Without the parser change a contract with a suggested name would be refused as malformed |
+
+Not in this PR: the reader view of OPEN-28 (P-23); a showroom filter on `GET /api/contracts`;
+showing the name in chat `results` rows (their shape is parsed strictly).
 
 ---
 

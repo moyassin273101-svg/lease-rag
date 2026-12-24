@@ -768,6 +768,12 @@
    ]
   },
   {
+   "name": "app.contract_documents.showroom_suggested",
+   "acl": [
+    "lease_ingest_definer=a/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.contract_documents.source_etag",
    "acl": [
     "lease_ingest_definer=ar/lease_db_owner"
@@ -997,6 +1003,18 @@
   },
   {
    "name": "app.contracts.rent_not_stated",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.showroom_name",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contracts.showroom_seen",
    "acl": [
     "lease_authz_definer=w/lease_db_owner"
    ]
@@ -2668,6 +2686,18 @@
    ]
   },
   {
+   "name": "authz._showroom_ok(p_name text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "i",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz._terms_of(p_contract_id uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -3347,10 +3377,34 @@
    ]
   },
   {
+   "name": "ingest._enqueue(p_source_item_id text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea, p_is_version boolean, p_previous_etag text, p_showroom text)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
    "name": "ingest._fetch_audit(p_outcome text, p_document uuid, p_detail jsonb)",
    "owner": "lease_ingest_definer",
    "security_definer": true,
    "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest._showroom_ok(p_name text)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "i",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],
@@ -3385,7 +3439,33 @@
    ]
   },
   {
+   "name": "ingest.enqueue_document(p_source_item_id text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea, p_showroom text)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_fetch_x=X/lease_ingest_definer",
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
    "name": "ingest.enqueue_version(p_source_item_id text, p_previous_etag text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_fetch_x=X/lease_ingest_definer",
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.enqueue_version(p_source_item_id text, p_previous_etag text, p_source_etag text, p_source_path text, p_source_modified_at timestamp with time zone, p_source_modified_by text, p_content_sha256 bytea, p_showroom text)",
    "owner": "lease_ingest_definer",
    "security_definer": true,
    "volatility": "v",

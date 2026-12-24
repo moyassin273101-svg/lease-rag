@@ -24,12 +24,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from lease_rag.domain.showroom import showroom_from_file_name
 from lease_rag.infrastructure.pg import FetchSettings, connect
 from lease_rag.ingestion.stage_a import MAX_FILE_BYTES
 
 MODIFIED_BY: Final = "uploader@dev.invalid"
-_ENQUEUE: Final = "SELECT ingest.enqueue_document($1, $2, $3, $4, $5, $6)"
-_ENQUEUE_VERSION: Final = "SELECT ingest.enqueue_version($1, $2, $3, $4, $5, $6, $7)"
+_ENQUEUE: Final = "SELECT ingest.enqueue_document($1, $2, $3, $4, $5, $6, $7)"
+_ENQUEUE_VERSION: Final = "SELECT ingest.enqueue_version($1, $2, $3, $4, $5, $6, $7, $8)"
 _ITEM_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
 
 
@@ -104,12 +105,15 @@ async def register(settings: FetchSettings, submissions: Sequence[Submission]) -
                 results.append("rejected:too_large")
                 continue
             item, *values = source_values(submission.item, submission.path, digest)
+            # P-22: the file name is the showroom name. A suggestion only, never a path or an
+            # item ID; a name that cannot be used registers the document without one.
+            showroom = showroom_from_file_name(submission.path.name)
             async with connection.transaction():
                 if submission.replaces_etag is None:
-                    code = await connection.fetchval(_ENQUEUE, item, *values)
+                    code = await connection.fetchval(_ENQUEUE, item, *values, showroom)
                 else:
                     code = await connection.fetchval(
-                        _ENQUEUE_VERSION, item, submission.replaces_etag, *values
+                        _ENQUEUE_VERSION, item, submission.replaces_etag, *values, showroom
                     )
             results.append(str(code))
     finally:

@@ -3,8 +3,10 @@
 // contract page beside the values. Shown only with contract:confirm_terms; the server checks the
 // permission and every rule again ("Contract terms" in docs/design/frontend-api-needs.md).
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useSearchParams } from 'react-router'
 
 import type { ApiResult } from '../api/client'
+import { isContractId } from '../api/contracts'
 import type { AdminPort, ContractTerms, Page, TermsQueueItem } from '../ports/admin'
 import { AdminLoadStatus, DoneNotice, SampleBadge, failureText, useAdminData } from './admin/common'
 import {
@@ -36,6 +38,11 @@ const SAVE_TEXTS = {
   conflict: CHANGED_TEXT,
 }
 
+interface OpenItem {
+  readonly id: string
+  readonly contractNumber: string | null
+}
+
 function TermsEditor({
   port,
   item,
@@ -44,7 +51,8 @@ function TermsEditor({
   onSessionEnded,
 }: {
   readonly port: AdminPort
-  readonly item: TermsQueueItem
+  /** From the queue, or from a link (`?contract=`): then the number comes from GET terms. */
+  readonly item: OpenItem
   readonly onSaved: (message: string) => void
   readonly onClose: () => void
   readonly onSessionEnded: () => void
@@ -105,7 +113,7 @@ function TermsEditor({
     const result = await port.saveTerms(item.id, checked.terms, checked.reason, terms.version)
     setBusy(false)
     if (result.kind === 'ok') {
-      onSaved(`حُفظت شروط العقد ${item.contractNumber}.`)
+      onSaved(`حُفظت شروط العقد ${terms.contractNumber}.`)
     } else if (result.kind === 'unauthorized') {
       onSessionEnded()
     } else {
@@ -121,7 +129,7 @@ function TermsEditor({
     <section className="terms__editor" aria-labelledby={`${ids}-title`}>
       <div className="panel__head">
         <h4 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className="admin__subtitle">
-          شروط العقد <bdi dir="ltr">{item.contractNumber}</bdi>
+          شروط العقد <bdi dir="ltr">{terms?.contractNumber ?? item.contractNumber ?? ''}</bdi>
         </h4>
         <button type="button" className="button" onClick={onClose}>
           إغلاق
@@ -169,7 +177,20 @@ function TermsEditor({
 /** The queue of contracts whose terms wait for an administrator, and the editor for one. */
 export function TermsScreen({ onSessionEnded }: { readonly onSessionEnded: () => void }) {
   const { data, reload } = useAdminData(readQueue, onSessionEnded)
-  const [open, setOpen] = useState<TermsQueueItem | null>(null)
+  // A contract opened from the queue, or from the contract page's link (also a confirmed one:
+  // the place to correct confirmed values, with a reason).
+  const [params, setParams] = useSearchParams()
+  const linked = params.get('contract')
+  const [picked, setPicked] = useState<OpenItem | null>(null)
+  const open: OpenItem | null =
+    picked ?? (linked !== null && isContractId(linked) ? { id: linked, contractNumber: null } : null)
+
+  function close() {
+    setPicked(null)
+    if (linked !== null) {
+      setParams({}, { replace: true })
+    }
+  }
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeRound, setNoticeRound] = useState(0)
 
@@ -215,7 +236,7 @@ export function TermsScreen({ onSessionEnded }: { readonly onSessionEnded: () =>
                       aria-label={`مراجعة شروط العقد ${item.contractNumber}`}
                       aria-pressed={open?.id === item.id}
                       onClick={() => {
-                        setOpen(item)
+                        setPicked(item)
                       }}
                     >
                       مراجعة
@@ -233,11 +254,9 @@ export function TermsScreen({ onSessionEnded }: { readonly onSessionEnded: () =>
           port={ready.port}
           item={open}
           onSessionEnded={onSessionEnded}
-          onClose={() => {
-            setOpen(null)
-          }}
+          onClose={close}
           onSaved={(message) => {
-            setOpen(null)
+            close()
             setNoticeRound((count) => count + 1)
             setNotice(message)
             reload()

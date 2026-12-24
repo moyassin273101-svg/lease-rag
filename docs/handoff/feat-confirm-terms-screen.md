@@ -41,5 +41,20 @@
   التأكيد» and the pages the readings come from. It stays the one place for the page image of
   `docs/design/page-images-plan.md` (PR #71). Vitest 285 passed (no `/pages/` request in either
   form); axe (mocked) none on both screens.
-- Open: E2E against the real API after #68 merges (confirm, correct with a reason, 409, not
-  stated); then ready for review.
+- Round 4 (2026-12-24): #68 merged; main merged in. Real-API e2e `frontend/e2e/terms.spec.ts`:
+  first confirmation with end date and rent «غير مذكور في العقد», correction of a confirmed value
+  with a reason, 409 on a stale version (reload, one PUT only). The contract page links to
+  `/admin/terms?contract=<id>` for contract:confirm_terms (the way to correct a confirmed contract).
+  `app.spec.ts` test 11 no longer skips: with an empty queue it fails, unless `E2E_DB_SETUP=1`
+  creates a synthetic waiting contract (`frontend/e2e/dbSetup.ts`, psql in the db container as
+  `scripts/ci/ingest_smoke.sh` does) and deletes it afterwards. Local fresh stack: 30 passed,
+  7 skipped (agentic/password specs that need other settings), test 11 and the 3 terms tests ran.
+  Hijri check aligned to the server (years 1300 to 1599).
+- Round 5 (2026-12-24): #69 was merged at e67f6d2, before round 4 was pushed; round 4 goes in
+  a follow-up PR. `dbSetup.ts` now refuses unless `E2E_DB_SETUP=1` and `E2E_COMPOSE_ARGS` names
+  the project `lease-rag-e2e`, and deletes only the rows it created (ID and number).
+  In CI the three terms tests met 429: the admin's 120 requests a minute were spent by the
+  earlier specs (CI runs the suite in 47 s). `terms.spec.ts` now waits 61 s once before its
+  first test (the limit's window is fixed and at most 60 s old); it retries nothing.
+  The rent tests use SYN-0007 (DAMMAM), which city_a cannot read: a rent confirmed on a city_a
+  contract broke the agentic spec's "no rent in the seed" aggregate.

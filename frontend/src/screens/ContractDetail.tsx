@@ -10,7 +10,7 @@ import {
 } from '../api/contracts'
 import { ContractStatus } from '../components/ContractStatusBadge'
 import { NewerVersionNotice } from '../components/NewerVersionNotice'
-import { ContractDate } from '../components/UnconfirmedDate'
+import { ContractDate, ShowroomName } from '../components/UnconfirmedDate'
 import { formatDate, formatNumber } from '../utils/format'
 
 type DetailState =
@@ -24,6 +24,8 @@ interface ContractDetailScreenProps {
   readonly onSessionEnded: () => void
   /** The caller holds contract:assign_city (from /me; presentation only, the server decides). */
   readonly showVersions?: boolean
+  /** The caller holds contract:confirm_terms: a link to confirm or correct the terms. */
+  readonly canConfirmTerms?: boolean
 }
 
 /**
@@ -34,6 +36,7 @@ interface ContractDetailScreenProps {
 export function ContractDetailScreen({
   onSessionEnded,
   showVersions = false,
+  canConfirmTerms = false,
 }: ContractDetailScreenProps) {
   const { id = '' } = useParams()
   const valid = isContractId(id)
@@ -138,6 +141,12 @@ export function ContractDetailScreen({
         </div>
       )}
       {shown.state === 'ready' && <ContractFields contract={shown.contract} />}
+      {shown.state === 'ready' && canConfirmTerms && (
+        // Display only: the server checks contract:confirm_terms on every terms request.
+        <p>
+          <Link to={`/admin/terms?contract=${shown.contract.id}`}>تأكيد أو تصحيح التواريخ والأجرة</Link>
+        </p>
+      )}
       {shown.state === 'ready' && showVersions && (
         <VersionList contractId={shown.contract.id} onSessionEnded={onSessionEnded} />
       )}
@@ -154,6 +163,10 @@ function ContractFields({ contract }: { readonly contract: ContractDetail }) {
       <dt>رقم العقد</dt>
       <dd dir="ltr" className="table__code">
         {contract.contractNumber}
+      </dd>
+      <dt>المعرض</dt>
+      <dd>
+        <ShowroomName contract={contract} />
       </dd>
       <dt>المدينة</dt>
       <dd>{contract.city.nameAr}</dd>
