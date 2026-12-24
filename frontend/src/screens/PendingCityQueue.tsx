@@ -164,7 +164,7 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
       return
     }
     // The first confirmation has no reason field: the API takes none here.
-    const checked = checkDraft({ ...step.draft, reason: '' }, null)
+    const checked = checkDraft({ ...step.draft, reason: '' }, null, step.terms.showroom)
     if ('errors' in checked) {
       setStep({ ...step, errors: checked.errors })
       setProblem('راجع حقول الشروط المشار إليها.')
