@@ -31,5 +31,13 @@
   suggested name, as the list shows it; (4) the name is in the audit detail of the terms
   confirmation (old, suggested, new), as the plan says, although a file name may be a
   person's name; the registration audit holds only a flag.
+- Architect review of #73 (2026-12-24): the four points above are approved. One Medium fix:
+  a confirmation without the `showroom_name` key left the name empty and the reads then hid
+  the suggestion. Read rule now, in the list, the contract page, the chat rows and the chat
+  filter: while the contract has no name, the current version's suggestion is shown and
+  listed in `unconfirmed`, also after the terms are confirmed. No schema change. Test:
+  `test_a_confirmation_that_does_not_name_the_showroom_keeps_the_suggestion_visible`.
+  Also: the unit test file is `tests/unit/test_showroom_name.py` (CI collects both test
+  folders together; two files named `test_showroom.py` failed the first run).
 - Not built here: the reader view of OPEN-28, a showroom filter on the contracts list, the
   name on chat `results` rows, the showroom field of the terms screen (#69).

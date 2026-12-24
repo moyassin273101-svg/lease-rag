@@ -235,9 +235,11 @@ The file name of a contract's PDF suggests its showroom name. An administrator c
 corrects it with the terms; until then the suggestion is shown as unconfirmed.
 
 - `GET /api/contracts` and `GET /api/contracts/{id}`: new key `showroom_name` (text or `null`).
-  `unconfirmed` may now also contain `"showroom_name"`: the name shown is what the file name
-  suggests and no person confirmed it. After the terms are confirmed, `showroom_name` is the
-  confirmed name (or `null` when the administrator set none) and is never in `unconfirmed`.
+  `unconfirmed` may now also contain `"showroom_name"`: the contract has no confirmed name,
+  and the name shown is what the file name of the current version suggests. This is
+  independent of the dates: after the terms are confirmed, a contract whose confirmation did
+  not name the showroom still shows the suggestion with `"showroom_name"` in `unconfirmed`.
+  Once an administrator set a name, that name is shown and is not in `unconfirmed`.
   **Built in the same PR on the frontend:** the contracts parser accepts the key and the new
   `unconfirmed` name, and the list and the contract page show the name with the existing mark.
 - `GET /api/admin/contracts/{id}/terms`: new top-level key

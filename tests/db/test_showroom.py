@@ -257,8 +257,30 @@ def test_the_contracts_list_shows_the_suggestion_as_unconfirmed_then_the_name(
     assert confirm(app_sql, "admin", CONTRACT, terms(showroom_name=NAKHEEL)) == "ok"
     item = listed(client, "SYN-0003")
     assert (item["showroom_name"], item["unconfirmed"]) == (NAKHEEL, [])
-    # Confirmed with no name: the suggestion is not shown as the contract's name.
+    # Cleared: the contract has no name again, so the suggestion is shown, marked.
     assert confirm(app_sql, "admin", CONTRACT, terms(showroom_name=None)) == "ok"
+    item = listed(client, "SYN-0003")
+    assert (item["showroom_name"], item["unconfirmed"]) == (OLAYA, ["showroom_name"])
+
+
+def test_a_confirmation_that_does_not_name_the_showroom_keeps_the_suggestion_visible(
+    client: TestClient, make_client: Any, app_sql: Sql, owner: Owner
+) -> None:
+    """What a screen that does not know the key sends (review of #73): the name stays empty,
+    and the suggestion stays visible and unconfirmed in the list, the page and the chat."""
+    suggest(owner, "SYN-0003", OLAYA)
+    assert confirm(app_sql, "admin", CONTRACT, TERMS) == "ok"  # no showroom_name key
+    assert name_of(owner, CONTRACT) is None
+    login(client, "city_a")
+    item = listed(client, "SYN-0003")
+    # The dates are confirmed; only the showroom name is not.
+    assert (item["showroom_name"], item["unconfirmed"]) == (OLAYA, ["showroom_name"])
+    detail = client.get(f"/contracts/{CONTRACT}").json()
+    assert (detail["showroom_name"], detail["unconfirmed"]) == (OLAYA, ["showroom_name"])
+    assert numbers(by_showroom(make_client, "city_a", "العليا")) == {"SYN-0003"}
+    assert f"المعرض: {OLAYA}" in LAST["model"].outputs[-1]
+    # No suggestion and no name: nothing to show, nothing to mark.
+    suggest(owner, "SYN-0003", None)
     item = listed(client, "SYN-0003")
     assert (item["showroom_name"], item["unconfirmed"]) == (None, [])
 

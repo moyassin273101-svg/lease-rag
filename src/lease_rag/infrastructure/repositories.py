@@ -250,13 +250,14 @@ async def audit(
 _LIST_CONTRACTS = (
     "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
-    # P-22: the showroom name. Before the terms are confirmed the name the current version's
-    # file suggests is shown, marked unconfirmed; after, only the confirmed name counts.
-    "CASE WHEN c.terms_confirmed_at IS NOT NULL THEN c.showroom_name "
-    "     ELSE COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
-    "       FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
-    "END AS showroom_name, "
-    "(c.terms_confirmed_at IS NULL AND c.showroom_name IS NULL AND EXISTS ("
+    # P-22: the showroom name. While the contract has none, the name the current version's
+    # file suggests is shown, marked unconfirmed. Also after the terms are confirmed (review of
+    # #73): a confirmation that does not name the showroom leaves the name empty, and the
+    # suggestion must not disappear with it.
+    "COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
+    "  FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
+    "  AS showroom_name, "
+    "(c.showroom_name IS NULL AND EXISTS ("
     "  SELECT 1 FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current "
     "    AND sd.showroom_suggested IS NOT NULL)) AS showroom_unconfirmed, "
     "(c.effective_from IS NULL AND fs.day IS NOT NULL AND NOT fs.verified) AS from_unconfirmed, "
@@ -309,13 +310,14 @@ _LIST_CONTRACTS = (
 _GET_CONTRACT = (
     "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
-    # P-22: the showroom name. Before the terms are confirmed the name the current version's
-    # file suggests is shown, marked unconfirmed; after, only the confirmed name counts.
-    "CASE WHEN c.terms_confirmed_at IS NOT NULL THEN c.showroom_name "
-    "     ELSE COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
-    "       FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
-    "END AS showroom_name, "
-    "(c.terms_confirmed_at IS NULL AND c.showroom_name IS NULL AND EXISTS ("
+    # P-22: the showroom name. While the contract has none, the name the current version's
+    # file suggests is shown, marked unconfirmed. Also after the terms are confirmed (review of
+    # #73): a confirmation that does not name the showroom leaves the name empty, and the
+    # suggestion must not disappear with it.
+    "COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
+    "  FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
+    "  AS showroom_name, "
+    "(c.showroom_name IS NULL AND EXISTS ("
     "  SELECT 1 FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current "
     "    AND sd.showroom_suggested IS NOT NULL)) AS showroom_unconfirmed, "
     "(c.effective_from IS NULL AND fs.day IS NOT NULL AND NOT fs.verified) AS from_unconfirmed, "
@@ -803,11 +805,10 @@ _FACTS = (
     "     ON d.id = cf.document_id AND d.is_current "
     "   WHERE cf.contract_id = c.id AND cf.field_name = 'unit_number' "
     "   ORDER BY cf.confidence DESC, cf.id LIMIT 1) AS unit_number, "
-    # P-22: the name shown on the contracts list (the suggestion until the terms are confirmed).
-    "  CASE WHEN c.terms_confirmed_at IS NOT NULL THEN c.showroom_name "
-    "       ELSE COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
-    "         FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
-    "  END AS showroom_name "
+    # P-22: the name the contracts list shows (the suggestion while the contract has none).
+    "  COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
+    "    FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
+    "    AS showroom_name "
     " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
     " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
     "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
