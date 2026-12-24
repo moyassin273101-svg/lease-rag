@@ -56,3 +56,5 @@
   In CI the three terms tests met 429: the admin's 120 requests a minute were spent by the
   earlier specs (CI runs the suite in 47 s). `terms.spec.ts` now waits 61 s once before its
   first test (the limit's window is fixed and at most 60 s old); it retries nothing.
+  The rent tests use SYN-0007 (DAMMAM), which city_a cannot read: a rent confirmed on a city_a
+  contract broke the agentic spec's "no rent in the seed" aggregate.

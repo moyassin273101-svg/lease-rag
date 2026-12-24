@@ -39,11 +39,17 @@ async function putTerms(page: Page, id: string, terms: TermsBody, version: strin
   })
 }
 
-/** A contract the admin can read: the first of the list (synthetic seed). */
-async function anyContractId(page: Page, index: number): Promise<string> {
-  const list = (await (await page.request.get('/api/contracts?limit=20')).json()) as { items: { id: string }[] }
-  const item = list.items[index]
-  expect(item, 'the seed has enough contracts').toBeDefined()
+// The contract whose rent these tests confirm and change: the seed's DAMMAM contract, which
+// city_a cannot read. agentic.spec.ts asks as city_a and expects no rent among its contracts, so
+// a rent set here must never be in city_a's reach.
+const RENT_CONTRACT = 'SYN-0007'
+
+async function rentContractId(page: Page): Promise<string> {
+  const list = (await (await page.request.get('/api/contracts?limit=50')).json()) as {
+    items: { id: string; contract_number: string }[]
+  }
+  const item = list.items.find((row) => row.contract_number === RENT_CONTRACT)
+  expect(item, `the seed has ${RENT_CONTRACT}`).toBeDefined()
   return item?.id ?? ''
 }
 
@@ -110,7 +116,7 @@ test.describe('P-21 contract terms (real API)', () => {
   })
 
   test('correcting a confirmed value needs a reason, and the reason is sent', async ({ page }) => {
-    const id = await anyContractId(page, 1)
+    const id = await rentContractId(page)
     const before = await termsOf(page, id)
     // Make sure the contract has confirmed terms (as another administrator would have).
     const confirmed = before.confirmed ?? BASE
@@ -140,7 +146,7 @@ test.describe('P-21 contract terms (real API)', () => {
   })
 
   test('a stale version is a 409: the screen reloads the values and never resends', async ({ page }) => {
-    const id = await anyContractId(page, 2)
+    const id = await rentContractId(page)
     await page.goto(`/admin/terms?contract=${id}`)
     const submit = page.getByRole('button', { name: /^(تأكيد الشروط|حفظ)$/ })
     await expect(submit).toBeVisible()
