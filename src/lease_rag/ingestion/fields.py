@@ -89,6 +89,8 @@ _RULES: Final = (
     ("end_date_gregorian", _f("تاريخ نهاية") + _DATE_LABEL_REST + _DATE_LINE, "gregorian"),
     ("start_date_hijri", _f("تاريخ بداية") + _DATE_LABEL_REST + _DATE_LINE, "hijri"),
     ("start_date_hijri", _f("الموافق") + r"\s*" + _DATE, "hijri"),
+    # P-21: the Hijri end date is confirmed with the other terms when the document has it.
+    ("end_date_hijri", _f("تاريخ نهاية") + _DATE_LABEL_REST + _DATE_LINE, "hijri"),
     (
         "annual_rent",
         _f("قيمة الإيجار") + r"[^:\n]{0,20}:\s*(\d{1,3}(?:[,٬]\d{3})+|\d{3,9})",
