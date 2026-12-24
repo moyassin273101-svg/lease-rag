@@ -46,6 +46,23 @@ ROUTES: Final[tuple[tuple[str, str, dict[str, Any] | None], ...]] = (
     ("GET", "/admin/users", None),
     ("PATCH", f"/admin/users/{user_id('city_b')}", {"is_active": False}),
     ("GET", f"/contracts/{contract_id('SYN-0001')}/versions", None),
+    # P-21
+    ("GET", "/admin/terms", None),
+    ("GET", f"/admin/contracts/{contract_id('SYN-0003')}/terms", None),
+    (
+        "PUT",
+        f"/admin/contracts/{contract_id('SYN-0003')}/terms",
+        {
+            "terms": {
+                "start_date": "2024-03-01",
+                "end_date": "2026-02-28",
+                "annual_rent": 90000,
+                "end_not_stated": False,
+                "rent_not_stated": False,
+            },
+            "version": "0" * 32,
+        },
+    ),
 )
 
 

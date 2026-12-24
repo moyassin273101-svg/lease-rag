@@ -127,7 +127,9 @@ APPROVED_DESTRUCTIVE = {
     "0021_search_rate_limit.destructive.sql",
 }
 # Migrations that lift FORCE to load reference data and set it again in the same transaction.
-APPROVED_FORCE_LIFT = {"0013_reference_data.sql"}
+# 0033 adds one row to app.permissions and one to app.role_permissions (contract:confirm_terms
+# for the administrator role), as 0013 did for the first catalogue.
+APPROVED_FORCE_LIFT = {"0013_reference_data.sql", "0033_confirm_terms.sql"}
 
 
 def test_the_repository_migrations_load_and_only_approved_ones_are_destructive() -> None:
