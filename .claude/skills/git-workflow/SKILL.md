@@ -49,6 +49,21 @@ Every agent and every branch, the frontend agent's included (Architect, 2026-12-
   files. Only that PR edits §3 and §5.
 - Rules of HANDOFF apply: facts only, no secrets, contract text or personal data.
 
+## Pull requests (Architect, 2026-12-27)
+
+- **At most one open pull request per agent.** Finish it, or have it merged, before the next.
+- **No documents-only pull request.** Designs, ADRs, session notes and fixes of Low or Medium
+  severity go into the next feature pull request, as separate commits. For a design review,
+  push the branch **without** a pull request and tell the project lead.
+- Exception: a **Critical or High security fix** gets its own pull request at once.
+- Open a pull request as a **draft**. Mark it ready only when the tests, CI and the session
+  note are done.
+- Collect the fixes of a review (CodeRabbit included) into **one push**, not one push per
+  comment. CodeRabbit reviews a pull request once when it becomes ready; it does not review
+  every later push (`auto_incremental_review: false` in `.coderabbit.yaml`).
+- Reports and investigations never get a pull request: they go into the final report.
+- Do not mix unrelated features in one pull request.
+
 ## Merging
 
 - Merge to `main` through a reviewed pull request.
