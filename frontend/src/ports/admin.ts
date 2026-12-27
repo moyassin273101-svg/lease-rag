@@ -213,6 +213,15 @@ export interface AdminPort {
     reason: string | null,
     version: string,
   ) => Promise<ApiResult<true>>
+  /**
+   * The picture of one page of the contract's current document (F-141), PNG. One `notFound` for
+   * every reason there is none. Fetched only for the page shown: each one is audited as a read.
+   */
+  readonly getPageImage: (
+    contractId: string,
+    page: number,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<Blob>>
 }
 
 export async function loadAdminPort(): Promise<AdminPort | null> {

@@ -13,10 +13,12 @@ import {
   useAdminData,
 } from './admin/common'
 import {
+  PAGES_NOT_READY,
   PagePanel,
   TermsFields,
   checkDraft,
   draftFrom,
+  firstPage,
   type Draft,
   type DraftErrors,
 } from './admin/terms'
@@ -96,6 +98,11 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
   // The second step: the contract's terms, loaded from GET terms. A contract is never confirmed
   // from this screen without them (P-21).
   const [step, setStep] = useState<TermsStep | null>(null)
+  // The page shown beside the terms: the first reading's page until one is chosen.
+  const [page, setPage] = useState<number | null>(null)
+  // The list's page count describes the document the list saw. After a stale-terms conflict the
+  // current document may be another one, so the count is no longer shown or used.
+  const [pageCountStale, setPageCountStale] = useState(false)
   const termsHeadingRef = useRef<HTMLHeadingElement>(null)
 
   /** City, number and link as typed, checked first so a typo costs no request. */
@@ -190,6 +197,11 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
       onSessionEnded()
       return
     }
+    if (result.kind === 'conflict' && result.code === 'no_page_images') {
+      // Not a stale form: the terms are not reloaded and nothing is resent.
+      setProblem(PAGES_NOT_READY)
+      return
+    }
     setProblem(
       failureText(result, {
         conflict:
@@ -202,7 +214,11 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
       }),
     )
     if (result.kind === 'conflict') {
-      // Current terms and version; never resend on our own.
+      // Current terms and version; never resend on our own. The page panel follows the new
+      // version (its key): it opens at the first reading's page again and asks for the picture
+      // again, so no picture of an earlier document stays beside the new terms.
+      setPage(null)
+      setPageCountStale(true)
       await loadTerms()
     }
     if (result.kind === 'notFound' && renewsValue === '') {
@@ -344,6 +360,7 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                     draft={step.draft}
                     errors={step.errors}
                     withReason={false}
+                    onShowPage={setPage}
                     onChange={(change) => {
                       setStep((current) =>
                         current === null ? current : { ...current, draft: { ...current.draft, ...change } },
@@ -354,7 +371,15 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                     تأكيد العقد مع الشروط
                   </button>
                 </form>
-                <PagePanel terms={step.terms} />
+                <PagePanel
+                  key={step.terms.version}
+                  port={port}
+                  contractId={contract.id}
+                  page={page ?? firstPage(step.terms)}
+                  onPage={setPage}
+                  pageCount={pageCountStale ? null : contract.pageCount}
+                  onSessionEnded={onSessionEnded}
+                />
               </div>
             </section>
           </td>

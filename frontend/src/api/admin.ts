@@ -21,7 +21,7 @@ import type {
   UserChange,
 } from '../ports/admin'
 import { LOGIN_NAME, TERMS_FIELDS } from '../ports/admin'
-import { isRecord, isString, request, type ApiResult, type Parser } from './client'
+import { isRecord, isString, request, requestImage, type ApiResult, type Parser } from './client'
 import { isContractId } from './contracts'
 import { parseCity, parseList, type City } from './session'
 
@@ -444,6 +444,10 @@ export function saveTermsBody(terms: Terms, reason: string | null, version: stri
 
 export const realAdminPort: AdminPort = {
   mock: false,
+  getPageImage: (contractId, page, signal): Promise<ApiResult<Blob>> =>
+    isContractId(contractId) && Number.isInteger(page) && page >= 1
+      ? requestImage(`/contracts/${contractId}/pages/${String(page)}/image`, signal)
+      : NOT_FOUND,
   listPending: (cursor, signal) =>
     request(`/admin/pending?${pageQuery(cursor)}`, pageOf(parsePending), withSignal(signal)),
   confirmPending: (contractId, body): Promise<ApiResult<true>> =>
