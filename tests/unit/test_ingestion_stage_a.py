@@ -49,6 +49,7 @@ from lease_rag.ingestion.stage_a import (
 from lease_rag.ingestion.view_image import (
     MAX_VIEW_BYTES,
     MAX_VIEW_SIDE,
+    VIEW_TOO_LARGE,
     ViewRefused,
     check_view,
 )
@@ -674,6 +675,82 @@ def test_a_large_page_is_rendered_smaller_to_fit_the_bound(tmp_path: Path) -> No
     view = check_view(tmp_path / JOB, 1)
     assert view.width <= MAX_VIEW_SIDE and view.width > MAX_VIEW_SIDE - 10
     assert view.height == pytest.approx(view.width / 3, abs=2)
+
+
+def noise_pdf(width: int, height: int) -> bytes:
+    """One page of ``width`` x ``height`` points covered by a picture of random gray pixels,
+    one pixel a point: the worst case for the size of a page picture."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=width, height=height)
+    image = StreamObject()
+    image._data = hashlib.shake_256(b"noise").digest(width * height)
+    for key, value in (
+        ("/Type", NameObject("/XObject")),
+        ("/Subtype", NameObject("/Image")),
+        ("/Width", NumberObject(width)),
+        ("/Height", NumberObject(height)),
+        ("/ColorSpace", NameObject("/DeviceGray")),
+        ("/BitsPerComponent", NumberObject(8)),
+    ):
+        image[NameObject(key)] = value
+    content = StreamObject()
+    content._data = f"q {width} 0 0 {height} 0 0 cm /Im0 Do Q".encode()
+    page[NameObject("/Contents")] = writer._add_object(content)
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/XObject"): DictionaryObject({NameObject("/Im0"): writer._add_object(image)})}
+    )
+    return pdf_bytes(writer)
+
+
+def test_a_page_over_the_size_cap_is_rendered_at_a_lower_resolution(tmp_path: Path) -> None:
+    # A noisy page larger than A3: 2083 x 2917 pixels at 150 dpi, about 6 MB of pixels that
+    # hardly compress. At 120 dpi it fits, so the contract is not refused for it.
+    result = steps.run_a1(job_dir(tmp_path, noise_pdf(1000, 1400)))
+    assert result.ok and result.pages[0].view == "view-001.png"
+    view = check_view(tmp_path / JOB, 1)
+    assert len(view.data) <= MAX_VIEW_BYTES
+    assert view.width == pytest.approx(1000 * 120 / 72, abs=2)
+    assert view.height == pytest.approx(1400 * 120 / 72, abs=2)
+
+
+def test_a_page_within_the_size_cap_keeps_the_viewing_resolution(tmp_path: Path) -> None:
+    # The same noise on an A4 page is under the cap at 150 dpi: nothing is made smaller.
+    assert steps.run_a1(job_dir(tmp_path, noise_pdf(595, 842))).ok
+    assert check_view(tmp_path / JOB, 1).width == pytest.approx(595 * 150 / 72, abs=2)
+
+
+def test_a_page_over_the_size_cap_at_every_resolution_stops_the_job_with_its_own_reason(
+    tmp_path: Path,
+) -> None:
+    # Made smaller to fit the side bound first (3999 pixels), then in the same proportion:
+    # about 2666 pixels a side at the last step, still over the cap.
+    result = steps.run_a1(job_dir(tmp_path, noise_pdf(2000, 2000)))
+    assert (result.ok, result.reason, result.page_count) == (False, VIEW_TOO_LARGE, 1)
+    assert result.pages == []
+    assert not (tmp_path / JOB / "view-001.png").exists()
+
+
+def test_the_lower_resolutions_are_tried_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pypdfium2 as pdfium
+
+    document = pdfium.PdfDocument(TEXT_PDF)
+    try:
+        page = document[0]
+        sizes = {dpi: len(steps.gray_png(*_rendered(page, dpi / 72))) for dpi in (150, 120, 100)}
+        assert sizes[150] > sizes[120] > sizes[100]
+        for cap, expected in ((sizes[150], 150), (sizes[120], 120), (sizes[100], 100)):
+            monkeypatch.setattr(steps, "MAX_VIEW_BYTES", cap)
+            picture = steps.view_png(page)
+            assert picture is not None and len(picture) == sizes[expected]
+        monkeypatch.setattr(steps, "MAX_VIEW_BYTES", sizes[100] - 1)
+        assert steps.view_png(page) is None
+    finally:
+        document.close()
+
+
+def _rendered(page: Any, scale: float) -> tuple[bytes, int, int, int]:
+    bitmap = page.render(scale=scale, grayscale=True)
+    return bytes(bitmap.buffer), bitmap.width, bitmap.height, bitmap.stride
 
 
 @pytest.mark.parametrize("name", ["page-001.png", "view-1.png", "../view-001.png", "view-001.PNG"])
