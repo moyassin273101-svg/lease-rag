@@ -53,3 +53,38 @@ export function calls(fetchMock: ReturnType<typeof stubApi>): string[] {
     return `${init?.method ?? 'GET'} ${url}`
   })
 }
+
+/** A PNG answer (page images): a few synthetic bytes, never a real page. */
+export const png =
+  () =>
+  (): Response =>
+    new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+      status: 200,
+      headers: { 'Content-Type': 'image/png' },
+    })
+
+/**
+ * jsdom has no object URLs: a counter stands in, and every URL made and revoked is recorded so a
+ * test can check that none is left behind.
+ */
+export function stubObjectUrls() {
+  const made: string[] = []
+  const revoked: string[] = []
+  vi.stubGlobal(
+    'URL',
+    Object.assign(
+      class extends URL {},
+      {
+        createObjectURL: () => {
+          const url = `blob:test/${String(made.length + 1)}`
+          made.push(url)
+          return url
+        },
+        revokeObjectURL: (url: string) => {
+          revoked.push(url)
+        },
+      },
+    ),
+  )
+  return { made, revoked }
+}

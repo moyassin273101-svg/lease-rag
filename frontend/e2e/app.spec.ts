@@ -362,15 +362,15 @@ async function confirmWaitingContract(page: Page): Promise<void> {
   // Step 2 (P-21): the contract's terms, prefilled from the readings; empty ones are filled or
   // marked «غير مذكور في العقد» so nothing empty is sent.
   await row.getByRole('button', { name: 'متابعة إلى الشروط' }).click()
-  const start = page.getByLabel('تاريخ البداية (ميلادي)')
+  const start = page.getByLabel('تاريخ البداية (ميلادي)', { exact: true })
   await expect(start).toBeVisible()
   if ((await start.inputValue()) === '') {
     await start.fill('2025-01-01')
   }
-  if ((await page.getByLabel('تاريخ النهاية (ميلادي)').inputValue()) === '') {
+  if ((await page.getByLabel('تاريخ النهاية (ميلادي)', { exact: true }).inputValue()) === '') {
     await page.getByLabel('تاريخ النهاية غير مذكور في العقد').check()
   }
-  if ((await page.getByLabel('الأجرة السنوية (ريال)').inputValue()) === '') {
+  if ((await page.getByLabel('الأجرة السنوية (ريال)', { exact: true }).inputValue()) === '') {
     await page.getByLabel('الأجرة السنوية غير مذكور في العقد').check()
   }
   const confirm = page.waitForRequest((r) => /\/api\/admin\/pending\/[0-9a-f-]{36}\/confirm$/.test(r.url()))
