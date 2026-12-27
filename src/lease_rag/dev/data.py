@@ -14,7 +14,12 @@ from dataclasses import dataclass
 from typing import Final
 from uuid import UUID, uuid5
 
-from lease_rag.domain.permissions import ROLE_ADMINISTRATOR, ROLE_CITY_READER, ROLE_READER_ALL
+from lease_rag.domain.permissions import (
+    ROLE_ADMINISTRATOR,
+    ROLE_CITY_READER,
+    ROLE_CONTRACT_UPLOADER,
+    ROLE_READER_ALL,
+)
 
 _NAMESPACE: Final = UUID("6f1d1c5e-3b7a-4c53-9d0e-5a1e2f3b4c5d")
 UNASSIGNED_CITY_ID: Final = UUID("00000000-0000-0000-0000-000000000001")
@@ -90,6 +95,7 @@ ROLE_IDS: Final = {
     "administrator": ROLE_ADMINISTRATOR,
     "reader_all": ROLE_READER_ALL,
     "city_reader": ROLE_CITY_READER,
+    "contract_uploader": ROLE_CONTRACT_UPLOADER,
 }
 
 USERS: Final = (

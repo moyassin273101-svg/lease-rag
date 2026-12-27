@@ -3,9 +3,9 @@
 The client never receives a stack trace, an exception message, SQL, or an internal detail string.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Final
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -55,12 +55,63 @@ async def _http_exception_handler(request: Request, exc: Exception) -> JSONRespo
     return error_response(exc.status_code, exc.headers)
 
 
+# P-23: the closed list of field codes of the terms routes (docs/design/frontend-api-needs.md).
+# "terms" stands for the object as a whole and for a field the list does not name.
+FIELD_CODES: Final = frozenset(
+    {
+        "start_date",
+        "end_date",
+        "annual_rent",
+        "start_hijri",
+        "end_hijri",
+        "end_not_stated",
+        "rent_not_stated",
+        "showroom_name",
+        "reason",
+        "version",
+        "city_id",
+        "contract_number",
+        "renews_contract_id",
+        "terms",
+    }
+)
+# Keys of a request body that carry one of the codes under another name.
+_FIELD_ALIASES: Final = {"terms_version": "version"}
+_FIELD_CODED: Final[set[Callable[..., Any]]] = set()
+
+
+def field_coded[F: Callable[..., Any]](endpoint: F) -> F:
+    """Mark a route: every item of the details of its 422 carries ``field``."""
+    _FIELD_CODED.add(endpoint)
+    return endpoint
+
+
+def _field_code(error: Mapping[str, Any]) -> str:
+    """One code of the closed list for a validation error: the field a rule named itself,
+    else the innermost named part of the location, else the terms as a whole. A key the
+    client invented is never repeated."""
+    context = error.get("ctx")
+    named = context.get("field") if isinstance(context, Mapping) else None
+    if isinstance(named, str) and named in FIELD_CODES:
+        return named
+    for part in reversed(error.get("loc", ())):
+        code = _FIELD_ALIASES.get(part, part) if isinstance(part, str) else None
+        if code in FIELD_CODES:
+            return str(code)
+    return "terms"
+
+
 async def _validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, RequestValidationError):
         return internal_error_response()
+    coded = request.scope.get("endpoint") in _FIELD_CODED
     # Location and error type only. The rejected input value is never echoed back.
     details = [
-        {"loc": [str(part) for part in error.get("loc", ())], "type": str(error.get("type", ""))}
+        {
+            "loc": [str(part) for part in error.get("loc", ())],
+            "type": str(error.get("type", "")),
+            **({"field": _field_code(error)} if coded else {}),
+        }
         for error in exc.errors()
     ]
     return JSONResponse(

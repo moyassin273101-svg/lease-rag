@@ -129,7 +129,13 @@ APPROVED_DESTRUCTIVE = {
 # Migrations that lift FORCE to load reference data and set it again in the same transaction.
 # 0033 adds one row to app.permissions and one to app.role_permissions (contract:confirm_terms
 # for the administrator role), as 0013 did for the first catalogue.
-APPROVED_FORCE_LIFT = {"0013_reference_data.sql", "0033_confirm_terms.sql"}
+# 0036 adds two permissions, the role contract_uploader and three role_permissions rows
+# (P-23, OPEN-31), in the same way; FORCE is set again in the same file.
+APPROVED_FORCE_LIFT = {
+    "0013_reference_data.sql",
+    "0033_confirm_terms.sql",
+    "0036_contract_details_upload_right.sql",
+}
 
 
 def test_the_repository_migrations_load_and_only_approved_ones_are_destructive() -> None:

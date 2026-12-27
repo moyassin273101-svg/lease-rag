@@ -3107,6 +3107,19 @@
    ]
   },
   {
+   "name": "authz.contract_confirmers(p_contract_ids uuid[])",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.create_session(p_user_id uuid, p_token_hash bytea, p_absolute_seconds integer, p_idle_seconds integer)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -3124,6 +3137,19 @@
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.fold_search(p_text text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "i",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],
@@ -3212,6 +3238,19 @@
   },
   {
    "name": "authz.list_cities()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.list_uploaders()",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "s",
@@ -3471,6 +3510,19 @@
   },
   {
    "name": "authz.update_user(p_user_id uuid, p_is_active boolean, p_city_ids uuid[])",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.update_user(p_user_id uuid, p_is_active boolean, p_city_ids uuid[], p_can_upload boolean)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "v",

@@ -88,7 +88,9 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
     # _terms_of, _terms_version, _write_terms). 0034: ingest._showroom_ok, authz._showroom_ok,
     # and the three registration functions with the showroom argument (the ones without it
     # stay: nothing is dropped). 0035: authz._has_page_images, request_page_image_backfill.
-    assert len(functions) == 83
+    # 0036: fold_search, contract_confirmers, list_uploaders, and update_user with the right
+    # to upload (the one of 0024 stays).
+    assert len(functions) == 87
     superseded = {"complete_password_login", "change_own_password"}
     for row in functions:
         assert not row["public_execute"], row["name"]
