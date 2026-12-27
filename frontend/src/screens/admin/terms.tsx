@@ -228,6 +228,9 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
       if (url !== null) {
         URL.revokeObjectURL(url)
       }
+      // What was shown belongs to the request that ends here: its URL is revoked, so coming
+      // back to the same page (1, 2, then 1 before 2 arrived) must wait for the new answer.
+      setShown(null)
     }
   }, [port, contractId, page, onSessionEnded])
 

@@ -129,8 +129,9 @@ export function deleteContract(id: string): void {
   // A current document and its run refer to each other (both ON DELETE RESTRICT) and no
   // migration removes a current version, so the deletes run with triggers and foreign keys off,
   // for this transaction only (SET LOCAL; this disposable stack only, see the guards above).
-  // The check at the end restores the guarantee: no table with a foreign key to contracts may
-  // keep a row of this contract, or the whole transaction is rolled back.
+  // The check at the end restores the guarantee: no column with a foreign key to contracts(id)
+  // (contract_id in the derived tables, renews_contract_id in contracts itself) may keep the ID
+  // of this contract, or the whole transaction is rolled back.
   sql(`BEGIN;
 SET LOCAL session_replication_role = replica;
 DELETE FROM app.page_images WHERE ${mine};
@@ -143,17 +144,22 @@ DELETE FROM app.contracts c WHERE ${own};
 DO $$
 DECLARE
   t regclass;
+  col name;
   n bigint;
 BEGIN
   IF EXISTS (SELECT 1 FROM app.contracts WHERE id = '${id}') THEN
     RAISE EXCEPTION 'the test contract was not deleted';
   END IF;
-  FOR t IN SELECT DISTINCT k.conrelid::regclass FROM pg_constraint k
-           JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attname = 'contract_id'
+  -- Every column of every foreign key that points at app.contracts(id), whatever its name:
+  -- contract_id, and also the self-reference app.contracts.renews_contract_id.
+  FOR t, col IN SELECT DISTINCT k.conrelid::regclass, a.attname FROM pg_constraint k
+           CROSS JOIN LATERAL unnest(k.conkey, k.confkey) AS u(col, ref)
+           JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.col
+           JOIN pg_attribute r ON r.attrelid = k.confrelid AND r.attnum = u.ref AND r.attname = 'id'
            WHERE k.contype = 'f' AND k.confrelid = 'app.contracts'::regclass LOOP
-    EXECUTE format('SELECT count(*) FROM %s WHERE contract_id = $1', t) INTO n USING '${id}'::uuid;
+    EXECUTE format('SELECT count(*) FROM %s WHERE %I = $1', t, col) INTO n USING '${id}'::uuid;
     IF n > 0 THEN
-      RAISE EXCEPTION 'rows of the test contract left in %', t;
+      RAISE EXCEPTION 'rows of the test contract left in % (%)', t, col;
     END IF;
   END LOOP;
 END $$;

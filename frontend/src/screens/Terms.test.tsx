@@ -186,6 +186,42 @@ describe('terms editor', () => {
     expect(urls.revoked).toEqual(urls.made)
   })
 
+  it('coming back to a page before the one between arrived shows no revoked picture (1, 2, 1)', async () => {
+    const urls = stubObjectUrls()
+    let servedFirst = 0
+    let releaseSecond: (() => void) | undefined
+    stubApi(
+      routes({
+        [IMAGE(ID, 1)]: () => {
+          servedFirst += 1
+          if (servedFirst === 1) {
+            return png()()
+          }
+          return new Promise<Response>((resolve) => {
+            releaseSecond = () => {
+              resolve(png()())
+            }
+          })
+        },
+        // Page 2 never answers: the user leaves it first.
+        [IMAGE(ID, 2)]: () => new Promise<Response>(() => {}),
+      }),
+    )
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة التالية' }))
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة السابقة' }))
+    // The first picture's URL is revoked; until the new answer arrives the panel is loading.
+    expect(urls.revoked).toEqual([urls.made[0]])
+    expect(within(panel).queryByRole('img')).not.toBeInTheDocument()
+    expect(within(panel).getByText('جارٍ تحميل صورة الصفحة…')).toBeInTheDocument()
+    expect(releaseSecond).toBeDefined()
+    releaseSecond?.()
+    const image = await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    expect(image).toHaveAttribute('src', urls.made[1])
+  })
+
   it('a 404 says there is no picture of the page, and never shows text in its place', async () => {
     stubObjectUrls()
     stubApi(routes())

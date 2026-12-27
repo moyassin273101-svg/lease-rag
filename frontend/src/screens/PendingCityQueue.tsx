@@ -100,6 +100,9 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
   const [step, setStep] = useState<TermsStep | null>(null)
   // The page shown beside the terms: the first reading's page until one is chosen.
   const [page, setPage] = useState<number | null>(null)
+  // The list's page count describes the document the list saw. After a stale-terms conflict the
+  // current document may be another one, so the count is no longer shown or used.
+  const [pageCountStale, setPageCountStale] = useState(false)
   const termsHeadingRef = useRef<HTMLHeadingElement>(null)
 
   /** City, number and link as typed, checked first so a typo costs no request. */
@@ -211,7 +214,11 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
       }),
     )
     if (result.kind === 'conflict') {
-      // Current terms and version; never resend on our own.
+      // Current terms and version; never resend on our own. The page panel follows the new
+      // version (its key): it opens at the first reading's page again and asks for the picture
+      // again, so no picture of an earlier document stays beside the new terms.
+      setPage(null)
+      setPageCountStale(true)
       await loadTerms()
     }
     if (result.kind === 'notFound' && renewsValue === '') {
@@ -365,11 +372,12 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                   </button>
                 </form>
                 <PagePanel
+                  key={step.terms.version}
                   port={port}
                   contractId={contract.id}
                   page={page ?? firstPage(step.terms)}
                   onPage={setPage}
-                  pageCount={contract.pageCount}
+                  pageCount={pageCountStale ? null : contract.pageCount}
                   onSessionEnded={onSessionEnded}
                 />
               </div>

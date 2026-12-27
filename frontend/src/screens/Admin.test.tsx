@@ -457,6 +457,40 @@ describe('pending confirmation queue', () => {
     expect(versions).toEqual([TERMS_VERSION, NEW_VERSION])
   })
 
+  it('after a stale-terms 409 the page picture is asked for again and the list\'s page count is dropped', async () => {
+    const urls = stubObjectUrls()
+    const NEW_VERSION = 'pendingversionpendingversion0002'
+    let served = 0
+    const fetchMock = stubApi(
+      pendingRoutes({
+        [PENDING_TERMS_GET]: () => {
+          served += 1
+          return jsonResponse(served === 1 ? PENDING_TERMS : { ...PENDING_TERMS, version: NEW_VERSION })
+        },
+        [CONFIRM]: json(ERROR_BODY, 409),
+      }),
+    )
+    open('/admin/pending')
+    await confirmWith('SYN-2002', false)
+    const before = await screen.findByRole('complementary', { name: 'صفحات العقد' })
+    await within(before).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    expect(before).toHaveTextContent('الصفحة ١ من ١٢')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('أُعيد تحميل الشروط')
+    // The current document may be another one: its picture is fetched again, the picture shown
+    // before is dropped, and the page count the list saw is no longer claimed.
+    await vi.waitFor(() => {
+      expect(calls(fetchMock).filter((call) => call === PAGE_IMAGE(1))).toHaveLength(2)
+    })
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    const image = await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    expect(image).toHaveAttribute('src', urls.made[1])
+    expect(urls.revoked).toEqual([urls.made[0]])
+    expect(panel).toHaveTextContent('الصفحة ١')
+    expect(panel).not.toHaveTextContent('من ١٢')
+    expect(within(panel).getByRole('button', { name: 'الصفحة التالية' })).toBeEnabled()
+  })
+
   it('refuses a provisional DOC- number without calling the server', async () => {
     const fetchMock = stubApi(pendingRoutes())
     open('/admin/pending')
@@ -638,7 +672,10 @@ describe('cities', () => {
 
     expect(await screen.findByText('أُضيفت مدينة أبها.')).toBeInTheDocument()
     expect(bodyOf(fetchMock, 'POST /api/admin/cities')).toEqual({ code: 'ABHA', name: 'Abha', name_ar: 'أبها' })
-    expect(calls(fetchMock).filter((call) => call === ADMIN_CITIES)).toHaveLength(2)
+    // The reload starts after the notice is shown (the port is loaded first): wait for it.
+    await vi.waitFor(() => {
+      expect(calls(fetchMock).filter((call) => call === ADMIN_CITIES)).toHaveLength(2)
+    })
   })
 
   it('a duplicate city (409) shows a neutral message', async () => {
