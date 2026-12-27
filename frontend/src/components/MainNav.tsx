@@ -1,6 +1,6 @@
 import { NavLink } from 'react-router'
 
-import { canManageAdmin, canReadContracts, canSearch, canUseChat } from '../auth/permissions'
+import { canManageAdmin, canReadContracts, canSearch, canUpload, canUseChat } from '../auth/permissions'
 import type { Me } from '../api/session'
 
 const linkClass = ({ isActive }: { isActive: boolean }): string =>
@@ -32,6 +32,13 @@ export function MainNav({ me }: { me: Me }) {
           <li>
             <NavLink to="/chat" className={linkClass}>
               المحادثة
+            </NavLink>
+          </li>
+        )}
+        {canUpload(me) && (
+          <li>
+            <NavLink to="/uploads" className={linkClass}>
+              رفع العقود
             </NavLink>
           </li>
         )}

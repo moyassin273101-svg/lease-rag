@@ -86,12 +86,22 @@ export interface AdminUser {
   readonly cities: readonly City[]
   /** Display names. Access is decided by permissions on the server. */
   readonly roles: readonly string[]
+  /**
+   * P-23: the user holds the upload grant (`can_upload`). Null when the server does not report
+   * it (an API from before P-23): the screen then offers no upload switch.
+   */
+  readonly canUpload: boolean | null
 }
 
-/** `isActive` needs user:manage; `cityIds` (the full set after the change) user:manage_cities. */
+/**
+ * `isActive` and `canUpload` need user:manage; `cityIds` (the full set after the change)
+ * user:manage_cities.
+ */
 export interface UserChange {
   readonly isActive?: boolean
   readonly cityIds?: readonly string[]
+  /** P-23: true gives the upload grant, false takes it away. */
+  readonly canUpload?: boolean
 }
 
 /** POST /admin/users/{id}/password (user:manage). Shown once; never stored or logged. */

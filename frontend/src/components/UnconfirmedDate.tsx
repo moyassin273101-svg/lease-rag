@@ -18,7 +18,7 @@ function Mark() {
  * text from a file name: it is isolated from the direction of the text around it, and it may
  * break anywhere (120 characters without a space are allowed).
  */
-export function ShowroomName({ contract }: { readonly contract: Contract }) {
+export function ShowroomName({ contract }: { readonly contract: Pick<Contract, 'showroomName' | 'unconfirmed'> }) {
   if (contract.showroomName === null) {
     return <>—</>
   }
@@ -30,7 +30,13 @@ export function ShowroomName({ contract }: { readonly contract: Contract }) {
   )
 }
 
-export function ContractDate({ contract, field }: { readonly contract: Contract; readonly field: UnconfirmedDate }) {
+export function ContractDate({
+  contract,
+  field,
+}: {
+  readonly contract: Pick<Contract, 'effectiveFrom' | 'effectiveTo' | 'unconfirmed'>
+  readonly field: UnconfirmedDate
+}) {
   const value = field === 'effective_from' ? contract.effectiveFrom : contract.effectiveTo
   return (
     <>

@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
-import { fetchContracts, type Contract } from '../api/contracts'
+import { CONTRACTS_Q_MAX, fetchContracts, type Contract } from '../api/contracts'
 import { formatNumber } from '../utils/format'
 import { STATUS_LABELS } from './contractStatus'
 import { ContractDate, ShowroomName } from './UnconfirmedDate'
 
-type LoadState = 'loading' | 'ready' | 'error' | 'limited'
+type LoadState = 'loading' | 'ready' | 'error' | 'limited' | 'invalid'
 
 interface ContractsListProps {
   onSessionEnded: () => void
@@ -25,17 +25,33 @@ function Period({ contract }: { readonly contract: Contract }) {
 
 /**
  * The contracts the server returns for this user. The list is whatever the server sends: this
- * component filters nothing and shows no total (rbac-authorization.md, section 7).
+ * component filters nothing and shows no total (rbac-authorization.md, section 7). The search
+ * (P-23) is the server's too: `q` is sent, and the rows that come back are shown.
  */
 export function ContractsList({ onSessionEnded }: ContractsListProps) {
   const [contracts, setContracts] = useState<Contract[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [state, setState] = useState<LoadState>('loading')
+  const searchId = useId()
+  const [text, setText] = useState('')
+  // The applied search: trimmed text, or null for the whole list.
+  const [applied, setApplied] = useState<{ readonly q: string | null }>({ q: null })
+  const filter = applied.q === null ? {} : { q: applied.q }
+
+  function search(event: SyntheticEvent) {
+    event.preventDefault()
+    const q = text.trim().slice(0, CONTRACTS_Q_MAX)
+    setContracts([])
+    setNextCursor(null)
+    setState('loading')
+    // A new object every time: the same text searched again reads the list again.
+    setApplied({ q: q === '' ? null : q })
+  }
 
   useEffect(() => {
     const controller = new AbortController()
     let active = true
-    void fetchContracts(null, controller.signal).then((result) => {
+    void fetchContracts(null, controller.signal, applied.q === null ? {} : { q: applied.q }).then((result) => {
       if (!active) {
         return
       }
@@ -46,21 +62,21 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
       } else if (result.kind === 'unauthorized') {
         onSessionEnded()
       } else {
-        setState(result.kind === 'limited' ? 'limited' : 'error')
+        setState(result.kind === 'limited' ? 'limited' : result.kind === 'invalid' ? 'invalid' : 'error')
       }
     })
     return () => {
       active = false
       controller.abort()
     }
-  }, [onSessionEnded])
+  }, [onSessionEnded, applied])
 
   async function loadMore() {
     if (nextCursor === null) {
       return
     }
     setState('loading')
-    const result = await fetchContracts(nextCursor)
+    const result = await fetchContracts(nextCursor, undefined, filter)
     if (result.kind === 'ok') {
       setContracts((shown) => [...shown, ...result.data.items])
       setNextCursor(result.data.nextCursor)
@@ -84,8 +100,27 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
       <p className="visually-hidden" role="status">
         {state === 'ready' ? `عدد العقود المعروضة: ${formatNumber(contracts.length)}` : ''}
       </p>
+      <form className="filters" role="search" onSubmit={search}>
+        <label className="field" htmlFor={searchId}>
+          <span>رقم العقد أو اسم المعرض</span>
+          <input
+            id={searchId}
+            className="form__input"
+            type="search"
+            autoComplete="off"
+            maxLength={CONTRACTS_Q_MAX}
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value.slice(0, CONTRACTS_Q_MAX))
+            }}
+          />
+        </label>
+        <button type="submit" className="button">
+          بحث في القائمة
+        </button>
+      </form>
       {state === 'ready' && contracts.length === 0 && (
-        <p className="muted">لا توجد عقود متاحة لك.</p>
+        <p className="muted">{applied.q === null ? 'لا توجد عقود متاحة لك.' : 'لا توجد عقود مطابقة.'}</p>
       )}
       {contracts.length > 0 && (
         <table className="table">
@@ -123,6 +158,11 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
       {state === 'limited' && (
         <p className="problem" role="alert">
           طلبات كثيرة. حاول مرة أخرى بعد قليل.
+        </p>
+      )}
+      {state === 'invalid' && (
+        <p className="problem" role="alert">
+          عبارة البحث غير صالحة.
         </p>
       )}
       {state === 'ready' && nextCursor !== null && (

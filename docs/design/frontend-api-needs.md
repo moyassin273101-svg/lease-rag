@@ -435,6 +435,41 @@ item of `GET /api/admin/users`, and the `PATCH` answer, gains `can_upload` (bool
 Decided (OPEN-31): the `administrator` role holds `contract:upload`, so an administrator can
 grant it; the rule has no exemption.
 
+### Used by the frontend (P-23)
+
+Built against the contract above while the backend is not built (`feat/frontend-p23-contracts-upload`);
+checked with stubbed answers only. Notes for the backend and the Architect:
+
+- **Admin table** (`/admin/contracts`, tab «كل العقود», last tab, shown with
+  `contract:read_details`): sends only the filters that are set and leaves the default sort
+  out (`limit=20` alone for the first page). Filters and order are applied with a button, not
+  per keystroke. The city filter is shown only to a caller who may read `GET /api/cities`
+  (`contract:assign_city` or `user:manage_cities`); it lists active cities only, so contracts
+  of an inactive city cannot be filtered by city. A row that breaks the documented shape
+  makes the whole answer an error. Actions are links: `pending` → `/admin/pending`, any other
+  state → `/admin/terms?contract=<id>`; the contract number links to the contract page when
+  `city` is not `null`.
+- **Reader list**: a search field sends `q` (trimmed, at most 80 characters); an empty search
+  sends no `q`. The page's own address never carries the text.
+- **Upload** (`/uploads`, menu item «رفع العقود», shown with `contract:upload`): the parts
+  are exactly `file`, `kind` and `city_id` or `contract_id`. The file part is always declared
+  `application/pdf` (some systems give a PDF no type); before sending, the client refuses an
+  empty file, one over 20 MB and one that does not begin with `%PDF-` (a convenience: the
+  server is the control). The target picker calls `GET /api/contracts?scope=upload_target&q=…`
+  only after a search with text. A user with no city is offered `version` and `renewal` only.
+- **Upload list**: one list request for everything shown (`limit` = the number shown, 20 to
+  100), never per file; polled only while an item is `queued` or `processing`: 2 s, 4 s, 8 s …
+  30 s, from 2 s again when a state changes, not while the tab is hidden, and never sooner
+  than `Retry-After` (read as whole seconds from 1 to 3600; anything else is ignored). A
+  failed poll shows nothing and the next one waits longer; a `403` removes the list and the
+  form. `GET /api/uploads/{id}` is not used. An unknown `state` or `reason_code` shows a
+  generic text, never the code.
+- **Upload grant**: the users screen shows `can_upload` and sends `{can_upload: true|false}`
+  alone; taking it away has a confirmation step. When the server does not send `can_upload`
+  (before P-23) no switch is offered.
+- **Not built yet:** the `field` codes of a `422` on the terms routes. It changes the same
+  lines as pull request 80 (page images), so it follows on this branch after that one merges.
+
 ### Used by the frontend (P-19F)
 
 The admin screens call these routes through `src/api/admin.ts`; the typed mock is used only by a

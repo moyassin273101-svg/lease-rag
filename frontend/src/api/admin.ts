@@ -165,7 +165,9 @@ export function parseAdminUser(value: unknown): AdminUser | null {
   }
   const cities = parseList(value['cities'], parseCity)
   const roles = parseStrings(value['roles'])
-  return cities === null || roles === null
+  // Absent on an API from before P-23; any other non-boolean is malformed.
+  const canUpload = value['can_upload'] ?? null
+  return cities === null || roles === null || !(canUpload === null || typeof canUpload === 'boolean')
     ? null
     : {
         id: value['id'],
@@ -173,6 +175,7 @@ export function parseAdminUser(value: unknown): AdminUser | null {
         isActive: value['is_active'],
         cities,
         roles,
+        canUpload,
       }
 }
 
@@ -254,6 +257,9 @@ export function userChangeBody(change: UserChange): Record<string, unknown> {
   }
   if (change.cityIds !== undefined) {
     body['city_ids'] = [...change.cityIds]
+  }
+  if (change.canUpload !== undefined) {
+    body['can_upload'] = change.canUpload
   }
   return body
 }

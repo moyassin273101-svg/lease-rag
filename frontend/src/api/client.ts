@@ -31,7 +31,7 @@ export function isString(value: unknown): value is string {
 // user, so support can find the log line; anything else in the response is never displayed.
 const SAFE_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
 
-async function requestIdOf(response: Response): Promise<string | undefined> {
+export async function requestIdOf(response: Response): Promise<string | undefined> {
   const header = response.headers.get('X-Request-ID')
   if (header !== null && SAFE_REQUEST_ID.test(header)) {
     return header
@@ -54,6 +54,8 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
   body?: unknown
   signal?: AbortSignal
+  /** Called with the headers of a successful answer (for `Retry-After` on a polled list). */
+  onHeaders?: (headers: Headers) => void
 }
 
 /** Calls the API and checks the shape of the answer. A body that does not parse is an error. */
@@ -113,6 +115,9 @@ export async function request<T>(
       }
     }
     const data = parse(body)
+    if (data !== null) {
+      options.onHeaders?.(response.headers)
+    }
     return data === null ? errorOf(await requestIdOf(response)) : { kind: 'ok', data }
   } catch {
     return { kind: 'error' }

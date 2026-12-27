@@ -166,17 +166,38 @@ function parsePage(body: unknown): ContractPage | null {
   return items === null ? null : { items, nextCursor: body['next_cursor'] }
 }
 
+/** The server's limit for `q`, after trimming (P-23). */
+export const CONTRACTS_Q_MAX = 80
+
+export interface ContractsFilter {
+  /**
+   * P-23: contract number or showroom name contains this text (trimmed, 1 to 80 characters).
+   * The one piece of typed text the contract puts in an address (Architect, 2026-12-24); the
+   * API's request log records the path without the query.
+   */
+  readonly q?: string
+  /** P-23: the target picker of an upload (needs contract:upload). */
+  readonly scope?: 'upload_target'
+}
+
 /**
  * One page of the contracts the server lets this user see. `cursor` is the opaque value the
- * server returned with the page before; nothing typed by the user goes into the address.
+ * server returned with the page before, valid only with the same filter.
  */
 export function fetchContracts(
   cursor: string | null,
   signal?: AbortSignal,
+  filter: ContractsFilter = {},
 ): Promise<ApiResult<ContractPage>> {
   const query = new URLSearchParams({ limit: String(PAGE_SIZE) })
   if (cursor !== null) {
     query.set('cursor', cursor)
+  }
+  if (filter.scope !== undefined) {
+    query.set('scope', filter.scope)
+  }
+  if (filter.q !== undefined) {
+    query.set('q', filter.q)
   }
   return request(`/contracts?${query.toString()}`, parsePage, signal ? { signal } : {})
 }
