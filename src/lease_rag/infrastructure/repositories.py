@@ -300,6 +300,21 @@ _LIST_CONTRACTS = (
     "                     AND NOT n.archived "
     "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
     "WHERE ($1::text IS NULL OR c.contract_number > $1) "
+    # P-23 (0036). $6, the text looked for: the contract number or the showroom name shown
+    # contains it, both sides folded by authz.fold_search; position() takes it as plain text
+    # (no pattern characters); a text that folds to nothing matches nothing.
+    "AND ($6::text IS NULL OR (authz.fold_search($6) <> '' AND ("
+    "  position(authz.fold_search($6) IN authz.fold_search(c.contract_number)) > 0 "
+    "  OR position(authz.fold_search($6) IN authz.fold_search("
+    "       COALESCE(c.showroom_name, (SELECT sd.showroom_suggested "
+    "         FROM app.contract_documents sd "
+    "         WHERE sd.contract_id = c.id AND sd.is_current)))) > 0))) "
+    # $7, the target list of an upload (OPEN-31): number confirmed, not archived, and in one of
+    # the caller's own cities unless the caller also assigns cities ($4). contract:read_all
+    # widens nothing here.
+    "AND (NOT $7::boolean OR (c.number_confirmed_at IS NOT NULL AND NOT c.archived "
+    "     AND ($4::boolean OR c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                       WHERE uc.user_id = $3)))) "
     "ORDER BY c.contract_number LIMIT $2"
 )
 # newer_version_pending: a version with a higher number than the contract's current one exists
@@ -472,10 +487,25 @@ async def _audit_read_all(
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, ids, operation)
 
 
+async def audit_read_all(tx: UserTransaction, contract_ids: list[UUID], operation: str) -> None:
+    """One audit row per contract that the caller read only through contract:read_all."""
+    if contract_ids:
+        await tx.execute(_AUDIT_READ_ALL, tx.user_id, contract_ids, operation)
+
+
 async def list_contracts(
-    tx: UserTransaction, principal: Principal, after_number: str | None, limit: int
+    tx: UserTransaction,
+    principal: Principal,
+    after_number: str | None,
+    limit: int,
+    *,
+    query: str | None = None,
+    upload_target: bool = False,
 ) -> list[ContractRow]:
     """Contracts visible to the current user, by contract number, after the given one.
+
+    ``query`` narrows them to a contract number or showroom name that contains it;
+    ``upload_target`` to the contracts the caller may add a version or a renewal to.
 
     Writes no audit row: the caller passes the page it actually returns to ``audit_listed``
     (a look-ahead row used for the cursor is not a read).
@@ -487,6 +517,8 @@ async def list_contracts(
         tx.user_id,
         Permission.CONTRACT_ASSIGN_CITY in principal.permissions,
         Permission.CONTRACT_ARCHIVE in principal.permissions,
+        query,
+        upload_target,
     )
     return [_contract(row) for row in rows]
 

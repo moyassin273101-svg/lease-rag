@@ -16,7 +16,10 @@ permissions, never by a role name (role names in the user list are display data)
 import base64
 import binascii
 import datetime
-from decimal import Decimal
+import hashlib
+import json
+import re
+from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
 from typing import Annotated, Any, Final, Literal, Self
 from uuid import UUID
@@ -32,13 +35,16 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
+from lease_rag.api.contracts import RenewedByOut, SearchText, search_text
 from lease_rag.api.deps import RequestContext, require_any_permission, require_permission
-from lease_rag.api.errors import error_body, error_response
+from lease_rag.api.errors import error_body, error_response, field_coded
 from lease_rag.api.me import CityOut
 from lease_rag.domain.permissions import Permission
 from lease_rag.domain.showroom import showroom_from_file_name
 from lease_rag.infrastructure import admin_repository as store
+from lease_rag.infrastructure import contract_table as table
 from lease_rag.infrastructure.repositories import CityRow, set_password
 from lease_rag.services import passwords
 from lease_rag.services.auth import SessionService
@@ -92,6 +98,7 @@ _Name = Annotated[
 ]
 _ASSIGN = Depends(require_permission(Permission.CONTRACT_ASSIGN_CITY), scope="function")
 _TERMS = Depends(require_permission(Permission.CONTRACT_CONFIRM_TERMS), scope="function")
+_DETAILS = Depends(require_permission(Permission.CONTRACT_READ_DETAILS), scope="function")
 _REPROCESS = Depends(require_permission(Permission.CONTRACT_REPROCESS), scope="function")
 _CITIES = Depends(require_permission(Permission.CITY_MANAGE), scope="function")
 _USER_MANAGE = Depends(require_permission(Permission.USER_MANAGE), scope="function")
@@ -144,6 +151,12 @@ _MIN_YEAR: Final = 1950
 _MAX_YEAR: Final = 2100
 
 
+def _rule(field: str, message: str) -> PydanticCustomError:
+    """A refused rule over several values, with the field the screen marks. The type stays
+    ``value_error``, as for a plain ``ValueError``; the message is never sent."""
+    return PydanticCustomError("value_error", message, {"field": field})
+
+
 class TermsIn(BaseModel):
     """The terms an administrator confirms (P-21, OPEN-26). An end date or a rent is either
     given or explicitly marked as not stated in the contract: never silently empty."""
@@ -176,16 +189,17 @@ class TermsIn(BaseModel):
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
+        # Each rule names the field it is about (P-23): the 422 carries it as ``field``.
         if not _MIN_YEAR <= self.start_date.year <= _MAX_YEAR:
-            raise ValueError("start date out of range")
+            raise _rule("start_date", "start date out of range")
         if self.end_date is not None and (
             self.end_date < self.start_date or self.end_date.year > _MAX_YEAR
         ):
-            raise ValueError("end date out of range")
+            raise _rule("end_date", "end date out of range")
         if (self.end_date is None) != self.end_not_stated:
-            raise ValueError("an end date or its mark, not both")
+            raise _rule("end_date", "an end date or its mark, not both")
         if (self.annual_rent is None) != self.rent_not_stated:
-            raise ValueError("a rent or its mark, not both")
+            raise _rule("annual_rent", "a rent or its mark, not both")
         return self
 
     def row(self) -> store.Terms:
@@ -389,6 +403,8 @@ class AdminUserOut(BaseModel):
     cities: list[CityOut]
     # Display data. Access is decided by permissions.
     roles: list[str]
+    # Holds the uploader role (P-23): what ``can_upload`` of the PATCH gives and takes.
+    can_upload: bool
 
 
 class AdminUserListOut(BaseModel):
@@ -401,10 +417,12 @@ class UserPatchIn(BaseModel):
     is_active: StrictBool | None = None
     # The full set of the user's cities after the change.
     city_ids: list[UUID] | None = Field(default=None, max_length=MAX_USER_CITIES)
+    # P-23: true gives the uploader role, false takes it away (needs user:manage).
+    can_upload: StrictBool | None = None
 
     @model_validator(mode="after")
     def _changes_something(self) -> "UserPatchIn":
-        if self.is_active is None and self.city_ids is None:
+        if self.is_active is None and self.city_ids is None and self.can_upload is None:
             raise ValueError("no field given")
         return self
 
@@ -439,14 +457,35 @@ def _uuid(value: str) -> UUID | None:
         return None
 
 
-def _refusal(result: str) -> JSONResponse | None:
-    """The response for an ``authz`` answer other than ``ok``. The reason itself is not sent."""
+# P-23: the field a refused terms request is about, for the two routes whose 422 carries
+# ``field``. A reason that names no single value is about the terms as a whole.
+_REASON_FIELDS: Final = {
+    "reason_required": "reason",
+    "invalid_rent": "annual_rent",
+    "invalid_showroom": "showroom_name",
+}
+
+
+def _refusal(result: str, *, fields: bool = False) -> JSONResponse | None:
+    """The response for an ``authz`` answer other than ``ok``. The reason itself is not sent;
+    with ``fields`` a 422 names the field it is about (a closed list, never the input)."""
     if result == "ok":
         return None
     kind, _, reason = result.partition(":")
-    if kind == "denied" or reason == "self":
+    # exceeds_actor: the actor would give a permission the actor does not hold.
+    if kind == "denied" or reason in {"self", "exceeds_actor"}:
         return error_response(HTTPStatus.FORBIDDEN)
     if reason in _INVALID:
+        if fields:
+            status = HTTPStatus.UNPROCESSABLE_ENTITY
+            return JSONResponse(
+                error_body(
+                    status.name.lower(),
+                    status.phrase,
+                    [{"field": _REASON_FIELDS.get(reason, "terms")}],
+                ),
+                status_code=status,
+            )
         return error_response(HTTPStatus.UNPROCESSABLE_ENTITY)
     if reason == "no_page_images":
         # F-141 (0035): the current document has no picture of every page, so nothing can be
@@ -481,6 +520,7 @@ def _admin_user(row: store.AdminUserRow, cities: dict[UUID, CityRow]) -> AdminUs
         is_active=row.is_active,
         cities=[_city(city) for city in held],
         roles=list(row.roles),
+        can_upload=row.can_upload,
     )
 
 
@@ -529,6 +569,7 @@ async def list_pending_contracts(
     status_code=HTTPStatus.NO_CONTENT,
     response_model=None,
 )
+@field_coded
 async def confirm_pending_contract(
     contract_id: str, body: ConfirmIn, context: Annotated[RequestContext, _ASSIGN]
 ) -> Response:
@@ -551,7 +592,7 @@ async def confirm_pending_contract(
             body.terms.row(),
             body.terms_version,
         )
-    return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
+    return _refusal(result, fields=True) or Response(status_code=HTTPStatus.NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------- page images
@@ -669,6 +710,7 @@ async def get_contract_terms(
     status_code=HTTPStatus.NO_CONTENT,
     response_model=None,
 )
+@field_coded
 async def confirm_contract_terms(
     contract_id: str, body: TermsUpdateIn, context: Annotated[RequestContext, _TERMS]
 ) -> Response:
@@ -680,7 +722,219 @@ async def confirm_contract_terms(
     result = await store.confirm_terms(
         context.tx, parsed, body.terms.row(), body.reason, body.version
     )
-    return _refusal(result) or Response(status_code=HTTPStatus.NO_CONTENT)
+    return _refusal(result, fields=True) or Response(status_code=HTTPStatus.NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------- contracts table
+class PersonOut(BaseModel):
+    id: UUID
+    display_name: str
+
+
+class AdminContractOut(BaseModel):
+    """One row of the admin contracts table (P-23). An allow-list: no source path, no file
+    name, no renewal target, nothing of the document's text but the two readings named below."""
+
+    id: UUID
+    # Provisional ("DOC-…") while ``confirmation`` is "pending".
+    contract_number: str
+    showroom_name: str | None
+    unconfirmed: list[Literal["effective_from", "effective_to", "showroom_name"]]
+    # Null while the contract waits for its city.
+    city: CityOut | None
+    status: Literal["active", "expired", "renewed"]
+    renewed_by: RenewedByOut | None
+    effective_from: datetime.date | None
+    effective_to: datetime.date | None
+    # Confirmed values only.
+    start_hijri: str | None
+    end_hijri: str | None
+    annual_rent: float | None
+    end_not_stated: bool
+    rent_not_stated: bool
+    # As read from the current version; no person confirmed them.
+    lessee_name: str | None
+    unit_number: str | None
+    confirmation: Literal["pending", "terms_unconfirmed", "needs_review", "confirmed"]
+    number_confirmed_at: datetime.datetime | None
+    terms_confirmed_at: datetime.datetime | None
+    number_confirmed_by: PersonOut | None
+    terms_confirmed_by: PersonOut | None
+    # The current document version; 0 while none is processed.
+    version: int
+    version_count: int
+    newer_version_pending: bool
+    page_count: int
+    archived: bool
+    created_at: datetime.datetime
+
+
+class AdminContractListOut(BaseModel):
+    items: list[AdminContractOut]
+    next_cursor: str | None
+    # The contracts that match the filters and that the caller can read, on every page.
+    total: int
+
+
+_TABLE_PARAMETERS: Final = frozenset(
+    {"limit", "cursor", "city_id", "status", "confirmation", "q", "sort"}
+)
+_MAX_TABLE_CURSOR_LENGTH: Final = 512
+_TableCursor = Annotated[
+    str | None, Query(max_length=_MAX_TABLE_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")
+]
+_TableSort = Literal[
+    "contract_number",
+    "-contract_number",
+    "effective_to",
+    "-effective_to",
+    "annual_rent",
+    "-annual_rent",
+    "created_at",
+    "-created_at",
+]
+_RENT_KEY: Final = re.compile(r"[0-9]{1,12}(\.[0-9]{1,2})?")
+
+
+def _table_fingerprint(*parts: str | None) -> str:
+    """What a cursor of the table is bound to: the order and every filter. Not a secret and
+    not a protection: a changed cursor only moves the caller inside their own rows."""
+    text = json.dumps(parts, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _encode_table_cursor(fingerprint: str, value: table.SortKey, row_id: UUID) -> str:
+    if value is None:
+        key = None
+    elif isinstance(value, datetime.date):  # a date-time too
+        key = value.isoformat()
+    else:
+        key = str(value)
+    raw = json.dumps([fingerprint, key, str(row_id)], ensure_ascii=False)
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def _decode_table_cursor(
+    cursor: str, fingerprint: str, sql_type: str
+) -> tuple[table.SortKey, UUID]:
+    """The position to continue after. A cursor of another order or filter, and anything
+    malformed, is a validation error; the sort value is parsed here, never by the database."""
+    try:
+        parts = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8"))
+        if not isinstance(parts, list) or len(parts) != 3 or parts[0] != fingerprint:
+            raise ValueError("not a cursor of this request")
+        key, row_id = parts[1], UUID(parts[2])
+        if key is None:
+            return None, row_id
+        if not isinstance(key, str) or len(key) > 64 or not key.isprintable():
+            raise ValueError("not a sort value")
+        if sql_type == "date":
+            return datetime.date.fromisoformat(key), row_id
+        if sql_type == "numeric":
+            if _RENT_KEY.fullmatch(key) is None:
+                raise ValueError("not an amount")
+            return Decimal(key), row_id
+        if sql_type == "timestamptz":
+            moment = datetime.datetime.fromisoformat(key)
+            if moment.tzinfo is None:
+                raise ValueError("no time zone")
+            return moment.astimezone(datetime.UTC), row_id
+        return key, row_id
+    except (ValueError, TypeError, AttributeError, OverflowError, InvalidOperation) as error:
+        raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY) from error
+
+
+@router.get("/admin/contracts")
+async def list_contract_table(
+    request: Request,
+    context: Annotated[RequestContext, _DETAILS],
+    limit: _Limit = DEFAULT_PAGE_SIZE,
+    cursor: _TableCursor = None,
+    city_id: UUID | None = None,
+    status: Literal["active", "expired", "renewed"] | None = None,
+    confirmation: Literal["pending", "terms_unconfirmed", "needs_review", "confirmed"]
+    | None = None,
+    q: SearchText = None,
+    sort: _TableSort = "contract_number",
+) -> AdminContractListOut:
+    """The full contracts table: the contracts the caller can read (RLS decides), the waiting
+    ones included, filtered, ordered and counted. The permission opens the table, not a row."""
+    if not _TABLE_PARAMETERS.issuperset(request.query_params.keys()):
+        raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY)
+    text = search_text(q)
+    name = sort.removeprefix("-")
+    fingerprint = _table_fingerprint(
+        sort, None if city_id is None else str(city_id), status, confirmation, text
+    )
+    after = (
+        None if cursor is None else _decode_table_cursor(cursor, fingerprint, table.SORTS[name][1])
+    )
+    total, rows = await table.contract_table(
+        context.tx,
+        context.principal,
+        sort=name,
+        descending=sort.startswith("-"),
+        city_id=city_id,
+        status=status,
+        confirmation=confirmation,
+        query=text,
+        after=after,
+        limit=limit + 1,
+    )
+    page = rows[:limit]
+    # Only the returned page counts as read (OPEN-16); the look-ahead row is not returned.
+    await table.audit_table(context.tx, page)
+    people = await table.confirmers(context.tx, [row.id for row in page])
+    items = []
+    for row in page:
+        number_by, terms_by = people.get(row.id, (None, None))
+        items.append(
+            AdminContractOut(
+                id=row.id,
+                contract_number=row.contract_number,
+                showroom_name=row.showroom_name,
+                unconfirmed=list(row.unconfirmed),
+                city=None if row.city is None else _city(row.city),
+                status=row.status,
+                renewed_by=None
+                if row.renewed_by is None
+                else RenewedByOut(
+                    contract_id=row.renewed_by.contract_id,
+                    contract_number=row.renewed_by.contract_number,
+                ),
+                effective_from=row.effective_from,
+                effective_to=row.effective_to,
+                start_hijri=row.start_hijri,
+                end_hijri=row.end_hijri,
+                annual_rent=None if row.annual_rent is None else float(row.annual_rent),
+                end_not_stated=row.end_not_stated,
+                rent_not_stated=row.rent_not_stated,
+                lessee_name=row.lessee_name,
+                unit_number=row.unit_number,
+                confirmation=row.confirmation,
+                number_confirmed_at=row.number_confirmed_at,
+                terms_confirmed_at=row.terms_confirmed_at,
+                number_confirmed_by=None
+                if number_by is None
+                else PersonOut(id=number_by.id, display_name=number_by.display_name),
+                terms_confirmed_by=None
+                if terms_by is None
+                else PersonOut(id=terms_by.id, display_name=terms_by.display_name),
+                version=row.version,
+                version_count=row.version_count,
+                newer_version_pending=row.newer_version_pending,
+                page_count=row.page_count,
+                archived=row.archived,
+                created_at=row.created_at,
+            )
+        )
+    return AdminContractListOut(
+        items=items,
+        next_cursor=_encode_table_cursor(fingerprint, page[-1].sort_value, page[-1].id)
+        if len(rows) > limit
+        else None,
+        total=total,
+    )
 
 
 @router.get("/admin/needs-attention")
@@ -777,12 +1031,15 @@ async def list_users(context: Annotated[RequestContext, _USERS]) -> AdminUserLis
 async def update_user(
     user_id: str, body: UserPatchIn, context: Annotated[RequestContext, _USERS]
 ) -> Any:
-    """Switch another person on or off (``user:manage``) or set their cities
-    (``user:manage_cities``). The function checks the permission of each given field."""
+    """Switch another person on or off, give or take the right to upload (``user:manage``),
+    or set their cities (``user:manage_cities``). The function checks the permission of each
+    given field, and everything before it changes anything."""
     parsed = _uuid(user_id)
     if parsed is None:
         raise HTTPException(HTTPStatus.NOT_FOUND)
-    refused = _refusal(await store.update_user(context.tx, parsed, body.is_active, body.city_ids))
+    refused = _refusal(
+        await store.update_user(context.tx, parsed, body.is_active, body.city_ids, body.can_upload)
+    )
     if refused is not None:
         return refused
     cities = await store.city_catalogue(context.tx)

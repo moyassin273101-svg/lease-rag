@@ -203,7 +203,7 @@ def test_t11_a_database_error_gives_the_generic_body(
     capsys: pytest.CaptureFixture[str], make_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def failing(
-        tx: UserTransaction, principal: object, after: str | None, limit: int
+        tx: UserTransaction, principal: object, after: str | None, limit: int, **_: object
     ) -> list[object]:
         # A real error from the real database: the runtime role may not read this table.
         await tx.fetch("SELECT token_hash FROM app.sessions")

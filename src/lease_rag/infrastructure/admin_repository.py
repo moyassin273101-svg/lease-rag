@@ -130,6 +130,8 @@ class AdminUserRow:
     is_active: bool
     city_ids: tuple[UUID, ...]
     roles: tuple[str, ...]
+    # Holds the contract_uploader role (0036): what `can_upload` gives and takes.
+    can_upload: bool = False
 
 
 # Contracts waiting in the reserved city, oldest first. The suggestion is the newest stored one;
@@ -649,7 +651,9 @@ async def city_catalogue(tx: UserTransaction) -> dict[UUID, CityRow]:
 async def list_users(tx: UserTransaction) -> list[AdminUserRow]:
     """The people who can sign in. Service principals are not listed."""
     rows = await tx.fetch(
-        "SELECT id, display_name, is_active, city_ids, roles FROM authz.list_users()"
+        "SELECT u.id, u.display_name, u.is_active, u.city_ids, u.roles, "
+        "       (u.id IN (SELECT authz.list_uploaders())) AS can_upload "
+        "FROM authz.list_users() u"
     )
     return [
         AdminUserRow(
@@ -658,15 +662,26 @@ async def list_users(tx: UserTransaction) -> list[AdminUserRow]:
             bool(row["is_active"]),
             tuple(row["city_ids"]),
             tuple(row["roles"]),
+            bool(row["can_upload"]),
         )
         for row in rows
     ]
 
 
 async def update_user(
-    tx: UserTransaction, user_id: UUID, is_active: bool | None, city_ids: list[UUID] | None
+    tx: UserTransaction,
+    user_id: UUID,
+    is_active: bool | None,
+    city_ids: list[UUID] | None,
+    can_upload: bool | None = None,
 ) -> str:
+    """``None`` leaves a value as it is. ``can_upload`` gives or takes the uploader role
+    (0036); the function checks everything before it changes anything."""
     result: str = await tx.fetchval(
-        "SELECT authz.update_user($1, $2, $3::uuid[])", user_id, is_active, city_ids
+        "SELECT authz.update_user($1, $2, $3::uuid[], $4)",
+        user_id,
+        is_active,
+        city_ids,
+        can_upload,
     )
     return result

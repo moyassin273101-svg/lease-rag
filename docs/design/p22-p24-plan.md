@@ -380,6 +380,25 @@ A, queue, confirmation, visible to the city's readers. Catalog tests.
 
 ---
 
+### As built, part 1 (PR `feat/p23-admin-contracts`, migration 0036)
+
+- Migration `0036_contract_details_upload_right.sql`, additive: permissions
+  `contract:read_details` and `contract:upload`; role `contract_uploader`
+  (`00000000-0000-0000-0001-000000000005`, `contract:upload` only); the `administrator` role
+  holds both; functions `authz.fold_search`, `authz.contract_confirmers`,
+  `authz.list_uploaders` and `authz.update_user` with `can_upload`. No table, no policy, no
+  index, no change to a grant on a table.
+- `GET /api/admin/contracts` reads under RLS; the permission adds no row. Filters, the four
+  orders in both directions (empty values last, ties by contract ID), a cursor bound to the
+  order and the filters, and `total`. A row read only through `contract:read_all` is audited
+  (`contract.read`, `read_all`, operation `table`), for the returned page only.
+- `q` is compared with `position()` over `authz.fold_search` on both sides. No index: at
+  about 1,000 contracts the list is a sequential scan of one small table (db-indexing: no
+  index without a measured need). To be measured again if the number of contracts grows.
+- `scope=upload_target` on `GET /api/contracts`; `can_upload` on `PATCH /api/admin/users/{id}`
+  and in the user list; the field code on the `422` of the two terms routes.
+- Not in this part: `app.uploads`, the upload routes, the quarantine, the limits, ClamAV.
+
 ## P-24 — Chat archive
 
 ### Requirement

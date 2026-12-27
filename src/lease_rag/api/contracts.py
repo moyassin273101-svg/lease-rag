@@ -23,14 +23,17 @@ from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from lease_rag.api.deps import RequestContext, require_permission
+from lease_rag.api.errors import error_response
 from lease_rag.api.me import CityOut
 from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure.admin_repository import list_versions
 from lease_rag.infrastructure.repositories import (
     ContractRow,
+    audit,
     audit_listed,
     get_contract,
     list_contracts,
@@ -43,6 +46,24 @@ MAX_PAGE_SIZE: Final = 100
 DEFAULT_PAGE_SIZE: Final = 20
 _MAX_CURSOR_LENGTH: Final = 128
 _MAX_PAGE_NUMBER: Final = 100
+# P-23: the text looked for in a contract list, 1 to 80 characters after trimming. The raw
+# value may be longer by its surrounding spaces only.
+MAX_SEARCH_TEXT: Final = 80
+SearchText = Annotated[str | None, Query(max_length=4 * MAX_SEARCH_TEXT)]
+
+
+def search_text(q: str | None) -> str | None:
+    """The trimmed text to look for, or None when none was given. Empty, longer than 80
+    characters, or with a control character: a validation error. The folding (letter forms,
+    diacritics, case) is done by the database on both sides; the text is never sent back."""
+    if q is None:
+        return None
+    text = q.strip()
+    if not 1 <= len(text) <= MAX_SEARCH_TEXT or any(
+        ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text
+    ):
+        raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY)
+    return text
 
 
 class RenewedByOut(BaseModel):
@@ -133,7 +154,7 @@ def _contract(row: ContractRow) -> ContractOut:
     )
 
 
-@router.get("")
+@router.get("", response_model=ContractListOut)
 async def list_visible_contracts(
     context: Annotated[
         RequestContext, Depends(require_permission(Permission.CONTRACT_READ), scope="function")
@@ -142,10 +163,30 @@ async def list_visible_contracts(
     cursor: Annotated[
         str | None, Query(max_length=_MAX_CURSOR_LENGTH, pattern=r"^[A-Za-z0-9_=-]+$")
     ] = None,
-) -> ContractListOut:
-    """One page of the caller's contracts, ordered by contract number. No total is returned."""
+    q: SearchText = None,
+    scope: Literal["upload_target"] | None = None,
+) -> ContractListOut | JSONResponse:
+    """One page of the caller's contracts, ordered by contract number. No total is returned.
+
+    ``q`` narrows the list to a contract number or showroom name that contains it.
+    ``scope=upload_target`` (P-23, OPEN-31) is the target list of a new version or a renewal:
+    it needs ``contract:upload`` as well, and gives only contracts with a confirmed number
+    that are not archived, in the caller's own cities unless the caller also holds
+    ``contract:assign_city``. ``contract:read_all`` widens nothing there."""
+    text = search_text(q)
+    if scope is not None and Permission.CONTRACT_UPLOAD not in context.principal.permissions:
+        # Returned, not raised: the audit row is committed with the request's transaction.
+        await audit(context.tx, "request.denied", "denied", "permission")
+        return error_response(HTTPStatus.FORBIDDEN)
     after = None if cursor is None else _decode_cursor(cursor)
-    rows = await list_contracts(context.tx, context.principal, after, limit + 1)
+    rows = await list_contracts(
+        context.tx,
+        context.principal,
+        after,
+        limit + 1,
+        query=text,
+        upload_target=scope is not None,
+    )
     page = rows[:limit]
     # Only the returned page counts as read (OPEN-16); the look-ahead row is not returned.
     await audit_listed(context.tx, page)
