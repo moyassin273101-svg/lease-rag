@@ -1,7 +1,7 @@
 // Shared pieces of contract terms (P-21, F-139): the form fields, their checks, and the contract
 // page beside them. Used by the terms screen (a contract whose number is confirmed) and by the
 // pending city queue (the first confirmation: city, number and terms in one request).
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { isHijriDate, isIsoDate, termsBody } from '../../api/admin'
 import {
@@ -72,6 +72,49 @@ export function draftFrom(terms: ContractTerms): Draft {
     showroom: showroomStart(terms.showroom),
     reason: '',
   }
+}
+
+// The field codes of a 422 on the two terms routes (frontend-api-needs.md, P-23), each with the
+// form field its message stands beside. `end_not_stated` and `rent_not_stated` are the marks of
+// the end date and the rent. A message names the field only: what was typed is never repeated.
+const SERVER_FIELDS: Readonly<Record<string, readonly [keyof DraftErrors, string]>> = {
+  start_date: ['start', 'رفض الخادم تاريخ البداية. تحقق من صيغته ومن أنه تاريخ صحيح.'],
+  end_date: ['end', 'رفض الخادم تاريخ النهاية. تحقق من صيغته ومن أنه لا يسبق تاريخ البداية.'],
+  end_not_stated: ['end', `رفض الخادم تاريخ النهاية: أدخل تاريخًا أو اختر «${NOT_STATED}»، لا الاثنين معًا.`],
+  annual_rent: ['rent', 'رفض الخادم الأجرة السنوية. تحقق من أنها رقم موجب بمنزلتين عشريتين على الأكثر.'],
+  rent_not_stated: ['rent', `رفض الخادم الأجرة السنوية: أدخل مبلغًا أو اختر «${NOT_STATED}»، لا الاثنين معًا.`],
+  start_hijri: ['startHijri', 'رفض الخادم تاريخ البداية الهجري. تحقق من صيغته أو اتركه فارغًا.'],
+  end_hijri: ['endHijri', 'رفض الخادم تاريخ النهاية الهجري. تحقق من صيغته أو اتركه فارغًا.'],
+  showroom_name: ['showroom', 'رفض الخادم اسم المعرض. تحقق من طوله ومن خلوّه من الأحرف غير المسموحة.'],
+  reason: ['reason', 'تغيير قيمة مؤكدة يحتاج سببًا. اكتب سبب التعديل ثم احفظ من جديد.'],
+}
+
+/**
+ * The messages for the field codes of a 422, each beside its field. `shown` says which optional
+ * fields the form shows: a code whose field is not on the screen goes to `rest`, with every code
+ * that is not a terms field (`version`, `terms`, the city queue's own fields, an unknown code),
+ * so the caller can fall back to its general message and nothing is refused silently.
+ */
+export function serverFieldErrors(
+  fields: readonly string[] | undefined,
+  shown: { readonly showroom: boolean; readonly reason: boolean },
+): { errors: DraftErrors; rest: readonly string[] } {
+  const errors: DraftErrors = {}
+  const rest: string[] = []
+  for (const code of fields ?? []) {
+    const known = Object.hasOwn(SERVER_FIELDS, code) ? SERVER_FIELDS[code] : undefined
+    if (
+      known === undefined ||
+      (known[0] === 'showroom' && !shown.showroom) ||
+      (known[0] === 'reason' && !shown.reason)
+    ) {
+      rest.push(code)
+    } else {
+      // The first code of a field keeps its message (the value before its «not stated» mark).
+      errors[known[0]] ??= known[1]
+    }
+  }
+  return { errors, rest }
 }
 
 /** Same dates and rent; the showroom name is left out: changing it alone needs no reason (P-22). */
@@ -188,7 +231,8 @@ export interface PagePanelProps {
 
 type Shown =
   | { readonly page: number; readonly url: string }
-  | { readonly page: number; readonly problem: string }
+  /** `retry`: the load failed or was limited. A missing picture (404) offers none. */
+  | { readonly page: number; readonly problem: string; readonly retry: boolean }
 
 /**
  * The picture of the contract page beside the values (F-141). Only the page shown is fetched;
@@ -198,6 +242,9 @@ type Shown =
 export function PagePanel({ port, contractId, page, onPage, pageCount, onSessionEnded }: PagePanelProps) {
   const [shown, setShown] = useState<Shown | null>(null)
   const [zoom, setZoom] = useState(0)
+  // Counts the retries: a new value asks for the same page again.
+  const [attempt, setAttempt] = useState(0)
+  const viewRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -218,8 +265,9 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
             result.kind === 'notFound'
               ? NO_PAGE_IMAGE
               : result.kind === 'limited'
-                ? 'طلبات كثيرة، انتظر قليلًا ثم انتقل إلى الصفحة من جديد.'
+                ? 'طلبات كثيرة، انتظر قليلًا ثم أعد المحاولة.'
                 : 'تعذّر تحميل صورة الصفحة.',
+          retry: result.kind !== 'notFound',
         })
       }
     })
@@ -232,7 +280,7 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
       // back to the same page (1, 2, then 1 before 2 arrived) must wait for the new answer.
       setShown(null)
     }
-  }, [port, contractId, page, onSessionEnded])
+  }, [port, contractId, page, attempt, onSessionEnded])
 
   const current = shown?.page === page ? shown : null
   const last = pageCount !== null && page >= pageCount
@@ -288,7 +336,7 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
         <span className="muted">{formatNumber(Math.round(scale * 100))}٪</span>
       </div>
       {/* Focusable: a zoomed picture scrolls, and a keyboard user scrolls it with the arrows. */}
-      <div className="terms__page-view" role="region" aria-label="عرض الصفحة" tabIndex={0}>
+      <div ref={viewRef} className="terms__page-view" role="region" aria-label="عرض الصفحة" tabIndex={0}>
         {current === null && (
           <p className="muted" role="status">
             جارٍ تحميل صورة الصفحة…
@@ -302,9 +350,24 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
           />
         )}
         {current !== null && 'problem' in current && (
-          <p className="notice" role="status">
-            {current.problem}
-          </p>
+          <>
+            <p className="notice" role="status">
+              {current.problem}
+            </p>
+            {current.retry && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  // The button leaves with the message: focus stays in the panel, on the view.
+                  viewRef.current?.focus()
+                  setAttempt((count) => count + 1)
+                }}
+              >
+                إعادة المحاولة
+              </button>
+            )}
+          </>
         )}
       </div>
     </aside>

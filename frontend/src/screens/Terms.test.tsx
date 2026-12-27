@@ -425,6 +425,139 @@ describe('terms editor', () => {
   })
 })
 
+describe('field codes of a 422 (P-23)', () => {
+  const refusal = (...details: unknown[]) =>
+    json({ error: { code: 'validation_error', message: 'SECRET-DETAIL', details } }, 422)
+
+  it('puts each message beside its field and never repeats the input or the server text', async () => {
+    stubApi(
+      routes({
+        [PUT]: refusal(
+          { field: 'start_date', loc: ['body', 'terms', 'start_date'], type: 'date_parsing', input: 'SECRET-INPUT' },
+          { field: 'annual_rent' },
+          { field: 'end_hijri' },
+        ),
+      }),
+    )
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('رفض الخادم بعض القيم. راجع الحقول المشار إليها.')
+    const start = screen.getByLabelText('تاريخ البداية (ميلادي)')
+    expect(start).toHaveAttribute('aria-invalid', 'true')
+    expect(start).toHaveAccessibleDescription(/رفض الخادم تاريخ البداية/)
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveAccessibleDescription(/رفض الخادم الأجرة السنوية/)
+    expect(screen.getByLabelText('تاريخ النهاية (هجري، اختياري)')).toHaveAccessibleDescription(
+      /رفض الخادم تاريخ النهاية الهجري/,
+    )
+    // A field the server did not name stays clean.
+    expect(screen.getByLabelText('تاريخ النهاية (ميلادي)')).toHaveAttribute('aria-invalid', 'false')
+    expect(document.body).not.toHaveTextContent(/SECRET|date_parsing|start_date/)
+  })
+
+  it('the marks «غير مذكور في العقد» report beside the end date and the rent', async () => {
+    stubApi(routes({ [PUT]: refusal({ field: 'end_not_stated' }, { field: 'rent_not_stated' }) }))
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    await screen.findByRole('alert')
+    expect(screen.getByLabelText('تاريخ النهاية (ميلادي)')).toHaveAccessibleDescription(/رفض الخادم تاريخ النهاية/)
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveAccessibleDescription(/رفض الخادم الأجرة السنوية/)
+  })
+
+  it('`reason` says a changed value needs a reason, beside the reason field', async () => {
+    stubApi(routes({ [PUT_REVIEW]: refusal({ field: 'reason' }) }))
+    await openContract('SYN-5002')
+    fireEvent.click(screen.getByRole('button', { name: 'حفظ' }))
+    await screen.findByRole('alert')
+    const reason = screen.getByLabelText(/سبب التعديل/)
+    expect(reason).toHaveAttribute('aria-invalid', 'true')
+    expect(reason).toHaveAccessibleDescription(/تغيير قيمة مؤكدة يحتاج سببًا/)
+  })
+
+  it.each([
+    ['version', [{ field: 'version' }]],
+    ['the object as a whole', [{ field: 'terms' }]],
+    ['a code outside the list', [{ field: 'something_new' }]],
+    ['a field that is not a code', [{ field: 'Start Date <b>' }, { field: 7 }, 'start_date']],
+    ['a field this form does not show', [{ field: 'reason' }, { field: 'showroom_name' }]],
+    ['a known field beside one with no place', [{ field: 'start_date' }, { field: 'terms' }]],
+    ['no details', []],
+  ])('keeps the general message for %s', async (_name, details) => {
+    stubApi(routes({ [PUT]: refusal(...details) }))
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/رفض الخادم القيم: تحقق من الحقول/)
+    expect(document.body).not.toHaveTextContent(/something_new|Start Date|SECRET/)
+  })
+
+  it('a field message is gone once the next save is accepted', async () => {
+    let puts = 0
+    stubApi(
+      routes({
+        [PUT]: () => {
+          puts += 1
+          return puts === 1 ? refusal({ field: 'start_date' })() : new Response(null, { status: 204 })
+        },
+      }),
+    )
+    await openContract('SYN-5001')
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    await screen.findByText(/رفض الخادم تاريخ البداية/)
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الشروط' }))
+    expect(await screen.findByText('حُفظت شروط العقد SYN-5001.')).toBeInTheDocument()
+    expect(screen.queryByText(/رفض الخادم/)).not.toBeInTheDocument()
+  })
+})
+
+describe('page picture retry (P-23)', () => {
+  const RETRY = 'إعادة المحاولة'
+
+  it.each([
+    ['a failed load', 500, 'تعذّر تحميل صورة الصفحة.'],
+    ['a limited load', 429, 'طلبات كثيرة، انتظر قليلًا ثم أعد المحاولة.'],
+  ])('after %s a button asks for the same page again, once per press', async (_name, status, text) => {
+    let asked = 0
+    const fetchMock = stubApi(
+      routes({
+        [IMAGE(ID, 1)]: () => {
+          asked += 1
+          return asked === 1 ? new Response(null, { status }) : png()()
+        },
+      }),
+    )
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    expect(await within(panel).findByText(text)).toBeInTheDocument()
+    // Nothing is asked again until the button is pressed.
+    expect(calls(fetchMock).filter((call) => call === IMAGE(ID, 1))).toHaveLength(1)
+    fireEvent.click(within(panel).getByRole('button', { name: RETRY }))
+    expect(await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === IMAGE(ID, 1))).toHaveLength(2)
+    expect(within(panel).queryByRole('button', { name: RETRY })).not.toBeInTheDocument()
+    // Focus stays inside the panel when the button leaves.
+    expect(within(panel).getByRole('region', { name: 'عرض الصفحة' })).toHaveFocus()
+  })
+
+  it('a retry that fails again offers the button again', async () => {
+    stubApi(routes({ [IMAGE(ID, 1)]: empty(500) }))
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    fireEvent.click(await within(panel).findByRole('button', { name: RETRY }))
+    expect(await within(panel).findByRole('button', { name: RETRY })).toBeInTheDocument()
+    expect(within(panel).queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('a missing picture (404) offers no retry', async () => {
+    stubApi(routes())
+    await openContract('SYN-5001')
+    const panel = screen.getByRole('complementary', { name: 'صفحات العقد' })
+    await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من العقد' })
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة التالية' }))
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة التالية' }))
+    expect(await within(panel).findByText('لا توجد صورة لهذه الصفحة')).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: RETRY })).not.toBeInTheDocument()
+  })
+})
+
 describe('terms parsers', () => {
   it('accepts Hijri years 1300 to 1599 only, as the server does', () => {
     expect(isHijriDate('1446-07-01')).toBe(true)

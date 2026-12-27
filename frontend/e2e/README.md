@@ -86,3 +86,16 @@ for three questions (`E2E_TOOL_QUESTIONS` in `src/lease_rag/providers/fake.py`):
 events for `E2E_USER_A`; `e2e/agentic-ui.spec.ts` (same conditions) checks how the chat screen
 shows them. CI runs both in the fake_tools step.
 
+## Stubbed scenarios (no backend)
+
+`e2e/terms-axe.spec.ts` and `e2e/p23-stubbed.spec.ts` answer every `/api` request themselves
+(`page.route`) with the shapes documented in `docs/design/frontend-api-needs.md`. They need only
+the Vite dev server and no user variable:
+
+```sh
+npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts
+```
+
+`p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the
+upload grant, the search on the reader list): axe and keyboard-only use. It proves nothing about
+the real API; the end-to-end scenarios for those screens follow when the backend routes exist.

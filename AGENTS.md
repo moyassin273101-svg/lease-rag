@@ -23,6 +23,11 @@ working here (for example a second agent on the frontend) follows these rules.
 - The API is same-origin under `/api`; identity, role, permissions, and cities come from the
   server session only. Never send a user ID, role, or city from the page as proof of access.
 - User text (questions, search terms) goes in request bodies, never in URLs.
+  - One accepted exception (P-23): the list filter `q` (a contract number or a showroom name, at
+    most 80 characters) is sent in the query string of `GET /api/contracts` and
+    `GET /api/admin/contracts`, as the API contract decides. It is never put in the address of
+    the page itself (no route parameter, query, or fragment), and never in a link, a log, or
+    storage. Nothing else is covered by this exception.
 - Tests use synthetic data only.
 
 ## Pull requests

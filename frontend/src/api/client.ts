@@ -16,8 +16,12 @@ export type ApiResult<T> =
    * `no_page_images` (the pages of the contract have no picture yet), which is not a stale form.
    */
   | { kind: 'conflict'; code?: ConflictCode }
-  /** 422: the server rejected the request body. Its details are never shown. */
-  | { kind: 'invalid' }
+  /**
+   * 422: the server rejected the request body. Its details are never shown; only the `field`
+   * codes of `error.details` are kept (short lowercase codes, never what was typed), so a screen
+   * can put its own message beside the field. Absent when the answer names none.
+   */
+  | { kind: 'invalid'; fields?: readonly string[] }
   | { kind: 'error'; requestId?: string }
 
 export type ConflictCode = 'no_page_images'
@@ -31,6 +35,31 @@ async function conflictOf(response: Response): Promise<{ kind: 'conflict'; code?
       : { kind: 'conflict' }
   } catch {
     return { kind: 'conflict' }
+  }
+}
+
+// A field code: a short lowercase name. Anything else in a 422 body is dropped unread.
+const SAFE_FIELD = /^[a-z][a-z0-9_]{0,39}$/
+const MAX_FIELDS = 32
+
+async function invalidOf(response: Response): Promise<{ kind: 'invalid'; fields?: readonly string[] }> {
+  try {
+    const body: unknown = await response.json()
+    const error = isRecord(body) ? body['error'] : undefined
+    const details = isRecord(error) ? error['details'] : undefined
+    if (!Array.isArray(details)) {
+      return { kind: 'invalid' }
+    }
+    const fields = new Set<string>()
+    for (const item of details.slice(0, MAX_FIELDS) as unknown[]) {
+      const field = isRecord(item) ? item['field'] : undefined
+      if (isString(field) && SAFE_FIELD.test(field)) {
+        fields.add(field)
+      }
+    }
+    return fields.size === 0 ? { kind: 'invalid' } : { kind: 'invalid', fields: [...fields] }
+  } catch {
+    return { kind: 'invalid' }
   }
 }
 
@@ -115,7 +144,7 @@ export async function request<T>(
       return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
     }
     if (response.status === 422) {
-      return { kind: 'invalid' }
+      return await invalidOf(response)
     }
     if (!response.ok) {
       return errorOf(await requestIdOf(response))

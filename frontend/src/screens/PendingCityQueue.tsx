@@ -19,6 +19,7 @@ import {
   checkDraft,
   draftFrom,
   firstPage,
+  serverFieldErrors,
   type Draft,
   type DraftErrors,
 } from './admin/terms'
@@ -43,6 +44,18 @@ async function readQueue(port: AdminPort, signal: AbortSignal): Promise<ApiResul
 }
 
 const MAX_NUMBER_LENGTH = 64
+
+/** A 422 field code on the confirmation, beside its own field of the first step. */
+type RowProblems = Partial<Record<'city' | 'number' | 'renews', string>>
+
+const ROW_FIELDS: Readonly<Record<string, readonly [keyof RowProblems, string]>> = {
+  city_id: ['city', 'رفض الخادم المدينة. اختر مدينة من القائمة.'],
+  contract_number: ['number', 'رفض الخادم رقم العقد. تحقق من الرقم.'],
+  renews_contract_id: ['renews', 'رفض الخادم معرّف العقد المجدَّد. تحقق منه أو اترك الحقل فارغًا.'],
+}
+
+const INVALID_TEXT = 'رفض الخادم القيم: تحقق من المدينة والرقم والشروط.'
+const REFUSED_FIELDS = 'رفض الخادم بعض القيم. راجع الحقول المشار إليها. لم يُحفظ شيء.'
 
 /** The same rules the server applies (ConfirmIn), checked first so a typo costs no request. */
 function numberProblem(value: string): string | null {
@@ -95,6 +108,8 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
   const [renews, setRenews] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  // What the server refused by field code (422), each shown beside its own field.
+  const [rowProblems, setRowProblems] = useState<RowProblems>({})
   // The second step: the contract's terms, loaded from GET terms. A contract is never confirmed
   // from this screen without them (P-21).
   const [step, setStep] = useState<TermsStep | null>(null)
@@ -107,6 +122,7 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
 
   /** City, number and link as typed, checked first so a typo costs no request. */
   function checkedFields(): { city: City; contractNumber: string; renewsValue: string } | null {
+    setRowProblems({})
     const city = cities.find((item) => item.id === choice)
     if (city === undefined) {
       setProblem('اختر مدينة.')
@@ -202,11 +218,30 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
       setProblem(PAGES_NOT_READY)
       return
     }
+    if (result.kind === 'invalid') {
+      // Each code the server names gets its message beside its field: the terms fields below,
+      // the city, number and link above. A code with no field here keeps the general message.
+      const refused = serverFieldErrors(result.fields, { showroom: step.terms.showroom !== null, reason: false })
+      const row: RowProblems = {}
+      let unplaced = false
+      for (const code of refused.rest) {
+        const known = Object.hasOwn(ROW_FIELDS, code) ? ROW_FIELDS[code] : undefined
+        if (known === undefined) {
+          unplaced = true
+        } else {
+          row[known[0]] = known[1]
+        }
+      }
+      const placed = Object.keys(refused.errors).length + Object.keys(row).length > 0
+      setStep({ ...step, errors: refused.errors })
+      setRowProblems(row)
+      setProblem(placed && !unplaced ? REFUSED_FIELDS : INVALID_TEXT)
+      return
+    }
     setProblem(
       failureText(result, {
         conflict:
           'تعارض: رقم العقد مستخدم لعقد آخر، أو العقد المجدَّد مرتبط بتجديد آخر، أو تغيّرت شروط العقد منذ فتحها. أُعيد تحميل الشروط؛ راجعها ثم أكّد من جديد. لم يُرسل شيء.',
-        invalid: 'رفض الخادم القيم: تحقق من المدينة والرقم والشروط.',
         notFound:
           renewsValue === ''
             ? 'لم يعد هذا العقد بانتظار التأكيد. حُدّثت القائمة.'
@@ -225,6 +260,16 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
       onGone()
     }
   }
+
+  /** The IDs that describe a first-step field: its own message, then the general one. */
+  const described = (own: string | undefined, ownId: string): string | undefined =>
+    [own === undefined ? null : ownId, problem === null ? null : problemId].filter(Boolean).join(' ') || undefined
+  const fieldProblem = (text: string | undefined, id: string) =>
+    text === undefined ? null : (
+      <p id={id} className="problem">
+        {text}
+      </p>
+    )
 
   const problemText =
     problem === null ? null : (
@@ -276,7 +321,8 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
               className="select"
               value={choice}
               disabled={busy}
-              aria-describedby={problem === null ? undefined : problemId}
+              aria-invalid={rowProblems.city !== undefined}
+              aria-describedby={described(rowProblems.city, `${problemId}-city`)}
               onChange={(event) => {
                 setChoice(event.target.value)
               }}
@@ -288,6 +334,7 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                 </option>
               ))}
             </select>
+            {fieldProblem(rowProblems.city, `${problemId}-city`)}
             <label className="form__label" htmlFor={numberId}>
               رقم العقد
             </label>
@@ -300,11 +347,12 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
               value={number}
               disabled={busy}
               aria-invalid={problem !== null}
-              aria-describedby={problem === null ? undefined : problemId}
+              aria-describedby={described(rowProblems.number, `${problemId}-number`)}
               onChange={(event) => {
                 setNumber(event.target.value)
               }}
             />
+            {fieldProblem(rowProblems.number, `${problemId}-number`)}
             <label className="form__label" htmlFor={renewsId}>
               يجدد عقد رقم (اختياري)
             </label>
@@ -317,11 +365,13 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
               placeholder="معرّف العقد"
               value={renews}
               disabled={busy}
-              aria-describedby={problem === null ? undefined : problemId}
+              aria-invalid={rowProblems.renews !== undefined}
+              aria-describedby={described(rowProblems.renews, `${problemId}-renews`)}
               onChange={(event) => {
                 setRenews(event.target.value)
               }}
             />
+            {fieldProblem(rowProblems.renews, `${problemId}-renews`)}
             {step === null && (
               <button type="submit" className="button button--primary" disabled={busy}>
                 متابعة إلى الشروط
@@ -346,6 +396,7 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
                   onClick={() => {
                     setStep(null)
                     setProblem(null)
+                    setRowProblems({})
                   }}
                 >
                   إلغاء

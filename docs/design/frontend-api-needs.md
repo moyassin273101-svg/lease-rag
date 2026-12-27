@@ -467,8 +467,20 @@ checked with stubbed answers only. Notes for the backend and the Architect:
 - **Upload grant**: the users screen shows `can_upload` and sends `{can_upload: true|false}`
   alone; taking it away has a confirmation step. When the server does not send `can_upload`
   (before P-23) no switch is offered.
-- **Not built yet:** the `field` codes of a `422` on the terms routes. It changes the same
-  lines as pull request 80 (page images), so it follows on this branch after that one merges.
+- **Field codes of a `422` on the two terms routes**: `api/client.ts` keeps only the `field`
+  of each item of `error.details` (a short lowercase code; `loc`, `type`, the message and any
+  input are dropped unread). Each code shows the frontend's own message beside its field:
+  `start_date`, `end_date`, `annual_rent`, `start_hijri`, `end_hijri`, `showroom_name` and
+  `reason` beside their inputs; `end_not_stated` beside the end date and `rent_not_stated`
+  beside the rent; on the city queue also `city_id`, `contract_number` and
+  `renews_contract_id`. `version`, `terms`, a code outside the list, a code whose field the
+  form does not show, or a `422` with no code keep the general message, so nothing is refused
+  silently. The input is never repeated.
+- **`q` and addresses**: `q` travels only in the query string of the two list requests (the
+  accepted exception in `AGENTS.md`). The address of the page never carries it; the stubbed
+  browser scenarios check that.
+- **Page picture**: after a failed or limited load the panel offers «إعادة المحاولة», which
+  asks for the same page once per press. A `404` («لا توجد صورة لهذه الصفحة») offers none.
 
 ### Used by the frontend (P-19F)
 
