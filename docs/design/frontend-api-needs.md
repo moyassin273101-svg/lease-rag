@@ -265,6 +265,175 @@ corrects it with the terms; until then the suggestion is shown as unconfirmed.
   works for a waiting contract and carries it. No list of showrooms and no autocomplete
   (OPEN-27 decision 1).
 
+### Contracts access and upload (P-23) — exact contract, **not built yet** (migration 0036)
+
+For the frontend agent: build against this; the backend builds the same. Decided by the
+Architect, 2026-12-24. Design: `docs/design/p22-p24-plan.md`, part P-23. Everything under
+"Common to all" above holds (one `404` for an unknown, unreadable or malformed object; `422`
+for unknown fields and malformed values; the error body `{"error": {code, message,
+request_id}}`). Every `POST` and `PATCH` needs the session and a trusted `Origin` header, as
+every state-changing request today (`403` otherwise). No endpoint returns "action" codes: the
+screen derives the actions from the state and from `/me` permissions, and the server enforces.
+
+**Permissions in `/me`.** Two new codes may appear in `permissions`: `contract:read_details`
+(the admin contracts table) and `contract:upload` (the upload screen).
+
+**Where a user may upload (OPEN-31, decided).** Two cases, told apart by `/me` permissions:
+
+- `contract:upload` **and** `contract:assign_city` (administrators; the `administrator` role
+  holds both): any active city that is not the reserved one. The city list for the form is
+  `GET /api/cities` (it exists: active cities without the reserved one, `{id, code, name,
+  name_ar}`; this caller may read it because of `contract:assign_city`).
+- `contract:upload` without `contract:assign_city` (uploaders): exactly `cities` of `/me`.
+  With no city the user can upload nothing. They do not call `GET /api/cities`.
+
+`contract:read_all` alone never widens an upload, in either case.
+
+#### Terms: field code on `422`, and `showroom`
+
+- `PUT /api/admin/contracts/{id}/terms` and `POST /api/admin/pending/{id}/confirm`: every item
+  of `error.details` of a `422` carries `field`, one of a closed list: `start_date`,
+  `end_date`, `annual_rent`, `start_hijri`, `end_hijri`, `end_not_stated`, `rent_not_stated`,
+  `showroom_name`, `reason`, `version`, `city_id`, `contract_number`, `renews_contract_id`,
+  `terms` (the object as a whole, or a field the list does not name). `reason` is the code for
+  a changed value without a reason. The input is never repeated. Items of a body the server
+  refused while parsing keep `loc` and `type` beside `field`; read `field` only.
+- `GET /api/admin/contracts/{id}/terms` always returns `showroom` with both keys, `name` and
+  `suggested`, each text or `null` (as built in P-22).
+
+#### `GET /api/admin/contracts` — the full table
+
+Permission `contract:read_details`; `403` without it (a collection). The rows are the
+contracts the caller can read under RLS, the waiting ones included for those who can read them.
+
+Query (all optional; an unknown parameter or value is a `422`):
+
+| Parameter | Value |
+|---|---|
+| `limit` | 1 to 100, default 20 |
+| `cursor` | `next_cursor` of the previous page, unchanged. Valid only with the same `sort` and filters: otherwise `422` |
+| `city_id` | UUID of one city. A city that does not exist or holds nothing the caller reads gives an empty list, not a `404` |
+| `status` | `active`, `expired` or `renewed` |
+| `confirmation` | `pending`, `terms_unconfirmed`, `needs_review` or `confirmed` (see the field below) |
+| `q` | 1 to 80 characters after trimming. Matches when the contract number or the showroom name shown contains it; Arabic letter forms, diacritics, tatweel and case are folded on both sides; `%` and `_` are plain characters; a text that folds to nothing matches nothing. Never repeated in a response |
+| `sort` | `contract_number` (default), `effective_to`, `annual_rent`, `created_at`; a leading `-` for descending (`-created_at`). Empty values come last in both directions; ties follow the contract ID |
+
+Response `200`: `{"items": [...], "next_cursor": text or null, "total": integer}`. `total`
+counts the contracts that match the filters and that the caller can read, on every page.
+
+| Key of an item | Type | Meaning |
+|---|---|---|
+| `id` | UUID | |
+| `contract_number` | text | Provisional (`DOC-…`) while `confirmation` is `pending` |
+| `showroom_name` | text or `null` | As on `GET /api/contracts` |
+| `unconfirmed` | list | As on `GET /api/contracts`: `effective_from`, `effective_to`, `showroom_name` |
+| `city` | `{id, code, name, name_ar}` or `null` | `null` while the contract waits for its city |
+| `status` | `active` / `expired` / `renewed` | Derived, as today |
+| `renewed_by` | `{contract_id, contract_number}` or `null` | As today |
+| `effective_from`, `effective_to` | date or `null` | |
+| `start_hijri`, `end_hijri` | `YYYY-MM-DD` text or `null` | Confirmed values only |
+| `annual_rent` | number or `null` | Confirmed value only; `null` until the terms are confirmed |
+| `end_not_stated`, `rent_not_stated` | boolean | The marks of P-21 |
+| `lessee_name`, `unit_number` | text or `null` | As read from the current version. No person confirmed them: show them as read, not as confirmed data |
+| `confirmation` | one code | `pending`: waits for city and number. `terms_unconfirmed`: number confirmed, terms never confirmed. `needs_review`: terms confirmed and a later reading or file name differs. `confirmed`: terms confirmed, nothing to review |
+| `number_confirmed_at`, `terms_confirmed_at` | date-time or `null` | |
+| `number_confirmed_by`, `terms_confirmed_by` | `{id, display_name}` or `null` | |
+| `version` | integer | The current document version; 0 while none is processed |
+| `version_count` | integer | |
+| `newer_version_pending` | boolean | As on the contract page |
+| `page_count` | integer | Pages of the current version; 0 while none |
+| `archived` | boolean | |
+| `created_at` | date-time | When the contract was first registered |
+
+Actions the screen may offer, each still checked by its own route: confirm city and number
+(`confirmation` is `pending`, needs `contract:assign_city` and `contract:confirm_terms`);
+confirm or correct the terms (not `pending`, `contract:confirm_terms`); versions
+(`contract:assign_city`); open the contract page (`city` is not `null`).
+
+#### `GET /api/contracts` — the reader list
+
+The item keeps exactly today's keys and gets no new one: `id`, `contract_number`,
+`showroom_name`, `city`, `status`, `renewed_by`, `effective_from`, `effective_to`,
+`unconfirmed`, `archived`. No rent, no parties, no `needs_review`. This is the final reader
+list. The contract page and the chat keep what they show today, the rent included: leaving the
+rent out of the list is simplification, not secrecy.
+
+Two new optional query parameters:
+
+- `q`: as in the table above (contract number or showroom name).
+- `scope=upload_target`: the target picker of a new version or a renewal. Needs
+  `contract:upload` (`403` without it). Only contracts whose number is confirmed and that
+  are not archived. For a caller who also holds `contract:assign_city`: every such contract
+  the caller can read. For every other uploader: only those in the caller's own cities
+  (`cities` of `/me`), also for a holder of `contract:read_all`. Use it with `q`. Any other
+  value of `scope` is a `422`.
+
+#### `POST /api/uploads`
+
+Permission `contract:upload`; `403` without it. `multipart/form-data`, one file per request:
+
+| Part | Value |
+|---|---|
+| `file` | The PDF. Declared type `application/pdf`; 1 byte to 20 MB. Its file name is used only to suggest the showroom name |
+| `kind` | `new`, `version` or `renewal` |
+| `city_id` | For `new`: required, a city the caller may upload into (see "Where a user may upload"). For `version` and `renewal`: must be left out (the target's city is used) |
+| `contract_id` | For `version` and `renewal`: required, the target (from the picker above). For `new`: must be left out |
+
+| Answer | When | Body |
+|---|---|---|
+| `202` | Accepted: stored for checking, one job queued | The upload item (below), `state` `queued` |
+| `200` | The caller already uploaded this same file for the same kind and target | That earlier upload item, in whatever state it is. Nothing new is stored |
+| `422` | A part is missing, of the wrong form, empty, or does not fit the `kind` | `validation_error`, `details` with `field`: `file`, `kind`, `city_id` or `contract_id` |
+| `413` | The file is larger than 20 MB (the server stops reading there) | `error.code` `too_large` |
+| `415` | The declared type is not `application/pdf`, or the file does not begin as a PDF | `error.code` `not_a_pdf` |
+| `429` | A limit: the user's daily uploads (30), the space for unchecked files, or the length of the queue. Header `Retry-After` (seconds). Nothing is stored. The body does not say which limit | `error.code` `upload_limit` |
+| `404` | The city is not one the caller may upload into, is the reserved one, or is not active; or the target does not exist, cannot be read by the caller, is outside the cities the caller may upload into, is not confirmed, or is archived | `error.code` `not_found`, the same body for every case |
+
+A file that already exists in any other way (another user uploaded it, it is already a
+document of a contract, or the caller uploaded it for another target) is accepted like any
+upload (`202`) and its upload then becomes `rejected` with `reason_code` `duplicate`. Nothing
+names the contract or the user that has it.
+
+#### `GET /api/uploads` and `GET /api/uploads/{id}`
+
+Permission `contract:upload`; `403` without it on the list. Only the caller's own uploads,
+whatever else the caller may read; `GET /api/uploads/{id}` answers `404` for an upload of
+someone else, an unknown ID and a malformed ID alike.
+
+List: `limit` (1 to 100, default 20) and `cursor`; newest first. Response
+`{"items": [...], "next_cursor": text or null}`, with the header `Retry-After: <seconds>` on
+every list response: the pause before the next poll. Follow it when it is longer than the
+frontend's own backoff (2 s, 4 s, 8 s … 30 s; poll only while an item shown is `queued` or
+`processing`, never per file).
+
+| Key of an upload item | Type | Meaning |
+|---|---|---|
+| `id` | UUID | |
+| `kind` | `new` / `version` / `renewal` | |
+| `city` | `{id, code, name, name_ar}` | The city named at upload, or the target's city. A suggestion until an administrator confirms |
+| `state` | one code | `queued` «في الانتظار», `processing` «قيد المعالجة», `awaiting_confirmation` «بانتظار التأكيد», `confirmed` «مؤكد», `rejected` «مرفوض» |
+| `reason_code` | one code or `null` | Set only when `state` is `rejected` |
+| `showroom_suggested` | text or `null` | What the file name suggests |
+| `created_at` | date-time | |
+| `target_contract_number` | text or `null` | For `version` and `renewal`, and only while the caller can read the target; otherwise `null` |
+| `contract_id` | UUID or `null` | Only after an administrator confirmed, and only while the caller can read the contract (a link to the contract page); otherwise `null` |
+
+`reason_code`, the final closed list: `not_a_pdf`, `encrypted`, `too_many_pages`,
+`too_large`, `damaged`, `malware`, `no_readable_text`, `duplicate`, `rejected_by_admin`,
+`try_again_later` (not the file's fault: do not ask the user to upload it again; an
+administrator runs it again and the state returns to `processing`). An unknown code must show
+a generic text, not the code.
+
+#### Granting upload: `PATCH /api/admin/users/{id}`
+
+The body accepts one more optional key, `can_upload` (boolean), beside `is_active` and
+`city_ids`. It needs `user:manage`. `true` gives the user the `contract_uploader` role, `false`
+takes it away; both write an audit row. The existing rule holds: an actor cannot give a
+permission the actor does not hold (`403`), and cannot change their own account (`403`). Each
+item of `GET /api/admin/users`, and the `PATCH` answer, gains `can_upload` (boolean).
+Decided (OPEN-31): the `administrator` role holds `contract:upload`, so an administrator can
+grant it; the rule has no exemption.
+
 ### Used by the frontend (P-19F)
 
 The admin screens call these routes through `src/api/admin.ts`; the typed mock is used only by a
