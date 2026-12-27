@@ -39,7 +39,14 @@ from lease_rag.ingestion.stage_a import (
     result_path,
     write_atomic,
 )
-from lease_rag.ingestion.view_image import MAX_VIEW_SIDE, VIEW_DPI, view_name
+from lease_rag.ingestion.view_image import (
+    MAX_VIEW_BYTES,
+    MAX_VIEW_SIDE,
+    VIEW_DPI,
+    VIEW_DPI_FALLBACK,
+    VIEW_TOO_LARGE,
+    view_name,
+)
 
 RENDER_DPI: Final = 300
 OCR_TIMEOUT_SECONDS: Final = 120
@@ -143,7 +150,7 @@ def _page_lines(layout_page: Any) -> str:
     return "\n".join(text for _, _, text in lines)
 
 
-def write_gray_png(path: Path, pixels: bytes, width: int, height: int, stride: int) -> None:
+def gray_png(pixels: bytes, width: int, height: int, stride: int) -> bytes:
     """An 8-bit grayscale PNG from raw rows, with the standard library only (no image library
     in the sandbox). ``stride`` is the length of one row in ``pixels``, at least ``width``."""
 
@@ -153,12 +160,34 @@ def write_gray_png(path: Path, pixels: bytes, width: int, height: int, stride: i
 
     rows = b"".join(b"\x00" + pixels[row * stride : row * stride + width] for row in range(height))
     header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
-    path.write_bytes(
+    return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)
         + chunk(b"IDAT", zlib.compress(rows, 1))
         + chunk(b"IEND", b"")
     )
+
+
+def write_gray_png(path: Path, pixels: bytes, width: int, height: int, stride: int) -> None:
+    path.write_bytes(gray_png(pixels, width, height, stride))
+
+
+def view_png(page: Any) -> bytes | None:
+    """The picture of a page for viewing, or None when it cannot be made small enough.
+
+    A page larger than the side bound at the viewing resolution is rendered smaller, to fit.
+    A picture over the size cap (a noisy or very large page) is rendered again at each lower
+    resolution in turn, in the same proportion for a page already made smaller to fit: one
+    such page must not keep the whole contract out.
+    """
+    longest = max(page.get_size())
+    fitted = min(VIEW_DPI / 72, (MAX_VIEW_SIDE - 1) / max(longest, 1.0))
+    for dpi in (VIEW_DPI, *VIEW_DPI_FALLBACK):
+        shown = page.render(scale=fitted * dpi / VIEW_DPI, grayscale=True)
+        data = gray_png(bytes(shown.buffer), shown.width, shown.height, shown.stride)
+        if len(data) <= MAX_VIEW_BYTES:
+            return data
+    return None
 
 
 def run_a1(job_dir: Path) -> A1Result:
@@ -186,16 +215,15 @@ def run_a1(job_dir: Path) -> A1Result:
         pages: list[A1Page] = []
         for index in range(count):
             # Every page is rendered for viewing, text-layer pages too: the administrator
-            # compares a value with the page itself, whatever its text came from. A page
-            # larger than the bound at the viewing resolution is rendered smaller, to fit.
+            # compares a value with the page itself, whatever its text came from.
             page = document[index]
-            longest = max(page.get_size())
-            view_scale = min(VIEW_DPI / 72, (MAX_VIEW_SIDE - 1) / max(longest, 1.0))
             view = view_name(index + 1)
-            shown = page.render(scale=view_scale, grayscale=True)
-            write_gray_png(
-                job_dir / view, bytes(shown.buffer), shown.width, shown.height, shown.stride
-            )
+            picture = view_png(page)
+            if picture is None:
+                # No picture under the cap at any resolution: the loader would refuse the
+                # job anyway, so it stops here with a reason of its own.
+                return A1Result(ok=False, reason=VIEW_TOO_LARGE, page_count=count)
+            (job_dir / view).write_bytes(picture)
             raw = raw_pages[index] if index < len(raw_pages) else ""
             reason = "text_layer"
             text = ""
