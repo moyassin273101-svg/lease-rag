@@ -283,7 +283,9 @@ def test_thirty_free_form_questions_on_the_agentic_path(make_client: Any, connec
     hosted = build_chat_model(ChatModelSettings())
     assert hosted is not None, "set LEASE_LLM_PROVIDER=openai_compatible"
     assert getattr(hosted, "supports_tools", False)
-    pause = float(os.environ.get("LEASE_EVAL_PAUSE_SECONDS", "4"))
+    # 25 s by default (Architect, 2026-12-27): the free tier of the hosted model counts tokens
+    # per minute, and a shorter pause ran into its limit (HTTP 429) in the run of 2026-12-27.
+    pause = float(os.environ.get("LEASE_EVAL_PAUSE_SECONDS", "25"))
     rows: list[tuple[str, dict[str, bool], float, float, int, int, int]] = []
     retries = 0
     # LEASE_EVAL_FROM=n reruns questions n.. only (1-based), e.g. after a provider quota.
