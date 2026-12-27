@@ -324,6 +324,26 @@ def test_a_cursor_is_bound_to_its_order_and_filters(client: TestClient) -> None:
         assert client.get(TABLE, params={"sort": sort, "cursor": short}).status_code == 422
 
 
+def test_a_cursor_carries_every_contract_number_a_confirmation_accepts(
+    client: TestClient, owner: Owner
+) -> None:
+    """Review of #84: a number with a no-break space is a valid number; the page after it
+    must be reachable."""
+    number = "SYN-0001\u00a0A"
+    owner.run(
+        ("app.contracts",),
+        "UPDATE app.contracts SET contract_number = $2 WHERE id = $1 RETURNING 1",
+        contract_id("SYN-0001"),
+        number,
+    )
+    login(client, "admin")
+    first = client.get(TABLE, params={"limit": 1}).json()
+    assert [item["contract_number"] for item in first["items"]] == [number]
+    following = client.get(TABLE, params={"limit": 1, "cursor": first["next_cursor"]})
+    assert following.status_code == 200
+    assert [item["contract_number"] for item in following.json()["items"]] == ["SYN-0002"]
+
+
 def test_a_forged_cursor_moves_only_inside_the_callers_rows(
     client: TestClient, owner: Owner
 ) -> None:

@@ -793,6 +793,7 @@ _TableSort = Literal[
     "created_at",
     "-created_at",
 ]
+_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
 _RENT_KEY: Final = re.compile(r"[0-9]{1,12}(\.[0-9]{1,2})?")
 
 
@@ -826,7 +827,9 @@ def _decode_table_cursor(
         key, row_id = parts[1], UUID(parts[2])
         if key is None:
             return None, row_id
-        if not isinstance(key, str) or len(key) > 64 or not key.isprintable():
+        # The rule of a confirmed contract number: no control character (a no-break space,
+        # which the confirmation accepts, is not one).
+        if not isinstance(key, str) or len(key) > 64 or _CONTROL.search(key):
             raise ValueError("not a sort value")
         if sql_type == "date":
             return datetime.date.fromisoformat(key), row_id

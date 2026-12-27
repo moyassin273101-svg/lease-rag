@@ -619,6 +619,11 @@ helps only together with more ingestion lanes.
 - **Measure first.** On the 2 OCPU machine, ingest 20 synthetic scanned contracts and record
   seconds a page. Without that number every duration below is arithmetic, not an estimate:
   1,000 contracts × 10 pages × 5 s is about 14 hours; × 30 pages × 10 s is about 83 hours.
+- **Decided (Architect, 2026-12-27): one lane, no parallel lanes; measure first.** The load
+  starts with the one loader as it is, and the measurement above says how long it takes.
+  The three points below (lanes, the resize to 4 OCPU with three lanes, 8 OCPU) are **not
+  done**: a resize helps only together with lanes. They stay here as a later option, to be
+  proposed again only if the measured time is not acceptable.
 - **Lanes (proposed, not tested):** a lane is one loader with its own worker name, its own
   three sandboxes and **its own scratch volume**. The job queue already hands a job to one
   claimant only. Two sandboxes on one scratch volume would both see the same job directory,
@@ -632,9 +637,10 @@ helps only together with more ingestion lanes.
   asking for unless the measurement says the load would take more than a week at 4 OCPU.
 - Cost of one week at 4 OCPU and 32 GB: about 12 USD more than a normal month; at 8 OCPU
   and 64 GB about 37 USD more (section 13).
-- Order: backup, stop services, resize, start with the lane file, load, watch the "needs
-  attention" list and the picture size, stop, resize back, backup. Real contracts only after
-  OPEN-7.
+- Order with one lane: backup, measure 20 synthetic scanned contracts, load, watch the
+  "needs attention" list and the picture size, backup. (With the later option: backup, stop
+  services, resize, start with the lane file, load, stop, resize back, backup.) Real
+  contracts only after OPEN-7.
 - After the load the embeddings index and the database have grown; the memory table of
   section 3.2 is checked again at 2 OCPU before users are told it is ready.
 
@@ -816,7 +822,8 @@ stays marked [U]. The deletion check of section 15 is accepted as written there.
     **Answer:** accepted.
 12. **Lanes for the first load (section 12):** worth building and testing, or load 1,000
     contracts with one lane and wait?
-    **Answer:** no lanes. One lane; measure first.
+    **Answer:** no lanes. One lane, nothing in parallel; measure first. Section 12 says the
+    same.
 
 ## 17. Install runbook for the project lead
 
