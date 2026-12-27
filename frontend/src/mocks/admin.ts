@@ -204,6 +204,18 @@ export const mockAdminPort: AdminPort = {
     const temporaryPassword = `mock-${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
     return ok({ loginName: loginName.trim().toLowerCase(), temporaryPassword })
   },
+  // A gray sample page with its number; pages after the third have no picture (a 404).
+  getPageImage: (_contractId, page) =>
+    page > 3
+      ? fail('notFound')
+      : ok(
+          new Blob(
+            [
+              `<svg xmlns="http://www.w3.org/2000/svg" width="620" height="877"><rect width="620" height="877" fill="#ddd"/><text x="310" y="440" font-size="48" text-anchor="middle">${String(page)}</text></svg>`,
+            ],
+            { type: 'image/svg+xml' },
+          ),
+        ),
   listTerms: () => ok({ items: [...termsQueue], nextCursor: null }),
   getTerms: (contractId) => {
     const terms = termsById[contractId]
