@@ -53,6 +53,7 @@ from lease_rag.ingestion import register, sandbox, steps
 from lease_rag.ingestion.loader import Loader
 from lease_rag.ingestion.register import Submission
 from lease_rag.ingestion.stage_a import A1Result, read_result, result_path, write_atomic
+from lease_rag.ingestion.view_image import VIEW_TOO_LARGE
 from lease_rag.ports.llm import EmbeddingProvider
 from lease_rag.providers.embedding import EMBEDDING_DIMENSION
 from lease_rag.providers.fake import FakeProvider
@@ -675,6 +676,30 @@ def test_a_file_refused_by_a0_fails_the_job(
     (row,) = documents(owner)
     assert counts(owner, row["contract_id"])["pages"] == 0
     assert (row["is_current"], row["attention"]) == (False, "a0_unreadable")
+
+
+def test_a_page_picture_over_the_cap_at_every_resolution_fails_the_job_for_good(
+    pipeline: Pipeline, owner: Owner
+) -> None:
+    """What A1 reports when a page has no picture under the size cap even at the lowest
+    resolution: not tried again (the same file gives the same result), nothing loaded, and
+    the version is marked with a reason of its own for the administrator."""
+
+    def too_large(job_dir: Path) -> None:
+        a1 = read_result(job_dir, "a1")
+        if isinstance(a1, A1Result) and a1.ok:
+            write_atomic(
+                result_path(job_dir, "a1"),
+                A1Result(ok=False, reason=VIEW_TOO_LARGE, page_count=a1.page_count),
+            )
+
+    pipeline.after_stage_a = too_large
+    assert pipeline.register(TEXT_1) == ["new_contract"]
+    assert pipeline.run() == ["failed:a1_page_image_too_large"]
+    (row,) = documents(owner)
+    assert (row["status"], row["attention"]) == ("failed", "a1_page_image_too_large")
+    assert counts(owner, row["contract_id"])["pages"] == 0
+    assert list(pipeline.scratch.iterdir()) == []
 
 
 def test_a_stage_a_timeout_is_retried_until_the_job_is_dead(
