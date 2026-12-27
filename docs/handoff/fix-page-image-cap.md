@@ -26,3 +26,11 @@
   `too_large` for the file size; a page picture that cannot be made small enough is a
   different case and is not in that list yet). (2) Running containers must be rebuilt for
   this to take effect: `stage-a1` and the loader share one image.
+- Review of #79 (CodeRabbit, 2026-12-27, after merging main): two threads, both valid and
+  fixed in one push. The sentence no longer says "upload it again" (the application has no
+  upload until P-23): it asks for a new scan and to contact the system administrator. The
+  frontend test now checks the advice too, and that no upload is mentioned.
+- Open, from the review body (Minor, not changed here): pictures that now fit after the
+  fallback are stored, and the loader checks each picture against 4 MB but not the total
+  size of `app.page_images`; the 15 GB warning is a log line only. Admission by total size
+  would be a new rule for the Architect to decide (OPEN-30).

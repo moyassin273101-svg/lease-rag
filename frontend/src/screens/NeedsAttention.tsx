@@ -20,10 +20,11 @@ function ReasonText({ reason }: { readonly reason: string }) {
   if (reason === 'a1_page_image_too_large') {
     // A page whose picture is over the size cap even at the lowest resolution (noise, or a
     // very large page). Trying again gives the same result: the file itself has to change.
+    // The text does not say "upload it again": the application has no upload yet (P-23).
     return (
       <>
-        صورة إحدى الصفحات أكبر من الحد المسموح حتى بعد تصغيرها. أعد مسح المستند ضوئيًا بدقة أقل أو
-        بحجم صفحة أصغر، ثم ارفعه من جديد.
+        صورة إحدى الصفحات أكبر من الحد المسموح حتى بعد تصغيرها. يحتاج المستند إلى نسخة جديدة ممسوحة
+        ضوئيًا بدقة أقل أو بحجم صفحة أصغر؛ تواصل مع مسؤول النظام لإدخالها.
       </>
     )
   }

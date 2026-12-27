@@ -545,6 +545,11 @@ describe('needs attention', () => {
     expect(table).toHaveTextContent('فشلت المعالجة OcrError')
     // A page picture over the size cap: what happened and what to do, not the code.
     expect(table).toHaveTextContent('صورة إحدى الصفحات أكبر من الحد المسموح حتى بعد تصغيرها')
+    expect(table).toHaveTextContent(
+      'يحتاج المستند إلى نسخة جديدة ممسوحة ضوئيًا بدقة أقل أو بحجم صفحة أصغر؛ تواصل مع مسؤول النظام لإدخالها.',
+    )
+    // No upload exists in the application yet: the text must not send the user to one.
+    expect(table).not.toHaveTextContent('ارفع')
     expect(table).not.toHaveTextContent('a1_page_image_too_large')
     // A reason that is not a plain code is not shown.
     expect(table).not.toHaveTextContent('/srv/store')
