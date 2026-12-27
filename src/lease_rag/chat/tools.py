@@ -31,6 +31,7 @@ from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure.admin_repository import city_catalogue
 from lease_rag.infrastructure.db import Database, UserTransaction
 from lease_rag.infrastructure.repositories import (
+    FACT_STATUSES,
     CityRow,
     FactFilters,
     FactRow,
@@ -103,6 +104,11 @@ class ListArgs(BaseModel):
 class CountArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     filters: Filters = Filters()
+    # A count over several statuses in one call (Architect, 2026-12-27): a closed list. When
+    # given it replaces ``filters.status``; the result holds the total and a count per status.
+    statuses: list[Literal["active", "expired", "renewed"]] | None = Field(
+        default=None, min_length=1, max_length=3
+    )
 
 
 class AggregateArgs(BaseModel):
@@ -186,8 +192,20 @@ TOOL_SPECS: Final = (
     ),
     _tool(
         "count_contracts",
-        "Count the contracts that match the filters.",
-        {"filters": _FILTERS_SCHEMA},
+        "Count the contracts that match the filters. The result gives the total and a count "
+        "per status, from one query. For a count over several statuses (e.g. active and "
+        "expired together) pass them in statuses in ONE call; never add counts yourself.",
+        {
+            "filters": _FILTERS_SCHEMA,
+            "statuses": {
+                "type": "array",
+                "items": {"type": "string", "enum": list(FACT_STATUSES)},
+                "minItems": 1,
+                "maxItems": 3,
+                "description": "Optional. The statuses to count together; replaces "
+                "filters.status. Omit it for one status (filters.status) or for all (any).",
+            },
+        },
         [],
     ),
     _tool(
@@ -366,12 +384,16 @@ class ToolSession:
         return city_ids, [city.name_ar for city in held if city.id in city_ids]
 
     async def _filters(
-        self, tx: UserTransaction, filters: Filters
+        self, tx: UserTransaction, filters: Filters, statuses: Sequence[str] | None = None
     ) -> tuple[FactFilters, list[str] | None]:
-        """The normalized filters, and the Arabic names of the matched cities."""
+        """The normalized filters, and the Arabic names of the matched cities. ``statuses``
+        (count_contracts) replaces the single status of the filters."""
+        asked = statuses if statuses is not None else [filters.status]
+        # In the fixed order, without repeats; every status (or "any") is no status filter.
+        chosen = tuple(s for s in FACT_STATUSES if s in asked)
         city_ids, city_names = await self._cities(tx, filters.city)
         return FactFilters(
-            status=None if filters.status == "any" else filters.status,
+            statuses=None if "any" in asked or chosen == FACT_STATUSES else chosen,
             city_ids=city_ids,
             start_from=None if filters.start_from is None else parse_date(filters.start_from),
             start_to=None if filters.start_to is None else parse_date(filters.start_to),
@@ -391,7 +413,9 @@ class ToolSession:
         if isinstance(args, GetArgs):
             return await self._get(tx, args.ref)
         assert isinstance(args, ListArgs | CountArgs | AggregateArgs)  # noqa: S101
-        filters, city_names = await self._filters(tx, args.filters)
+        filters, city_names = await self._filters(
+            tx, args.filters, args.statuses if isinstance(args, CountArgs) else None
+        )
         # The normalized filters lead the result (Architect, #41): a value the user named and the
         # model repeats ("after 2030") is grounded by the tool result itself. The results event
         # gets the same applied filters (F-135).
@@ -420,8 +444,14 @@ class ToolSession:
             "sum": facts.sum,
         }
         if isinstance(args, CountArgs):
-            summary: dict[str, Any] = {"count": facts.count}
-            line = f"عدد العقود المطابقة: {totals['n']}"
+            # The total and the count per status of the statuses counted, all from the one
+            # statement: nothing is added here or by the model.
+            counted = filters.statuses or FACT_STATUSES
+            by_status = {status: facts.by_status[status] for status in counted}
+            summary: dict[str, Any] = {"count": facts.count, "by_status": by_status}
+            # The total leads, worded as before; the parts follow, marked as detail.
+            parts = "، ".join(f"{_STATUS_NAMES[s]} {n}" for s, n in by_status.items())
+            line = f"عدد العقود المطابقة: {totals['n']} (تفصيل عند الطلب فقط: {parts})"
         else:
             value = totals[args.op]
             summary = {"op": args.op, "value": value, "contracts_with_rent": totals["with_rent"]}
@@ -546,8 +576,8 @@ class ToolSession:
 
 
 _NO_PASSAGES: Final = "لا توجد مقاطع مطابقة ضمن العقود المتاحة للمستخدم."
+_STATUS_NAMES: Final = {"active": "سارية", "expired": "منتهية", "renewed": "مجددة"}
 _FILTER_NAMES: Final = (
-    ("status", "الحالة"),
     ("start_from", "البداية من"),
     ("start_to", "البداية حتى"),
     ("end_from", "النهاية من"),
@@ -561,7 +591,14 @@ def applied_filters(filters: FactFilters, city_names: list[str] | None) -> dict[
     """The applied filters for the ``results`` event (F-135): fixed keys only, from the same
     normalized filters as the «المرشحات المطبقة» text; city names only of cities the user may
     read; no free text (tenant, unit, showroom), no IDs."""
-    out: dict[str, Any] = {"status": filters.status or "any"}
+    # One status or "any" as before; several (count_contracts) as a list under ``statuses``.
+    out: dict[str, Any]
+    if filters.statuses is None:
+        out = {"status": "any"}
+    elif len(filters.statuses) == 1:
+        out = {"status": filters.statuses[0]}
+    else:
+        out = {"statuses": list(filters.statuses)}
     if city_names is not None:
         out["cities"] = sorted(city_names)
     for name in ("start_from", "start_to", "end_from", "end_to"):
@@ -591,9 +628,10 @@ def _applied(filters: FactFilters, asked: Filters) -> str:
     ):
         if text is not None:
             parts.append(f"{label}: {text}")
-    status = "" if filters.status is not None else "الحالة: كل الحالات"
-    if status:
-        parts.insert(0, status)
+    if filters.statuses is None:
+        parts.insert(0, "الحالة: كل الحالات")
+    else:
+        parts.insert(0, "الحالة: " + " أو ".join(filters.statuses))
     return "المرشحات المطبقة: " + ("، ".join(parts) or "لا شيء") + "\n"
 
 
