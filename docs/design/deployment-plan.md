@@ -310,7 +310,8 @@ registry, monitoring) and system updates.
    built-in resolver is expected not to pass lookups on to outside resolvers for a
    container that is only on internal networks; that was not read in Docker's
    documentation for the version to be installed [U], so it counts only after the check of
-   section 15 has passed. If it fails, the lookups are blocked on the host before any
+   section 15 has passed: that check watches whether the question leaves the machine, not
+   only whether the lookup fails. If it fails, the lookups are blocked on the host before any
    real contract.
 
 What this does and does not give:
@@ -464,9 +465,13 @@ option for later, with the scratch volume moved off the disk first.
    pair Riyadh to Jeddah is not named anywhere, U]. Deletions are replicated too [V], so
    Jeddah also holds 30 days. The destination bucket is read-only and cannot have versioning
    or retention rules [V].
-8. The script reports two numbers to monitoring (section 11): the age of the newest backup
-   run in hours, and the age of the newest **full** store copy in days. A backup that
-   silently stops is noticed by its age.
+8. After a successful upload the backup script writes two time stamps on the VM: the last
+   successful run and the last successful **full** store copy. It sends nothing to
+   monitoring itself. **The ages are computed and sent by the monitoring script of section
+   11, which is a separate timer**: the age of the newest backup run in hours, the age of
+   the newest full store copy in days. So when the backup job stops, hangs or is switched
+   off while the machine keeps running, the two numbers go on growing and their alarms
+   fire. A missing time stamp is reported as an age above every limit, never as zero.
 
 **What can be restored, and from how far back.** A restore of the store uses the newest
 full copy and every increment made after it; the database comes from one dump. With a full
@@ -579,8 +584,8 @@ tokens, no connection strings.
 | CPU, memory, load, disk and network activity | Oracle Cloud Agent's monitoring plugin; needs the service gateway [V] | numbers |
 | Disk space used | the agent's list has disk activity, not space used [V]; a small host script sends it as a custom metric | a number |
 | Is the application answering | the host script calls `/api/health/ready` through the proxy every minute | 0 or 1 |
-| Age of the newest backup | written by the backup script | hours |
-| Age of the newest full copy of the original PDFs | written by the backup script | days |
+| Age of the newest backup | computed every minute by the monitoring host script from the time stamp of the last successful run; **not sent by the backup job** (section 8.2, step 8) | hours |
+| Age of the newest full copy of the original PDFs | the same, from the time stamp of the last successful full copy | days |
 | Days until the certificate expires | host script | a number |
 | Ingestion: jobs failed or dead, versions needing attention, size of the page pictures | a count query with the maintenance role | numbers |
 | Chat: answers that ended in an error, model timeouts | counted from the API's log lines by the host script | numbers |
@@ -738,7 +743,9 @@ control is "designed".
 Not every line can be run at the same moment. The Backups, Restore and Alarms lines need
 the backups and alarms to exist: they are run after steps 12 and 13 of the runbook, in its
 step 14. Every other line is run at step 11. **No real contract is loaded before every
-line has passed and been recorded.**
+line has passed and been recorded.** The checks are one of three conditions for real
+contracts: the others are the answer to OPEN-7 and the CEO's written risk acceptance for
+the interim password login (ADR-0015; without it ADR-0012 requires Microsoft Entra ID).
 
 | Control | Check |
 |---|---|
@@ -751,7 +758,7 @@ line has passed and been recorded.**
 | Client address | A forged `X-Forwarded-For` from a client is not believed; lockout counts the real address |
 | Logs | No query string in the proxy's access log or error log; no contract text, token or password in any log (the CI check for the database log, run here) |
 | Egress | From inside the API container: the model host on 443 connects; any other host, and any other port, does not. From the database and loader containers: nothing connects |
-| DNS | From inside the API, database, worker, loader and embedder containers: a lookup of an outside name fails; the names of the other services resolve. Only `model-gateway` resolves the model host |
+| DNS | From inside the API, database, worker, loader and embedder containers: a lookup of an outside name fails **and the question never leaves the machine**. A failed lookup alone proves nothing: an outside server may have received the name and answered that it does not exist. So the host's outbound DNS traffic (port 53, UDP and TCP) is captured while a fresh, unique name is looked up in each container: the name must not appear in the capture. Control, in the same capture: the same kind of lookup from `model-gateway` does appear, which shows the capture would have seen a leak. Both results are recorded. The names of the other services resolve; only `model-gateway` resolves the model host |
 | Updates | With outbound 443 only (no rule for port 80): the package lists refresh from `https://` sources and a security update installs. Under option C: the same, and nothing but 443 from the office address answers from outside |
 | Secrets | No secret in an image, in `docker inspect` of the image, or on disk; the VM reads only its own vault; a second instance cannot |
 | Backups | The nightly dump and the store copy of that night exist in Riyadh (and Jeddah when enabled) and cannot be read without the offline key; a full copy of the store exists and is not older than 8 days; the 30-day deletion rule is on the bucket. That an object is really gone after 30 days can only be seen on day 31: it is checked then and recorded |
@@ -760,7 +767,7 @@ line has passed and been recorded.**
 | Images | The running containers' digests equal the release file; the scan of that release is clean |
 | Rollback | A release is rolled back to the previous digests once, on synthetic data |
 | Limits | Under a synthetic load (ingestion and chat together) no container is killed for memory and the API still answers |
-| Alarms | Each alarm is made to fire once and the e-mail arrives, the two backup-age alarms included |
+| Alarms | Each alarm is made to fire once and the e-mail arrives. For the two backup-age alarms: the backup timer is switched off while the machine keeps running, and both alarms fire when their limits pass (the time stamps may be set back for the test, then restored) |
 | Bastion | A session opens only from the lead's address and ends by itself |
 
 ## 16. Open questions
@@ -953,8 +960,13 @@ contract.** The remaining three lines are step 14.
    (the test of step 12, recorded) and **Alarms** (each alarm made to fire once, the two
    backup-age alarms included).
 2. Check: every line of section 15 now has a recorded "pass" with its date.
-3. **No real contract is loaded before that**, and not before OPEN-7 is answered. If a
-   line fails, stop and report it; do not go on with the others as if it had passed.
+3. **No real contract is loaded before that.** Passing the checks is not enough by itself.
+   Two more conditions, both in writing, both outside this runbook:
+   - OPEN-7 is answered;
+   - the CEO's written risk acceptance for the interim password login exists (ADR-0015).
+     Without it the condition of ADR-0012 stands: real contracts need sign-in through
+     Microsoft Entra ID.
+4. If a line fails, stop and report it; do not go on with the others as if it had passed.
 
 ### When something goes wrong
 
@@ -970,11 +982,21 @@ contract.** The remaining three lines are step 14.
   3. Check **(agent script)**, before any service is started: on the new machine the script
      of step 9, item 5 lists the names of the secrets and prints no value. **Stop if it
      cannot read them**; step 10 would fail.
-  4. Step 10, then copy the backup public key to the machine and turn the timer on again
-     (step 12, items 3 and 4).
-  5. Restore the newest dump, the newest full copy of the original PDFs and every
-     increment after it (section 8.3).
-  6. Step 11 and step 14. If the machine's address changed, the name users type and the
+  4. **Before anything else, write down which backup will be restored:** the names and
+     dates of the newest dump, the newest full copy of the original PDFs and every
+     increment after it, all made by the lost machine. This is the restore set. The bucket
+     deletes each object 30 days after it was made, so a recovery must not wait for weeks.
+  5. Step 10. **Do not turn the backup timer on yet.** The new machine starts with an
+     empty database and an empty store; a backup taken now would be the newest object in
+     the bucket and would hold nothing.
+  6. Restore the restore set of item 4, and only that (section 8.3). Check it as in
+     section 8.3: row counts, and every PDF registered in the database present with its
+     stored hash. Compare the counts with the numbers recorded when that backup was made,
+     so that the check is against the lost machine's data and not against itself.
+  7. Only now copy the backup public key to the machine and turn the timer on (step 12,
+     items 3 and 4). The first run makes a full copy of the store. Check the next morning
+     that the new dump is about as large as the one that was restored.
+  8. Step 11 and step 14. If the machine's address changed, the name users type and the
      rules of step 8 must point to the new one.
 - **A secret may have leaked:** create a new version of that secret in the vault, follow the
   rotation procedure for it (section 7.3), and record the date. For the model key, revoke

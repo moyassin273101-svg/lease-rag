@@ -51,3 +51,11 @@
 - One point for the Architect: the check "a backup is gone after 30 days" can only be seen
   on day 31, so section 15 checks the deletion rule at install and the deletion itself
   then.
+- Second CodeRabbit round on that push, four threads, all checked as valid and fixed:
+  backup ages are computed by the monitoring timer from time stamps, not sent by the
+  backup job, so a stopped job raises its alarm (8.2, 11, 15); the DNS check captures the
+  host's outbound DNS traffic with a control lookup, because a failed lookup alone does
+  not show that nothing left (6.3, 15); real contracts also need the CEO's written risk
+  acceptance of ADR-0015 (15, step 14); on a replacement machine the restore set is
+  written down first and the backup timer is turned on only after the restore is checked
+  ("The machine is gone").
