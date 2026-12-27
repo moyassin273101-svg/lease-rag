@@ -14,6 +14,8 @@ const USERS = 'GET /api/admin/users'
 
 const RIYADH = { id: '11111111-1111-4111-8111-111111111111', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
 const USER_ID = '33333333-3333-4333-8333-333333333333'
+const ADMIN_ID = '44444444-4444-4444-8444-444444444444'
+const BOTH_ID = '55555555-5555-4555-8555-555555555555'
 const PATCH_USER = `PATCH /api/admin/users/${USER_ID}`
 
 const contract = (id: string, number: string, showroom: string | null = null) => ({
@@ -185,6 +187,46 @@ describe('users screen: the upload grant (P-23)', () => {
     open('/admin/users')
     await screen.findByText('قارئ تجريبي')
     expect(screen.queryByRole('button', { name: /صلاحية الرفع/ })).not.toBeInTheDocument()
+  })
+
+  it('an administrator without the uploader role is not shown as «لا»: a neutral text, and no grant', async () => {
+    stubApi(
+      routes(MANAGER, {
+        [USERS]: json({
+          items: [
+            user(),
+            user({ id: ADMIN_ID, display_name: 'مسؤول آخر تجريبي', roles: ['administrator', 'reader_all'] }),
+            user({
+              id: BOTH_ID,
+              display_name: 'مسؤول يرفع تجريبي',
+              roles: ['administrator', 'contract_uploader'],
+              can_upload: true,
+            }),
+          ],
+        }),
+      }),
+    )
+    open('/admin/users')
+    const cell = (name: string) => {
+      const row = screen.getByText(name).closest('tr')
+      if (row === null) {
+        throw new Error('no row')
+      }
+      return within(row)
+    }
+    await screen.findByText('مسؤول آخر تجريبي')
+    const admin = cell('مسؤول آخر تجريبي')
+    expect(admin.getByText('الرفع ضمن دور مسؤول النظام')).toBeInTheDocument()
+    expect(admin.queryByText('لا')).not.toBeInTheDocument()
+    expect(admin.queryByRole('button', { name: /صلاحية الرفع/ })).not.toBeInTheDocument()
+    // The uploader role itself is shown and taken away as for anyone.
+    const both = cell('مسؤول يرفع تجريبي')
+    expect(both.getByText('يرفع العقود')).toBeInTheDocument()
+    expect(both.getByRole('button', { name: 'سحب صلاحية الرفع من مسؤول يرفع تجريبي' })).toBeInTheDocument()
+    // A user without the administrator role keeps «لا» and the grant.
+    const reader = cell('قارئ تجريبي')
+    expect(reader.getByText('لا')).toBeInTheDocument()
+    expect(reader.getByRole('button', { name: 'منح صلاحية الرفع للمستخدم قارئ تجريبي' })).toBeInTheDocument()
   })
 
   it('parser and body', () => {

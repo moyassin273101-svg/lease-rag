@@ -490,6 +490,14 @@ checked with stubbed answers only. Notes for the backend and the Architect:
 - **Upload grant**: the users screen shows `can_upload` and sends `{can_upload: true|false}`
   alone; taking it away has a confirmation step. When the server does not send `can_upload`
   (before P-23) no switch is offered.
+- **Administrator and `can_upload`**: `can_upload` reports the uploader role only, so an
+  administrator without that role answers `false` although the administrator role lets them
+  upload. For a user whose `roles` hold `administrator` and whose `can_upload` is `false` the
+  screen shows «الرفع ضمن دور مسؤول النظام» in place of «لا» and offers no grant. The role
+  name is read for this text only; it decides no access.
+- **Until backend part 2**: `GET /api/uploads` does not exist, and the upload screen treats
+  its `404` like a `403` (no form, no list). The form is therefore not usable on a real API
+  before part 2; the end-to-end scenario of the target picker stubs that one answer.
 - **Field codes of a `422` on the two terms routes**: `api/client.ts` keeps only the `field`
   of each item of `error.details` (a short lowercase code; `loc`, `type`, the message and any
   input are dropped unread). Each code shows the frontend's own message beside its field:

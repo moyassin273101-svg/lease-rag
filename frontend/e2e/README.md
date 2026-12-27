@@ -99,3 +99,11 @@ npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts
 `p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the
 upload grant, the search on the reader list): axe and keyboard-only use. It proves nothing about
 the real API; the end-to-end scenarios for those screens follow when the backend routes exist.
+
+## P-23 (e2e/p23.spec.ts)
+
+Scenarios 19 to 24 run against the real API (migration 0036): the full contracts table, the `q`
+search on the reader list, the upload grant and the target picker. Scenario 22 gives user A the
+right to upload through the users screen and takes it away again (also in `finally`), so run it
+on a disposable stack. While `GET /api/uploads` does not exist (backend part 2) the scenario
+stubs that one answer; everything else is the real API.

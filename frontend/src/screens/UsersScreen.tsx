@@ -45,6 +45,12 @@ async function readUsersAndCities(
 }
 
 /** P-23: the upload grant. The server refuses a grant the actor does not hold (403). */
+// `can_upload` reports the uploader role only: an administrator uploads through the
+// administrator role and still shows `false` (frontend-api-needs.md, P-23 "As built"). The role
+// name is read here for this text alone, never to decide access: the server decides that.
+const ADMINISTRATOR_ROLE = 'administrator'
+export const UPLOADS_AS_ADMINISTRATOR = 'الرفع ضمن دور مسؤول النظام'
+
 const UPLOAD_TEXTS = {
   forbidden: 'رفض الخادم التغيير: لا تملك أنت صلاحية رفع العقود، أو أن الحساب حسابك أنت.',
   invalid: 'إحدى القيم غير صالحة.',
@@ -175,6 +181,8 @@ function UserRow({
 }: UserRowProps) {
   const groupId = useId()
   const [mode, setMode] = useState<'idle' | 'confirm-off' | 'confirm-no-upload' | 'cities' | 'password'>('idle')
+  // Shown instead of «لا», and no grant is offered: the role already carries the upload.
+  const uploadsByRole = user.canUpload === false && user.roles.includes(ADMINISTRATOR_ROLE)
   const [loginName, setLoginName] = useState('')
   const [chosen, setChosen] = useState<readonly string[]>(user.cities.map((city) => city.id))
   const [busy, setBusy] = useState(false)
@@ -271,6 +279,8 @@ function UserRow({
           <span className="muted">—</span>
         ) : user.canUpload ? (
           <span className="badge badge--ok">يرفع العقود</span>
+        ) : uploadsByRole ? (
+          <span className="muted">{UPLOADS_AS_ADMINISTRATOR}</span>
         ) : (
           <span className="muted">لا</span>
         )}
@@ -335,7 +345,7 @@ function UserRow({
                 >
                   سحب صلاحية الرفع
                 </button>
-              ) : (
+              ) : uploadsByRole ? null : (
                 <button
                   type="button"
                   className="button"

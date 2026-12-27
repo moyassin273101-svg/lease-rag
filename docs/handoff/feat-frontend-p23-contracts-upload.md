@@ -55,3 +55,32 @@
   - backend PR 2 merged: the same for upload and its status list, and a text for the reason
     code of a page picture that is too large, as the contract names it;
   - then mark #83 ready and ask for the CodeRabbit review once.
+
+### Third round, after backend part 1 (#84) merged — 2026-12-27
+- `main` (with #84, migration 0036) merged into the branch; no conflict. Pull request 83 stays
+  a draft until backend part 2 is merged.
+- `e2e/p23.spec.ts`, scenarios 19 to 24, against the real API: the full contracts table as the
+  administrator (the server's total, `q`, the city filter, `422` for an unknown parameter); a
+  city user gets neither the tab nor the table (`403` from the API, and the page does not
+  ask); the search on the reader list returns nothing for a contract of another city; the
+  upload grant given to city user A through the screen, used in A's own session for the
+  target picker (a contract of city B is no target; the cities offered are exactly those of
+  `/me`), then taken away after the confirmation step; A's next session has neither the
+  permission nor the screen. The scenario puts the seed user back in `finally`.
+- Limit of the seed: no user holds `contract:read_details` with only some cities, so "a city
+  user must not see another city" is shown on the table by the refusal, and on the search and
+  the target picker by the data. The backend tests cover the table's city scope.
+- `GET /api/uploads` is part 2: scenario 22 stubs that one answer (an empty list) only while
+  the real route answers `404`, so the form shows. Remove nothing later: the stub switches
+  itself off once the route exists.
+- Users screen: an administrator whose `can_upload` is `false` shows «الرفع ضمن دور مسؤول
+  النظام» in place of «لا», with no grant button (the lead's instruction; `can_upload`
+  reports the uploader role only).
+- Ran on a separate stack, never the development stack: compose project `lease-rag-e2e`
+  (database on 55432, API on 8010, images `lease-rag-e2e-api:local` built from this branch
+  and `lease-rag-e2e-embedder:local`), fresh volume, migrations to 0036, the seed, the fake
+  chat model; removed afterwards with `down -v` for that project only. Whole suite there: 40
+  passed, 7 skipped (the agentic and password specs, which have their own CI steps).
+- Waiting for the lead: backend PR 2 merged, then upload and its status list against the
+  real API, the reason text for a page picture that is too large, mark #83 ready, and ask for
+  the CodeRabbit review once.
