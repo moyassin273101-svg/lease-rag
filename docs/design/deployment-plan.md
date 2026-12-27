@@ -619,6 +619,11 @@ helps only together with more ingestion lanes.
 - **Measure first.** On the 2 OCPU machine, ingest 20 synthetic scanned contracts and record
   seconds a page. Without that number every duration below is arithmetic, not an estimate:
   1,000 contracts × 10 pages × 5 s is about 14 hours; × 30 pages × 10 s is about 83 hours.
+- **Decided (Architect, 2026-12-27): one lane, no parallel lanes; measure first.** The load
+  starts with the one loader as it is, and the measurement above says how long it takes.
+  The three points below (lanes, the resize to 4 OCPU with three lanes, 8 OCPU) are **not
+  done**: a resize helps only together with lanes. They stay here as a later option, to be
+  proposed again only if the measured time is not acceptable.
 - **Lanes (proposed, not tested):** a lane is one loader with its own worker name, its own
   three sandboxes and **its own scratch volume**. The job queue already hands a job to one
   claimant only. Two sandboxes on one scratch volume would both see the same job directory,
@@ -632,9 +637,10 @@ helps only together with more ingestion lanes.
   asking for unless the measurement says the load would take more than a week at 4 OCPU.
 - Cost of one week at 4 OCPU and 32 GB: about 12 USD more than a normal month; at 8 OCPU
   and 64 GB about 37 USD more (section 13).
-- Order: backup, stop services, resize, start with the lane file, load, watch the "needs
-  attention" list and the picture size, stop, resize back, backup. Real contracts only after
-  OPEN-7.
+- Order with one lane: backup, measure 20 synthetic scanned contracts, load, watch the
+  "needs attention" list and the picture size, backup. (With the later option: backup, stop
+  services, resize, start with the lane file, load, stop, resize back, backup.) Real
+  contracts only after OPEN-7.
 - After the load the embeddings index and the database have grown; the memory table of
   section 3.2 is checked again at 2 OCPU before users are told it is ready.
 
@@ -743,7 +749,11 @@ control is "designed".
 Not every line can be run at the same moment. The Backups, Restore and Alarms lines need
 the backups and alarms to exist: they are run after steps 12 and 13 of the runbook, in its
 step 14. Every other line is run at step 11. **No real contract is loaded before every
-line has passed and been recorded.** The checks are one of three conditions for real
+line has passed and been recorded.** One observation is not part of a line and does not
+block: that an object is really gone from the bucket after 30 days can only be seen on day
+31. What the Backups line requires before real data is that the 30-day deletion rule is on
+the bucket; the day-31 observation is recorded later, when it can be made (Architect,
+2026-12-27). The checks are one of three conditions for real
 contracts: the others are the answer to OPEN-7 and the CEO's written risk acceptance for
 the interim password login (ADR-0015; without it ADR-0012 requires Microsoft Entra ID).
 
@@ -761,7 +771,7 @@ the interim password login (ADR-0015; without it ADR-0012 requires Microsoft Ent
 | DNS | From inside the API, database, worker, loader and embedder containers: a lookup of an outside name fails **and the question never leaves the machine**. A failed lookup alone proves nothing: an outside server may have received the name and answered that it does not exist. So the host's outbound DNS traffic (port 53, UDP and TCP) is captured while a fresh, unique name is looked up in each container: the name must not appear in the capture. Control, in the same capture: the same kind of lookup from `model-gateway` does appear, which shows the capture would have seen a leak. Both results are recorded. The names of the other services resolve; only `model-gateway` resolves the model host |
 | Updates | With outbound 443 only (no rule for port 80): the package lists refresh from `https://` sources and a security update installs. Under option C: the same, and nothing but 443 from the office address answers from outside |
 | Secrets | No secret in an image, in `docker inspect` of the image, or on disk; the VM reads only its own vault; a second instance cannot |
-| Backups | The nightly dump and the store copy of that night exist in Riyadh (and Jeddah when enabled) and cannot be read without the offline key; a full copy of the store exists and is not older than 8 days; the 30-day deletion rule is on the bucket. That an object is really gone after 30 days can only be seen on day 31: it is checked then and recorded |
+| Backups | The nightly dump and the store copy of that night exist in Riyadh (and Jeddah when enabled) and cannot be read without the offline key; a full copy of the store exists and is not older than 8 days; the 30-day deletion rule is on the bucket (required before real data). Not part of this line: that an object is really gone after 30 days can only be seen on day 31; it is observed then and recorded, and does not block |
 | Restore | Section 8.3, done once before real data: the database restored, and every PDF registered in it found in the restored store with its stored hash |
 | Encryption at rest | The volume shows as encrypted in the console (R10: verification is a release gate) |
 | Images | The running containers' digests equal the release file; the scan of that release is clean |
@@ -781,6 +791,9 @@ For the project lead:
 3. **Dependencies, by name:** nginx (proxy and model gateway); Oracle's command-line tool
    on the host; an encryption tool for backups (`age` or `gpg`); a certificate renewal tool
    if the DNS method is chosen.
+   **Answered 2026-12-27 (Architect):** nginx, `age` and Oracle's command-line tool on the
+   host are accepted. The certificate tool waits for the answer to question 2 (DNS). The
+   deployment package is not built yet.
 4. **Second region:** file the limit increase for Jeddah, or accept one region of backups
    for the synthetic phase.
 5. **Who holds the backup key,** and where the second copy is kept.
@@ -790,19 +803,27 @@ For the project lead:
    nobody).
 
 For the Architect (ADR-0016 decisions 4 to 9 were accepted on 2026-12-27, except the access
-option and the certificate, which are questions 1 and 2 above; the Architect's answers to
-questions 8 to 12 are **not recorded here yet**):
+option and the certificate, which are questions 1 and 2 above; questions 8 to 12 were
+answered on 2026-12-27, each answer below its question). The wording of section 6.3
+point 6, of section 6.4 and of ADR-0016 decision 8 is accepted; a fact that was not checked
+stays marked [U]. The deletion check of section 15 is accepted as written there.
 
 8. **ADR-0010 asks for two API instances.** ADR-0016 proposes one for this deployment. Is
    that accepted as written?
+   **Answer:** accepted. One API instance.
 9. **OPEN-8 (where original PDFs live):** this plan keeps them on the VM's disk as the
    development setup does, and backs them up. Object Storage as the store is a different
    design.
+   **Answer:** accepted for the synthetic phase. To be looked at again before real data.
 10. **Model gateway (section 6.3)** instead of Oracle's firewall: accepted with its stated
     limit?
+    **Answer:** accepted, with its stated limit.
 11. **Logs stay on the VM** in the first stage: accepted?
+    **Answer:** accepted.
 12. **Lanes for the first load (section 12):** worth building and testing, or load 1,000
     contracts with one lane and wait?
+    **Answer:** no lanes. One lane, nothing in parallel; measure first. Section 12 says the
+    same.
 
 ## 17. Install runbook for the project lead
 
@@ -959,7 +980,10 @@ contract.** The remaining three lines are step 14.
 1. Go through the three lines of section 15 left open at step 11: **Backups**, **Restore**
    (the test of step 12, recorded) and **Alarms** (each alarm made to fire once, the two
    backup-age alarms included).
-2. Check: every line of section 15 now has a recorded "pass" with its date.
+2. Check: every line of section 15 now has a recorded "pass" with its date. The Backups
+   line passes when the 30-day deletion rule is on the bucket. That an object is really
+   deleted is seen on day 31 at the earliest: write the date of that observation down when
+   it is made. It is not a line of section 15 and does not block (Architect, 2026-12-27).
 3. **No real contract is loaded before that.** Passing the checks is not enough by itself.
    Two more conditions, both in writing, both outside this runbook:
    - OPEN-7 is answered;

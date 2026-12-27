@@ -63,6 +63,8 @@ ROUTES: Final[tuple[tuple[str, str, dict[str, Any] | None], ...]] = (
             "version": "0" * 32,
         },
     ),
+    # P-23
+    ("GET", "/admin/contracts", None),
 )
 
 
@@ -705,7 +707,8 @@ def test_the_user_list_shows_people_without_credentials(client: TestClient) -> N
     # The six seeded people; users that other tests created stay listed, switched off.
     assert {str(user_id(user.username)) for user in USERS} <= {item["id"] for item in items}
     assert all(
-        set(item) == {"id", "display_name", "is_active", "cities", "roles"} for item in items
+        set(item) == {"id", "display_name", "is_active", "cities", "roles", "can_upload"}
+        for item in items
     )
     by_id = {item["id"]: item for item in items}
     city_a = by_id[str(user_id("city_a"))]

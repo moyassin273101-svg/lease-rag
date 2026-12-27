@@ -10,10 +10,12 @@ reviews:
   high_level_summary: true
   poem: false
   auto_review:
-    # Every pull request to the default branch (main) is reviewed, on every push.
+    # Every pull request to the default branch (main) is reviewed once, when it is ready
+    # (not as a draft). Later pushes are not reviewed one by one (Architect, 2026-12-27:
+    # fixes are collected into one push; .claude/skills/git-workflow/SKILL.md).
     enabled: true
     drafts: false
-    auto_incremental_review: true
+    auto_incremental_review: false
     # 0: do not pause after a number of reviewed pushes (long-running and large pull requests).
     auto_pause_after_reviewed_commits: 0
   path_filters:

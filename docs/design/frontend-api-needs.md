@@ -266,7 +266,30 @@ corrects it with the terms; until then the suggestion is shown as unconfirmed.
   works for a waiting contract and carries it. No list of showrooms and no autocomplete
   (OPEN-27 decision 1).
 
-### Contracts access and upload (P-23) — exact contract, **not built yet** (migration 0036)
+### Contracts access and upload (P-23) — exact contract, **built in part** (migration 0036)
+
+**Built (part 1, `feat/p23-admin-contracts`, migration 0036):** the two permissions in `/me`;
+the field code on `422`; `GET /api/admin/contracts`; `q` and `scope=upload_target` on
+`GET /api/contracts`; `can_upload` on the user routes. **Not built yet (part 2):**
+`POST /api/uploads`, `GET /api/uploads`, `GET /api/uploads/{id}` and everything about a file.
+
+As built, where the text below leaves a choice:
+
+- A `422` that a rule over several values causes names the field the screen should mark:
+  an end date before the start date, or an end date together with its "not stated" mark, is
+  `end_date`; a rent together with its mark is `annual_rent`; a start year out of range is
+  `start_date`. `terms_version` of the confirmation is reported as `version`.
+- A `422` that the database function gives (today only a changed value without a reason) has
+  `error.details` with one item, `{"field": ...}`, without `loc` and `type`.
+- `GET /api/contracts` keeps ignoring a query parameter it does not know, as before; only
+  `GET /api/admin/contracts` refuses one with `422`.
+- A user whose only role is `contract_uploader` holds no `contract:read`, so
+  `GET /api/contracts` answers `403` for them, with or without `scope`. An uploader is
+  expected to be a reader of their cities as well.
+- `can_upload` in the user list says whether the user holds the `contract_uploader` role. An
+  administrator may upload through the `administrator` role and still shows `false`.
+- Taking the right away (`can_upload: false`) needs `user:manage` only; giving it also needs
+  the actor to hold `contract:upload`.
 
 For the frontend agent: build against this; the backend builds the same. Decided by the
 Architect, 2026-12-24. Design: `docs/design/p22-p24-plan.md`, part P-23. Everything under
