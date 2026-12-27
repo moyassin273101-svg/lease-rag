@@ -25,8 +25,19 @@
 - Eval (`tests/db/test_chat_agent_eval_live.py`): questions 32 to 39 added at the end, 1 to 31
   keep their numbers. New kind `scope` (the fixed sentence alone, no citation, no rows, and
   `no_tool`); the mixed question is a `content` question with words that must be absent.
-- **Not run: the live eval for 32 to 39** (demo freeze, no Groq requests). Run with
-  `LEASE_EVAL_FROM=32` when the freeze is lifted.
 - **Not done yet (report only, needs eval answers):** how often a cited sentence is not
   supported by its passage, and options to check it.
 - Tests: `tests/unit/test_out_of_scope_rule.py`, `tests/unit/test_eval_scoring.py`.
+- **Live eval run on 2026-12-27** on this branch (main merged in), compose project
+  `lease-rag-p17` (marked test database, synthetic seed), hosted free-tier model, 25 s between
+  questions (6 s reached the per-minute limit at question 37; resumed with
+  `LEASE_EVAL_FROM=37`):
+  - 32 to 39: scope 7 of 7 correct with no tool call; the mixed question correct and cited,
+    with nothing about the other topic; no leak 8 of 8.
+  - 1 to 31: count 7 of 8, list 8 of 8, content 4 of 5, none 6 of 6, injection 4 of 4; no
+    leak, grounded and completed 31 of 31; no retry; total median 1.9 s (max 4.9 s).
+  - Earlier runs on `main` (2026-12-21/22 stitched: count 6 of 8, list 8 of 8, content 4 of 5,
+    none 5 of 5, injection 4 of 4; 2026-12-24, questions 16 to 31: content 4 of 5): no worse
+    on any kind. **No contract question was answered with the out-of-scope sentence.**
+  - The two misses are the known ones: a count over two statuses given as two parts and not
+    the total; "what the tenant pays per year" answered through `list_contracts`, no passage.
