@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted for the hosting choice (project lead, 2026-12-24). Decisions 4 to 9 are **proposed** and wait for the Architect's review of the deployment plan |
+| Status | Accepted for the hosting choice (project lead, 2026-12-24). Decisions 4 to 9 **accepted** by the Architect on 2026-12-27, except two points that wait for the project lead: which access option (decision 5) and the certificate. Nothing is built or verified |
 | Date | 2026-12-24 |
 | Deciders | Project lead (business decision); Architect (design) |
 | Related | OPEN-12; amends [ADR-0010](0010-right-sized-scalability.md) (decision 1, load balancing) for this deployment; [ADR-0003](0003-hosted-models-with-conditions.md), [ADR-0004](0004-mixed-pdfs-sandboxed-stage-a.md), [ADR-0014](0014-chat-model.md), [ADR-0015](0015-interim-password-login-and-user-import.md); OPEN-7, OPEN-8, OPEN-10 |
@@ -29,20 +29,26 @@ Decided by the project lead:
    on that machine; no managed database.
 3. **Synthetic data at first.** Real contracts stay out until OPEN-7 is answered.
 
-Proposed with the deployment plan, for review:
+Proposed with the deployment plan and accepted by the Architect on 2026-12-27, with the two
+exceptions named under decision 5:
 
 4. **A separate production compose file**, with no development service and no local build.
 5. **The application is not public.** Access for office users is one of three compared
-   options (office VPN, own VPN server, office address allow-list); the lead chooses.
-   Administration is through OCI Bastion only.
+   options (office VPN, own VPN server, office address allow-list). Administration is
+   through OCI Bastion only. **Not decided yet, waiting for the project lead:** which of
+   the three options, and the host name and certificate method (deployment plan, sections
+   4 and 5.2). The own VPN server has no install procedure; choosing it stops the
+   installation until one is approved.
 6. **Secrets live in OCI Vault** and are read by the machine's own identity (an instance
    principal). This answers the second half of OPEN-12.
 7. **Egress to the model host is enforced on the machine**, by a pass-through gateway that
    forwards by TLS server name, because Oracle's network rules cannot name a host and
    Oracle's firewall product costs about 2,000 USD a month.
-8. **Backups are logical dumps, encrypted on the machine to a key that is not on it**, kept
-   30 days in Object Storage in Riyadh and replicated to Jeddah, with a restore test before
-   real data and monthly.
+8. **Backups are encrypted on the machine to a key that is not on it**, kept 30 days in
+   Object Storage in Riyadh and replicated to Jeddah: a logical dump of the database every
+   day, and of the original PDFs a full copy every week with daily increments. A complete
+   restore reaches back about 23 days. A restore test, which compares every registered PDF
+   with its stored hash, runs before real data and monthly.
 9. **Releases deploy images by digest, migrations first**, by hand from a runbook.
 
 ## Consequences

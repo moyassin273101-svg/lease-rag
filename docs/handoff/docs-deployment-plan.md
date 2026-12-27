@@ -23,3 +23,31 @@
   not built or tested; (6) ADR-0010 asks for two API instances, one VM gives one.
 - Open questions for the lead and the Architect: section 16 of the plan (12 questions).
 - Stopped here for review, as asked. Nothing is built from this plan until it is approved.
+
+### Deployment plan, review of pull request 82 — 2026-12-27
+- Same branch. Documents only; nothing was created or run on any machine.
+- CodeRabbit's five threads, all checked as valid by the Architect, fixed in the plan:
+  (1) rotation fetches the secret again into `/run/lease-rag/` and recreates the service
+  (section 7.3); (2) original PDFs get a weekly full copy plus daily increments, all kept
+  30 days, a complete restore reaches back about 23 days, an alarm fires when the newest
+  full copy is older than 8 days, the restore test compares every registered PDF with its
+  stored hash, cost table updated (sections 8, 11, 13); (3) option B has no install steps
+  and stops the runbook until its own procedure is approved (sections 4, 17); (4) step 11
+  runs only the checks possible then, a new step 14 runs the backup, restore and alarm
+  checks, no real contract before all pass (sections 15, 17); (5) a replacement machine is
+  put into the dynamic group, the old ID removed, and its vault access checked before
+  services start (sections 7.2, 17).
+- Added from the Architect's review: `img-src 'self' blob:` in the frontend's policy
+  (section 5.1); no outside DNS from internal containers (6.3, check in 15); package
+  updates over `https://` so that the outbound rule stays 443 only, and the way out under
+  option C (new section 6.4).
+- ADR-0016 decisions 4 to 9 set to accepted (Architect, 2026-12-27), except the access
+  option and the certificate, which wait for the project lead. ADR index and the OPEN-12
+  row follow.
+- **Open:** the Architect's answers to questions 8 to 12 of section 16 are not written
+  into the plan: the executor did not have the message that holds them. The wording of
+  section 6.4 and of the DNS point was written without that message and is marked
+  proposed or [U] where it rests on an unchecked fact.
+- One point for the Architect: the check "a backup is gone after 30 days" can only be seen
+  on day 31, so section 15 checks the deletion rule at install and the deletion itself
+  then.

@@ -5,6 +5,7 @@
 | Status | **Design for review. Nothing in this document is built or verified.** No cloud resource, account, file or image was created for it |
 | Date | 2026-12-24 |
 | Decision it follows | OPEN-12, decided 2026-12-24: [ADR-0016](../adr/0016-hosting-oci-single-vm.md) |
+| Review | ADR-0016 decisions 4 to 9 accepted by the Architect on 2026-12-27, except the access option (section 4) and the certificate (section 5.2), which wait for the project lead. Revised the same day after the review of pull request 82 (sections 4, 5.1, 6.3, 6.4, 7.3, 8, 11, 13, 15, 17) |
 | Data | Synthetic data only at first. Real contracts stay out until OPEN-7 is answered |
 
 Rule 14 applies to every line: a control described here is **designed**, not in place. It
@@ -171,6 +172,12 @@ phase only** when A is not possible yet, and only with a fixed office address. B
 people must work from outside the office, because it adds software that we would have to
 keep safe ourselves.
 
+**Option B has no install procedure.** The runbook of section 17 has steps for A and C
+only. B needs decisions this plan does not make: where the VPN server runs, the public
+address and the one inbound port it needs (which the rest of the plan avoids), and how
+user keys are issued and removed. If B is chosen, the installation stops at step 5 of the
+runbook until a procedure for B has been written and approved.
+
 The choice is the lead's (section 16, question 1). It also decides whether the VM has a
 public address and how the certificate is obtained (section 5.2).
 
@@ -190,7 +197,7 @@ What the proxy does, and why:
 |---|---|---|
 | TLS | 1.2 and 1.3 only; port 80 not open, or only a redirect | — |
 | Frontend | serves the built files of `frontend/` from its own image | Nothing serves them today; the API serves no static files |
-| Frontend headers | Content-Security-Policy and the other security headers on the static files | ADR-0011: the proxy must send the frontend's own security headers; the API sets them only on its own answers |
+| Frontend headers | Content-Security-Policy and the other security headers on the static files. The policy includes **`img-src 'self' blob:`** | ADR-0011: the proxy must send the frontend's own security headers; the API sets them only on its own answers. `blob:` is needed for the page pictures: the frontend fetches a picture from the API with the session cookie and shows it from a `blob:` address, which `default-src 'self'` alone would block. No other source is added: no `data:`, no outside host |
 | `/api/` | forwarded to `api:8000` **without** the `/api` prefix | The API routes have no prefix; the cookie path is `/api` (F-56) |
 | Streaming (chat) | buffering off for `/api/chat`; read timeout 120 s | The chat is Server-Sent Events. One answer is limited to 60 s by the API and **there is no heartbeat event**, so the timeout must be longer than 60 s. The API already sends `X-Accel-Buffering: no` |
 | Upload size | 21 MB body limit on the upload route, 1 MB elsewhere | The file limit is 20 MB (P-23) |
@@ -294,6 +301,17 @@ registry, monitoring) and system updates.
    it removes every other port.
 5. **Third layer, the host firewall:** the VM forwards traffic from Docker networks to the
    outside only for the `egress` network.
+6. **No outside DNS from the internal containers.** A name lookup is a way out too: data
+   can leave inside the names a container asks for, with no route at all. The containers on
+   internal networks (`api`, `db`, `worker`, `loader`, `embedder`, the tools) resolve the
+   names of the other services and nothing else; a lookup of an outside name must fail.
+   The API never needs one: the model host's name is an alias of the gateway (point 3).
+   Only `model-gateway`, on the `egress` network, resolves the model host. Docker's
+   built-in resolver is expected not to pass lookups on to outside resolvers for a
+   container that is only on internal networks; that was not read in Docker's
+   documentation for the version to be installed [U], so it counts only after the check of
+   section 15 has passed. If it fails, the lookups are blocked on the host before any
+   real contract.
 
 What this does and does not give:
 
@@ -307,9 +325,32 @@ What this does and does not give:
   section 15 has shown that the API container cannot open a connection to any other host or
   port.
 
-System updates and the registry: Oracle's services go through the service gateway (free
-[V]). Ubuntu's package servers are on the internet; **proposed:** updates through a NAT
-gateway on 443 (price not found [U]) during a maintenance window, by the host only.
+### 6.4 System updates, the registry, and the 443-only rule
+
+Oracle's services (vault, backups, registry, monitoring) go through the service gateway
+(free [V]). Ubuntu's package servers are on the internet, and only the host talks to them,
+never a container.
+
+- **Port 80 against the 443-only rule.** Ubuntu's package sources are normally written as
+  `http://` addresses, port 80, and point 4 of section 6.3 allows outbound 443 only. Left
+  like that, the unattended security updates of section 10 would fail without anyone
+  noticing. **Proposed:** the rule stays 443 only, and the host setup script rewrites the
+  package sources to `https://`. No outbound rule for port 80 is added. That the package
+  servers the image uses answer on HTTPS was not checked [U]; the check is in section 15.
+  If they do not, a rule for port 80 is a change to this plan that needs approval; it is
+  not opened quietly.
+- **Option A (private subnet):** the host's way out is the NAT gateway (price not found
+  [U]).
+- **Option C (public subnet, public address):** the host's way out is the internet
+  gateway, with its own public address; a NAT gateway is not used. The outbound rule is
+  the same, TCP 443 only. Inbound stays 443 from the office address only: the rules are
+  stateful, so answers to the host's own outbound connections come back without an
+  inbound rule [V]. Whether a public subnet's route table can also send Oracle's services
+  through the service gateway was not checked [U]; if it cannot, they are reached at
+  their public addresses on 443, which the same rule allows. The second and third layers
+  and the DNS rule of section 6.3 do not change with the option.
+- New application images come from the registry by the same path, pulled by the host
+  (section 9).
 
 ## 7. Secrets: OCI Vault through an instance principal
 
@@ -328,6 +369,8 @@ GitHub.
   not needed.
 - The VM is the only member of a dynamic group, matched by its instance ID (the variable
   `instance.id` is documented [V]; a one-instance rule was not found word for word [U]).
+  A replacement machine has a new instance ID: until the rule names it, it can read no
+  secret (section 17, "The machine is gone").
 - One policy lets that group **read secret contents in this compartment, for this vault
   only**. The pieces are documented: `read secret-bundles` grants the read, and
   `target.vault.id` can limit it [V]. The combined statement for a dynamic group was not
@@ -349,9 +392,19 @@ GitHub.
   memory.
 - The database roles get their passwords once, when the database is first created
   (`docker/postgres/initdb/10-bootstrap.sh`). Changing a secret in the vault does not change
-  the role. **Rotation is a procedure:** new secret version, `ALTER ROLE … PASSWORD`,
-  restart of the one service. Oracle's automatic rotation covers its own database products,
-  not a PostgreSQL in a container [V].
+  the role. **Rotation is a procedure, in this order:**
+  1. create a new version of the secret in the vault;
+  2. set the same value on the role with `ALTER ROLE … PASSWORD`;
+  3. run the fetch script of section 7.2 again, so that `/run/lease-rag/` holds the new
+     value;
+  4. **recreate** the one service that uses it (a new container, not a restart).
+
+  A plain restart keeps the value the container was created with, so the service would go
+  on using the old password and fail to connect. Between steps 2 and 4 the service cannot
+  open new database connections; the procedure is run in one go, in a quiet hour. A secret
+  that is not a database password skips step 2, and every service that reads it is
+  recreated. Oracle's automatic rotation covers its own database products, not a PostgreSQL
+  in a container [V].
 - The superuser password is used at first start and by the backup (section 8). It is not
   given to any application container.
 - A second copy of every secret exists nowhere by design. If the vault is deleted, the
@@ -369,7 +422,7 @@ data lost, service back within one working day.
 | Data | Where it lives | In the backup |
 |---|---|---|
 | Everything in PostgreSQL: contracts, pages, **page pictures**, chunks, embeddings, users, sessions, audit log | volume `pgdata` | Yes: a logical dump of the whole database, and the roles |
-| Original PDFs | volume `store` | Yes: the files added since the last run |
+| Original PDFs | volume `store` | Yes: a **full copy of the store every week**, and every day an increment (the files added since the previous run). All kept 30 days |
 | Scratch (files being processed) | volume `scratch` | **No, never** (ADR-0004, R17) |
 | Secrets | Vault | No. The vault is Oracle's; the backup key is kept offline (8.2) |
 | Images, compose file, release file | registry, repository | No; they are rebuilt from the repository |
@@ -383,25 +436,46 @@ option for later, with the scratch volume moved off the disk first.
 
 1. Every night a timer on the host runs the dump inside the database container (local
    connection, the superuser, because every table is under forced row-level security).
-2. The dump is **encrypted on the VM before it leaves it**, to a public key. The private key
-   is not on the VM: a stolen VM, or a stolen bucket, cannot read a backup. The lead holds
-   the private key offline, with a second sealed copy. **Losing it loses every backup.**
-   The tool is a new dependency (proposed: `age`; `gpg`, already in Ubuntu, is the
-   alternative) and needs approval.
-3. The encrypted file goes to a private Object Storage bucket in Riyadh with the VM's own
+   The dump is the whole database every night.
+2. The same timer copies the original PDFs. **Once a week it makes a full copy of the whole
+   store; on the other nights an increment**, holding only the files added since the
+   previous run. Increments alone are not enough: a file that is added once and never
+   changes would be in one increment only, and the 30-day rule of step 6 would delete that
+   increment and with it the only copy. The weekly full copy puts every file into a new
+   object again before the old one is deleted. When the marker of the previous run is
+   missing (a new machine), the run makes a full copy. The copy is streamed to the bucket,
+   so no second copy of the store lies on the VM's disk; that the upload tool accepts a
+   stream was not checked [U].
+3. Dumps and store copies are **encrypted on the VM before they leave it**, to a public
+   key. The private key is not on the VM: a stolen VM, or a stolen bucket, cannot read a
+   backup. The lead holds the private key offline, with a second sealed copy. **Losing it
+   loses every backup.** The tool is a new dependency (proposed: `age`; `gpg`, already in
+   Ubuntu, is the alternative) and needs approval.
+4. The encrypted files go to a private Object Storage bucket in Riyadh with the VM's own
    identity. New buckets are private; Oracle encrypts every object at rest and that cannot
    be turned off [V]. So a backup is encrypted twice, once with our key.
-4. The VM's policy for that bucket allows creating objects and nothing else, so a
+5. The VM's policy for that bucket allows creating objects and nothing else, so a
    compromised VM cannot read or delete old backups. The exact policy text was not checked
    [U].
-5. A lifecycle rule deletes objects 30 days after creation [V]. The standard tier is used:
-   the cheaper infrequent-access tier has a 31-day minimum [V].
-6. A replication policy copies new objects to a bucket in Jeddah [V for the feature; the
+6. A lifecycle rule deletes every object 30 days after creation [V]: dumps, full store
+   copies and increments alike. The standard tier is used: the cheaper infrequent-access
+   tier has a 31-day minimum [V].
+7. A replication policy copies new objects to a bucket in Jeddah [V for the feature; the
    pair Riyadh to Jeddah is not named anywhere, U]. Deletions are replicated too [V], so
    Jeddah also holds 30 days. The destination bucket is read-only and cannot have versioning
    or retention rules [V].
-7. The script reports success as a number (the age of the newest backup in hours) to
-   monitoring (section 11). A backup that silently stops is noticed by its age.
+8. The script reports two numbers to monitoring (section 11): the age of the newest backup
+   run in hours, and the age of the newest **full** store copy in days. A backup that
+   silently stops is noticed by its age.
+
+**What can be restored, and from how far back.** A restore of the store uses the newest
+full copy and every increment made after it; the database comes from one dump. With a full
+copy every 7 days and everything deleted at 30 days, the oldest full copy still in the
+bucket is between 23 and 29 days old, and increments older than it are of no use without
+it. So the real window for a **complete** restore (database and every PDF) is **about 23
+days**, not 30. Dumps alone go back 30 days. If the weekly full copy fails and nobody
+acts, that window shrinks week by week, and after 30 days files are lost: the alarm
+"newest full copy older than 8 days" (section 11) is what prevents it.
 
 **Before Jeddah works:** a pay-as-you-go tenancy has one region. The lead files a limit
 increase for a second region, or the copy to Jeddah waits. Until then the plan has one
@@ -411,12 +485,15 @@ region of backups and says so.
 
 A backup counts only after a restore from it has worked.
 
-- **Before any real contract, and then monthly:** take the newest backup from the Riyadh
-  bucket (and once from Jeddah), decrypt it with the offline key, restore it into an empty
-  database in a container with no network, and check: the migration list is complete; row
-  counts match the numbers recorded at backup time; every table still has row-level
-  security enabled and forced; a sample of PDFs matches their stored hashes; the
-  application starts against it and a synthetic user can log in.
+- **Before any real contract, and then monthly:** take the newest dump, the newest full
+  store copy and every increment after it from the Riyadh bucket (and once from Jeddah),
+  decrypt them with the offline key, restore the dump into an empty database in a container
+  with no network and the store into an empty directory, and check: the migration list is
+  complete; row counts match the numbers recorded at backup time; every table still has
+  row-level security enabled and forced; **every PDF registered in the database is present
+  in the restored store and matches its stored hash** (all of them, not a sample; the test
+  fails on one missing or different file and reports the counts); the application starts
+  against it and a synthetic user can log in.
 - The date, the backup used, the time it took and the result go into a log in the
   repository (no data, numbers only).
 - The time it took is the measured recovery time; it replaces the proposal above.
@@ -428,6 +505,11 @@ A backup counts only after a restore from it has worked.
 - The dump grows with the page pictures (estimate for 1,000 contracts: 1.7 to 17 GB,
   page-images-plan.md). Thirty daily copies of 17 GB are about 510 GB in each region; at
   0.0255 USD a GB a month [V] that is about 13 USD a region. Section 13 has the table.
+- The store copies add up to six times the size of the store: four or five weekly full
+  copies are in the bucket at once, plus the increments of 30 days, which during the first
+  load are one more store. At the 20 MB limit for 1,000 files (20 GB) that is about 120 GB,
+  about 3 USD a region; at the size of the spike's sample (about 0.6 MB a file, 0.6 GB)
+  about 4 GB. The real sizes are unknown until real contracts are read (OPEN-7).
 
 ## 9. Images and releases
 
@@ -498,6 +580,7 @@ tokens, no connection strings.
 | Disk space used | the agent's list has disk activity, not space used [V]; a small host script sends it as a custom metric | a number |
 | Is the application answering | the host script calls `/api/health/ready` through the proxy every minute | 0 or 1 |
 | Age of the newest backup | written by the backup script | hours |
+| Age of the newest full copy of the original PDFs | written by the backup script | days |
 | Days until the certificate expires | host script | a number |
 | Ingestion: jobs failed or dead, versions needing attention, size of the page pictures | a count query with the maintenance role | numbers |
 | Chat: answers that ended in an error, model timeouts | counted from the API's log lines by the host script | numbers |
@@ -506,7 +589,8 @@ tokens, no connection strings.
 - Alarms go to an e-mail topic: Oracle's alarms are evaluated every minute and publish to
   Notifications [V]; 1,000 e-mails a month are free [V]. Proposed alarms: CPU over 85 % for
   15 minutes, memory over 90 %, disk over 80 %, application not answering for 3 minutes,
-  newest backup older than 26 hours, certificate under 21 days, any dead ingestion job,
+  newest backup older than 26 hours, **newest full copy of the original PDFs older than 8
+  days**, certificate under 21 days, any dead ingestion job,
   **and no data from the VM for 5 minutes**. Whether an alarm can fire on missing data was
   not checked [U]; without it, a VM that is down sends nothing and nobody is told.
 - The policy the VM needs to send custom metrics was not found [U].
@@ -562,10 +646,13 @@ and its price feed, read 2026-12-24 (section 14).
 | Volume, storage | 0.0255 a GB-month | 100 GB | 2.55 |
 | Volume, Balanced performance | 0.017 a GB-month (10 units × 0.0017) | 100 GB | 1.70 |
 | **Machine and disk** | | | **59.31** |
-| Backups in Riyadh, 30 copies | 0.0255 a GB-month, first 10 GB free | synthetic phase: under 10 GB | 0.00 |
+| Database dumps in Riyadh, 30 copies | 0.0255 a GB-month, first 10 GB free | synthetic phase: under 10 GB | 0.00 |
 | | | 1,000 contracts, low estimate (about 2 GB a copy, 60 GB) | about 1.30 |
 | | | 1,000 contracts, high estimate (about 17 GB a copy, 510 GB) | about 12.75 |
-| Backups in Jeddah | the same again, plus data transfer between regions | after the region limit is raised | 0 to about 13 |
+| Original PDFs in Riyadh: weekly full copies (up to 5 at once) and 30 daily increments | 0.0255 a GB-month | synthetic phase: well under 1 GB | 0.00 |
+| | | 1,000 contracts, low estimate (store about 0.6 GB, about 4 GB held) | about 0.10 |
+| | | 1,000 contracts, high estimate (store 20 GB, about 120 GB held) | about 3.06 |
+| Backups in Jeddah | the same again (dumps and PDFs), plus data transfer between regions | after the region limit is raised | 0 to about 16 |
 | Registry images | as Object Storage | a few GB | under 1 |
 | Vault (default kind, software key), secrets | free | | 0.00 |
 | Bastion | free | | 0.00 |
@@ -578,14 +665,15 @@ and its price feed, read 2026-12-24 (section 14).
 | Public address (option C only) | **not found** | | ? |
 | Budget alert | **not found** | | ? |
 | **Expected, synthetic phase** | | | **about 60** |
-| **Expected, 1,000 contracts, both regions** | | | **about 63 to 87** |
+| **Expected, 1,000 contracts, both regions** | | | **about 63 to 93** |
 
 One-time: a week at 4 OCPU and 32 GB adds 12.43; at 8 OCPU and 64 GB, 37.30 (the other 576
 hours at the normal size).
 
 Not in the table: the model provider's charges, a domain name, a bought certificate if that
 option is chosen, tax. Whether data copied between regions counts against the free 10 TB
-was not checked [U]; at these sizes the worst case is about 0.85 USD a day for 17 GB.
+was not checked [U]; at these sizes the worst case is about 0.85 USD a day for a 17 GB
+dump, and about 1 USD more on the day of a 20 GB full copy of the PDFs.
 
 Availability: the Riyadh region has one availability domain [V], and this is one machine.
 There is no second instance. If the machine or the domain fails, the service is down until
@@ -647,6 +735,11 @@ the console before anything is built on it.
 Each line is a check to run on the real machine. Until it has passed and been recorded, the
 control is "designed".
 
+Not every line can be run at the same moment. The Backups, Restore and Alarms lines need
+the backups and alarms to exist: they are run after steps 12 and 13 of the runbook, in its
+step 14. Every other line is run at step 11. **No real contract is loaded before every
+line has passed and been recorded.**
+
 | Control | Check |
 |---|---|
 | Not public | From an address outside the allowed path: port 443 does not answer; port 22 does not answer; the database port does not answer |
@@ -658,14 +751,16 @@ control is "designed".
 | Client address | A forged `X-Forwarded-For` from a client is not believed; lockout counts the real address |
 | Logs | No query string in the proxy's access log or error log; no contract text, token or password in any log (the CI check for the database log, run here) |
 | Egress | From inside the API container: the model host on 443 connects; any other host, and any other port, does not. From the database and loader containers: nothing connects |
+| DNS | From inside the API, database, worker, loader and embedder containers: a lookup of an outside name fails; the names of the other services resolve. Only `model-gateway` resolves the model host |
+| Updates | With outbound 443 only (no rule for port 80): the package lists refresh from `https://` sources and a security update installs. Under option C: the same, and nothing but 443 from the office address answers from outside |
 | Secrets | No secret in an image, in `docker inspect` of the image, or on disk; the VM reads only its own vault; a second instance cannot |
-| Backups | The nightly file exists in Riyadh (and Jeddah when enabled), cannot be read without the offline key, and is gone after 30 days |
-| Restore | Section 8.3, done once before real data |
+| Backups | The nightly dump and the store copy of that night exist in Riyadh (and Jeddah when enabled) and cannot be read without the offline key; a full copy of the store exists and is not older than 8 days; the 30-day deletion rule is on the bucket. That an object is really gone after 30 days can only be seen on day 31: it is checked then and recorded |
+| Restore | Section 8.3, done once before real data: the database restored, and every PDF registered in it found in the restored store with its stored hash |
 | Encryption at rest | The volume shows as encrypted in the console (R10: verification is a release gate) |
 | Images | The running containers' digests equal the release file; the scan of that release is clean |
 | Rollback | A release is rolled back to the previous digests once, on synthetic data |
 | Limits | Under a synthetic load (ingestion and chat together) no container is killed for memory and the API still answers |
-| Alarms | Each alarm is made to fire once and the e-mail arrives |
+| Alarms | Each alarm is made to fire once and the e-mail arrives, the two backup-age alarms included |
 | Bastion | A session opens only from the lead's address and ends by itself |
 
 ## 16. Open questions
@@ -687,7 +782,9 @@ For the project lead:
 7. **Who receives alarm e-mails,** and who acts on them outside working hours (today:
    nobody).
 
-For the Architect:
+For the Architect (ADR-0016 decisions 4 to 9 were accepted on 2026-12-27, except the access
+option and the certificate, which are questions 1 and 2 above; the Architect's answers to
+questions 8 to 12 are **not recorded here yet**):
 
 8. **ADR-0010 asks for two API instances.** ADR-0016 proposes one for this deployment. Is
    that accepted as written?
@@ -746,8 +843,9 @@ section 16; the public address of the place you will administer from.
    connectivity. Name `lease-rag-vcn`, compartment `lease-rag`. The wizard makes a public
    and a private subnet, an internet gateway, a NAT gateway and a service gateway.
 2. Create a network security group `lease-rag-vm` in that network. Add **no** rule yet.
-3. Which subnet the VM goes into depends on section 4: private for option A or B, public
-   for option C. **Stop here if question 1 is not answered.**
+3. Which subnet the VM goes into depends on section 4: private for option A, public for
+   option C. **Stop here if question 1 is not answered, or if the answer is option B:**
+   this runbook has no steps for B (step 8).
 4. Check: one VCN, one group, zero rules in the group.
 
 ### Step 6. The machine
@@ -755,7 +853,7 @@ section 16; the public address of the place you will administer from.
 1. Compute, Instances, Create instance. Name `lease-rag-1`, compartment `lease-rag`.
 2. Image: Canonical Ubuntu 24.04. Shape: AMD, `VM.Standard.E4.Flex`, 2 OCPU, 16 GB.
    **Stop if this shape is not offered in Riyadh** and report which ones are.
-3. Networking: the subnet from step 5; no public address for options A and B; the group
+3. Networking: the subnet from step 5; no public address for option A; the group
    `lease-rag-vm`.
 4. SSH keys: let the console generate a key pair and **save the private key file**. Keep it
    on your computer only; never send it to anyone.
@@ -785,6 +883,10 @@ Do the one option chosen in section 4.
   internal address range.
 - **C:** add an ingress rule to the group: TCP 443 from the office's public address `/32`,
   and nothing wider.
+- **B: stop. There are no steps for it here.** A VPN server of our own needs a public
+  entry point, an inbound rule and a key for every user, and none of that is designed
+  (section 4). Do not improvise it. Report that B was chosen and wait until its own
+  procedure has been written and approved.
 - Check, from a phone on mobile data (not the office network): the address does not answer.
 
 ### Step 9. Secrets
@@ -804,7 +906,8 @@ Do the one option chosen in section 4.
 ### Step 10. Install the application **(agent files)**
 
 1. In a Bastion session, run the host setup script. It installs Docker and Oracle's
-   command-line tool, turns on automatic security updates and the host firewall rules.
+   command-line tool, rewrites the package sources to `https://` (section 6.4), turns on
+   automatic security updates and the host firewall rules.
 2. Copy the compose file and the release file to the machine (the session's copy command).
 3. Run the start script. It reads the secrets into memory, creates the database on first
    run, runs the migrations, and starts the services.
@@ -815,8 +918,10 @@ Do the one option chosen in section 4.
 
 ### Step 11. Checks
 
-Run the verification script **(agent)** and go through section 15 line by line with its
-output. Each line is "pass" or it is not done. **Do not load any real contract.**
+Run the verification script **(agent)** and go through section 15 with its output, **for
+the checks that are possible now**: every line except Backups, Restore and Alarms, which
+need steps 12 and 13 first. Each line is "pass" or it is not done. **Do not load any real
+contract.** The remaining three lines are step 14.
 
 ### Step 12. Backups
 
@@ -830,8 +935,9 @@ output. Each line is "pass" or it is not done. **Do not load any real contract.*
    the bucket, and the monitoring number "backup age" is under 24.
 5. When step 4's request is granted: subscribe to Jeddah, create `lease-rag-backup-jed`
    there, and add a replication policy from the Riyadh bucket to it.
-6. **Restore test (section 8.3) before anything else is done with the system.** Record the
-   result.
+6. Wait until the first **full** copy of the original PDFs is in the bucket (the first run
+   makes one), then do the **restore test (section 8.3) before anything else is done with
+   the system.** Record the result.
 
 ### Step 13. Alarms
 
@@ -841,14 +947,35 @@ output. Each line is "pass" or it is not done. **Do not load any real contract.*
 3. Check: stop the API container for four minutes in a Bastion session; the e-mail arrives;
    start it again.
 
+### Step 14. Final checks
+
+1. Go through the three lines of section 15 left open at step 11: **Backups**, **Restore**
+   (the test of step 12, recorded) and **Alarms** (each alarm made to fire once, the two
+   backup-age alarms included).
+2. Check: every line of section 15 now has a recorded "pass" with its date.
+3. **No real contract is loaded before that**, and not before OPEN-7 is answered. If a
+   line fails, stop and report it; do not go on with the others as if it had passed.
+
 ### When something goes wrong
 
 - **Locked out of the machine:** create a new Bastion session. If that fails, the instance's
   page has a console connection; ask before using it.
 - **The application does not answer after a release:** put the previous release file back
   and run the start script (section 9.3).
-- **The machine is gone:** steps 6, 7, 10, then restore the newest backup (section 8.3),
-  then step 11.
+- **The machine is gone:** do these in order.
+  1. Steps 6 and 7 for the new machine.
+  2. The new machine has a new instance ID, and the dynamic group `lease-rag-vm` still
+     names the old one. Edit the group's rule (step 9, item 3): put in the new instance's
+     ID and **remove the old one**.
+  3. Check **(agent script)**, before any service is started: on the new machine the script
+     of step 9, item 5 lists the names of the secrets and prints no value. **Stop if it
+     cannot read them**; step 10 would fail.
+  4. Step 10, then copy the backup public key to the machine and turn the timer on again
+     (step 12, items 3 and 4).
+  5. Restore the newest dump, the newest full copy of the original PDFs and every
+     increment after it (section 8.3).
+  6. Step 11 and step 14. If the machine's address changed, the name users type and the
+     rules of step 8 must point to the new one.
 - **A secret may have leaked:** create a new version of that secret in the vault, follow the
   rotation procedure for it (section 7.3), and record the date. For the model key, revoke
   it at the provider first.
