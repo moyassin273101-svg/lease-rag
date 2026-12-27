@@ -377,7 +377,9 @@ _MARKS: Final = re.compile(r"[\u064b-\u0652\u0640]")
 
 
 def _plain(text: str) -> str:
-    return " ".join(_MARKS.sub("", _CITATION.sub(" ", text)).split()).rstrip(" .")
+    # 【1】 is read as [1] first, as in CitationStream.feed; «【2026】» stays text.
+    text = _CITATION.sub(" ", _CITATION_BRACKETS.sub(r"[\1]", text))
+    return " ".join(_MARKS.sub("", text).split()).rstrip(" .")
 
 
 _FIXED_BY_PLAIN: Final = {_plain(sentence): sentence for sentence in FIXED_ANSWERS}

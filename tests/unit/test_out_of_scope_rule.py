@@ -98,3 +98,19 @@ def test_a_mixed_answer_keeps_the_cited_contract_part_only() -> None:
         assert text.strip() == cited_part
         assert cited == (PASSAGE,)
         assert "باريس" not in text and "مساعد" not in text
+
+
+def test_a_fake_full_width_citation_after_the_sentence_points_at_nothing() -> None:
+    # gpt-oss writes 【1】 for [1] (CodeRabbit #81): the same rule as for [1].
+    written = f"{OUT_OF_SCOPE} 【1】"
+    assert fixed_answer(written) == OUT_OF_SCOPE
+    assert _streamed(written, []) == (OUT_OF_SCOPE, ())
+    checked = check_citations(written, [])
+    assert (checked.text, checked.cited, checked.replaced) == (OUT_OF_SCOPE, (), False)
+
+
+def test_full_width_brackets_around_a_year_are_not_a_citation_in_a_fixed_sentence() -> None:
+    # «【2026】» is text, so the answer is no longer the fixed sentence alone.
+    written = f"{OUT_OF_SCOPE} 【2026】"
+    assert fixed_answer(written) is None
+    assert _streamed(written, []) == (NO_INFORMATION, ())

@@ -41,3 +41,7 @@
     on any kind. **No contract question was answered with the out-of-scope sentence.**
   - The two misses are the known ones: a count over two statuses given as two parts and not
     the total; "what the tenant pays per year" answered through `list_contracts`, no passage.
+- Review of #81 (CodeRabbit, 2026-12-27): one thread, valid, fixed. A fixed sentence
+  followed by a full-width marker 【1】 was replaced by `NO_INFORMATION`; `fixed_answer()` now
+  reads 【n】 as [n] first, as `CitationStream.feed` does («【2026】» stays text). Two unit
+  tests. The tools prompt did not change in this fix, so the eval above still applies.
