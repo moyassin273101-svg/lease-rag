@@ -27,6 +27,7 @@ $entries = [ordered]@{
     'LEASE_DB_INGEST_PASSWORD'    = $null
     'LEASE_DB_BOOTSTRAP_PASSWORD' = $null
     'LEASE_DB_FETCH_PASSWORD'     = $null
+    'LEASE_DB_MOVER_PASSWORD'     = $null
     'LEASE_AUTH_HMAC_KEY'         = $null
     'LEASE_EMBEDDER_KEY'          = $null
 }

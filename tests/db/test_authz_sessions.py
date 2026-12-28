@@ -75,8 +75,9 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
         row["public_execute"] or row["prosecdef"] for row in rows if row["name"] in triggers
     )
     # app.search_keys (0026) feeds a generated column: plain IMMUTABLE, not SECURITY DEFINER,
-    # executable by its owner and the ingest role only.
-    helpers = {"app.search_keys"}
+    # executable by its owner and the ingest role only. app.upload_reason (0037) maps an error
+    # class to a reason code and reads no table: executable by the two definer roles only.
+    helpers = {"app.search_keys", "app.upload_reason"}
     assert not any(
         row["public_execute"] or row["prosecdef"] or row["app_execute"]
         for row in rows
@@ -89,8 +90,13 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
     # and the three registration functions with the showroom argument (the ones without it
     # stay: nothing is dropped). 0035: authz._has_page_images, request_page_image_backfill.
     # 0036: fold_search, contract_confirmers, list_uploaders, and update_user with the right
-    # to upload (the one of 0024 stays).
-    assert len(functions) == 87
+    # to upload (the one of 0024 stays). 0037: 13 in authz (_upload_state, _upload_limit,
+    # upload_admission, submit_upload, _own_uploads, list_uploads, get_upload,
+    # _upload_decisions, list_upload_decisions, get_upload_decision, accept_upload,
+    # reject_upload, renewed_contracts) and 4 in ingest (_upload_audit, received_uploads,
+    # reject_upload, store_upload); request_reprocess, request_page_image_backfill and
+    # ingest._enqueue are replaced, not added.
+    assert len(functions) == 104
     superseded = {"complete_password_login", "change_own_password"}
     for row in functions:
         assert not row["public_execute"], row["name"]

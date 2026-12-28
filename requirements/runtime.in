@@ -5,3 +5,7 @@
 # Password hashing, argon2id, API only (approved by name in P-18; MIT, see
 # docs/design/p18-password-login-plan.md). The ingestion image does not include it.
 argon2-cffi
+# Streaming parser of the upload request body, API only (approved by name in P-23; Apache-2.0,
+# see docs/design/p23-uploads-design.md section 2.2). Used directly, not through the
+# framework's form handling.
+python-multipart

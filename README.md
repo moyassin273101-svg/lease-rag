@@ -257,6 +257,21 @@ The `backfill-embeddings` tool service (profile `tools`) runs
 `python -m lease_rag.infrastructure.backfill_embeddings` with the migration login, on the `embed`
 network, with the embedder settings of `compose.yaml`; it starts the `embedder` first.
 
+**Upgrading to P-23 (uploads).** Migration 0037 gives rights to a new database login,
+`lease_mover` (it scans an uploaded file and moves it into the store), which a database created
+before it does not have. Without recreating the database, in this order:
+
+```sh
+sh scripts/dev/init-env.sh                              # adds LEASE_DB_MOVER_PASSWORD to .env.dev
+docker compose --env-file .env.dev up -d db             # the container gets the new variable
+sh scripts/dev/add-mover-role.sh lease-rag              # creates the two roles, as the superuser
+docker compose --env-file .env.dev build migrate &&
+docker compose --env-file .env.dev run --rm migrate
+```
+
+`add-mover-role.sh` makes the same roles with the same settings as
+`docker/postgres/initdb/10-bootstrap.sh` does on a new database, and can be run again.
+
 **The API without Docker** (Linux, Python 3.12; the lock files target that platform):
 
 ```sh

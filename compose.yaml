@@ -90,6 +90,7 @@ services:
       LEASE_DB_INGEST_PASSWORD: ${LEASE_DB_INGEST_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading from Phase 3a")}
       LEASE_DB_BOOTSTRAP_PASSWORD: ${LEASE_DB_BOOTSTRAP_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading from Phase 3a")}
       LEASE_DB_FETCH_PASSWORD: ${LEASE_DB_FETCH_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading")}
+      LEASE_DB_MOVER_PASSWORD: ${LEASE_DB_MOVER_PASSWORD:?run scripts/dev/init-env again (see README, "Upgrading")}
     ports:
       # Loopback only. Never "5432:5432".
       - "127.0.0.1:${LEASE_DB_PORT:-5432}:5432"

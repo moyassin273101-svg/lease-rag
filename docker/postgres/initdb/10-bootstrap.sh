@@ -9,6 +9,7 @@ set -eu
 
 : "${LEASE_DB_NAME:?}" "${LEASE_DB_MIGRATOR_PASSWORD:?}" "${LEASE_DB_APP_PASSWORD:?}" "${LEASE_DB_MAINT_PASSWORD:?}"
 : "${LEASE_DB_INGEST_PASSWORD:?}" "${LEASE_DB_BOOTSTRAP_PASSWORD:?}" "${LEASE_DB_FETCH_PASSWORD:?}"
+: "${LEASE_DB_MOVER_PASSWORD:?}"
 
 psql --no-psqlrc -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v db="$LEASE_DB_NAME" \
@@ -17,7 +18,8 @@ psql --no-psqlrc -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgre
   -v maint_pw="$LEASE_DB_MAINT_PASSWORD" \
   -v ingest_pw="$LEASE_DB_INGEST_PASSWORD" \
   -v bootstrap_pw="$LEASE_DB_BOOTSTRAP_PASSWORD" \
-  -v fetch_pw="$LEASE_DB_FETCH_PASSWORD" <<'SQL'
+  -v fetch_pw="$LEASE_DB_FETCH_PASSWORD" \
+  -v mover_pw="$LEASE_DB_MOVER_PASSWORD" <<'SQL'
 SET log_statement = 'none';
 SET log_min_error_statement = 'panic';
 SET log_min_duration_statement = -1;
@@ -30,6 +32,8 @@ CREATE ROLE lease_app_rw        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBY
 CREATE ROLE lease_maint_x       NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 CREATE ROLE lease_ingest_rw     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 CREATE ROLE lease_fetch_x       NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+-- P-23 (docs/design/p23-uploads-design.md): the mover of uploaded files.
+CREATE ROLE lease_mover_x       NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 -- Phase 3b (docs/design/phase3b-plan.md section 2): job functions, first-administrator procedure.
 CREATE ROLE lease_ingest_definer    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 CREATE ROLE lease_bootstrap_definer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
@@ -52,6 +56,10 @@ CREATE ROLE lease_bootstrap LOGIN INHERIT  NOSUPERUSER NOCREATEDB NOCREATEROLE N
 -- development it is the registration tool's login.
 CREATE ROLE lease_fetch    LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
   PASSWORD :'fetch_pw';
+-- The mover (P-23): EXECUTE on three ingest functions only (migration 0037), no table grant.
+-- It scans an uploaded file and moves it from the quarantine into the store.
+CREATE ROLE lease_mover    LOGIN INHERIT   NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
+  PASSWORD :'mover_pw';
 
 -- The migrator works only through SET ROLE (NOINHERIT: it holds nothing by itself).
 GRANT lease_db_owner TO lease_migrator WITH INHERIT FALSE, SET TRUE;
@@ -64,6 +72,7 @@ GRANT lease_app_rw    TO lease_app    WITH INHERIT TRUE, SET FALSE;
 GRANT lease_maint_x   TO lease_maint  WITH INHERIT TRUE, SET FALSE;
 GRANT lease_ingest_rw TO lease_ingest WITH INHERIT TRUE, SET FALSE;
 GRANT lease_fetch_x   TO lease_fetch  WITH INHERIT TRUE, SET FALSE;
+GRANT lease_mover_x   TO lease_mover  WITH INHERIT TRUE, SET FALSE;
 GRANT lease_bootstrap_x TO lease_bootstrap WITH INHERIT TRUE, SET FALSE;
 
 -- Per-role settings. All application SQL is schema-qualified.
@@ -91,6 +100,10 @@ ALTER ROLE lease_fetch SET search_path = pg_catalog;
 ALTER ROLE lease_fetch SET statement_timeout = '30s';
 ALTER ROLE lease_fetch SET lock_timeout = '5s';
 ALTER ROLE lease_fetch SET idle_in_transaction_session_timeout = '30s';
+ALTER ROLE lease_mover SET search_path = pg_catalog;
+ALTER ROLE lease_mover SET statement_timeout = '30s';
+ALTER ROLE lease_mover SET lock_timeout = '5s';
+ALTER ROLE lease_mover SET idle_in_transaction_session_timeout = '30s';
 
 CREATE DATABASE :"db" OWNER lease_db_owner ENCODING 'UTF8';
 
@@ -98,7 +111,7 @@ CREATE DATABASE :"db" OWNER lease_db_owner ENCODING 'UTF8';
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
 REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
 REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"db" TO lease_migrator, lease_app_rw, lease_maint_x, lease_ingest_rw, lease_bootstrap_x, lease_fetch_x;
+GRANT CONNECT ON DATABASE :"db" TO lease_migrator, lease_app_rw, lease_maint_x, lease_ingest_rw, lease_bootstrap_x, lease_fetch_x, lease_mover_x;
 
 \connect :"db"
 SET log_statement = 'none';

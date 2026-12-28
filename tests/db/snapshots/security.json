@@ -221,6 +221,35 @@
     "search_path=pg_catalog",
     "statement_timeout=5min"
    ]
+  },
+  {
+   "rolname": "lease_mover",
+   "rolsuper": false,
+   "rolinherit": true,
+   "rolcreaterole": false,
+   "rolcreatedb": false,
+   "rolcanlogin": true,
+   "rolreplication": false,
+   "rolbypassrls": false,
+   "rolconnlimit": -1,
+   "settings": [
+    "idle_in_transaction_session_timeout=30s",
+    "lock_timeout=5s",
+    "search_path=pg_catalog",
+    "statement_timeout=30s"
+   ]
+  },
+  {
+   "rolname": "lease_mover_x",
+   "rolsuper": false,
+   "rolinherit": true,
+   "rolcreaterole": false,
+   "rolcreatedb": false,
+   "rolcanlogin": false,
+   "rolreplication": false,
+   "rolbypassrls": false,
+   "rolconnlimit": -1,
+   "settings": []
   }
  ],
  "memberships": [
@@ -293,6 +322,13 @@
    "admin_option": false,
    "inherit_option": true,
    "set_option": false
+  },
+  {
+   "role": "lease_mover_x",
+   "member": "lease_mover",
+   "admin_option": false,
+   "inherit_option": true,
+   "set_option": false
   }
  ],
  "database": [
@@ -305,7 +341,8 @@
     "lease_fetch_x=c/lease_db_owner",
     "lease_ingest_rw=c/lease_db_owner",
     "lease_maint_x=c/lease_db_owner",
-    "lease_migrator=c/lease_db_owner"
+    "lease_migrator=c/lease_db_owner",
+    "lease_mover_x=c/lease_db_owner"
    ]
   }
  ],
@@ -350,7 +387,8 @@
     "lease_db_owner=UC/lease_db_owner",
     "lease_fetch_x=U/lease_db_owner",
     "lease_ingest_definer=U/lease_db_owner",
-    "lease_ingest_rw=U/lease_db_owner"
+    "lease_ingest_rw=U/lease_db_owner",
+    "lease_mover_x=U/lease_db_owner"
    ]
   },
   {
@@ -616,6 +654,18 @@
    ]
   },
   {
+   "name": "app.uploads",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=r/lease_db_owner",
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_ingest_definer=r/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.user_cities",
    "owner": "lease_db_owner",
    "rls": true,
@@ -725,7 +775,7 @@
   {
    "name": "app.contract_documents.attention",
    "acl": [
-    "lease_ingest_definer=w/lease_db_owner",
+    "lease_ingest_definer=rw/lease_db_owner",
     "lease_ingest_rw=w/lease_db_owner"
    ]
   },
@@ -734,6 +784,13 @@
    "acl": [
     "lease_ingest_definer=w/lease_db_owner",
     "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.awaiting_decision",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=arw/lease_db_owner"
    ]
   },
   {
@@ -757,6 +814,7 @@
   {
    "name": "app.contract_documents.current_run_id",
    "acl": [
+    "lease_ingest_definer=r/lease_db_owner",
     "lease_ingest_rw=w/lease_db_owner"
    ]
   },
@@ -769,6 +827,7 @@
   {
    "name": "app.contract_documents.is_current",
    "acl": [
+    "lease_authz_definer=w/lease_db_owner",
     "lease_ingest_rw=w/lease_db_owner"
    ]
   },
@@ -776,6 +835,19 @@
    "name": "app.contract_documents.page_count",
    "acl": [
     "lease_ingest_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.rejected_at",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=rw/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.contract_documents.rejected_by",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
    ]
   },
   {
@@ -1222,6 +1294,123 @@
    ]
   },
   {
+   "name": "app.uploads.byte_size",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.city_id",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.content_sha256",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.contract_id",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.decided_at",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.decided_by",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.decision",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.decision_reason",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.document_id",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.id",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.job_id",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.kind",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.reason_code",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.rejected_at",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.showroom_suggested",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.status",
+   "acl": [
+    "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.stored_at",
+   "acl": [
+    "lease_ingest_definer=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.target_contract_id",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.uploads.uploaded_by",
+   "acl": [
+    "lease_authz_definer=a/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.user_cities.city_id",
    "acl": [
     "lease_app_rw=r/lease_db_owner"
@@ -1372,6 +1561,17 @@
    "cmd": "INSERT",
    "using": null,
    "with_check": "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
+  },
+  {
+   "table": "app.audit_log",
+   "name": "audit_log_moverfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
   },
   {
    "table": "app.auth_failures",
@@ -1672,6 +1872,17 @@
   },
   {
    "table": "app.contract_documents",
+   "name": "contract_documents_authz_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.contract_documents",
    "name": "contract_documents_fetchfn_insert",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -1735,6 +1946,39 @@
    "cmd": "UPDATE",
    "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_documents.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
    "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = contract_documents.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_moverfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_moverfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
+   "name": "contract_documents_moverfn_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)"
   },
   {
    "table": "app.contract_fields",
@@ -1880,6 +2124,28 @@
    "with_check": null
   },
   {
+   "table": "app.contracts",
+   "name": "contracts_moverfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.contracts",
+   "name": "contracts_moverfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
    "table": "app.extraction_runs",
    "name": "extraction_runs_loader_insert",
    "permissive": "PERMISSIVE",
@@ -1987,6 +2253,28 @@
    ],
    "cmd": "SELECT",
    "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (status = ANY (ARRAY['queued'::text, 'running'::text])))",
+   "with_check": null
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_moverfn_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_moverfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)",
    "with_check": null
   },
   {
@@ -2274,6 +2562,72 @@
    "cmd": "SELECT",
    "using": "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (idle_expires_at <= now()))",
    "with_check": null
+  },
+  {
+   "table": "app.uploads",
+   "name": "uploads_app_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "((uploaded_by = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1\n   FROM app.users u\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))))",
+   "with_check": null
+  },
+  {
+   "table": "app.uploads",
+   "name": "uploads_authz_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.uploads",
+   "name": "uploads_authz_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.uploads",
+   "name": "uploads_authz_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+  },
+  {
+   "table": "app.uploads",
+   "name": "uploads_moverfn_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.uploads",
+   "name": "uploads_moverfn_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_ingest_definer"
+   ],
+   "cmd": "UPDATE",
+   "using": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)",
+   "with_check": "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)"
   },
   {
    "table": "app.user_cities",
@@ -2623,6 +2977,20 @@
    ]
   },
   {
+   "name": "app.upload_reason(p_error_class text)",
+   "owner": "lease_db_owner",
+   "security_definer": false,
+   "volatility": "i",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_db_owner",
+    "lease_db_owner=X/lease_db_owner",
+    "lease_ingest_definer=X/lease_db_owner"
+   ]
+  },
+  {
    "name": "authz._actor()",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -2803,6 +3171,18 @@
    ]
   },
   {
+   "name": "authz._own_uploads(p_only uuid, p_limit integer, p_before timestamp with time zone, p_before_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz._reject(p_action text, p_reason text, p_target_type text, p_target_id text)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -2863,6 +3243,42 @@
    ]
   },
   {
+   "name": "authz._upload_decisions(p_only uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._upload_limit(p_actor uuid, p_size bigint)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._upload_state(p_upload_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz._write_terms(p_actor uuid, p_contract_id uuid, p_terms jsonb, p_action text, p_reason text, p_run uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -2871,6 +3287,19 @@
     "search_path=pg_catalog, pg_temp"
    ],
    "acl": [
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.accept_upload(p_upload_id uuid, p_current_version integer)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
     "lease_authz_definer=X/lease_authz_definer"
    ]
   },
@@ -3159,6 +3588,32 @@
    ]
   },
   {
+   "name": "authz.get_upload(p_upload_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.get_upload_decision(p_upload_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.grant_city(p_user_id uuid, p_city_id uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -3250,7 +3705,33 @@
    ]
   },
   {
+   "name": "authz.list_upload_decisions(p_state text, p_limit integer, p_cursor_at timestamp with time zone, p_cursor_id uuid)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.list_uploaders()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.list_uploads(p_limit integer, p_before timestamp with time zone, p_before_id uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
    "volatility": "s",
@@ -3366,6 +3847,32 @@
    ]
   },
   {
+   "name": "authz.reject_upload(p_upload_id uuid, p_reason text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz.renewed_contracts()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.request_page_image_backfill(p_limit integer)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -3457,6 +3964,19 @@
    ]
   },
   {
+   "name": "authz.submit_upload(p_upload_id uuid, p_kind text, p_city_id uuid, p_contract_id uuid, p_content_sha256 bytea, p_byte_size bigint, p_showroom text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.terms_version(p_contract_id uuid)",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -3535,6 +4055,19 @@
    ]
   },
   {
+   "name": "authz.upload_admission(p_declared_size bigint, p_local text)",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "ingest._audit(p_action text, p_outcome text, p_job uuid, p_detail jsonb)",
    "owner": "lease_ingest_definer",
    "security_definer": true,
@@ -3599,6 +4132,18 @@
    "owner": "lease_ingest_definer",
    "security_definer": true,
    "volatility": "i",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest._upload_audit(p_action text, p_outcome text, p_reason text, p_upload uuid, p_detail jsonb)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
    "settings": [
     "search_path=pg_catalog, pg_temp"
    ],
@@ -3708,6 +4253,45 @@
    "acl": [
     "lease_ingest_definer=X/lease_ingest_definer",
     "lease_ingest_rw=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.received_uploads()",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer",
+    "lease_mover_x=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.reject_upload(p_upload_id uuid, p_reason text, p_detail text)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer",
+    "lease_mover_x=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "ingest.store_upload(p_upload_id uuid, p_scan text, p_scanner text)",
+   "owner": "lease_ingest_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_ingest_definer=X/lease_ingest_definer",
+    "lease_mover_x=X/lease_ingest_definer"
    ]
   },
   {

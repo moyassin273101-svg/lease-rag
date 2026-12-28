@@ -11,6 +11,7 @@ LOGIN_ROLES = {
     "lease_maint",
     "lease_ingest",
     "lease_fetch",
+    "lease_mover",
     "lease_bootstrap",
 }
 REFUSED = (asyncpg.InsufficientPrivilegeError, asyncpg.InvalidSchemaNameError)
@@ -83,7 +84,8 @@ def test_t2_no_role_is_privileged_and_login_roles_own_nothing(app_sql: Sql) -> N
         "rolcanlogin FROM pg_catalog.pg_roles WHERE rolname LIKE 'lease\\_%'"
     )
     # Phase 3b: lease_ingest_definer, lease_bootstrap_definer, lease_bootstrap_x, lease_bootstrap.
-    assert len(roles) == 16
+    # P-23 part 2 (0037): lease_mover_x, lease_mover.
+    assert len(roles) == 18
     for role in roles:
         assert not role["rolsuper"], role["rolname"]
         assert not role["rolbypassrls"], role["rolname"]
