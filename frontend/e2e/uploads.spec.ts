@@ -175,6 +175,9 @@ test.describe.serial('P-23 uploads end to end', () => {
 
   let admin: Session
   let uploader: Session
+  // The sessions the setup really opened, the administrator's first: the setup can stop early
+  // (a missing user variable skips it), and the cleanup must not assume either exists.
+  const opened: Session[] = []
   let uploaderName: string
   let uploaderId: string | undefined
   let files: string[]
@@ -183,10 +186,10 @@ test.describe.serial('P-23 uploads end to end', () => {
   let renewable: Listed
   let cityName: string
 
-  const grant = async (value: boolean): Promise<APIResponse> =>
-    admin.page.request.patch(`/api/admin/users/${uploaderId ?? ''}`, {
+  const grant = async (as: Session, value: boolean): Promise<APIResponse> =>
+    as.page.request.patch(`/api/admin/users/${uploaderId ?? ''}`, {
       data: { can_upload: value },
-      headers: { Origin: admin.origin },
+      headers: { Origin: as.origin },
     })
 
   test.beforeAll(async ({ browser }) => {
@@ -196,15 +199,17 @@ test.describe.serial('P-23 uploads end to end', () => {
     files = pdfs()
     const userA = userFrom('E2E_USER_A')
     admin = await session(browser, userFrom('E2E_ADMIN'))
+    opened.push(admin)
     uploaderName = await displayNameOf(admin.page, userA)
     const users = (await (await admin.page.request.get('/api/admin/users')).json()) as {
       items: { id: string; display_name: string }[]
     }
     uploaderId = users.items.find((item) => item.display_name === uploaderName)?.id
     expect(uploaderId).toBeDefined()
-    expect((await grant(true)).status()).toBe(200)
+    expect((await grant(admin, true)).status()).toBe(200)
     // Signed in after the grant: the session then holds contract:upload.
     uploader = await session(browser, userA)
+    opened.push(uploader)
     const meA = await me(uploader.page)
     expect(meA.permissions).toContain('contract:upload')
     expect(meA.permissions).not.toContain('contract:assign_city')
@@ -226,10 +231,19 @@ test.describe.serial('P-23 uploads end to end', () => {
     if (!enabled || pdfDir === '') {
       return
     }
-    // Always leave the seed user without the right.
-    await grant(false)
-    await uploader.context.close()
-    await admin.context.close()
+    const [asAdmin, asUploader] = opened
+    try {
+      // Always leave the seed user without the right, when the setup got as far as naming them.
+      if (asAdmin !== undefined && uploaderId !== undefined) {
+        await grant(asAdmin, false)
+      }
+    } finally {
+      try {
+        await asUploader?.context.close()
+      } finally {
+        await asAdmin?.context.close()
+      }
+    }
   })
 
   test('25. no permission: neither the tab nor the data; no upload to another city’s contract', async ({ browser }) => {

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
@@ -714,6 +714,39 @@ describe('pending confirmation queue', () => {
       expect(screen.getByText('الملف المرفوع غير موجود أو لم يعد متاحًا. لم يُعبأ شيء منه.')).toBeInTheDocument()
       expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
       expect(calls(fetchMock).some((call) => call.includes('/api/admin/uploads'))).toBe(false)
+    })
+
+    it('coming back to the same upload asks again and keeps nothing of the earlier answer', async () => {
+      const fetchMock = stubApi(
+        pendingRoutes({
+          [UPLOAD]: sequence(json(upload()), json(upload({ state: 'rejected', reason_code: 'rejected_by_admin' }))),
+        }),
+      )
+      open(FROM_UPLOAD)
+      let row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(JEDDAH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue(RENEWED_ID)
+
+      // The tab's own link names no upload: the row starts over, without the uploader's values.
+      fireEvent.click(screen.getByRole('link', { name: 'العقود بانتظار المدينة' }))
+      await waitFor(() => {
+        expect(window.location.search).toBe('')
+      })
+      row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع/)
+
+      // Back to the same address: the upload is read again; it no longer waits.
+      act(() => {
+        window.history.back()
+      })
+      expect(await screen.findByText('هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.')).toBeInTheDocument()
+      row = rowOf(screen.getByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع/)
+      expect(calls(fetchMock).filter((call) => call === UPLOAD)).toHaveLength(2)
     })
 
     it('says so when the contract of the upload is not among the shown ones', async () => {

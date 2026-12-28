@@ -103,7 +103,7 @@ const UPLOAD_GONE = 'الملف المرفوع غير موجود أو لم يع�
 const UPLOAD_NOT_WAITING = 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'
 const UPLOAD_UNREAD = 'تعذّرت قراءة الملف المرفوع. لم يُعبأ شيء منه؛ يمكنك فتحه من «الملفات المرفوعة» من جديد.'
 
-/** Reads the upload named in the address (`?upload=<id>`), once per ID. */
+/** Reads the upload named in the address (`?upload=<id>`), once per visit of that address. */
 function useUploadPrefill(onSessionEnded: () => void): { from: FromUpload; clear: () => void } {
   const [params, setParams] = useSearchParams()
   const named = params.get('upload')
@@ -147,6 +147,9 @@ function useUploadPrefill(onSessionEnded: () => void): { from: FromUpload; clear
     })
     return () => {
       controller.abort()
+      // The answer belongs to this visit only: coming back to the same upload asks again and
+      // waits for that answer, since the upload may no longer wait.
+      setRead(null)
     }
   }, [uploadId, onSessionEnded])
 
@@ -684,7 +687,9 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
             <tbody>
               {items.map((contract) => (
                 <PendingRow
-                  key={contract.id}
+                  // A row takes its first values from the upload: when the address stops naming
+                  // it, or names it again, the row starts over and keeps nothing of it.
+                  key={prefill !== null && prefill.contractId === contract.id ? `${contract.id}:upload` : contract.id}
                   port={ready.port}
                   cities={ready.data.cities}
                   contract={contract}

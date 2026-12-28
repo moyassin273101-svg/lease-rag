@@ -99,3 +99,19 @@
   model and password login, as before), 0 failed. Vitest 496 passed; tsc, ESLint clean.
 - For the lead: running scenarios 25 to 29 in CI needs the `ingest` services in the e2e job
   (`.github/workflows/ci.yml`, not the frontend's file) and four generated PDFs.
+
+### Review round (CodeRabbit) — 2026-12-29
+- #89 marked ready after CI was green; one review, four threads (1 Major, 3 Minor), all valid,
+  fixed in one push and answered:
+  - (Major) the confirmation kept the answer of an earlier visit to the same upload: coming
+    back to `?upload=<id>` showed the old values at once, and a row kept the uploader's values
+    after the address stopped naming the upload. The answer now belongs to one visit (asked
+    again, rows wait for it), and the row of the upload starts over when the address changes.
+  - while a decision is on its way no other upload can be opened and the filter waits, so the
+    answer closes its own panel and never one opened after it was sent;
+  - a filter change during «عرض المزيد» left that button disabled for the new list;
+  - `e2e/uploads.spec.ts`: the cleanup no longer assumes the sessions exist when the setup
+    was skipped, and closes both even when one step fails.
+- Three new Vitest tests, each seen to fail without its fix. Vitest 500 passed (three runs);
+  tsc, ESLint clean; the whole Playwright suite on a fresh stack of my own: 49 passed,
+  7 skipped, 0 failed (scenarios 25 to 29 included). The stack was removed afterwards.

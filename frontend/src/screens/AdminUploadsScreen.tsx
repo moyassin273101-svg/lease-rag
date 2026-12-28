@@ -231,13 +231,15 @@ type Opened =
 interface DecisionProps {
   readonly listed: AdminUpload
   readonly onDone: (message: string) => void
+  /** True while a decision is on its way: the screen then lets no other upload be opened. */
+  readonly onDeciding: (deciding: boolean) => void
   readonly onGone: () => void
   readonly onClose: () => void
   readonly onSessionEnded: () => void
 }
 
 /** One opened upload: what it is, what it reads, and the decision. */
-function Decision({ listed, onDone, onGone, onClose, onSessionEnded }: DecisionProps) {
+function Decision({ listed, onDone, onDeciding, onGone, onClose, onSessionEnded }: DecisionProps) {
   const ids = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
   // A version needs its single item (the readings); a new contract or a renewal is shown from
@@ -256,6 +258,15 @@ function Decision({ listed, onDone, onGone, onClose, onSessionEnded }: DecisionP
   useLayoutEffect(() => {
     headingRef.current?.focus()
   }, [])
+
+  // The answer of a decision closes THIS panel: while it is on its way the screen opens no
+  // other upload, so an answer never lands on a panel that was opened after it was sent.
+  useEffect(() => {
+    onDeciding(busy)
+    return () => {
+      onDeciding(false)
+    }
+  }, [busy, onDeciding])
 
   useEffect(() => {
     if (round === 0) {
@@ -597,6 +608,8 @@ export function AdminUploadsScreen({ onSessionEnded }: { readonly onSessionEnded
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreProblem, setMoreProblem] = useState<string | null>(null)
   const [openedId, setOpenedId] = useState<string | null>(null)
+  // A decision is on its way: no other upload is opened and the list is not changed under it.
+  const [deciding, setDeciding] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeRound, setNoticeRound] = useState(0)
   // Raised by every new listing and when the screen is removed: an older answer is dropped.
@@ -710,11 +723,14 @@ export function AdminUploadsScreen({ onSessionEnded }: { readonly onSessionEnded
             id={filterId}
             className="select"
             value={filter}
+            disabled={deciding}
             onChange={(event) => {
               setOpenedId(null)
               setItems([])
               setCursor(null)
               setMoreProblem(null)
+              // A «more» request of the old list is dropped unanswered: its flag goes with it.
+              setLoadingMore(false)
               setLoad({ state: 'loading' })
               setFilter(event.target.value === 'all' ? 'all' : 'awaiting_confirmation')
             }}
@@ -801,6 +817,7 @@ export function AdminUploadsScreen({ onSessionEnded }: { readonly onSessionEnded
                         // Begins with the visible text (WCAG 2.5.3), then says which upload.
                         aria-label={`فتح للقرار: الملف ${formatNumber(index + 1)}، ${KIND_LABELS[item.kind]} من ${item.uploader.displayName}`}
                         aria-expanded={openedId === item.id}
+                        disabled={deciding}
                         onClick={(event) => {
                           remember(event)
                           setNotice(null)
@@ -836,6 +853,7 @@ export function AdminUploadsScreen({ onSessionEnded }: { readonly onSessionEnded
           key={opened.id}
           listed={opened}
           onDone={done}
+          onDeciding={setDeciding}
           onGone={gone}
           onClose={() => {
             setOpenedId(null)

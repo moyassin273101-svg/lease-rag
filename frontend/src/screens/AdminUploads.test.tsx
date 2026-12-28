@@ -1,6 +1,6 @@
 // The administrator's decision on uploads (P-23, contract:assign_city). Every value is synthetic
 // (CLAUDE.md rule 15); the page pictures are four bytes.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { App } from '../App'
@@ -222,6 +222,26 @@ describe('the administrator’s uploads: the list', () => {
     expect(screen.queryByRole('button', { name: 'عرض المزيد' })).not.toBeInTheDocument()
   })
 
+  it('a filter change during «more» leaves the button of the new list usable', async () => {
+    const more = 'GET /api/admin/uploads?limit=20&state=all&cursor=next-1'
+    stubApi(
+      routes({
+        [WAITING]: list([item()], 'waiting-2'),
+        [ALL]: list([item({ id: SECOND_ID })], 'next-1'),
+        // Never answered: the request is still on its way when the filter changes.
+        [more]: () => new Promise<Response>(() => undefined),
+      }),
+    )
+    open()
+    await screen.findByRole('table')
+    fireEvent.change(screen.getByLabelText('المعروض'), { target: { value: 'all' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    expect(screen.getByRole('button', { name: 'عرض المزيد' })).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText('المعروض'), { target: { value: 'awaiting_confirmation' } })
+    expect(await screen.findByRole('button', { name: 'عرض المزيد' })).toBeEnabled()
+  })
+
   it('an empty list says so', async () => {
     stubApi(routes({ [WAITING]: list([]) }))
     open()
@@ -271,6 +291,53 @@ describe('the administrator’s uploads: a version', () => {
     expect(bodiesOf(fetchMock, ACCEPT)).toEqual([{ current_version: 2 }])
     expect(await screen.findByText('لا توجد ملفات بانتظار القرار.')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: /القرار في ملف مرفوع/ })).not.toBeInTheDocument()
+  })
+
+  it('while a decision is on its way no other upload can be opened, so its answer closes its own panel', async () => {
+    let answer: (response: Response) => void = () => undefined
+    stubApi(
+      routes({
+        [WAITING]: sequence(list([item(), item({ id: SECOND_ID })]), list([item({ id: SECOND_ID })])),
+        [ACCEPT]: () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve
+          }),
+      }),
+    )
+    open()
+    const panel = await openFirst()
+    fireEvent.click(await within(panel).findByRole('button', { name: 'قبول النسخة واعتمادها نسخة حالية' }))
+
+    // On its way: the other row and the filter wait.
+    expect(await screen.findByRole('button', { name: /^فتح للقرار: الملف ٢،/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^فتح للقرار: الملف ١،/ })).toBeDisabled()
+    expect(screen.getByLabelText('المعروض')).toBeDisabled()
+
+    await act(async () => {
+      answer(new Response(null, { status: 204 }))
+      await Promise.resolve()
+    })
+    expect(await screen.findByText('قُبلت النسخة ٣ للعقد SYN-8001 وصارت النسخة الحالية.')).toHaveFocus()
+    // Decided: the remaining upload can be opened again.
+    expect(await screen.findByRole('button', { name: /^فتح للقرار: الملف ١،/ })).toBeEnabled()
+    expect(screen.getByLabelText('المعروض')).toBeEnabled()
+  })
+
+  it('after a refused decision the other uploads can be opened again', async () => {
+    stubApi(
+      routes({
+        [WAITING]: list([item(), item({ id: SECOND_ID })]),
+        [ACCEPT]: json({ error: { code: 'x' } }, 500),
+      }),
+    )
+    open()
+    const panel = await openFirst()
+    fireEvent.click(await within(panel).findByRole('button', { name: 'قبول النسخة واعتمادها نسخة حالية' }))
+    await within(panel).findByRole('alert')
+    // The screen hears of it in the effect that follows the panel's own update.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^فتح للقرار: الملف ٢،/ })).toBeEnabled()
+    })
   })
 
   it('reject needs a reason and a confirmation step, and sends only the code', async () => {
