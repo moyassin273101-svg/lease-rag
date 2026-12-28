@@ -175,6 +175,8 @@ export type UploadOutcome =
   | { readonly kind: 'notPdf' }
   /** 429: one of the limits; the body does not say which. */
   | { readonly kind: 'limited'; readonly retryAfter: number | null }
+  /** 408: the file did not arrive within the server's time. Nothing stored; the user may try again. */
+  | { readonly kind: 'timeout' }
   /** 422: the parts the server named, from the closed list. Its input is never repeated. */
   | { readonly kind: 'invalid'; readonly fields: readonly UploadField[] }
   | { readonly kind: 'error'; readonly requestId?: string }
@@ -286,6 +288,8 @@ async function outcomeOf(response: Response): Promise<UploadOutcome> {
       return { kind: 'forbidden' }
     case 404:
       return { kind: 'notFound' }
+    case 408:
+      return { kind: 'timeout' }
     case 413:
       return { kind: 'tooLarge' }
     case 415:

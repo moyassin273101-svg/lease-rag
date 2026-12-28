@@ -322,6 +322,10 @@ describe('uploads: sending a file', () => {
     ['415', refused(415), 'الملف ليس PDF. لم يُحفظ شيء.'],
     ['429 with seconds', refused(429, undefined, { 'Retry-After': '45' }), 'وصلت إلى أحد حدود الرفع، ولم يُحفظ شيء. حاول مرة أخرى بعد ٤٥ ثانية.'],
     ['429 with a long pause', refused(429, undefined, { 'Retry-After': '1800' }), 'حاول مرة أخرى بعد ٣٠ دقيقة.'],
+    // The contract's values: 5 for too many uploads at once, 3600 when the disk is low.
+    ['429 while other uploads run', refused(429, undefined, { 'Retry-After': '5' }), 'حاول مرة أخرى بعد ٥ ثانية.'],
+    ['429 with an hour', refused(429, undefined, { 'Retry-After': '3600' }), 'حاول مرة أخرى بعد ٦٠ دقيقة.'],
+    ['408', refused(408, { error: { code: 'upload_timeout', message: 'm' } }), 'لم يصل الملف كاملًا في الوقت المسموح، ولم يُحفظ شيء. حاول مرة أخرى.'],
     ['429 without a usable header', refused(429, undefined, { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' }), 'حاول مرة أخرى لاحقًا.'],
     ['404', refused(404), 'لا يمكن الرفع إلى هذه المدينة. لم يُحفظ شيء.'],
     ['403', refused(403), 'لا تملك صلاحية رفع العقود.'],
@@ -415,6 +419,18 @@ describe('uploads: the list', () => {
     open()
     const table = await screen.findByRole('table', { name: 'ملفاتي المرفوعة' })
     expect(table).toHaveTextContent('لا تُعد رفعه؛ سيعيد مسؤول النظام تشغيله.')
+  })
+
+  it.each([
+    ['page_image_too_large', 'امسح المستند من جديد بدقة أقل'],
+    ['upload_again', 'ارفعه من جديد؛ لا يُحتسب ذلك من حدّك اليومي.'],
+    ['rejected_by_admin', 'رفضه مسؤول النظام. يمكن رفع الملف من جديد بالاختيار الصحيح.'],
+  ])('the reason %s has its own text', async (code, text) => {
+    stubApi(routes(UPLOADER, { [LIST]: list([item({ state: 'rejected', reason_code: code })]) }))
+    open()
+    const table = await screen.findByRole('table', { name: 'ملفاتي المرفوعة' })
+    expect(table).toHaveTextContent(text)
+    expect(table).not.toHaveTextContent(code)
   })
 
   it('loads the next page with the cursor', async () => {
