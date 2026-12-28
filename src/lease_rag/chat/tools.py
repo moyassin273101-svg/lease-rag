@@ -192,9 +192,9 @@ TOOL_SPECS: Final = (
     ),
     _tool(
         "count_contracts",
-        "Count the contracts that match the filters. The result gives the total and a count "
-        "per status, from one query. For a count over several statuses (e.g. active and "
-        "expired together) pass them in statuses in ONE call; never add counts yourself.",
+        "Count the contracts that match the filters. For a count over several statuses (e.g. "
+        "active and expired together) pass them in statuses in ONE call: the result is their "
+        "total. Never add counts yourself.",
         {
             "filters": _FILTERS_SCHEMA,
             "statuses": {
@@ -449,9 +449,10 @@ class ToolSession:
             counted = filters.statuses or FACT_STATUSES
             by_status = {status: facts.by_status[status] for status in counted}
             summary: dict[str, Any] = {"count": facts.count, "by_status": by_status}
-            # The total leads, worded as before; the parts follow, marked as detail.
-            parts = "، ".join(f"{_STATUS_NAMES[s]} {n}" for s, n in by_status.items())
-            line = f"عدد العقود المطابقة: {totals['n']} (تفصيل عند الطلب فقط: {parts})"
+            # The model reads the total alone, worded as before: with the parts in its text
+            # it repeated them in every count answer (live evaluation, 2026-12-28). The parts
+            # go to the user in the results event.
+            line = f"عدد العقود المطابقة: {totals['n']}"
         else:
             value = totals[args.op]
             summary = {"op": args.op, "value": value, "contracts_with_rent": totals["with_rent"]}
@@ -576,7 +577,6 @@ class ToolSession:
 
 
 _NO_PASSAGES: Final = "لا توجد مقاطع مطابقة ضمن العقود المتاحة للمستخدم."
-_STATUS_NAMES: Final = {"active": "سارية", "expired": "منتهية", "renewed": "مجددة"}
 _FILTER_NAMES: Final = (
     ("start_from", "البداية من"),
     ("start_to", "البداية حتى"),

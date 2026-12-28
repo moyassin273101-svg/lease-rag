@@ -357,9 +357,9 @@ def test_a_count_over_several_statuses_is_one_call_with_one_total(make_client: A
     assert every["filters"] == {"status": "any"}
     first, second, third = tool_outputs(recorded)
     assert first.startswith("المرشحات المطبقة: الحالة: active أو expired\n")
-    assert f"عدد العقود المطابقة: {sum(two.values())} (" in first
-    assert f"سارية {two['active']}، منتهية {two['expired']}" in first
-    assert "مجددة" not in first
+    # The model reads the total alone; the count per status goes to the user (the event).
+    assert f"عدد العقود المطابقة: {sum(two.values())}\n" in first + "\n"
+    assert "سارية" not in first
     assert second.startswith("المرشحات المطبقة: الحالة: renewed\n")
     assert third.startswith("المرشحات المطبقة: الحالة: كل الحالات\n")
 
