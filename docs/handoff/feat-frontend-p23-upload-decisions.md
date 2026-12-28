@@ -69,3 +69,33 @@
   in `e2e/a11y.spec.ts`, and removing the stub in scenario 22.
 - For the Architect: the confirmation's read of the single item is audited, once per visit
   from an upload (twice in the development server only, where React StrictMode mounts twice).
+
+### Third round, the real end to end after #88 — 2026-12-29
+- `main` (with #88) merged into the branch, no conflict. Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` (the frontend's own notes) and this note.
+- **`e2e/uploads.spec.ts`**, scenarios 25 to 29, against the real API and the real mover,
+  sandboxes and loader, `LEASE_UPLOAD_SCAN=off`, four synthetic PDFs generated outside the
+  repository (seed 2323):
+  - 25: a city user gets neither the tab, the screen nor the data (`403`/`404` on the admin
+    routes); an uploader cannot name another city's contract (no match in the picker, `404`
+    from `POST /api/uploads` for `version` and `renewal`, nothing stored).
+  - 26: a version: the reader keeps the old page picture and sees the notice until the
+    administrator accepts; after it the picture is another one and the notice is gone; the
+    uploader reads nothing of the admin routes for their own upload.
+  - 27: a version rejected with `wrong_document`: the uploader sees «مرفوض» and
+    `rejected_by_admin` only, and no answer of their routes names the reason; the same file is
+    then accepted again (`202`, a new upload); the reader's document does not change.
+  - 28: a new contract confirmed from the prefilled screen in the uploader's city.
+  - 29: a renewal confirmed from the prefilled screen (target's ID and number from the server);
+    the old contract becomes renewed and is then not selectable for another renewal.
+- The spec is skipped without `E2E_UPLOADS=1` and `E2E_UPLOAD_PDFS`: **CI does not run it**,
+  because the e2e job starts no `ingest` profile. It is named to run last: after an accepted
+  version the server marks the contract's dates unconfirmed, and `unconfirmed-dates.spec.ts`
+  expects a seed without such dates (seen once, with the earlier file name).
+- Scenario 22: the stub of `GET /api/uploads` is removed; the real route is asserted. The
+  admin scan of `e2e/a11y.spec.ts` covers `/admin/uploads`.
+- Run on my own stack (project `lease-rag-e2e`, own image tags built from this branch, own
+  ports, removed afterwards): the whole suite on a fresh stack, 49 passed, 7 skipped (chat
+  model and password login, as before), 0 failed. Vitest 496 passed; tsc, ESLint clean.
+- For the lead: running scenarios 25 to 29 in CI needs the `ingest` services in the e2e job
+  (`.github/workflows/ci.yml`, not the frontend's file) and four generated PDFs.

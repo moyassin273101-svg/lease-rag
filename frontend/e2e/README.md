@@ -98,20 +98,19 @@ npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts e2e/p23-decisi
 
 `p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the
 upload grant, the search on the reader list): axe and keyboard-only use. It proves nothing about
-the real API; the end-to-end scenarios for those screens follow when the backend routes exist.
+the real API; the end-to-end scenarios for those screens are in `p23.spec.ts` (below).
 
 `p23-decisions-stubbed.spec.ts` covers the administrator's decision on uploads
 (`/admin/uploads`): a version beside the confirmed values, accept, a `409`, reject with its
 confirmation step, and a renewal that goes to the prefilled confirmation — axe and
-keyboard-only use. Its end-to-end scenarios wait for the backend's routes on `main`.
+keyboard-only use. Its end-to-end counterpart is `uploads.spec.ts` (below).
 
 ## P-23 (e2e/p23.spec.ts)
 
 Scenarios 19 to 24 run against the real API (migration 0036): the full contracts table, the `q`
 search on the reader list, the upload grant and the target picker. Scenario 22 gives user A the
 right to upload through the users screen and takes it away again (also in `finally`), so run it
-on a disposable stack. While `GET /api/uploads` does not exist (backend part 2) the scenario
-stubs that one answer; everything else is the real API.
+on a disposable stack. Nothing is stubbed: the user's own list is the real `GET /api/uploads`.
 
 The suite asks more of the API as the seed administrator than the general limit allows (120
 requests per user in 60 seconds): on a fast machine a scenario then gets a `429`. Start the `api`
@@ -127,3 +126,41 @@ Without it, a `429` in the request log of a failing scenario means this limit, n
 scenario. What the contracts tables show on a `429`, and that they recover, is checked in Vitest
 (`AdminContracts.test.tsx`, `App.test.tsx`), not here. A failing scenario of this spec prints what
 the page asked the API and how each request ended (paths, statuses, parameter names only).
+
+## Uploads end to end (e2e/uploads.spec.ts)
+
+Scenarios 25 to 29 run the whole upload flow against the real API **and the real ingestion
+services**: a city user uploads through the form; the administrator sees the upload, accepts a
+version, rejects one with a reason, and confirms a new contract and a renewal from the prefilled
+screen; the uploader sees the state after each decision and never the administrator's reason,
+and the same file is accepted again after a rejection; a reader gets the old document until the
+acceptance and the new one after it; a user without the permission gets neither the tab nor the
+data, and an uploader cannot name another city's contract.
+
+They are skipped unless both variables are set, because the stack must run the `ingest` profile
+(mover, the three sandboxes, loader) with `LEASE_UPLOAD_SCAN=off` (what `scripts/dev/init-env`
+writes), which the e2e job of CI does not start:
+
+| Variable | Value |
+|---|---|
+| `E2E_UPLOADS` | `1` |
+| `E2E_UPLOAD_PDFS` | a directory **outside the repository** with `syn-001-text.pdf` to `syn-004-text.pdf` |
+
+```sh
+# Four synthetic text PDFs with a seed of their own (needs the development requirements):
+LEASE_ENVIRONMENT=development PYTHONPATH=src python -m lease_rag.dev.synthetic \
+  --out <dir> --count 4 --seed 2323 --scanned-every 0
+# The ingestion services, next to db and api:
+docker compose --env-file .env.dev --profile ingest up --detach stage-a0 stage-a1 stage-a2 loader mover
+E2E_UPLOADS=1 E2E_UPLOAD_PDFS=<dir> E2E_USER_A=city_a E2E_USER_B=city_b E2E_ADMIN=admin \
+  npx playwright test e2e/uploads.spec.ts
+```
+
+The scenarios change the stack (a seeded contract gets a new version, two contracts are created,
+a seeded contract becomes renewed) and expect that no upload waits when they start: use a fresh,
+disposable stack. A second run on the same stack answers `duplicate` for the same files. User A
+holds the right to upload only while they run.
+
+The file is named so that it runs last in a whole-suite run: after an accepted version the
+server reports the contract's dates as unconfirmed until its terms are confirmed again, and
+`unconfirmed-dates.spec.ts` expects a seed without such dates.

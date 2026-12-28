@@ -625,9 +625,9 @@ checked with stubbed answers only. Notes for the backend and the Architect:
   upload. For a user whose `roles` hold `administrator` and whose `can_upload` is `false` the
   screen shows «الرفع ضمن دور مسؤول النظام» in place of «لا» and offers no grant. The role
   name is read for this text only; it decides no access.
-- **Until backend part 2**: `GET /api/uploads` does not exist, and the upload screen treats
-  its `404` like a `403` (no form, no list). The form is therefore not usable on a real API
-  before part 2; the end-to-end scenario of the target picker stubs that one answer.
+- **Since backend part 2** (#88): `GET /api/uploads` exists and nothing is stubbed in the
+  end-to-end scenarios. The upload screen still treats a `404` of the list like a `403` (no
+  form, no list).
 - **A higher general limit for the test stack** (done, 2026-12-28): the e2e suite sends more
   than 120 requests a minute as the seed administrator, so `rate_limit_api_per_minute`
   answered `429` in the middle of a scenario. `compose.yaml` now passes
@@ -652,9 +652,10 @@ checked with stubbed answers only. Notes for the backend and the Architect:
 
 ### Deciding an upload — used by the frontend (P-23, `feat/frontend-p23-upload-decisions`)
 
-Built against the final contract "Deciding an upload" on the branch `feat/p23-uploads`, before
-those routes are on `main`; checked with stubbed answers only (Vitest, and Playwright with axe
-and keyboard). Notes for the backend and the Architect:
+Built against the final contract "Deciding an upload"; checked with stubbed answers (Vitest,
+and Playwright with axe and keyboard) and, since #88, end to end against the real API and the
+real ingestion services (`frontend/e2e/uploads.spec.ts`, scan off, synthetic files). Notes for
+the backend and the Architect:
 
 - **Screen** `/admin/uploads` (tab «الملفات المرفوعة», after the confirmation queue, shown with
   `contract:assign_city`). `GET /api/admin/uploads?limit=20`; `state=all` is sent only for the
