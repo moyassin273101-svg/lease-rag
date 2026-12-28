@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from lease_rag import __version__
-from lease_rag.api import admin, auth, chat, contracts, health, me, search
+from lease_rag.api import admin, auth, chat, contracts, health, me, search, uploads
 from lease_rag.api.errors import register_exception_handlers
 from lease_rag.api.middleware import (
     REQUEST_ID_HEADER,
@@ -108,6 +108,7 @@ def create_app(
         app.include_router(search.router)
         app.include_router(chat.router)
         app.include_router(admin.router)
+        app.include_router(uploads.router)
         if settings.password_login:
             # Interim username and password login (P-18, ADR-0012 addendum).
             app.include_router(auth.password_router)

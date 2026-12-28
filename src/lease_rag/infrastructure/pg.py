@@ -99,6 +99,16 @@ async def connect(
     )
 
 
+async def refresh_statistics(connection: Any) -> None:
+    """``ANALYZE`` of every table the owner role owns, after a bulk load, a backfill or a
+    restore (F-142). Without it the planner works from the statistics of the empty tables until
+    autovacuum catches up, and a list query can run into the statement timeout meanwhile. The
+    connection is one that may ``SET ROLE lease_db_owner`` (the migration login)."""
+    async with connection.transaction():
+        await connection.execute("SET LOCAL ROLE lease_db_owner")
+        await connection.execute("ANALYZE")
+
+
 @asynccontextmanager
 async def principal_transaction(connection: Any, principal: UUID) -> AsyncIterator[None]:
     """One transaction of a command-line job acting as a service principal.

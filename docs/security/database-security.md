@@ -244,6 +244,44 @@ Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
 Not verified, because no such environment exists: anything outside the local development
 database.
 
+## Implementation status (P-23 uploads)
+
+Built for the **local development database** and **synthetic contracts** only. Design:
+[docs/design/p23-uploads-design.md](../design/p23-uploads-design.md) (section 11: as built).
+
+- **Migration `0037_uploads.destructive.sql`.** Three drops, each replaced in the same
+  transaction: the unique constraint on `contract_documents.content_sha256` (now a unique
+  index over documents that are not rejected); the open-job index on the content hash (now one
+  open job per document); the check on the job kind (re-added with `upload`).
+- **`app.uploads`**: RLS `ENABLE` and `FORCE`. The runtime role has no privilege and no policy
+  on it: a user's own uploads are read through `authz.list_uploads` and `authz.get_upload`
+  only. Rows are written by `authz.submit_upload` (as the
+  user, after the checks) and changed by the mover's functions and the administrator's
+  decision. Foreign keys and the policy column are indexed.
+- **Document marks.** `awaiting_decision`, `rejected_at`, `rejected_by` and `is_current`
+  exclude each other by check constraints. The loader never makes a waiting or rejected version
+  current, also not after a reprocess. `authz.request_reprocess` takes the highest version that
+  was not rejected only when it has no current run or its last finished job failed, otherwise
+  the current version;
+  `authz.request_page_image_backfill` takes current documents only.
+- **The mover login** `lease_mover` (group `lease_mover_x`): three functions, no table. The
+  functions run as `lease_ingest_definer` under policies gated by membership of
+  `lease_mover_x`, and audit themselves (`upload.scan`, `upload.store`).
+- **The decision** (`authz.accept_upload`, `authz.reject_upload`): permission
+  `contract:assign_city`, the same `404` for unknown and unreadable, audited
+  (`upload.accept`, `upload.reject`). An administrator may decide their own upload.
+- **Counts after 0037:** 131 policies; 104 functions in the catalog test of the `authz` and
+  `ingest` schemas (17 new: 13 in `authz`, 4 in `ingest`).
+- **Scan.** The mover moves nothing without a scanner that answers with signatures at most
+  7 days old. `LEASE_UPLOAD_SCAN=off` is refused outside development and marks every audit row
+  `skipped`. **The real scanner is postponed (project lead, 2026-12-28) and not verified:**
+  its image is pinned in `compose.yaml`, was not pulled and never ran; only a fake clamd
+  socket was tested. The development stack runs with the scan off. F-140 stays open and blocks
+  real data.
+
+Not verified, because no such environment exists: anything outside the local development
+database.
+
 ## 1. Data classification
 
 Everything derived from a contract carries the classification of the contract.
@@ -348,6 +386,8 @@ Privileges are held by `NOLOGIN` group roles. Login roles are members and hold n
 | `lease_ingest` | `LOGIN` | **Built (P-13)**, development only. Loader: ingestion Stage B ("load") only, outside the API process | Member of `lease_ingest_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Holds **no Graph credential** and has **no internet egress** (decided P-09, D-26). Stage A (steps A0 validate, A1 parse/render, A2 OCR) runs in separate sandboxes and holds **no** database credentials ([ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md), architecture §4). Stage B fails a job with status `integrity_mismatch` and loads nothing if the A0 page count differs from the pages produced by A1/A2. Acts as the service principal (below); what it may touch is decided by the job it has claimed, not by a city (§5.4). Credentials exist only in the Stage B worker |
 | `lease_bootstrap_x` | Group, `NOLOGIN` | **Built (P-13).** First-administrator privilege set | `EXECUTE` on the three `authz.bootstrap_*` functions only; no table privilege |
 | `lease_bootstrap` | `LOGIN` | **Built (P-13).** One-time bootstrap tool | Member of `lease_bootstrap_x`. Password set only for a bootstrap session, then removed (procedure above) |
+| `lease_mover_x` | Group, `NOLOGIN` | **Built (P-23).** Mover privilege set | `EXECUTE` on `ingest.received_uploads()`, `ingest.store_upload(...)`, `ingest.reject_upload(...)` and `USAGE` on schema `ingest`; no table privilege, no other function |
+| `lease_mover` | `LOGIN` | **Built (P-23).** The mover: takes uploads from the quarantine to the scanner and the store | Member of `lease_mover_x`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Learns of an upload only its ID, hash, size and time: no uploader, no file name, no city |
 | `lease_fetch_x` | Group, `NOLOGIN` | **Proposed.** Fetcher privilege set (decided P-09, D-26) | `EXECUTE` on `ingest.enqueue_document(...)` and nothing else: no `SELECT`, `INSERT`, `UPDATE`, or `DELETE` on any table, no other function |
 | `lease_fetch` | `LOGIN` | **Proposed.** Fetcher: the folder-sync process that talks to Microsoft Graph | Member of `lease_fetch_x`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Holds the Graph certificate; network egress only to Microsoft Graph endpoints and the database. Cannot read contract data: a compromise of the fetcher exposes no stored contract |
 
@@ -1038,6 +1078,7 @@ ADR-0010 are covered by T40–T45.
 | OPEN-30 | Page images for the confirmation screen (F-141, [design](../design/page-images-plan.md)): are the image bytes stored in PostgreSQL under RLS or as files in a volume with a row per image; resolution and format (150 dpi grayscale PNG proposed; JPEG or WebP need an image library in the sandbox); is gray enough or is colour needed for stamps; may a contract be confirmed, or its terms corrected, while its current document has no page images (backfill period)? | Page images, confirmation of terms | **Decided 2026-12-24 by the Architect:** (1) the bytes are stored in PostgreSQL under RLS; back to the Architect if the measured estimate for 1,000 contracts exceeds 20 GB. (2) 150 dpi, 8-bit grayscale PNG, final after the measurement; grayscale is enough. (3) No first confirmation and no correction of terms while the current document has no page images (`409`). Storage warning at 15 GB (2026-12-24). **Built in migration 0035** (`feat/page-images`): table `app.page_images`, the loader's checks, the image endpoint, the confirmation rule, the backfill request. The frontend panel is not built. **Total size (Architect, 2026-12-27):** no hard limit on admission now. The 15 GB warning becomes a real alarm through the monitoring of the [deployment plan](../design/deployment-plan.md), section 11. Whether uploads stop when free disk space runs low is decided in P-23, part 2: a threshold is proposed there, answered with the existing `upload_limit` code |
 | OPEN-31 | Granting upload (P-23): `PATCH /admin/users/{id}` with `can_upload` follows the rule that an actor cannot give a permission the actor does not hold. The plan says `contract:upload` is in no role by default, so no administrator could grant it. Does the `administrator` role hold `contract:upload` (an administrator could then upload into their own cities), or is the uploader role exempt from the rule for holders of `user:manage`? Raised with the API contract of P-23 (`docs/design/frontend-api-needs.md`); needed before migration 0036 | | **Decided 2026-12-24 by the Architect:** the `administrator` role holds `contract:upload`; the exceeds-actor rule stays, without an exemption. A caller with both `contract:upload` and `contract:assign_city` may upload into any active city that is not the reserved one and may target any confirmed, not archived contract they can read; every other uploader stays in their own cities, and `contract:read_all` alone never widens an upload. **Built in migration 0036** (`feat/p23-admin-contracts`): the permissions `contract:upload` and `contract:read_details`, the role `contract_uploader`, `can_upload` on the user routes, and the target list `GET /api/contracts?scope=upload_target`. The upload itself is part 2 (not built) |
 | OPEN-32 | The text looked for in a contract list travels in the address: `GET /api/contracts?q=…` and `GET /api/admin/contracts?q=…`, as the API contract of P-23 says. The standing rule says user text (search terms included) goes in request bodies, never in URLs (`AGENTS.md`; `docs/design/frontend-api-needs.md`, "No user text is ever placed in an address"). `q` is a contract number or a showroom name, which can be contract data. What limits it today: the API request log records the path without the query string; the proxy of the deployment plan is designed to log no query string (not verified); the value is never repeated in a response. What does not: the browser history and any other intermediary. Is `q` in the query string an accepted exception (to be written into the two rules), or do both lists take the text in a `POST` body as `POST /api/search` does? Raised by the review of #84 | Search text, logs | **Decided 2026-12-27 by the Architect: an accepted exception**, for `GET /api/contracts` and `GET /api/admin/contracts` only. The screens call both with `fetch`, so `q` does not enter the browser history; it is never in the page's own address, a link, browser storage or a log. Every other user text (the chat question, the search query) stays in a request body. The check that the production proxy logs no query string (access log and error log, `docs/design/deployment-plan.md`) stays a release gate: it is not verified yet |
+| OPEN-33 | A `renewal` upload may name a contract that is already renewed: the target picker (`scope=upload_target`) lists it and `POST /api/uploads` accepts the file (`202`). The administrator's confirmation with that link is then refused by the existing rule (`409`: a contract is renewed once), and the administrator must choose another contract, confirm without a link, or reject. Should such a target be refused at upload (and left out of the picker for a renewal), or stay the administrator's decision? Found in the end-to-end run of P-23 | Uploads, renewals | **Closed (Architect, 2026-12-28): no change to migration 0037 or to the upload route.** The reader list already gives `status` = `renewed`, so the screen does not offer such a contract as the target of a **renewal** (it stays allowed as the target of a new **version**). The administrator's confirmation, with its `409`, stays the authority |
 
 ## 17. Risks identified
 

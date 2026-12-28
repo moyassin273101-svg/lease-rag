@@ -1,3 +1,5 @@
 # Files that run inside Linux containers keep LF line endings on every platform.
 *.sh  text eol=lf
 *.sql text eol=lf
+# Mounted into Linux containers as they are.
+*.conf text eol=lf

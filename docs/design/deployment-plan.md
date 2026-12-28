@@ -145,6 +145,14 @@ contract is read.
 These numbers are estimates from the development machine. They are checked on the VM with a
 synthetic load before any real contract (section 15).
 
+**Not in the table yet: the upload scan (P-23 part 2, not built).** `clamd` needs 3 GiB at
+the least by ClamAV's documentation (Architect, 2026-12-28), and the host runs `freshclam`,
+which loads the signatures once more when it tests them. That does not fit in 16 GB beside
+the 12.4 GB above. Planned: the VM at 24 GB (about 9 USD a month more), unless the
+measurement shows it is not needed; the project lead decides the cost
+([p23-uploads-design.md](p23-uploads-design.md), 3.1). Sections 13 and 17 are not changed
+until that decision.
+
 ### 3.3 Hardening kept from the development file
 
 `read_only`, `cap_drop: ALL`, `no-new-privileges`, non-root user 10001 in every image,
@@ -425,6 +433,7 @@ data lost, service back within one working day.
 | Everything in PostgreSQL: contracts, pages, **page pictures**, chunks, embeddings, users, sessions, audit log | volume `pgdata` | Yes: a logical dump of the whole database, and the roles |
 | Original PDFs | volume `store` | Yes: a **full copy of the store every week**, and every day an increment (the files added since the previous run). All kept 30 days |
 | Scratch (files being processed) | volume `scratch` | **No, never** (ADR-0004, R17) |
+| Quarantine (uploaded files not yet scanned; P-23 part 2, not built) | volume `quarantine` | **No, never** (Architect, 2026-12-28). After a restore, an upload that was received and has no file becomes `rejected`, `upload_again` by itself ([p23-uploads-design.md](p23-uploads-design.md), 2.5) |
 | Secrets | Vault | No. The vault is Oracle's; the backup key is kept offline (8.2) |
 | Images, compose file, release file | registry, repository | No; they are rebuilt from the repository |
 
@@ -499,6 +508,13 @@ A backup counts only after a restore from it has worked.
   in the restored store and matches its stored hash** (all of them, not a sample; the test
   fails on one missing or different file and reports the counts); the application starts
   against it and a synthetic user can log in.
+- **`ANALYZE` after every restore (F-142).** A restored database has no planner statistics
+  until autovacuum reaches each table; the admin contracts list ran into the statement
+  timeout in that state (measured with 1,010 synthetic contracts). Run `ANALYZE` on the
+  restored database, as the owner role, before the application is started against it.
+- Once uploads exist (P-23 part 2): the restore test also checks that no upload stays
+  `received` for more than 30 minutes after the restore (the quarantine is not restored, so
+  each becomes `upload_again`).
 - The date, the backup used, the time it took and the result go into a log in the
   repository (no data, numbers only).
 - The time it took is the measured recovery time; it replaces the proposal above.
@@ -616,6 +632,11 @@ What the code does today: one loader takes one job at a time; Stage A2 reads one
 time with one Tesseract thread. **More OCPUs alone do not make ingestion faster.** A resize
 helps only together with more ingestion lanes.
 
+- **`ANALYZE` after the load (F-142).** When the first load, or any later bulk load or
+  backfill, is finished, run `ANALYZE` as the owner role before users work on the result.
+  The load generator and the two backfill tools of the repository do it themselves
+  (`refresh_statistics`); a load through the ingestion queue does not, so it is a step of
+  the procedure.
 - **Measure first.** On the 2 OCPU machine, ingest 20 synthetic scanned contracts and record
   seconds a page. Without that number every duration below is arithmetic, not an estimate:
   1,000 contracts × 10 pages × 5 s is about 14 hours; × 30 pages × 10 s is about 83 hours.
@@ -1013,7 +1034,8 @@ contract.** The remaining three lines are step 14.
   5. Step 10. **Do not turn the backup timer on yet.** The new machine starts with an
      empty database and an empty store; a backup taken now would be the newest object in
      the bucket and would hold nothing.
-  6. Restore the restore set of item 4, and only that (section 8.3). Check it as in
+  6. Restore the restore set of item 4, and only that (section 8.3), then run `ANALYZE` on
+     the restored database (F-142) before the application starts. Check it as in
      section 8.3: row counts, and every PDF registered in the database present with its
      stored hash. Compare the counts with the numbers recorded when that backup was made,
      so that the check is against the lost machine's data and not against itself.

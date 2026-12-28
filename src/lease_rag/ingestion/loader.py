@@ -107,14 +107,20 @@ _CURRENT_RUN: Final = (
 _PROMOTION_LOCK: Final = "SELECT pg_advisory_xact_lock(5022, hashtext($1::text))"
 # $1 contract, $2 document: lower versions stop being current; this one becomes current unless
 # a higher version is (a late re-processing of an old version does not take the contract back).
+# P-23 (0037): a version that waits for the administrator's decision (an uploaded version of an
+# existing contract), or that an administrator rejected, retires nothing and never becomes
+# current here, also when it is processed again. Only authz.accept_upload makes a waiting
+# version current. The table's check constraints refuse it for any other writer.
 _RETIRE_LOWER: Final = (
     "UPDATE app.contract_documents SET is_current = false "
     "WHERE contract_id = $1 AND is_current AND version < "
-    "  (SELECT d.version FROM app.contract_documents d WHERE d.id = $2)"
+    "  (SELECT d.version FROM app.contract_documents d WHERE d.id = $2 "
+    "   AND NOT d.awaiting_decision AND d.rejected_at IS NULL)"
 )
 _CURRENT_VERSION: Final = (
     "UPDATE app.contract_documents SET is_current = true "
-    "WHERE id = $2 AND NOT is_current AND NOT EXISTS "
+    "WHERE id = $2 AND NOT is_current AND NOT awaiting_decision AND rejected_at IS NULL "
+    "AND NOT EXISTS "
     "  (SELECT 1 FROM app.contract_documents o WHERE o.contract_id = $1 AND o.is_current)"
 )
 NO_SEARCHABLE_TEXT: Final = "no_searchable_text"

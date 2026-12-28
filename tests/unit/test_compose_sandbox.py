@@ -64,6 +64,12 @@ def test_each_ingestion_service_gets_one_credential_only() -> None:
             assert "LEASE_DB_FETCH_PASSWORD" not in keys, name
         if name not in ("embedder", "loader", "api", "backfill-embeddings"):
             assert "LEASE_EMBEDDER_KEY" not in keys, name
+        if name not in ("mover", "db"):
+            assert "LEASE_DB_MOVER_PASSWORD" not in keys, name
+    # P-23: the mover holds its own password and no other; the scanner holds none.
+    assert passwords["mover"] == ["LEASE_DB_MOVER_PASSWORD"]
+    assert passwords["clamd"] == []
+    assert passwords["clamav-update"] == []
     # The backfill tool (P-16) writes embeddings as the migrator, like the seed, and asks the
     # embedder for them.
     assert passwords["backfill-embeddings"] == ["LEASE_DB_MIGRATOR_PASSWORD", "LEASE_EMBEDDER_KEY"]
@@ -84,7 +90,14 @@ def test_the_loader_and_the_registrar_reach_the_database_and_nothing_else() -> N
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     assert compose["networks"]["ingest-db"] == {"internal": True}
     assert compose["networks"]["embed"] == {"internal": True}
-    expected = {"loader": ["ingest-db", "embed"], "register": ["ingest-db"], "embedder": ["embed"]}
+    assert compose["networks"]["scan"] == {"internal": True}
+    expected = {
+        "loader": ["ingest-db", "embed"],
+        "register": ["ingest-db"],
+        "embedder": ["embed"],
+        "mover": ["ingest-db", "scan"],
+        "clamd": ["scan"],
+    }
     for name, networks in expected.items():
         service = compose["services"][name]
         assert service["networks"] == networks, name
@@ -93,7 +106,11 @@ def test_the_loader_and_the_registrar_reach_the_database_and_nothing_else() -> N
     assert compose["services"]["db"]["networks"] == ["default", "ingest-db"]
     assert compose["services"]["api"]["networks"] == ["default", "embed"]
     assert compose["services"]["backfill-embeddings"]["networks"] == ["default", "embed"]
+    # Development only, started by hand: the one service that fetches the signatures.
+    assert compose["services"]["clamav-update"]["networks"] == ["default"]
+    assert compose["services"]["clamav-update"]["profiles"] == ["tools"]
     reaching = {"db", "loader", "register", "embedder", "api", "backfill-embeddings"}
+    reaching |= {"mover", "clamd", "clamav-update"}
     others = set(compose["services"]) - reaching
     assert all("networks" not in compose["services"][name] for name in others)
 
@@ -163,3 +180,104 @@ def test_p19_only_the_api_gets_the_chat_model_settings_and_the_key_is_never_writ
     for name, service in services().items():
         llm = {k: v for k, v in environment(service).items() if k.startswith("LEASE_LLM_")}
         assert llm == (expected if name == "api" else {}), name
+
+
+def test_the_long_running_services_come_back_after_a_restart_of_docker() -> None:
+    """A stack that is half up loops: the loader and the mover need the database, the frontend
+    needs the API. The one-shot tools never restart."""
+    all_services = services()
+    running = ("db", "api", "worker", "loader", "mover", "embedder", "clamd", *SANDBOXES)
+    for name in running:
+        assert all_services[name]["restart"] == "unless-stopped", name
+    for name in set(all_services) - set(running):
+        assert all_services[name].get("restart", "no") == "no", name
+
+
+def _targets(service: dict[str, Any]) -> dict[str, str]:
+    """Volume source -> "target[:mode]" of one service."""
+    return dict(str(entry).split(":", 1) for entry in service.get("volumes") or [])
+
+
+def test_p23_the_quarantine_is_shared_by_the_api_and_the_mover_only() -> None:
+    all_services = services()
+    holders = {
+        name
+        for name, service in all_services.items()
+        if "lease-rag-quarantine" in _targets(service)
+    }
+    assert holders == {"api", "mover"}
+    for name in holders:
+        assert _targets(all_services[name])["lease-rag-quarantine"] == "/quarantine"
+    api = environment(all_services["api"])
+    assert api["LEASE_UPLOAD_QUARANTINE_DIR"] == "/quarantine"
+    # The image creates the directory for the service user, so the volume starts as its own.
+    for dockerfile in ("Dockerfile", "Dockerfile.ingest"):
+        text = (ROOT / dockerfile).read_text(encoding="utf-8")
+        assert re.search(r"chown 10001:10001 [^\n]*/quarantine", text), dockerfile
+
+
+def test_p23_the_api_cannot_write_the_store_and_only_the_mover_and_the_registrar_can() -> None:
+    all_services = services()
+    writers = set()
+    for name, service in all_services.items():
+        target = _targets(service).get("lease-rag-store")
+        if target is not None and not target.endswith(":ro"):
+            writers.add(name)
+    assert writers == {"mover", "register"}
+    assert "lease-rag-store" not in _targets(all_services["api"])
+    assert "lease-rag-scratch" not in _targets(all_services["mover"])
+
+
+def test_p23_the_mover_is_confined_and_scans_by_default() -> None:
+    mover = services()["mover"]
+    assert mover["image"] == "lease-rag-ingest:local"
+    assert mover["command"] == ["python", "-m", "lease_rag.ingestion.mover"]
+    assert mover["read_only"] is True
+    assert mover["cap_drop"] == ["ALL"]
+    assert mover["security_opt"] == ["no-new-privileges:true"]
+    assert "ports" not in mover
+    env = environment(mover)
+    assert env["LEASE_UPLOAD_SCAN"] == "${LEASE_UPLOAD_SCAN:-clamd}"
+    assert env["LEASE_ENVIRONMENT"] == "development"  # the only place where "off" is accepted
+    # No other service is told to skip the scan.
+    for name, service in services().items():
+        if name != "mover":
+            assert "LEASE_UPLOAD_SCAN" not in environment(service), name
+
+
+@pytest.mark.parametrize("name", ["clamd", "clamav-update"])
+def test_p23_the_scanner_sees_no_contract_and_no_credential(name: str) -> None:
+    service = services()[name]
+    assert re.fullmatch(r"clamav/clamav:[0-9.]+_base@sha256:[0-9a-f]{64}", service["image"])
+    assert "build" not in service
+    assert "env_file" not in service
+    assert environment(service) == {}
+    assert "ports" not in service
+    assert service["read_only"] is True
+    assert service["cap_drop"] == ["ALL"]
+    assert service["security_opt"] == ["no-new-privileges:true"]
+    assert service["user"] == "clamav"
+    assert service["mem_limit"]
+    assert service["pids_limit"] > 0
+    # Its configuration and its signatures; no volume that ever holds a contract.
+    sources = set(_targets(service))
+    assert sources == {f"./docker/clamav/{service['entrypoint'][0]}.conf", "lease-rag-clamav-db"}
+
+
+def test_p23_clamd_reads_its_signatures_and_refuses_what_it_could_not_scan() -> None:
+    clamd = services()["clamd"]
+    assert clamd["profiles"] == ["scan"]
+    assert _targets(clamd)["lease-rag-clamav-db"] == "/var/lib/clamav:ro"
+    assert _targets(clamd)["./docker/clamav/clamd.conf"] == "/etc/lease/clamd.conf:ro"
+    assert clamd["entrypoint"][0] == "clamd"  # not the image's init script, which runs freshclam
+    lines = (ROOT / "docker/clamav/clamd.conf").read_text(encoding="utf-8").splitlines()
+    options = dict(line.split(None, 1) for line in lines if line and not line.startswith("#"))
+    assert options["TCPSocket"] == "3310"
+    assert options["ConcurrentDatabaseReload"] == "no"
+    assert options["AlertExceedsMax"] == "yes"
+    assert options["StreamMaxLength"] == "25M"  # above the 20 MB of an upload
+    # Its health is asked over its own protocol; the one-shot updater has no check.
+    assert "zPING" in clamd["healthcheck"]["test"][1]
+    assert services()["clamav-update"]["healthcheck"] == {"disable": True}
+    assert "LocalSocket" not in options
+    assert "LogFile" not in options

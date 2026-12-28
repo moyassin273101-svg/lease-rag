@@ -24,7 +24,7 @@ import logging
 import sys
 from typing import Any, Final
 
-from lease_rag.infrastructure.pg import MigratorSettings, connect
+from lease_rag.infrastructure.pg import MigratorSettings, connect, refresh_statistics
 from lease_rag.infrastructure.vectors import vector_literal
 from lease_rag.log import configure_logging
 from lease_rag.ports.llm import EmbeddingProvider
@@ -130,7 +130,9 @@ async def run(settings: MigratorSettings, embedder: EmbeddingProvider) -> int:
         application_name="lease-backfill-embeddings",
     )
     try:
-        return await backfill(connection, embedder)
+        written = await backfill(connection, embedder)
+        await refresh_statistics(connection)  # F-142: after every bulk write
+        return written
     finally:
         await connection.close()
 

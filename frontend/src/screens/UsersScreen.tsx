@@ -44,6 +44,19 @@ async function readUsersAndCities(
   return { kind: 'ok', data: { users: users.data, cities: cities.data } }
 }
 
+/** P-23: the upload grant. The server refuses a grant the actor does not hold (403). */
+// `can_upload` reports the uploader role only: an administrator uploads through the
+// administrator role and still shows `false` (frontend-api-needs.md, P-23 "As built"). The role
+// name is read here for this text alone, never to decide access: the server decides that.
+const ADMINISTRATOR_ROLE = 'administrator'
+export const UPLOADS_AS_ADMINISTRATOR = 'الرفع ضمن دور مسؤول النظام'
+
+const UPLOAD_TEXTS = {
+  forbidden: 'رفض الخادم التغيير: لا تملك أنت صلاحية رفع العقود، أو أن الحساب حسابك أنت.',
+  invalid: 'إحدى القيم غير صالحة.',
+  notFound: 'المستخدم غير موجود أو خارج صلاحيتك.',
+}
+
 const USER_TEXTS = {
   forbidden: 'رفض الخادم التغيير: لا تملك الصلاحية، أو أن الحساب حسابك أنت.',
   conflict: 'لا يمكن تنفيذ التغيير: لن يبقى أي مستخدم نشط يستطيع إدارة المستخدمين.',
@@ -167,7 +180,11 @@ function UserRow({
   onSessionEnded,
 }: UserRowProps) {
   const groupId = useId()
-  const [mode, setMode] = useState<'idle' | 'confirm-off' | 'cities' | 'password'>('idle')
+  const [mode, setMode] = useState<'idle' | 'confirm-off' | 'confirm-no-upload' | 'cities' | 'password'>('idle')
+  // Shown instead of «لا», and no grant is offered: the role already carries the upload.
+  const uploadsByRole = user.canUpload === false && user.roles.includes(ADMINISTRATOR_ROLE)
+  // The grant on top of the administrator role: taking it away leaves the role's own right.
+  const keepsUploadByRole = user.canUpload === true && user.roles.includes(ADMINISTRATOR_ROLE)
   const [loginName, setLoginName] = useState('')
   const [chosen, setChosen] = useState<readonly string[]>(user.cities.map((city) => city.id))
   const [busy, setBusy] = useState(false)
@@ -192,7 +209,7 @@ function UserRow({
     } else if (result.kind === 'unauthorized') {
       onSessionEnded()
     } else {
-      setProblem(failureText(result, USER_TEXTS))
+      setProblem(failureText(result, body.canUpload === undefined ? USER_TEXTS : UPLOAD_TEXTS))
     }
   }
 
@@ -259,6 +276,17 @@ function UserRow({
           ))}
         </ul>
       </td>
+      <td>
+        {user.canUpload === null ? (
+          <span className="muted">—</span>
+        ) : user.canUpload ? (
+          <span className="badge badge--ok">يرفع العقود</span>
+        ) : uploadsByRole ? (
+          <span className="muted">{UPLOADS_AS_ADMINISTRATOR}</span>
+        ) : (
+          <span className="muted">لا</span>
+        )}
+      </td>
       <td ref={container}>
         {mode === 'idle' && (
           <div className="row-actions">
@@ -303,6 +331,33 @@ function UserRow({
                 كلمة مرور مؤقتة
               </button>
             )}
+            {canSwitch &&
+              user.canUpload !== null &&
+              (user.canUpload ? (
+                <button
+                  type="button"
+                  className="button"
+                  aria-label={`سحب صلاحية الرفع من ${user.displayName}`}
+                  disabled={busy}
+                  onClick={(event) => {
+                    remember(event)
+                    setProblem(null)
+                    setMode('confirm-no-upload')
+                  }}
+                >
+                  سحب صلاحية الرفع
+                </button>
+              ) : uploadsByRole ? null : (
+                <button
+                  type="button"
+                  className="button"
+                  aria-label={`منح صلاحية الرفع للمستخدم ${user.displayName}`}
+                  disabled={busy}
+                  onClick={() => void change({ canUpload: true }, `مُنح ${user.displayName} صلاحية رفع العقود.`)}
+                >
+                  منح صلاحية الرفع
+                </button>
+              ))}
             {canSetCities && (
               <button
                 type="button"
@@ -325,6 +380,27 @@ function UserRow({
             question={`إيقاف ${user.displayName}؟ تنتهي كل جلساته الآن، ولن يتمكن من تسجيل الدخول حتى يُفعَّل من جديد.`}
             confirmLabel="تأكيد الإيقاف"
             onConfirm={() => void change({ isActive: false }, `أُوقف ${user.displayName}.`)}
+            onCancel={() => {
+              setMode('idle')
+            }}
+          />
+        )}
+        {mode === 'confirm-no-upload' && (
+          <ConfirmStep
+            question={
+              keepsUploadByRole
+                ? `سحب منحة الرفع الإضافية من ${user.displayName}؟ يبقى قادرًا على رفع العقود ضمن دور مسؤول النظام.`
+                : `سحب صلاحية رفع العقود من ${user.displayName}؟ لن يتمكن من الرفع ولا من رؤية حالة ملفاته المرفوعة.`
+            }
+            confirmLabel="تأكيد السحب"
+            onConfirm={() =>
+              void change(
+                { canUpload: false },
+                keepsUploadByRole
+                  ? `سُحبت منحة الرفع الإضافية من ${user.displayName}. يبقى الرفع متاحًا له ضمن دور مسؤول النظام.`
+                  : `سُحبت صلاحية رفع العقود من ${user.displayName}.`,
+              )
+            }
             onCancel={() => {
               setMode('idle')
             }}
@@ -475,7 +551,8 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
         <SampleBadge data={data} label="قائمة المستخدمين" />
       </div>
       <p className="muted">
-        تظهر المدن المسندة إلى كل مستخدم؛ لا يمنح الدور وحده رؤية أي عقد. لا يمكنك تعديل حسابك.
+        تظهر المدن المسندة إلى كل مستخدم؛ لا يمنح الدور وحده رؤية أي عقد. صلاحية الرفع تسمح للمستخدم
+        برفع العقود إلى مدنه فقط. لا يمكنك تعديل حسابك.
       </p>
       <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة المستخدمين" />
@@ -510,6 +587,7 @@ export function UsersScreen({ me, onSessionEnded }: { readonly me: Me; readonly 
                 <th scope="col">الحالة</th>
                 <th scope="col">المدن</th>
                 <th scope="col">الأدوار</th>
+                <th scope="col">رفع العقود</th>
                 <th scope="col">الإجراءات</th>
               </tr>
             </thead>

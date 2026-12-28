@@ -439,6 +439,14 @@ jobs:
     name: e2e (Playwright against the compose dev stack, not required)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      # General limit of the API, for this job's test stack only (compose.yaml passes it to the
+      # api service at every start below). The suite signs in as the same few seed users for
+      # every scenario, and the seed administrator alone asks for more than the default 120
+      # requests within one minute: a scenario then got a 429 that is no defect of the screen
+      # (#83, scenario 19). The default stays 120 everywhere else; what a screen shows on a 429
+      # is covered by Vitest (AdminContracts.test.tsx, App.test.tsx).
+      LEASE_RATE_LIMIT_API_PER_MINUTE: "1000"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

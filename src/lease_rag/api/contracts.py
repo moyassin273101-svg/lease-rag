@@ -105,7 +105,11 @@ class VersionOut(BaseModel):
     page_count: int | None
     # "current": the one answers and search use. "previous": an earlier one. "pending": newer
     # than the current one and not processed yet. "needs_attention": its processing failed.
-    state: Literal["current", "previous", "pending", "needs_attention"]
+    # "awaiting_decision": an uploaded version that waits for an administrator. "rejected": an
+    # administrator rejected it (P-23).
+    state: Literal[
+        "current", "previous", "pending", "needs_attention", "awaiting_decision", "rejected"
+    ]
 
 
 class VersionListOut(BaseModel):
