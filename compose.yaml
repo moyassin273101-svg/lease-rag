@@ -224,6 +224,81 @@ services:
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
 
+  # P-23 (docs/design/p23-uploads-design.md): takes uploads out of the quarantine, has them
+  # scanned and copies them into the store, as lease_mover (three functions, no table). It reaches
+  # the database and clamd, and nothing else (both networks are internal). Without a scanner that
+  # answers with fresh signatures it moves nothing: uploads wait.
+  mover:
+    <<: *ingest-image
+    profiles: ["ingest"]
+    command: ["python", "-m", "lease_rag.ingestion.mover"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: ["ingest-db", "scan"]
+    environment:
+      LEASE_ENVIRONMENT: development
+      LEASE_DB_HOST: db
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+      LEASE_DB_SSLMODE: disable
+      LEASE_DB_MOVER_PASSWORD: ${LEASE_DB_MOVER_PASSWORD:?run scripts/dev/add-mover-role.sh (see README, "Upgrading to P-23")}
+      # clamd, or off (development only; every audit row then says the scan was skipped).
+      LEASE_UPLOAD_SCAN: ${LEASE_UPLOAD_SCAN:-clamd}
+      # Development disks are small; production refuses less than 20.
+      LEASE_UPLOAD_MIN_FREE_GB: ${LEASE_UPLOAD_MIN_FREE_GB:-1}
+    volumes:
+      - lease-rag-quarantine:/quarantine
+      - lease-rag-store:/store
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 256m
+    pids_limit: 64
+
+  # P-23, F-140: the scanner. The bytes arrive over the socket (INSTREAM); it mounts no volume
+  # with contracts and holds no credential. Internal network "scan" only: no published port, no
+  # route out. Its signatures are a volume it only reads; `clamav-update` below fills it.
+  # Profile "scan": it cannot start before the signatures exist, so it is started by hand:
+  #   docker compose --env-file .env.dev --profile tools run --rm clamav-update
+  #   docker compose --env-file .env.dev --profile scan up -d clamd
+  clamd: &clamav
+    # Official image, pinned by digest (the "base" variant: no signatures inside).
+    image: clamav/clamav:1.5.5_base@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a
+    profiles: ["scan"]
+    # Not the image's init script (it starts freshclam and changes owners as root): clamd alone.
+    entrypoint: ["clamd", "--foreground", "--config-file=/etc/lease/clamd.conf"]
+    user: clamav
+    restart: unless-stopped
+    networks: ["scan"]
+    volumes:
+      - ./docker/clamav/clamd.conf:/etc/lease/clamd.conf:ro
+      - lease-rag-clamav-db:/var/lib/clamav:ro
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    # A stream is written here while it is scanned (limit 25 MB, two at most at once).
+    tmpfs: ["/tmp:size=128m"]
+    # ClamAV's documentation asks for 3 GiB; to be measured (design 3.1) before it is lowered.
+    mem_limit: 3g
+    pids_limit: 64
+
+  # Development only: downloads the signatures once, with freshclam, into the volume clamd reads.
+  # Started by hand, never with the stack; the only one of the two with a route out. In a
+  # deployment the host runs freshclam instead (design 3.1).
+  clamav-update:
+    <<: *clamav
+    profiles: ["tools"]
+    entrypoint: ["freshclam", "--foreground", "--stdout", "--config-file=/etc/lease/freshclam.conf"]
+    restart: "no"
+    networks: ["default"]
+    volumes:
+      - ./docker/clamav/freshclam.conf:/etc/lease/freshclam.conf:ro
+      - lease-rag-clamav-db:/var/lib/clamav
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 3g
+
   # Development stand-in for the Graph fetcher (Phase 4b): `run --rm register /input/<file>.pdf`.
   # Only the lease_fetch password (EXECUTE on ingest.enqueue_document, nothing else).
   register:
@@ -295,6 +370,9 @@ services:
       LEASE_DB_APP_PASSWORD: ${LEASE_DB_APP_PASSWORD:?}
       LEASE_AUTH_HMAC_KEY: ${LEASE_AUTH_HMAC_KEY:?}
       LEASE_RATE_LIMIT_SEARCH_PER_MINUTE: ${LEASE_RATE_LIMIT_SEARCH_PER_MINUTE:-30}
+      # Uploads (P-23): the API writes the quarantine and nothing of the store.
+      LEASE_UPLOAD_QUARANTINE_DIR: /quarantine
+      LEASE_UPLOAD_MIN_FREE_GB: ${LEASE_UPLOAD_MIN_FREE_GB:-1}
       # Chat model (F-126, P-19): none by default (POST /api/chat answers 503). The e2e job sets
       # fake; the settings refuse fake outside LEASE_ENVIRONMENT development or test, so it can
       # never be the model of a staging or production deployment. openai_compatible: the hosted
@@ -313,6 +391,8 @@ services:
     ports:
       # Loopback only. LEASE_API_PORT moves the host port, e.g. for a demo next to the dev stack.
       - "127.0.0.1:${LEASE_API_PORT:-8000}:8000"
+    volumes:
+      - lease-rag-quarantine:/quarantine
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
@@ -325,6 +405,9 @@ networks:
   # No route out (P-16): the embedder, the loader and the API only.
   embed:
     internal: true
+  # No route out (P-23): the mover and clamd only.
+  scan:
+    internal: true
 
 volumes:
   lease-rag-pgdata:
@@ -332,3 +415,7 @@ volumes:
   lease-rag-scratch:
   # Development file store (OPEN-8): one file per content hash.
   lease-rag-store:
+  # Uploads before the scan (P-23): written by the API, emptied by the mover. Not backed up.
+  lease-rag-quarantine:
+  # ClamAV signatures (development): written by clamav-update, read by clamd.
+  lease-rag-clamav-db:

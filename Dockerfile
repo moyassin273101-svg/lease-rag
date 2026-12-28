@@ -24,7 +24,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --system --gid 10001 lease \
-    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin lease
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin lease \
+    && mkdir -p /quarantine \
+    && chown 10001:10001 /quarantine \
+    && chmod 0700 /quarantine
 
 COPY --from=build /opt/venv /opt/venv
 COPY src/lease_rag /app/src/lease_rag
