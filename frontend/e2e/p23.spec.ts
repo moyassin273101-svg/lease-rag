@@ -36,6 +36,42 @@ async function contractOfB(browser: Browser): Promise<Listed> {
   return first
 }
 
+// What the page asked the API and how each request ended, printed only when a scenario fails. CI
+// keeps no trace, so this is what a failure there leaves behind. Paths, statuses and the names of
+// the parameters only: no value of `q`, no body.
+const asked: string[] = []
+test.beforeEach(({ page }) => {
+  asked.length = 0
+  const started = Date.now()
+  const note = (kind: string, address: string, detail = ''): void => {
+    const url = new URL(address)
+    if (url.pathname.startsWith('/api/')) {
+      const names = [...url.searchParams.keys()].join(',')
+      asked.push(`${String(Date.now() - started).padStart(6)} ms ${kind} ${url.pathname} [${names}] ${detail}`)
+    }
+  }
+  page.on('request', (request) => {
+    note('asked', request.url(), request.method())
+  })
+  page.on('response', (response) => {
+    note('answered', response.url(), `${String(response.status())} length=${response.headers()['content-length'] ?? 'none'}`)
+  })
+  page.on('requestfinished', (request) => {
+    note('finished', request.url())
+  })
+  page.on('requestfailed', (request) => {
+    note('failed', request.url(), request.failure()?.errorText ?? '')
+  })
+})
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) {
+    return
+  }
+  const rows = await page.locator('table tbody tr').count().catch(() => -1)
+  const busy = await page.locator('[aria-busy="true"]').count().catch(() => -1)
+  console.log(`${testInfo.title}\n  rows shown: ${String(rows)}, busy regions: ${String(busy)}\n  ${asked.join('\n  ')}`)
+})
+
 async function firstContract(page: Page): Promise<Listed> {
   const response = await page.request.get('/api/contracts?limit=1')
   expect(response.status()).toBe(200)
@@ -146,9 +182,12 @@ test('21. the search on the reader list never finds a contract of another city',
   const mine = page.waitForResponse((r) => new URL(r.url()).searchParams.get('q') === own.contract_number)
   await search.fill(own.contract_number)
   await search.press('Enter')
-  expect(((await (await mine).json()) as { items: Listed[] }).items.map((item) => item.id)).toContain(own.id)
+  const matching = ((await (await mine).json()) as { items: Listed[] }).items
+  expect(matching.map((item) => item.id)).toContain(own.id)
   const rows = page.locator('table tbody tr')
   await expect(rows.filter({ hasText: own.contract_number }).first()).toBeVisible()
+  // The cities are read from the rows of this answer, not from a list still being drawn.
+  await expect(rows).toHaveCount(matching.length)
   for (const city of await rows.locator('td:nth-child(2)').allInnerTexts()) {
     expect(cities.has(city.trim()), `city "${city}" is one of A's cities`).toBe(true)
   }
@@ -213,7 +252,11 @@ test('22. the upload grant: given to a city user, used for a target in their cit
     await pageA.getByRole('navigation', { name: NAV }).getByRole('link', { name: 'رفع العقود' }).click()
     const form = pageA.getByRole('form', { name: 'رفع عقد' })
     // A new contract goes into exactly the cities of /me.
-    const offered = await form.getByRole('combobox').locator('option').allInnerTexts()
+    // The options are read only once the screen has drawn them: `allInnerTexts` does not wait,
+    // and on a slow machine it answered an empty list before the route had rendered.
+    const options = form.getByRole('combobox').locator('option')
+    await expect(options).toHaveCount(meA.cities.length + 1)
+    const offered = await options.allInnerTexts()
     expect(offered.slice(1).sort()).toEqual(meA.cities.map((city) => city.name_ar).sort())
 
     await form.getByRole('radio', { name: 'نسخة جديدة لعقد موجود' }).check()
