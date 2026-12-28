@@ -722,7 +722,6 @@ POLICIES: Final = (
         "VIA_MAINT_EXPIRED_SESSION",
         None,
     ),
-    ("app.uploads", "uploads_app_select", "SELECT", "lease_app_rw", "OWN_UPLOADS", None),
     ("app.uploads", "uploads_authz_insert", "INSERT", "lease_authz_definer", None, "VIA_AUTHZ"),
     ("app.uploads", "uploads_authz_select", "SELECT", "lease_authz_definer", "VIA_AUTHZ", None),
     (

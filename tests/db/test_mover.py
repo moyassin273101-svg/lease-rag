@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Final
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 from dbsupport import ENV, Owner, Sql, user_id
 from fastapi.testclient import TestClient
@@ -31,6 +32,7 @@ from test_uploads import (
     versions,
 )
 
+from lease_rag.ingestion import mover as mover_module
 from lease_rag.ingestion.mover import Mover, MoverSettings, PassReport, ScannerStatus, ScanResult
 
 NOW: Final = datetime.datetime.now(datetime.UTC)
@@ -44,14 +46,23 @@ class FakeScanner:
     def __init__(self) -> None:
         self.current: ScannerStatus | None = FRESH
         self.result = ScanResult("clean")
+        # An answer for one content only; and a scanner that stops answering at its next scan.
+        self.by_content: dict[bytes, ScanResult] = {}
+        self.dies_on_scan = False
         self.scanned: list[bytes] = []
+        self.asked = 0
 
     async def status(self) -> ScannerStatus | None:
+        self.asked += 1
         return self.current
 
     async def scan(self, path: Path) -> ScanResult:
-        self.scanned.append(path.read_bytes())
-        return self.result
+        content = path.read_bytes()
+        self.scanned.append(content)
+        if self.dies_on_scan:
+            self.current = None
+            return ScanResult("unavailable")
+        return self.by_content.get(content, self.result)
 
 
 class Stage:
@@ -67,6 +78,7 @@ class Stage:
         self.free = 1 << 50
         self._loop = loop
         self._sql = sql
+        self._movers: dict[bool, Mover] = {}
 
     def settings(self, **changes: Any) -> MoverSettings:
         values: dict[str, Any] = {
@@ -85,14 +97,16 @@ class Stage:
         return MoverSettings(**values)
 
     def run(self, *, scan: bool = True) -> PassReport:
-        mover = Mover(
-            self._sql._connection,
-            self.settings(upload_scan="clamd" if scan else "off"),
-            self.scanner if scan else None,
-            now=lambda: datetime.datetime.now(datetime.UTC) + self.ahead,
-            free_bytes=lambda _path: self.free,
-        )
-        return self._loop.run_until_complete(mover.run_once())
+        # One mover for the passes of a test, as in the service: it remembers failed tries.
+        if scan not in self._movers:
+            self._movers[scan] = Mover(
+                self._sql._connection,
+                self.settings(upload_scan="clamd" if scan else "off"),
+                self.scanner if scan else None,
+                now=lambda: datetime.datetime.now(datetime.UTC) + self.ahead,
+                free_bytes=lambda _path: self.free,
+            )
+        return self._loop.run_until_complete(self._movers[scan].run_once())
 
     def put(self, upload: UUID, content: bytes) -> Path:
         path = self.quarantine / str(upload)
@@ -197,7 +211,7 @@ def test_without_a_clean_answer_nothing_moves_and_after_a_day_the_user_uploads_a
     upload = received(app_sql, stage)
     other = received(app_sql, stage, PDF + b"\n")
     if cause == "no_answer":
-        stage.scanner.result = ScanResult("unavailable")
+        stage.scanner.dies_on_scan = True  # the scan fails and the scanner answers no more
     elif cause == "no_status":
         stage.scanner.current = None
     elif cause == "old_signatures":
@@ -222,6 +236,127 @@ def test_without_a_clean_answer_nothing_moves_and_after_a_day_the_user_uploads_a
     assert (report.upload_again, report.waiting) == (2, 0)
     assert (stage.waiting(), stage.stored()) == ([], [])
     assert state(app_sql, "city_a", upload) == ("rejected", "upload_again")
+
+
+def test_one_file_the_scanner_cannot_scan_does_not_stop_the_files_after_it(
+    stage: Stage, app_sql: Sql, owner: Owner
+) -> None:
+    """The oldest file times out in every scan while the scanner itself answers: the other
+    file moves in the same pass, and the third failed scan rejects the first as damaged."""
+    stuck = received(app_sql, stage, PDF + b"\n%stuck")
+    received(app_sql, stage)
+    stage.scanner.by_content[PDF + b"\n%stuck"] = ScanResult("unavailable")
+    marker = owner.audit_marker()
+    report = stage.run()
+    assert (report.stored, report.failed, report.waiting, report.damaged) == (1, 1, 1, 0)
+    assert report.reasons == set()  # the pass was not blocked
+    assert stage.scanner.asked == 2  # once for the pass, once after the failed scan
+    assert name_of(PDF) in stage.stored()  # the other file moved
+    assert state(app_sql, "city_a", stuck) == ("queued", None)
+    assert stage.waiting() == [str(stuck)]
+    assert [row["reason_code"] for row in audit_of(owner, marker, "upload.scan")] == [None]
+    report = stage.run()
+    assert (report.failed, report.waiting, report.damaged) == (1, 1, 0)
+    marker = owner.audit_marker()
+    report = stage.run()
+    assert (report.failed, report.waiting, report.damaged) == (1, 0, 1)
+    assert stage.waiting() == []
+    assert state(app_sql, "city_a", stuck) == ("rejected", "damaged")
+    (scan,) = audit_of(owner, marker, "upload.scan")
+    assert (scan["reason_code"], scan["detail"]) == ("damaged", {"scanner_code": "scan_failed"})
+    assert stage.store.joinpath(name_of(PDF + b"\n%stuck")).exists() is False
+    assert stage.run().anything() is False
+
+
+def test_failed_scans_do_not_count_against_a_file_while_the_scanner_is_down(
+    stage: Stage, app_sql: Sql
+) -> None:
+    upload = received(app_sql, stage)
+    for _ in range(4):
+        stage.scanner.current = FRESH
+        stage.scanner.dies_on_scan = True
+        report = stage.run()
+        assert (report.failed, report.waiting, report.damaged) == (0, 1, 0)
+        assert report.reasons == {"scanner_unavailable"}
+    assert state(app_sql, "city_a", upload) == ("queued", None)
+    stage.scanner.current = FRESH
+    stage.scanner.dies_on_scan = False
+    assert stage.run().stored == 1
+
+
+@pytest.mark.parametrize("where", ["read", "database"])
+def test_an_unexpected_error_of_one_file_is_skipped_and_ends_as_upload_again(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """An I/O error or a database error of ONE file: the mover goes on with the next file, does
+    not stop, and gives the file up after three tries, so it cannot close admission."""
+    broken = received(app_sql, stage, PDF + b"\n%broken")
+    received(app_sql, stage)
+    if where == "read":
+        real = mover_module._digest_of
+
+        def digest_of(path: Path) -> tuple[bytes, int]:
+            if path.name == str(broken):
+                raise PermissionError("unreadable")
+            return real(path)
+
+        monkeypatch.setattr(mover_module, "_digest_of", digest_of)
+    else:
+        real_store = Mover._store
+
+        async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
+            if upload == broken:
+                # What a failed statement of this one row raises; the connection stays usable.
+                raise asyncpg.exceptions.RaiseError("refused")
+            return await real_store(self, upload, scan, scanner)
+
+        monkeypatch.setattr(Mover, "_store", store)
+    report = stage.run()
+    assert (report.stored, report.failed, report.waiting, report.upload_again) == (1, 1, 1, 0)
+    assert name_of(PDF) in stage.stored()  # the other file moved
+    assert state(app_sql, "city_a", broken) == ("queued", None)
+    assert stage.run().failed == 1
+    report = stage.run()
+    assert (report.failed, report.waiting, report.upload_again) == (1, 0, 1)
+    assert stage.waiting() == []
+    assert state(app_sql, "city_a", broken) == ("rejected", "upload_again")
+    assert stage.run().anything() is False
+
+
+def test_a_store_that_cannot_be_written_blocks_the_pass_and_rejects_nothing(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = received(app_sql, stage), received(app_sql, stage, PDF + b"\n")
+
+    def refuse(*_args: object) -> bool:
+        raise OSError("read-only file system")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mover_module, "_copy_into_store", refuse)
+        for _ in range(4):
+            report = stage.run()
+            assert (report.waiting, report.failed, report.upload_again) == (2, 0, 0)
+            assert report.reasons == {"store_error"}
+    assert stage.waiting() == sorted([str(first), str(second)])
+    assert stage.run().stored == 2
+
+
+def test_a_lost_database_connection_is_not_a_failure_of_the_file(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upload = received(app_sql, stage)
+
+    async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
+        raise asyncpg.exceptions.ConnectionDoesNotExistError("gone")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Mover, "_store", store)
+        for _ in range(4):
+            with pytest.raises(asyncpg.PostgresConnectionError):
+                stage.run()
+    # The service restarts and finds the upload as it was.
+    assert state(app_sql, "city_a", upload) == ("queued", None)
+    assert stage.run().stored == 1
 
 
 def test_signatures_of_six_days_are_accepted(stage: Stage, app_sql: Sql) -> None:

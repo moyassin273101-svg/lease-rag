@@ -659,7 +659,6 @@
    "rls": true,
    "force_rls": true,
    "acl": [
-    "lease_app_rw=r/lease_db_owner",
     "lease_authz_definer=r/lease_db_owner",
     "lease_db_owner=arwdDxtm/lease_db_owner",
     "lease_ingest_definer=r/lease_db_owner"
@@ -2561,17 +2560,6 @@
    ],
    "cmd": "SELECT",
    "using": "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (idle_expires_at <= now()))",
-   "with_check": null
-  },
-  {
-   "table": "app.uploads",
-   "name": "uploads_app_select",
-   "permissive": "PERMISSIVE",
-   "roles": [
-    "lease_app_rw"
-   ],
-   "cmd": "SELECT",
-   "using": "((uploaded_by = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND (EXISTS ( SELECT 1\n   FROM app.users u\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active))))",
    "with_check": null
   },
   {

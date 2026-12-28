@@ -290,9 +290,10 @@ def test_a_user_sees_their_own_uploads_only_whatever_else_they_may_read(
     # The administrator holds contract:read_all, contract:read_details and contract:assign_city.
     for username, visible in (("city_a", [mine]), ("admin", [theirs]), ("reader", [])):
         with app_sql.transaction(user_id(username)):
-            assert [r["id"] for r in app_sql.fetch("SELECT id FROM app.uploads")] == visible
+            rows = app_sql.fetch("SELECT id FROM authz.list_uploads(20, NULL, NULL)")
+            assert [r["id"] for r in rows] == visible
     with app_sql.transaction():
-        assert app_sql.fetch("SELECT id FROM app.uploads") == []
+        assert app_sql.fetch("SELECT id FROM authz.list_uploads(20, NULL, NULL)") == []
     # Missing and someone else's: the same nothing.
     assert own(app_sql, "city_a", theirs) is None
     assert own(app_sql, "city_a", uuid4()) is None
@@ -315,6 +316,8 @@ def test_a_user_sees_their_own_uploads_only_whatever_else_they_may_read(
         "FROM app.uploads",
         "UPDATE app.uploads SET status = 'stored' WHERE true",
         "DELETE FROM app.uploads WHERE true",
+        # Not even its own rows: the table is read through the functions only.
+        "SELECT id FROM app.uploads",
         "SELECT * FROM authz._upload_state(gen_random_uuid())",
         "SELECT * FROM authz._own_uploads(NULL, 10, NULL, NULL)",
         "SELECT * FROM authz._upload_decisions(NULL)",
@@ -689,6 +692,39 @@ def test_a_failure_that_is_not_the_files_fault_keeps_the_file_and_counts(
     assert store(mover_sql, theirs) == "duplicate"
 
 
+def test_a_reprocess_takes_a_version_whose_last_run_failed_and_else_the_current_one(
+    mover_sql: Sql, app_sql: Sql, owner: Owner, pipeline: Pipeline
+) -> None:
+    reprocess = "SELECT authz.request_reprocess($1, 'other')"
+    queued = (
+        "SELECT document_id FROM app.ingestion_jobs WHERE contract_id = $1 AND status = 'queued'"
+    )
+    digest = in_store(pipeline, TEXT_2)
+    stored = pipeline.store / f"{digest.hex()}.pdf"
+    data = stored.read_bytes()
+    stored.unlink()  # the loader finds no file: not the file's fault
+    upload = version_upload(app_sql, digest)
+    assert store(mover_sql, upload) == "stored"
+    (outcome,) = pipeline.run()
+    assert outcome.startswith("failed")
+    assert state(app_sql, "city_a", upload) == ("rejected", "try_again_later")
+    failed = upload_row(owner, upload)["document_id"]
+    # The repair of that version: it is the one processed again, and only once.
+    stored.write_bytes(data)
+    assert app_sql.call(user_id("admin"), reprocess, TARGET) == "ok"
+    (job,) = owner.run(JOBS, queued, TARGET)
+    assert job["document_id"] == failed
+    assert app_sql.call(user_id("admin"), reprocess, TARGET) == "rejected:no_change"
+    assert pipeline.run() == ["succeeded"]
+    # Loaded now, it waits for the decision like any uploaded version: not current.
+    assert state(app_sql, "city_a", upload) == ("awaiting_confirmation", None)
+    assert versions(owner, TARGET) == [(1, True, False, False), (2, False, True, False)]
+    # Its last job did not fail any more: the contract's current version is taken.
+    assert app_sql.call(user_id("admin"), reprocess, TARGET) == "ok"
+    (job,) = owner.run(JOBS, queued, TARGET)
+    assert job["document_id"] == document_id("SYN-0003")
+
+
 @pytest.mark.parametrize(
     ("error_class", "reason"),
     [
@@ -855,12 +891,18 @@ def test_an_uploaded_version_is_never_current_before_it_is_accepted(
     assert pipeline.run() == ["succeeded"]
     assert versions(owner, TARGET) == [(1, True, False, False), (2, False, True, False)]
     assert _pending(client)
-    # Processing it again, and filling in page pictures, change nothing about that.
+    # Processing the contract again takes the current version, not the one that waits; and
+    # that, and filling in page pictures, change nothing about which version counts.
     assert (
         app_sql.call(user_id("admin"), "SELECT authz.request_reprocess($1, 'other')", TARGET)
         == "ok"
     )
-    assert pipeline.run() == ["succeeded"]
+    (job,) = owner.run(
+        JOBS,
+        "SELECT document_id FROM app.ingestion_jobs WHERE contract_id = $1 AND status = 'queued'",
+        TARGET,
+    )
+    assert job["document_id"] == document_id("SYN-0003")
     assert versions(owner, TARGET) == [(1, True, False, False), (2, False, True, False)]
     document = upload_row(owner, upload)["document_id"]
     owner.run(("app.page_images",), "DELETE FROM app.page_images WHERE document_id = $1", document)

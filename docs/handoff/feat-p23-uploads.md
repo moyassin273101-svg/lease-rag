@@ -13,7 +13,7 @@
   2. index `ingestion_jobs_open_sha256_key` → `ingestion_jobs_open_document_key` (one open job
      per document);
   3. check `ingestion_jobs_kind_check` → the same check with the kind `upload` added.
-- **Built:** table `app.uploads` (RLS, own rows only); 13 functions in `authz` and 4 in
+- **Built:** table `app.uploads` (RLS; read through functions only, see the second note); 13 functions in `authz` and 4 in
   `ingest`; the login `lease_mover` (three functions, no table); the upload route with a
   streaming reader (`python-multipart`, approved by name) that holds no database connection
   while the body is read; the user's own list; the administrator's list, detail, page image,
@@ -43,3 +43,50 @@
   the end-to-end run on the compose stack and the restore case (step 5), the load test
   (step 6). The VM size for clamd: the lead decides after the measurement.
 - New findings: F-142, F-143 (`HANDOFF.md` §6).
+
+### P-23 uploads: review fixes, ClamAV postponed, step 5 — 2026-12-28 (second session)
+
+- **Decision of the project lead:** the real ClamAV is postponed. The image is not pulled and
+  the `clamd` service never ran. The development stack runs with `LEASE_UPLOAD_SCAN=off`
+  (`init-env` writes it into `.env.dev`); the mover still refuses `off` outside development
+  (tested). F-140 stays open and blocks real data. Approved: the three drops of 0037, F-142
+  (`ANALYZE`), the differences of design section 11.
+- **Review fixes** (design section 11 has the rules):
+  1. (Medium) One file no longer stops the pass. A scan without a verdict is followed by a
+     second status question; if the scanner answers, only that file is skipped, and the third
+     such scan rejects it as `damaged` (`scanner_code: scan_failed`). An I/O or database
+     error of one file is skipped the same way and ends as `upload_again` after three tries.
+     A scanner that does not answer, old signatures, a full disk or a store that cannot be
+     written still block the pass; a lost database connection ends the process. Each case
+     has a test with the fake scanner (`tests/db/test_mover.py`).
+  2. (Low) `lease_app_rw` has no grant and no policy on `app.uploads` (131 policies).
+  3. (Low) `authz.request_reprocess`: the highest version only when it has no current run
+     or its last finished job failed, otherwise the current version.
+  4. (Low) A health check on the `clamd` service (`PING` over its port). Not run.
+  0037 was edited for 2 and 3: it is not merged yet, so no merged migration changed.
+- **F-142:** `refresh_statistics` (`ANALYZE` as the owner role) in the load generator and
+  the two backfill tools; the step is in the deployment plan (8.3, 12, the rebuild runbook).
+- **Step 5, end to end** on a separate compose stack (project `lease-rag-p23e2e`, the
+  branch's images under their own tags, scan off, synthetic files, removed afterwards):
+  33 checks in the main run, 31 passed (the 2 that failed: below); the restore case, 4 of 4.
+  New upload → mover → loader → page pictures → confirmed with the existing
+  route; a version: readers keep the old version with the notice, a stale accept is `409`,
+  accept makes it current; a scanned version (OCR) rejected, the uploader sees
+  `rejected_by_admin` only, the same file uploaded again is accepted and then made current;
+  a renewal confirmed and linked; another user's copy of a stored file is `duplicate`; every
+  scan audit row says `skipped`. **Restore case:** an upload taken while the mover was
+  stopped, its quarantine file removed and its row aged by 16 minutes (by hand, as the
+  superuser of that throwaway database) → `rejected`, `upload_again`; the same file was then
+  accepted again and loaded.
+  The 2 failed checks were the script's own choice: it named a seeded contract that is
+  already renewed as the renewal's target, so the confirmation answered `409` by the existing
+  rule and the upload stayed waiting. Repeated by hand with a target that is not renewed:
+  `204`, the upload `confirmed`, the old contract `renewed`. The question this raises is
+  OPEN-33.
+- **Dev stack:** `lease-rag-loader-1` was in a restart loop because the `db` and `api`
+  containers had exited (both with code 255, at the same moment); the loader could not
+  resolve `db`. Both containers were started again as they were (ports 55499 and 8011, no
+  volume touched, 0037 not applied). Not a code fault; `db` and `api` have no restart policy.
+- **Not verified:** everything about the real clamd (see F-140); `scripts/dev/add-mover-role.sh`
+  was not run (the end-to-end database was new and had the roles from its bootstrap); the
+  load test (step 6).

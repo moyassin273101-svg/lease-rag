@@ -272,6 +272,12 @@ docker compose --env-file .env.dev run --rm migrate
 `add-mover-role.sh` makes the same roles with the same settings as
 `docker/postgres/initdb/10-bootstrap.sh` does on a new database, and can be run again.
 
+**Uploads in development run without a malware scan.** `init-env` writes
+`LEASE_UPLOAD_SCAN=off` into `.env.dev`: the `mover` service (profile `ingest`) then copies
+uploaded files into the store unscanned and every audit row says `skipped`. The mover refuses
+that setting outside `LEASE_ENVIRONMENT=development`. The `clamd` service (profile `scan`) is
+declared but has never been run (F-140): no real contract is uploaded before it has.
+
 **The API without Docker** (Linux, Python 3.12; the lock files target that platform):
 
 ```sh

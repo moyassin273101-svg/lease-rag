@@ -279,6 +279,16 @@ The uploader is told `malware` and nothing else: not the signature's name, not t
 
 ### 3.5 Development and tests
 
+**Decision of the project lead, 2026-12-28: the real ClamAV is postponed.** The mover, the
+`clamd` service and its configuration stay as built, in a profile that does not start by
+default. The image was not pulled and the service never ran. The development stack runs with
+`LEASE_UPLOAD_SCAN=off`. F-140 stays open and stays a go-live blocker: **no real contract is
+uploaded before the real scan has passed.** Not verified until then: that the container
+starts as configured (read-only root, the user `clamav`, `docker/clamav/clamd.conf`), its
+health check, the EICAR test, the memory numbers of 3.1, the behaviour during a signature
+reload, and the start in CI.
+
+
 - The setting `LEASE_UPLOAD_SCAN` is `clamd` or `off`. **`off` is accepted only with
   `LEASE_ENVIRONMENT=development`; anywhere else the mover refuses to start**, the same way
   the API refuses `LEASE_DEV_AUTH`. With `off` every audit row of a scan says `skipped`, so a
@@ -624,7 +634,10 @@ building; where they differ from an earlier section, this section counts.
 | `Retry-After` of `POST /api/uploads` (4.3) | 3600 for disk space; 5 when too many bodies are being received; 60 for every other limit (the body never says which) |
 | `Retry-After` of `GET /api/uploads` | 5 while an item of the page is `queued` or `processing`, else 30 |
 | Job of an upload | Kind `upload`; one open job per document (index on `document_id`), which replaces the index on the content hash |
-| clamd in compose (3.1) | Service `clamd`, image `clamav/clamav:1.5.5_base` pinned by digest, started by its own profile `scan` after `clamav-update` filled the signature volume. Its entrypoint is `clamd` itself with `docker/clamav/clamd.conf`, not the image's init script (which starts `freshclam` and changes owners as root). **Not pulled and not run yet**: the EICAR test, the memory measurements and the CI start of 3.5 are still to do |
+| One file that cannot be scanned (3.2, review of 2026-12-28) | A scan that ends without a verdict (timeout, dropped connection) is followed by a second status question. If clamd answers, only this file is skipped and the pass goes on; after 3 such scans of the same file it is rejected as `damaged` with `scanner_code: scan_failed`. Only a scanner that does not answer, signatures that are too old, a full disk or a store that cannot be written block the pass. An unexpected error of one file (I/O, a database error of its row) is skipped the same way and ends as `upload_again` after 3 tries; a lost database connection ends the process, which starts again. The count is kept in the mover's memory: a restart starts it again |
+| `app.uploads` and the runtime role (5, 6.1) | No grant and no policy for `lease_app_rw`: a user's own uploads are read through `authz.list_uploads` and `authz.get_upload` only |
+| `authz.request_reprocess` (6.3) | The highest version that is not rejected only when it has no current run (never loaded, or loaded without searchable text) or its last finished job failed (the `try_again_later` case); otherwise the current version; without a current version the highest one that is neither rejected nor waiting |
+| clamd in compose (3.1) | Service `clamd`, image `clamav/clamav:1.5.5_base` pinned by digest, started by its own profile `scan` after `clamav-update` filled the signature volume. Its entrypoint is `clamd` itself with `docker/clamav/clamd.conf`, not the image's init script (which starts `freshclam` and changes owners as root). **Postponed (3.5): not pulled, never run.** A health check (`PING` over its port) is declared and equally untested |
 
-Still open from section 8: the second half of step 4 (the real clamd container), step 5 (the
-end-to-end run on the compose stack and the restore case of 2.5) and step 6.
+Still open from section 8: the real clamd container (postponed, 3.5) and the load test
+(step 6). Step 5 was run with the scan off; its result is in the session note.

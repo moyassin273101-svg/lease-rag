@@ -243,7 +243,9 @@ services:
       LEASE_DB_NAME: ${LEASE_DB_NAME:?}
       LEASE_DB_SSLMODE: disable
       LEASE_DB_MOVER_PASSWORD: ${LEASE_DB_MOVER_PASSWORD:?run scripts/dev/add-mover-role.sh (see README, "Upgrading to P-23")}
-      # clamd, or off (development only; every audit row then says the scan was skipped).
+      # clamd, or off (development only; every audit row then says the scan was skipped). The
+      # default here is the safe one: without a scanner that answers, nothing moves. .env.dev
+      # says off while the real scanner is postponed (F-140).
       LEASE_UPLOAD_SCAN: ${LEASE_UPLOAD_SCAN:-clamd}
       # Development disks are small; production refuses less than 20.
       LEASE_UPLOAD_MIN_FREE_GB: ${LEASE_UPLOAD_MIN_FREE_GB:-1}
@@ -260,6 +262,10 @@ services:
   # P-23, F-140: the scanner. The bytes arrive over the socket (INSTREAM); it mounts no volume
   # with contracts and holds no credential. Internal network "scan" only: no published port, no
   # route out. Its signatures are a volume it only reads; `clamav-update` below fills it.
+  # POSTPONED (project lead, 2026-12-28): this image has not been pulled and this service has
+  # never been run. The development stack runs with LEASE_UPLOAD_SCAN=off (scripts/dev/init-env
+  # writes it into .env.dev). F-140 stays open: no real contract is uploaded before the real
+  # scan has passed its tests.
   # Profile "scan": it cannot start before the signatures exist, so it is started by hand:
   #   docker compose --env-file .env.dev --profile tools run --rm clamav-update
   #   docker compose --env-file .env.dev --profile scan up -d clamd
@@ -283,6 +289,15 @@ services:
     # ClamAV's documentation asks for 3 GiB; to be measured (design 3.1) before it is lowered.
     mem_limit: 3g
     pids_limit: 64
+    # The PING command of clamd's own protocol, over the port the mover uses. Written without
+    # the container having been run (F-140): the image's shell and nc are assumed, not checked.
+    healthcheck:
+      test: ["CMD-SHELL", "printf 'zPING\\0' | nc -w 3 127.0.0.1 3310 | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Loading the signatures takes a while.
+      start_period: 180s
 
   # Development only: downloads the signatures once, with freshclam, into the volume clamd reads.
   # Started by hand, never with the stack; the only one of the two with a route out. In a
@@ -293,6 +308,8 @@ services:
     entrypoint: ["freshclam", "--foreground", "--stdout", "--config-file=/etc/lease/freshclam.conf"]
     restart: "no"
     networks: ["default"]
+    healthcheck:
+      disable: true
     volumes:
       - ./docker/clamav/freshclam.conf:/etc/lease/freshclam.conf:ro
       - lease-rag-clamav-db:/var/lib/clamav

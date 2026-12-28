@@ -160,13 +160,9 @@ CREATE INDEX uploads_decided_by_idx ON app.uploads (decided_by) WHERE decided_by
 ALTER TABLE app.uploads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.uploads FORCE ROW LEVEL SECURITY;
 
--- The runtime role: its own rows, read only. contract:read_details and contract:read_all open
--- no row here; administrators read uploads through the functions below.
-GRANT SELECT ON app.uploads TO lease_app_rw;
-CREATE POLICY uploads_app_select ON app.uploads
-    FOR SELECT TO lease_app_rw
-    USING (uploaded_by = NULLIF(current_setting('app.user_id', true), '')::uuid
-           AND EXISTS (SELECT 1 FROM app.users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::uuid AND u.is_active));
+-- The runtime role has no privilege on this table and no policy: a user's own uploads, with
+-- the administrator's reason, are reachable through authz.list_uploads and authz.get_upload
+-- only, and administrators read uploads through the decision functions below.
 
 GRANT SELECT, INSERT (id, uploaded_by, kind, city_id, target_contract_id, content_sha256,
                       byte_size, showroom_suggested),
@@ -780,9 +776,16 @@ AS $$
                     AND me.assign_city)))
 $$;
 
--- authz.request_reprocess of 0015 with the rule of this migration: the document is the highest
--- version that was not rejected, and the open job is looked for by document. A job that another
--- transaction opened meanwhile is 'no_change' as well.
+-- authz.request_reprocess of 0015 with the rules of this migration. Which document:
+--   1. the highest version that was not rejected, when it has no current run (it never loaded,
+--      or loaded without searchable text) or its last finished job failed (the uploader was
+--      told 'try_again_later'): processing it again is the repair;
+--   2. otherwise the current version: a version that waits for the administrator's decision is
+--      not what "process this contract again" means;
+--   3. a contract without a current version: its highest version that is neither rejected nor
+--      waiting.
+-- The open job is looked for by document. A job that another transaction opened meanwhile is
+-- 'no_change' as well.
 CREATE OR REPLACE FUNCTION authz.request_reprocess(p_contract_id uuid, p_reason text) RETURNS text
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
@@ -793,6 +796,7 @@ DECLARE
     v_archived boolean;
     v_document uuid;
     v_sha256 bytea;
+    v_loaded boolean;
     v_job uuid;
     v_denied text := authz._authorize(c_action, 'contract:reprocess', 'contract', p_contract_id::text);
 BEGIN
@@ -812,12 +816,29 @@ BEGIN
         RETURN authz._reject(c_action, 'archived', 'contract', p_contract_id::text);
     END IF;
     -- Locked against a rejection of this version in another transaction.
-    SELECT d.id, d.content_sha256 INTO v_document, v_sha256
+    SELECT d.id, d.content_sha256, d.current_run_id IS NOT NULL
+    INTO v_document, v_sha256, v_loaded
     FROM app.contract_documents d
     WHERE d.contract_id = p_contract_id AND d.rejected_at IS NULL
     ORDER BY d.version DESC
     LIMIT 1
     FOR SHARE;
+    IF v_loaded
+       AND coalesce((SELECT j.status NOT IN ('failed', 'dead', 'integrity_mismatch')
+                     FROM app.ingestion_jobs j
+                     WHERE j.document_id = v_document AND j.status NOT IN ('queued', 'running')
+                     ORDER BY j.created_at DESC, j.id DESC
+                     LIMIT 1), true) THEN
+        -- It is loaded and its last finished job did not fail (a retry that is still open
+        -- keeps rule 1, so a second request is 'no_change' and not a job for another
+        -- version): the current version, or without one the highest that does not wait.
+        SELECT d.id, d.content_sha256 INTO v_document, v_sha256
+        FROM app.contract_documents d
+        WHERE d.contract_id = p_contract_id AND d.rejected_at IS NULL AND NOT d.awaiting_decision
+        ORDER BY d.is_current DESC, d.version DESC
+        LIMIT 1
+        FOR SHARE;
+    END IF;
     IF v_document IS NULL THEN
         RETURN authz._reject(c_action, 'no_document', 'contract', p_contract_id::text);
     END IF;

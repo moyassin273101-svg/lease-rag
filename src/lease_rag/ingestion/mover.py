@@ -42,6 +42,9 @@ ABANDONED_AFTER: Final = datetime.timedelta(minutes=15)
 GIVE_UP_AFTER: Final = datetime.timedelta(hours=24)
 MAX_SIGNATURE_AGE: Final = datetime.timedelta(days=7)
 SCAN_TIMEOUT_SECONDS: Final = 120.0
+# Tries of one file that fail while the scanner and the store are healthy, before the upload
+# is rejected.
+MAX_FILE_FAILURES: Final = 3
 # The forms the database accepts for what the scanner says about itself and about a match.
 _SCANNER_TEXT: Final = re.compile(r"[A-Za-z0-9 .:_/-]{1,120}")
 _SIGNATURE_NAME: Final = re.compile(r"[A-Za-z0-9._/-]{1,120}")
@@ -180,6 +183,8 @@ class PassReport:
     damaged: int = 0
     upload_again: int = 0
     waiting: int = 0
+    # Files skipped in this pass because their own handling failed.
+    failed: int = 0
     removed_files: int = 0
     reasons: set[str] = field(default_factory=set)
 
@@ -190,6 +195,7 @@ class PassReport:
             + self.malware
             + self.damaged
             + self.upload_again
+            + self.failed
             + self.removed_files
             or self.reasons
         )
@@ -250,6 +256,8 @@ class Mover:
         self._scanner = scanner
         self._now = now
         self._free_bytes = free_bytes
+        # Failed tries of an upload that is still waiting, while the services were healthy.
+        self._failures: dict[UUID, int] = {}
 
     # -- the three functions the login may call, each in its own short transaction
     async def _received(self) -> list[Any]:
@@ -304,110 +312,185 @@ class Mover:
         return free >= self._settings.upload_min_free_gb * _GIB
 
     async def run_once(self) -> PassReport:
-        """One pass over the received uploads, oldest first."""
+        """One pass over the received uploads, oldest first. One file that cannot be handled
+        never stops the files after it: only a scanner that does not answer, signatures that
+        are too old, a full disk or a store that cannot be written block the pass."""
         report = PassReport()
         rows = await self._received()
         quarantine = self._settings.upload_quarantine_dir
-        report.removed_files = await asyncio.to_thread(self._clean, {str(r["id"]) for r in rows})
-        status: ScannerStatus | None = None
-        blocked: str | None = None
+        names = {str(r["id"]) for r in rows}
+        report.removed_files = await asyncio.to_thread(self._clean, names)
+        # Failures are remembered only for uploads that are still waiting.
+        self._failures = {k: v for k, v in self._failures.items() if str(k) in names}
+        state = _PassState()
         for row in rows:
             upload: UUID = row["id"]
             path = quarantine / str(upload)
-            waited = self._now() - row["created_at"]
-            if not path.is_file() or path.is_symlink():
-                # The file is gone (a restore, a cleaned volume): the user uploads it again.
-                if waited > ABANDONED_AFTER:
-                    await self._reject(upload, "upload_again")
-                    report.upload_again += 1
-                else:
-                    report.waiting += 1
-                continue
-            if blocked is not None:
-                # No scan, no move. After a day the user is told to upload again.
-                if waited > GIVE_UP_AFTER:
-                    await self._reject(upload, "upload_again")
-                    path.unlink(missing_ok=True)
-                    report.upload_again += 1
-                else:
-                    report.waiting += 1
-                continue
-            digest, size = await asyncio.to_thread(_digest_of, path)
-            if digest != bytes(row["content_sha256"]) or size != row["byte_size"]:
-                # Our copy is wrong, not the user's file: neither scanned nor stored.
-                await self._reject(upload, "upload_again")
-                path.unlink(missing_ok=True)
-                report.upload_again += 1
-                continue
-            if self._scanner is not None:
-                if status is None:
-                    status = await self._scanner.status()
-                if status is None:
-                    blocked = "scanner_unavailable"
-                elif self._now() - status.signatures > MAX_SIGNATURE_AGE:
-                    blocked = "signatures_too_old"
-                else:
-                    result = await self._scanner.scan(path)
-                    if result.verdict == "infected":
-                        await self._reject(upload, "malware", result.detail)
-                        path.unlink(missing_ok=True)
-                        report.malware += 1
-                        continue
-                    if result.verdict == "limit":
-                        await self._reject(upload, "damaged", "scan_limit")
-                        path.unlink(missing_ok=True)
-                        report.damaged += 1
-                        continue
-                    if result.verdict != "clean":
-                        blocked = "scanner_unavailable"
-            if blocked is None and not self._enough_room():
-                blocked = "disk_space"
-            if blocked is not None:
-                report.reasons.add(blocked)
-                if waited > GIVE_UP_AFTER:
-                    await self._reject(upload, "upload_again")
-                    path.unlink(missing_ok=True)
-                    report.upload_again += 1
-                else:
-                    report.waiting += 1
-                continue
-            # Clean (or, in development only, not scanned): into the store, then the database.
-            copied = await asyncio.to_thread(
-                _copy_into_store, path, self._settings.store_dir, digest
-            )
-            if not copied:
-                await self._reject(upload, "upload_again")
-                path.unlink(missing_ok=True)
-                report.upload_again += 1
-                continue
-            code = await self._store(
-                upload,
-                "skipped" if self._scanner is None else "ok",
-                None if status is None else status.text,
-            )
-            # The store copy stays in every case: it is named by its content, and a duplicate
-            # is, by definition, the content of a document that is already there.
-            path.unlink(missing_ok=True)
-            if code == "stored":
-                report.stored += 1
-            elif code == "duplicate":
-                report.duplicate += 1
-            else:
-                report.upload_again += 1
+            try:
+                await self._one(row, path, report, state)
+            except (ConnectionError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError):
+                raise  # the database is gone: not a matter of this file
+            except (OSError, asyncpg.PostgresError) as error:
+                # The class of the error only: its text may carry a path or a value.
+                logger.warning("mover: upload %s failed (%s)", upload, type(error).__name__)
+                await self._failed(upload, path, report, "upload_again", None)
         return report
+
+    async def _give_up_or_wait(
+        self, upload: UUID, path: Path, waited: datetime.timedelta, report: PassReport
+    ) -> None:
+        """No scan, no move. After a day the user is told to upload again."""
+        if waited > GIVE_UP_AFTER:
+            await self._reject(upload, "upload_again")
+            path.unlink(missing_ok=True)
+            report.upload_again += 1
+        else:
+            report.waiting += 1
+
+    async def _failed(
+        self, upload: UUID, path: Path, report: PassReport, reason: str, detail: str | None
+    ) -> None:
+        """This file failed and the cause is not a service that is down. It is skipped for
+        this pass; the third time the upload is rejected, so that it cannot stay the oldest
+        waiting file and close admission (design 3.4)."""
+        count = self._failures.get(upload, 0) + 1
+        self._failures[upload] = count
+        report.failed += 1
+        if count < MAX_FILE_FAILURES:
+            report.waiting += 1
+            return
+        try:
+            await self._reject(upload, reason, detail)
+            path.unlink(missing_ok=True)
+        except (ConnectionError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError):
+            raise
+        except (OSError, asyncpg.PostgresError) as error:
+            # Not even the rejection works for this one: it is tried again on the next pass.
+            logger.warning("mover: upload %s not rejected (%s)", upload, type(error).__name__)
+            report.waiting += 1
+            return
+        del self._failures[upload]
+        if reason == "damaged":
+            report.damaged += 1
+        else:
+            report.upload_again += 1
+
+    async def _scanner_ready(self, state: "_PassState") -> ScannerStatus | None:
+        """The scanner's status, asked once a pass and again after a scan that failed. None
+        (and the pass blocked) when it does not answer or its signatures are too old."""
+        assert self._scanner is not None  # noqa: S101 - narrowing for the type checker
+        if state.status is None:
+            state.status = await self._scanner.status()
+        if state.status is None:
+            state.blocked = "scanner_unavailable"
+        elif self._now() - state.status.signatures > MAX_SIGNATURE_AGE:
+            state.blocked = "signatures_too_old"
+        else:
+            return state.status
+        return None
+
+    async def _one(self, row: Any, path: Path, report: PassReport, state: "_PassState") -> None:
+        upload: UUID = row["id"]
+        waited = self._now() - row["created_at"]
+        if not path.is_file() or path.is_symlink():
+            # The file is gone (a restore, a cleaned volume): the user uploads it again.
+            if waited > ABANDONED_AFTER:
+                await self._reject(upload, "upload_again")
+                report.upload_again += 1
+            else:
+                report.waiting += 1
+            return
+        if state.blocked is not None:
+            await self._give_up_or_wait(upload, path, waited, report)
+            return
+        digest, size = await asyncio.to_thread(_digest_of, path)
+        if digest != bytes(row["content_sha256"]) or size != row["byte_size"]:
+            # Our copy is wrong, not the user's file: neither scanned nor stored.
+            await self._reject(upload, "upload_again")
+            path.unlink(missing_ok=True)
+            report.upload_again += 1
+            return
+        status: ScannerStatus | None = None
+        if self._scanner is not None:
+            status = await self._scanner_ready(state)
+            if status is not None:
+                result = await self._scanner.scan(path)
+                if result.verdict == "infected":
+                    await self._reject(upload, "malware", result.detail)
+                    path.unlink(missing_ok=True)
+                    report.malware += 1
+                    return
+                if result.verdict == "limit":
+                    await self._reject(upload, "damaged", "scan_limit")
+                    path.unlink(missing_ok=True)
+                    report.damaged += 1
+                    return
+                if result.verdict != "clean":
+                    # A timeout, a dropped connection, an answer of another form. Is it the
+                    # scanner or this file? Ask the scanner again.
+                    state.status = None
+                    if await self._scanner_ready(state) is not None:
+                        await self._failed(upload, path, report, "damaged", "scan_failed")
+                        return
+        if state.blocked is None and not self._enough_room():
+            state.blocked = "disk_space"
+        copied = False
+        if state.blocked is None:
+            # Clean (or, in development only, not scanned): into the store.
+            try:
+                copied = await asyncio.to_thread(
+                    _copy_into_store, path, self._settings.store_dir, digest
+                )
+            except OSError as error:
+                # The file was read a moment ago: it is the store that cannot be written.
+                logger.warning("mover: the store cannot be written (%s)", type(error).__name__)
+                state.blocked = "store_error"
+        if state.blocked is not None:
+            report.reasons.add(state.blocked)
+            await self._give_up_or_wait(upload, path, waited, report)
+            return
+        if not copied:
+            await self._reject(upload, "upload_again")
+            path.unlink(missing_ok=True)
+            report.upload_again += 1
+            return
+        code = await self._store(
+            upload,
+            "skipped" if self._scanner is None else "ok",
+            None if status is None else status.text,
+        )
+        # The store copy stays in every case: it is named by its content, and a duplicate
+        # is, by definition, the content of a document that is already there.
+        path.unlink(missing_ok=True)
+        self._failures.pop(upload, None)
+        if code == "stored":
+            report.stored += 1
+        elif code == "duplicate":
+            report.duplicate += 1
+        else:
+            report.upload_again += 1
+
+
+@dataclass
+class _PassState:
+    """What one pass knows about the services every file needs."""
+
+    status: ScannerStatus | None = None
+    blocked: str | None = None
 
 
 def _log(report: PassReport) -> None:
     if report.anything():
         logger.info(
             "mover pass: stored=%d duplicate=%d malware=%d damaged=%d upload_again=%d "
-            "waiting=%d removed_files=%d blocked=%s",
+            "waiting=%d failed=%d removed_files=%d blocked=%s",
             report.stored,
             report.duplicate,
             report.malware,
             report.damaged,
             report.upload_again,
             report.waiting,
+            report.failed,
             report.removed_files,
             ",".join(sorted(report.reasons)) or "-",
         )

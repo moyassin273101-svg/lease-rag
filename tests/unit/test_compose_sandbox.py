@@ -265,5 +265,8 @@ def test_p23_clamd_reads_its_signatures_and_refuses_what_it_could_not_scan() -> 
     assert options["ConcurrentDatabaseReload"] == "no"
     assert options["AlertExceedsMax"] == "yes"
     assert options["StreamMaxLength"] == "25M"  # above the 20 MB of an upload
+    # Its health is asked over its own protocol; the one-shot updater has no check.
+    assert "zPING" in clamd["healthcheck"]["test"][1]
+    assert services()["clamav-update"]["healthcheck"] == {"disable": True}
     assert "LocalSocket" not in options
     assert "LogFile" not in options
