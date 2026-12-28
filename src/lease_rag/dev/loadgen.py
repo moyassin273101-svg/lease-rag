@@ -38,7 +38,7 @@ from lease_rag.dev.synthetic_words import (
     GIVEN_NAMES,
     UNIT_KINDS,
 )
-from lease_rag.infrastructure.pg import MigratorSettings, connect
+from lease_rag.infrastructure.pg import MigratorSettings, connect, refresh_statistics
 from lease_rag.search.text import chunk_search_text, index_text
 
 PREFIX: Final = "PERF-"
@@ -158,12 +158,8 @@ async def generate(connection: Any, contracts: int, chunks: int, seed: int) -> i
                 await _write(connection, index, chunks, seed)
             for statement in _SET_FORCE:
                 await connection.execute(statement)
-    async with connection.transaction():
-        # Statistics for the planner, as autovacuum would collect them in time.
-        await connection.execute("SET LOCAL ROLE lease_db_owner")
-        await connection.execute("ANALYZE app.contract_chunks")
-        await connection.execute("ANALYZE app.contract_documents")
-        await connection.execute("ANALYZE app.contracts")
+    # Statistics for the planner, of every table (F-142), as autovacuum would collect in time.
+    await refresh_statistics(connection)
     return int(
         await _owner_value(
             connection,

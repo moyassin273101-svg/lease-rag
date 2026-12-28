@@ -17,7 +17,9 @@ FIELDS: Final = ("app.contract_fields",)
 DUPLICATE_DOCUMENT: Final = (
     "INSERT INTO app.contract_documents "
     "SELECT (jsonb_populate_record(NULL::app.contract_documents, to_jsonb(d) "
-    "|| jsonb_build_object('id', gen_random_uuid(), 'version', d.version + 100))).* "
+    # Not current: the copy must fail for its content, not as a second current version.
+    "|| jsonb_build_object('id', gen_random_uuid(), 'version', d.version + 100, "
+    "'is_current', false))).* "
     "FROM (SELECT * FROM app.contract_documents ORDER BY id LIMIT 1) d RETURNING 1"
 )
 # Marks one seeded field as OCR, verified, with no verifier.
@@ -35,7 +37,7 @@ OCR_VERIFIED_BY_ADMIN: Final = (
 
 
 def test_t30_a_second_document_with_the_same_content_hash_is_refused(owner: Owner) -> None:
-    with pytest.raises(asyncpg.UniqueViolationError, match="contract_documents_content_sha256_key"):
+    with pytest.raises(asyncpg.UniqueViolationError, match="contract_documents_live_sha256_key"):
         owner.run(DOCS, DUPLICATE_DOCUMENT)
 
 

@@ -23,7 +23,7 @@ import logging
 import sys
 from typing import Any, Final
 
-from lease_rag.infrastructure.pg import MigratorSettings, connect
+from lease_rag.infrastructure.pg import MigratorSettings, connect, refresh_statistics
 from lease_rag.log import configure_logging
 from lease_rag.search.text import CONTEXT_FIELDS, chunk_search_text, index_text
 
@@ -128,7 +128,9 @@ async def run(settings: MigratorSettings) -> tuple[int, int, int]:
         application_name="lease-backfill",
     )
     try:
-        return await backfill(connection)
+        counts = await backfill(connection)
+        await refresh_statistics(connection)  # F-142: after every bulk write
+        return counts
     finally:
         await connection.close()
 

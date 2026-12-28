@@ -240,7 +240,8 @@ async def audit(
 # status is derived, never stored (OPEN-24): renewed when a contract with a confirmed number
 # renews this one (authz.is_renewed answers that also when the caller cannot read the renewing
 # contract), else expired when the end date has passed, else active. The stored column
-# contracts.status is not read.
+# contracts.status is not read. A list asks authz.renewed_contracts() once a statement (0037):
+# the same answer, with the caller's permissions read once and not once a row.
 # renewed_by_*: the renewing contract, read here under RLS, so it is NULL for a caller who
 # cannot read it. Written out in both statements (c is the contract).
 # own_access: whether the caller could read the contract without contract:read_all, i.e. the
@@ -262,7 +263,7 @@ _LIST_CONTRACTS = (
     "    AND sd.showroom_suggested IS NOT NULL)) AS showroom_unconfirmed, "
     "(c.effective_from IS NULL AND fs.day IS NOT NULL AND NOT fs.verified) AS from_unconfirmed, "
     "(c.effective_to IS NULL AND fe.day IS NOT NULL AND NOT fe.verified) AS to_unconfirmed, "
-    "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "CASE WHEN c.id IN (SELECT authz.renewed_contracts()) THEN 'renewed' "
     "     WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
     "     ELSE 'active' END AS status, "
     "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
@@ -318,8 +319,10 @@ _LIST_CONTRACTS = (
     "ORDER BY c.contract_number LIMIT $2"
 )
 # newer_version_pending: a version with a higher number than the contract's current one exists
-# (or any version, while none is current). Read under RLS: the documents of a contract follow
-# the contract's policy. Written out in both statements (c is the contract).
+# (or any version, while none is current) and was not rejected by an administrator (P-23,
+# 0037): a version that waits for a decision raises it, a rejected one never does. Read under
+# RLS: the documents of a contract follow the contract's policy. The same condition in the
+# four statements that derive it (here, _CHUNK_DETAILS, the admin table, the version list).
 # Same own_access rule ($2: user, $3: assign_city, $4: archive). Pages belong to a document
 # version; the count is the current version's (F-88), zero while no version is current.
 _GET_CONTRACT = (
@@ -353,6 +356,7 @@ _GET_CONTRACT = (
     "   (SELECT d.id FROM app.contract_documents d "
     "    WHERE d.contract_id = c.id AND d.is_current)) AS page_count, "
     "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = c.id "
+    "        AND n.rejected_at IS NULL "
     "        AND n.version > COALESCE((SELECT o.version FROM app.contract_documents o "
     "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
     "  AS newer_version_pending "
@@ -698,7 +702,7 @@ _VECTOR_SCAN_SETTINGS = (
 # What the response shows for the chosen chunks, read again under RLS. own_access as in
 # _LIST_CONTRACTS ($2 user, $3 assign_city); archived rows never reach it.
 # newer_version_pending: a version with a higher number than the current one is registered
-# (queued, failed, or without text).
+# (queued, failed, without text, or waiting for a decision) and was not rejected.
 _CHUNK_DETAILS = (
     "SELECT ch.id, ch.contract_id, c.contract_number, ci.name_ar AS city_name_ar, ch.page_from, "
     "       ch.text, "
@@ -706,6 +710,7 @@ _CHUNK_DETAILS = (
     " OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $3::boolean)) "
     "  AS own_access, "
     "EXISTS (SELECT 1 FROM app.contract_documents n WHERE n.contract_id = ch.contract_id "
+    "        AND n.rejected_at IS NULL "
     "        AND n.version > COALESCE((SELECT o.version FROM app.contract_documents o "
     "                                  WHERE o.contract_id = ch.contract_id AND o.is_current), 0)) "
     "  AS newer_version_pending "
@@ -863,7 +868,7 @@ _FACTS = (
     " SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "  COALESCE(c.effective_to, fe.day) AS effective_to, "
     "  ci.id AS city_id, ci.name_ar AS city_name_ar, "
-    "  CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "  CASE WHEN c.id IN (SELECT authz.renewed_contracts()) THEN 'renewed' "
     "       WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
     "       ELSE 'active' END AS status, "
     "  (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $11) "

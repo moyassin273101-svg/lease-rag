@@ -43,6 +43,14 @@ POLICIES: Final = (
         "VIA_MAINT_NO_ACTOR",
     ),
     (
+        "app.audit_log",
+        "audit_log_moverfn_insert",
+        "INSERT",
+        "lease_ingest_definer",
+        None,
+        "VIA_MOVER_NO_ACTOR",
+    ),
+    (
         "app.auth_failures",
         "auth_failures_authz_insert",
         "INSERT",
@@ -247,6 +255,14 @@ POLICIES: Final = (
     ),
     (
         "app.contract_documents",
+        "contract_documents_authz_update",
+        "UPDATE",
+        "lease_authz_definer",
+        "VIA_AUTHZ",
+        "VIA_AUTHZ",
+    ),
+    (
+        "app.contract_documents",
         "contract_documents_fetchfn_insert",
         "INSERT",
         "lease_ingest_definer",
@@ -292,6 +308,30 @@ POLICIES: Final = (
         "lease_ingest_rw",
         "JOB_SCOPED_DOCUMENTS",
         "JOB_SCOPED_DOCUMENTS",
+    ),
+    (
+        "app.contract_documents",
+        "contract_documents_moverfn_insert",
+        "INSERT",
+        "lease_ingest_definer",
+        None,
+        "VIA_MOVER",
+    ),
+    (
+        "app.contract_documents",
+        "contract_documents_moverfn_select",
+        "SELECT",
+        "lease_ingest_definer",
+        "VIA_MOVER",
+        None,
+    ),
+    (
+        "app.contract_documents",
+        "contract_documents_moverfn_update",
+        "UPDATE",
+        "lease_ingest_definer",
+        "VIA_MOVER",
+        "VIA_MOVER",
     ),
     (
         "app.contract_fields",
@@ -391,6 +431,22 @@ POLICIES: Final = (
         None,
     ),
     (
+        "app.contracts",
+        "contracts_moverfn_insert",
+        "INSERT",
+        "lease_ingest_definer",
+        None,
+        "VIA_MOVER",
+    ),
+    (
+        "app.contracts",
+        "contracts_moverfn_select",
+        "SELECT",
+        "lease_ingest_definer",
+        "VIA_MOVER",
+        None,
+    ),
+    (
         "app.extraction_runs",
         "extraction_runs_loader_insert",
         "INSERT",
@@ -468,6 +524,22 @@ POLICIES: Final = (
         "SELECT",
         "lease_ingest_rw",
         "LOADER_OPEN_JOBS",
+        None,
+    ),
+    (
+        "app.ingestion_jobs",
+        "ingestion_jobs_moverfn_insert",
+        "INSERT",
+        "lease_ingest_definer",
+        None,
+        "VIA_MOVER",
+    ),
+    (
+        "app.ingestion_jobs",
+        "ingestion_jobs_moverfn_select",
+        "SELECT",
+        "lease_ingest_definer",
+        "VIA_MOVER",
         None,
     ),
     (
@@ -649,6 +721,25 @@ POLICIES: Final = (
         "lease_maint_definer",
         "VIA_MAINT_EXPIRED_SESSION",
         None,
+    ),
+    ("app.uploads", "uploads_authz_insert", "INSERT", "lease_authz_definer", None, "VIA_AUTHZ"),
+    ("app.uploads", "uploads_authz_select", "SELECT", "lease_authz_definer", "VIA_AUTHZ", None),
+    (
+        "app.uploads",
+        "uploads_authz_update",
+        "UPDATE",
+        "lease_authz_definer",
+        "VIA_AUTHZ",
+        "VIA_AUTHZ",
+    ),
+    ("app.uploads", "uploads_moverfn_select", "SELECT", "lease_ingest_definer", "VIA_MOVER", None),
+    (
+        "app.uploads",
+        "uploads_moverfn_update",
+        "UPDATE",
+        "lease_ingest_definer",
+        "VIA_MOVER",
+        "VIA_MOVER",
     ),
     ("app.user_cities", "user_cities_app_select", "SELECT", "lease_app_rw", "OWN_ROWS", None),
     (
@@ -846,7 +937,7 @@ def test_t3_every_table_has_rls_enabled_and_forced(app_sql: Sql) -> None:
         "WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('app', "
         "'authz', 'maint', 'migrate', 'ext', 'public')"
     )
-    assert len(tables) == 25
+    assert len(tables) == 26
     for table in tables:
         assert table["relrowsecurity"], table["name"]
         assert table["relforcerowsecurity"], table["name"]

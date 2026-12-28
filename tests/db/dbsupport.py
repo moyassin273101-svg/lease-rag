@@ -103,6 +103,7 @@ LOGINS: Final = {
     "ingest": ("lease_ingest", "LEASE_DB_INGEST_PASSWORD"),
     "bootstrap": ("lease_bootstrap", "LEASE_DB_BOOTSTRAP_PASSWORD"),
     "fetch": ("lease_fetch", "LEASE_DB_FETCH_PASSWORD"),
+    "mover": ("lease_mover", "LEASE_DB_MOVER_PASSWORD"),
 }
 # Tables the owner helper may open, with the statement that lifts FORCE on each. The statements
 # are constants of this file: nothing here is built from input.
@@ -118,6 +119,7 @@ _LIFT_FORCE: Final = {
     "app.contracts": "ALTER TABLE app.contracts NO FORCE ROW LEVEL SECURITY",
     "app.contract_pages": "ALTER TABLE app.contract_pages NO FORCE ROW LEVEL SECURITY",
     "app.page_images": "ALTER TABLE app.page_images NO FORCE ROW LEVEL SECURITY",
+    "app.uploads": "ALTER TABLE app.uploads NO FORCE ROW LEVEL SECURITY",
     "app.city_suggestions": "ALTER TABLE app.city_suggestions NO FORCE ROW LEVEL SECURITY",
     "app.audit_log": "ALTER TABLE app.audit_log NO FORCE ROW LEVEL SECURITY",
     "app.sessions": "ALTER TABLE app.sessions NO FORCE ROW LEVEL SECURITY",
@@ -287,6 +289,8 @@ class Owner:
             # city and archive state (children first: the foreign keys RESTRICT).
             for statement in (
                 "DELETE FROM app.sessions WHERE true",
+                # Uploads point at documents, jobs and contracts (P-23): they go first.
+                "DELETE FROM app.uploads WHERE true",
                 # The seed sets no password (P-18): a test that sets one starts from none.
                 "DELETE FROM app.user_credentials WHERE true",
                 "DELETE FROM app.auth_failures WHERE true",

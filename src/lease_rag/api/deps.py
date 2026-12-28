@@ -10,14 +10,20 @@ Every route except the public ones declares ``require_permission(...)`` or ``req
 5. check the declared permission — before the handler runs any resource query;
 6. hand the transaction to the handler.
 
+A route that reads a large body (the upload, P-23) declares ``require_permission_detached``
+instead: steps 1 to 5 run in a short transaction that ends before the handler starts, and the
+handler opens short transactions of its own, each of which repeats steps 1 to 3 and 5.
+
 A denial or a limit hit is written to the audit log and committed; then the request is refused.
 Nothing sent by the client (IDs, roles, permissions, cities) is read here.
 """
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Final
+from uuid import UUID
 
 from fastapi import HTTPException, Request
 
@@ -84,7 +90,14 @@ class Requirement:
         needed = self.permission if isinstance(self.permission, tuple) else (self.permission,)
         return not any(permission in principal.permissions for permission in needed)
 
-    async def __call__(self, request: Request) -> AsyncIterator[RequestContext]:
+    @asynccontextmanager
+    async def checked(
+        self, request: Request, *, count: bool = True
+    ) -> AsyncIterator[RequestContext]:
+        """The steps of the module text, as one transaction that ends with the ``with`` block.
+
+        ``count=False`` is for a second transaction of one request (``DetachedRequirement``):
+        the request was counted against the general limit by its first one."""
         database: Database = request.app.state.database
         sessions: SessionService = request.app.state.sessions
         settings: Settings = request.app.state.settings
@@ -100,8 +113,12 @@ class Requirement:
                 # Deactivated between the session lookup and now.
                 refusal = HTTPException(HTTPStatus.UNAUTHORIZED)
             else:
-                wait = await hit_rate_limit(
-                    tx, _API_LIMIT, settings.rate_limit_api_per_minute, _API_WINDOW_SECONDS
+                wait = (
+                    await hit_rate_limit(
+                        tx, _API_LIMIT, settings.rate_limit_api_per_minute, _API_WINDOW_SECONDS
+                    )
+                    if count
+                    else 0
                 )
                 pending = await password_change_required(tx, user_id)
                 if wait > 0:
@@ -115,12 +132,16 @@ class Requirement:
                 elif self._refuses(principal):
                     await audit(tx, "request.denied", "denied", "permission")
                     refusal = HTTPException(HTTPStatus.FORBIDDEN)
-                elif self.limit is not None and (
-                    wait := await hit_rate_limit(
-                        tx,
-                        self.limit.name,
-                        getattr(settings, self.limit.setting),
-                        _API_WINDOW_SECONDS,
+                elif (
+                    count
+                    and self.limit is not None
+                    and (
+                        wait := await hit_rate_limit(
+                            tx,
+                            self.limit.name,
+                            getattr(settings, self.limit.setting),
+                            _API_WINDOW_SECONDS,
+                        )
                     )
                 ):
                     # The route's own, tighter limit; counted only for callers who may use it.
@@ -134,6 +155,44 @@ class Requirement:
         # The transaction above is committed here, so the audit row and the counter persist.
         raise refusal
 
+    async def __call__(self, request: Request) -> AsyncIterator[RequestContext]:
+        async with self.checked(request) as context:
+            yield context
+
+
+class Detached:
+    """What the handler of a ``DetachedRequirement`` gets: who asked, and a way to open a
+    short transaction when it needs one. No database connection is held in between."""
+
+    def __init__(self, requirement: "DetachedRequirement", request: Request, user_id: UUID) -> None:
+        self._requirement = requirement
+        self._request = request
+        self.user_id = user_id
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[RequestContext]:
+        """One more transaction of this request. Nothing decided before it is trusted: the
+        session cookie is resolved again and must give the same user, who must still be
+        active, without a pending password change, and hold the declared permission."""
+        async with self._requirement.checked(self._request, count=False) as context:
+            if context.principal.user_id != self.user_id:
+                raise HTTPException(HTTPStatus.UNAUTHORIZED)
+            yield context
+
+
+class DetachedRequirement(Requirement):
+    """The second form of a route's access rule (P-23), for a route that reads a large body.
+
+    The same checks as ``Requirement``, in a transaction that is committed and whose
+    connection is back in the pool BEFORE the handler runs. The handler opens its own short
+    transactions with ``Detached.transaction()``, each of which checks everything again, and
+    holds none while it reads the request body."""
+
+    async def __call__(self, request: Request) -> Detached:  # type: ignore[override]
+        async with self.checked(request) as context:
+            user_id = context.principal.user_id
+        return Detached(self, request, user_id)
+
 
 # Every route binds its Requirement with Depends(..., scope="function"): the transaction then
 # commits before the response is sent, so a failed commit is an error response and never a 2xx
@@ -144,6 +203,12 @@ class Requirement:
 def require_permission(permission: Permission, limit: "RouteLimit | None" = None) -> Requirement:
     """Declare the permission a route needs, and optionally its own rate limit."""
     return Requirement(permission, limit)
+
+
+def require_permission_detached(permission: Permission) -> DetachedRequirement:
+    """Declare the permission of a route that must hold no transaction while it reads its
+    body. See ``DetachedRequirement``."""
+    return DetachedRequirement(permission)
 
 
 def require_any_permission(*permissions: Permission) -> Requirement:

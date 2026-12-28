@@ -63,6 +63,11 @@ VIA_FETCH: Final = "pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::t
 VIA_FETCH_NO_ACTOR: Final = (
     "(pg_has_role(SESSION_USER, 'lease_fetch_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
 )
+# Reachable only inside the three ingest functions the mover login may call (migration 0037).
+VIA_MOVER: Final = "pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text)"
+VIA_MOVER_NO_ACTOR: Final = (
+    "(pg_has_role(SESSION_USER, 'lease_mover_x'::name, 'MEMBER'::text) AND (actor_user_id IS NULL))"
+)
 # The loader's read of the city list (reference data for the city suggestion, M5).
 HOLDS_INGEST: Final = _holds("contract:ingest")
 # The same for the cities themselves, active ones only: an inactive city is never suggested
@@ -126,6 +131,8 @@ APPROVED: Final = {
     "VIA_INGEST_NO_ACTOR": VIA_INGEST_NO_ACTOR,
     "VIA_FETCH": VIA_FETCH,
     "VIA_FETCH_NO_ACTOR": VIA_FETCH_NO_ACTOR,
+    "VIA_MOVER": VIA_MOVER,
+    "VIA_MOVER_NO_ACTOR": VIA_MOVER_NO_ACTOR,
     "HOLDS_INGEST": HOLDS_INGEST,
     "HOLDS_INGEST_ACTIVE_CITY": HOLDS_INGEST_ACTIVE_CITY,
     "VIA_BOOTSTRAP": VIA_BOOTSTRAP,
