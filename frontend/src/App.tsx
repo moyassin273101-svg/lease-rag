@@ -6,6 +6,7 @@ import {
   canManageAdmin,
   canReadContracts,
   canSearch,
+  canUpload,
   canUseChat,
   hasAnyPermission,
   PERMISSION,
@@ -18,6 +19,7 @@ import { HealthIndicator } from './components/HealthIndicator'
 import { LoginScreen } from './components/LoginScreen'
 import { Logo } from './components/Logo'
 import { MainNav } from './components/MainNav'
+import { AdminContractsScreen } from './screens/AdminContractsScreen'
 import { AdminIndex, AdminPage } from './screens/AdminPage'
 import { ChatScreen } from './screens/ChatScreen'
 import { CityListScreen } from './screens/CityListScreen'
@@ -27,6 +29,7 @@ import { NeedsAttention } from './screens/NeedsAttention'
 import { PendingCityQueue } from './screens/PendingCityQueue'
 import { SearchScreen } from './screens/SearchScreen'
 import { TermsScreen } from './screens/TermsScreen'
+import { UploadsScreen } from './screens/UploadsScreen'
 import { UsersScreen } from './screens/UsersScreen'
 
 type Session =
@@ -198,6 +201,10 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           canSearch(me) ? <SearchScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
         }
       />
+      <Route
+        path="/uploads"
+        element={canUpload(me) ? <UploadsScreen me={me} onSessionEnded={onSessionEnded} /> : <NoPermission />}
+      />
       <Route path="/chat" element={canUseChat(me) ? <ChatScreen onSessionEnded={onSessionEnded} /> : <NoPermission />} />
       <Route
         path="/admin"
@@ -238,6 +245,16 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           path="cities"
           element={
             hasAnyPermission(me, [PERMISSION.cityManage]) ? <CityListScreen onSessionEnded={onSessionEnded} /> : <NoPermission />
+          }
+        />
+        <Route
+          path="contracts"
+          element={
+            hasAnyPermission(me, [PERMISSION.contractReadDetails]) ? (
+              <AdminContractsScreen me={me} onSessionEnded={onSessionEnded} />
+            ) : (
+              <NoPermission />
+            )
           }
         />
         <Route

@@ -86,3 +86,39 @@ for three questions (`E2E_TOOL_QUESTIONS` in `src/lease_rag/providers/fake.py`):
 events for `E2E_USER_A`; `e2e/agentic-ui.spec.ts` (same conditions) checks how the chat screen
 shows them. CI runs both in the fake_tools step.
 
+## Stubbed scenarios (no backend)
+
+`e2e/terms-axe.spec.ts` and `e2e/p23-stubbed.spec.ts` answer every `/api` request themselves
+(`page.route`) with the shapes documented in `docs/design/frontend-api-needs.md`. They need only
+the Vite dev server and no user variable:
+
+```sh
+npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts
+```
+
+`p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the
+upload grant, the search on the reader list): axe and keyboard-only use. It proves nothing about
+the real API; the end-to-end scenarios for those screens follow when the backend routes exist.
+
+## P-23 (e2e/p23.spec.ts)
+
+Scenarios 19 to 24 run against the real API (migration 0036): the full contracts table, the `q`
+search on the reader list, the upload grant and the target picker. Scenario 22 gives user A the
+right to upload through the users screen and takes it away again (also in `finally`), so run it
+on a disposable stack. While `GET /api/uploads` does not exist (backend part 2) the scenario
+stubs that one answer; everything else is the real API.
+
+The suite asks more of the API as the seed administrator than the general limit allows (120
+requests per user in 60 seconds): on a fast machine a scenario then gets a `429`. Start the `api`
+of a test stack with a higher limit, as the e2e job of CI does (`compose.yaml` passes the
+variable; its default stays 120):
+
+```sh
+LEASE_RATE_LIMIT_API_PER_MINUTE=1000 LEASE_LLM_PROVIDER=fake \
+  docker compose --env-file .env.dev --profile api up --detach --wait api
+```
+
+Without it, a `429` in the request log of a failing scenario means this limit, not a defect of the
+scenario. What the contracts tables show on a `429`, and that they recover, is checked in Vitest
+(`AdminContracts.test.tsx`, `App.test.tsx`), not here. A failing scenario of this spec prints what
+the page asked the API and how each request ended (paths, statuses, parameter names only).

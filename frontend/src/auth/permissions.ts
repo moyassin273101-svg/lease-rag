@@ -9,6 +9,10 @@ export const PERMISSION = {
   contractAssignCity: 'contract:assign_city',
   contractChangeCity: 'contract:change_city',
   contractConfirmTerms: 'contract:confirm_terms',
+  /** P-23: the full contracts table of the administration. */
+  contractReadDetails: 'contract:read_details',
+  /** P-23: uploading contracts, and seeing one's own uploads. */
+  contractUpload: 'contract:upload',
   userManage: 'user:manage',
   userManageCities: 'user:manage_cities',
   cityManage: 'city:manage',
@@ -29,6 +33,20 @@ export function canSearch(me: Me): boolean {
 
 export function canUseChat(me: Me): boolean {
   return canReadContracts(me)
+}
+
+/** P-23: the upload screen. The server checks `contract:upload` on every upload route. */
+export function canUpload(me: Me): boolean {
+  return hasAnyPermission(me, [PERMISSION.contractUpload])
+}
+
+/**
+ * P-23 (OPEN-31): with `contract:assign_city` too, an uploader may upload into any active city
+ * (the list of GET /api/cities); otherwise only into the cities of /me. Presentation only: the
+ * server decides where an upload may go.
+ */
+export function uploadsIntoAnyCity(me: Me): boolean {
+  return canUpload(me) && hasAnyPermission(me, [PERMISSION.contractAssignCity])
 }
 
 export interface AdminTab {
@@ -58,6 +76,12 @@ export const ADMIN_TABS: readonly AdminTab[] = [
     path: '/admin/users',
     label: 'المستخدمون',
     permissions: [PERMISSION.userManage, PERMISSION.userManageCities],
+  },
+  // Last, so `/admin` keeps opening the queue it opened before P-23.
+  {
+    path: '/admin/contracts',
+    label: 'كل العقود',
+    permissions: [PERMISSION.contractReadDetails],
   },
 ]
 

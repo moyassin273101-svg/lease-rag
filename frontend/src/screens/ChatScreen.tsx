@@ -208,17 +208,16 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   function cancel(answerId: string) {
     cancelled.current.add(answerId)
     controllers.current.get(answerId)?.abort()
-    let text = ''
-    setMessages((current) => {
-      const index = current.findIndex((message) => message.id === answerId)
-      const answer = current[index]
-      if (answer?.role !== 'assistant') {
-        return current
-      }
-      text = answer.question
-      return current.filter((_, i) => i !== index && i !== index - 1)
-    })
-    setQuestion((current) => (current === '' ? text : current))
+    // Read from the list as rendered; the two updaters below stay pure (no value passes from one
+    // to the other).
+    const index = messages.findIndex((message) => message.id === answerId)
+    const answer = messages[index]
+    if (answer?.role === 'assistant') {
+      const gone = new Set([answerId, messages[index - 1]?.id])
+      const text = answer.question
+      setMessages((current) => current.filter((message) => !gone.has(message.id)))
+      setQuestion((current) => (current === '' ? text : current))
+    }
     inputRef.current?.focus()
   }
 
