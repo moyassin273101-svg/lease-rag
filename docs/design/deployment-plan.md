@@ -145,6 +145,14 @@ contract is read.
 These numbers are estimates from the development machine. They are checked on the VM with a
 synthetic load before any real contract (section 15).
 
+**Not in the table yet: the upload scan (P-23 part 2, not built).** `clamd` needs 3 GiB at
+the least by ClamAV's documentation (Architect, 2026-12-28), and the host runs `freshclam`,
+which loads the signatures once more when it tests them. That does not fit in 16 GB beside
+the 12.4 GB above. Planned: the VM at 24 GB (about 9 USD a month more), unless the
+measurement shows it is not needed; the project lead decides the cost
+([p23-uploads-design.md](p23-uploads-design.md), 3.1). Sections 13 and 17 are not changed
+until that decision.
+
 ### 3.3 Hardening kept from the development file
 
 `read_only`, `cap_drop: ALL`, `no-new-privileges`, non-root user 10001 in every image,
@@ -425,6 +433,7 @@ data lost, service back within one working day.
 | Everything in PostgreSQL: contracts, pages, **page pictures**, chunks, embeddings, users, sessions, audit log | volume `pgdata` | Yes: a logical dump of the whole database, and the roles |
 | Original PDFs | volume `store` | Yes: a **full copy of the store every week**, and every day an increment (the files added since the previous run). All kept 30 days |
 | Scratch (files being processed) | volume `scratch` | **No, never** (ADR-0004, R17) |
+| Quarantine (uploaded files not yet scanned; P-23 part 2, not built) | volume `quarantine` | **No, never** (Architect, 2026-12-28). After a restore, an upload that was received and has no file becomes `rejected`, `upload_again` by itself ([p23-uploads-design.md](p23-uploads-design.md), 2.5) |
 | Secrets | Vault | No. The vault is Oracle's; the backup key is kept offline (8.2) |
 | Images, compose file, release file | registry, repository | No; they are rebuilt from the repository |
 
@@ -499,6 +508,9 @@ A backup counts only after a restore from it has worked.
   in the restored store and matches its stored hash** (all of them, not a sample; the test
   fails on one missing or different file and reports the counts); the application starts
   against it and a synthetic user can log in.
+- Once uploads exist (P-23 part 2): the restore test also checks that no upload stays
+  `received` for more than 30 minutes after the restore (the quarantine is not restored, so
+  each becomes `upload_again`).
 - The date, the backup used, the time it took and the result go into a log in the
   repository (no data, numbers only).
 - The time it took is the measured recovery time; it replaces the proposal above.

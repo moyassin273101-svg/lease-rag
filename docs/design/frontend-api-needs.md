@@ -448,6 +448,16 @@ frontend's own backoff (2 s, 4 s, 8 s … 30 s; poll only while an item shown is
 administrator runs it again and the state returns to `processing`). An unknown code must show
 a generic text, not the code.
 
+Two more codes, approved in the design review of 2026-12-28 (part 2, not built; see
+[p23-uploads-design.md](p23-uploads-design.md)): `upload_again` (not the file's fault, and
+the file is no longer held: ask the user to upload it again) and `page_image_too_large`
+(the scan needs a lower resolution or a smaller page size; the same file will fail again).
+The same review narrows the `200` above: the caller's earlier upload is answered only while
+it still counts (never one rejected with `upload_again`, `rejected_by_admin` or
+`duplicate`; the table is in section 2.4 of the design). The administrator's routes for
+deciding an upload (`GET /api/admin/uploads`, accept, reject) are in section 6 of the
+design; they are a proposal until it is approved.
+
 #### Granting upload: `PATCH /api/admin/users/{id}`
 
 The body accepts one more optional key, `can_upload` (boolean), beside `is_active` and

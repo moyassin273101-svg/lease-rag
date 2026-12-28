@@ -1,14 +1,14 @@
 # P-23, part 2: uploads — design for review
 
-Status: **proposal, nothing built.** For the Architect (2026-12-27). It covers what the
-Architect asked to see before any code: the ClamAV scan, the quarantine, and the free-disk
-threshold. It also lists what migration 0037 would hold and the questions that need an answer.
+Status: **approved in direction by the Architect, 2026-12-28; nothing built.** This is the
+second version: it holds the seven corrections and the answers of that review (listed in
+section 9). Migration 0037 is not written yet. It covers the ClamAV scan, the quarantine, the
+free-disk threshold, the administrator's decision, and what migration 0037 would hold.
 
 It builds on, and does not repeat: [p22-p24-plan.md](p22-p24-plan.md), part P-23 (the flow,
 "Upload is asynchronous", the gaps table, OPEN-28); the API contract in
 [frontend-api-needs.md](frontend-api-needs.md), "Contracts access and upload (P-23)"; the
-[deployment plan](deployment-plan.md). Where this document differs from them, it says so
-under "Differences" and the difference is a question, not a decision.
+[deployment plan](deployment-plan.md).
 
 Marks, as in the deployment plan: **[U]** a fact I did not check against the product's own
 documentation or by running it; it must be checked before it is relied on. Synthetic data only.
@@ -21,13 +21,16 @@ browser ──POST /api/uploads──▶ API ──writes──▶ quarantine vo
                                 └─ ingest.submit_upload: upload row (received), audit row
                                    answer 202
 
-mover (new service, ingest side)
+mover (new service, ingest side, login lease_mover)
    reads quarantine ──INSTREAM──▶ clamd (new container, no route out)
    clean:    copy to the store, ingest.store_upload: row "stored" + ONE job, delete from quarantine
    infected: delete from quarantine, ingest.reject_upload: row "rejected", reason "malware"
    scan not possible: leave the file, try again later (never "clean")
 
-loader, Stage A0/A1/A2: unchanged, the job is an ordinary job
+loader, Stage A0/A1/A2: the job is an ordinary job, with one difference (section 6.2):
+   a version of an existing contract is loaded but NOT made current
+
+administrator: sees the upload, confirms, corrects or rejects (section 6)
 ```
 
 Who can touch what:
@@ -35,15 +38,17 @@ Who can touch what:
 | Service | Quarantine | Store | Network | Database role |
 |---|---|---|---|---|
 | API | write (new) | read-only, as today | as today | `lease_app` |
-| mover (new) | read, delete | write | database, clamd; no route out | see question 2 |
+| mover (new) | read, delete | write | database, clamd; no route out | `lease_mover` (new; three functions, no table grant) |
 | clamd (new) | none: the bytes arrive over the socket | none | the scan network only; no route out | none |
-| signature updater (new, runs and exits) | none | none | out to the signature host on 443 only | none |
 | loader, Stage A | none | read-only, as today | as today | as today |
 
 The API never gains write access to the store, never parses the file, and never talks to
-clamd. clamd never sees a volume with contracts and has no credentials.
+clamd. clamd never sees a volume with contracts and has no credentials. No container gets a
+new route out: the signatures are downloaded by the host (section 3.1).
 
-## 2. Quarantine
+## 2. Quarantine and the request
+
+### 2.1 The volume
 
 - **A volume of its own**, `lease-rag-quarantine`, mounted read-write into the API and the
   mover and nowhere else. The API's root file system stays read-only. Mount options
@@ -51,37 +56,115 @@ clamd. clamd never sees a volume with contracts and has no credentials.
 - **Names are generated.** The upload ID (a UUID made by the server) is the file name. The
   client's file name is never part of a path; it is used once, for the showroom suggestion of
   P-22, after its normalization.
-- **Writing.** The API reads the request body as a stream and writes `<upload_id>.part`. It
-  stops at 20 MB plus one byte (`413`), checks that the first five bytes are `%PDF-` before it
-  writes anything (`415`), and computes the SHA-256 while it writes. It then calls
-  `ingest.submit_upload` in the request's transaction. Only after that transaction is
-  committed does it rename the file to `<upload_id>`. The mover ignores `.part` files.
-- **The request never holds the file in memory**, and no temporary file is written outside
-  the quarantine volume.
 - **Ownership.** API, ingest and embedder images all run as `10001:10001` today, so the mover
   can read what the API wrote. Files are created `0600`.
-- **Cleaning** (the mover, on every pass; counts only, no names, in the log):
-  - a `.part` file older than 15 minutes: deleted (the request died);
-  - a complete file with no upload row, older than 15 minutes: deleted (the transaction
-    failed after the write);
-  - an upload row `received` whose file is missing for 15 minutes: `rejected`,
-    `try_again_later` (the file was lost, not the uploader's fault).
-- **Cap, 2 GB** (OPEN-28, decision 4): the sum of sizes of uploads in `received`, kept in the
-  database, checked in `ingest.submit_upload` under a lock so that two requests cannot both
-  take the last space. The request's own size is known before the function is called. Over the
-  cap: `429`, `upload_limit`, nothing stored (the `.part` file is deleted).
-- **A slow or stalled upload must not hold a database connection.** The API holds one
-  transaction per request, and the pool has 10 connections by default. Three controls:
-  the production proxy buffers the request body and caps it at 21 MB, so the API reads from
-  the proxy at local speed; the API allows at most 4 uploads in flight in total and 2 a user
-  (the others get `429`, `upload_limit`); the body must be complete within 60 seconds.
-  The proxy settings belong to the deployment plan and are a check before go-live.
-- **Dependency, to be approved by name:** `python-multipart`. FastAPI needs it to read
-  `multipart/form-data`; it is not installed today. It is used for its streaming parser only
-  (the framework's own form handling writes a temporary file outside the quarantine and has
-  no byte limit of its own, so the route reads the stream itself). If it is not approved, the
-  alternative is a contract change: the file as the raw request body and the three small
-  values as headers.
+- **Never backed up** (section 2.5).
+
+### 2.2 The request: no database connection while the body is read
+
+**The current request structure cannot do this as it is.** Every route today gets its
+transaction from the `Requirement` dependency (`api/deps.py`), which opens the user's
+transaction, checks the session, the permission and the rate limit, and keeps that
+transaction open until the handler returns. A handler that reads a 20 MB body would hold one
+of the pool's 10 connections for the whole read. The upload route therefore needs a second
+form of the dependency, which is new code and a change to the test that pins how routes bind
+it (`tests/unit/test_access_declarations.py`):
+
+1. **Transaction A, short.** Session, active user, permission `contract:upload`, the API rate
+   limit, and the limits that need no body: the user's daily count, the quarantine cap
+   against the declared `Content-Length`, the cap on unfinished uploads, the age of the oldest
+   waiting file (3.4), free disk (4). One read-only function, `ingest.upload_admission()`.
+   A refusal is audited here. The transaction is **committed and the connection returned**
+   before a byte of the file is read.
+2. **The body, with no connection held.** The API reads the request as a stream with the
+   streaming parser of `python-multipart` (approved, pinned with hashes; the framework's own
+   form handling is not used, because it writes a temporary file outside the quarantine and
+   has no byte limit of its own). It writes `<upload_id>.part`, stops at 20 MB plus one byte
+   (`413`), checks that the first five bytes are `%PDF-` before it writes anything (`415`),
+   and computes the SHA-256 while it writes. The request never holds the file in memory, and
+   no temporary file is written outside the quarantine volume.
+3. **Transaction B, short, checks everything again.** The session cookie is resolved again
+   and must give the same user; the principal is loaded again; then
+   `ingest.submit_upload(...)` checks, as the user and from the database only: the
+   permission, the city or the target (OPEN-31), the daily limit, the quarantine cap with the
+   real size, the unfinished cap, and the caller's own duplicate (2.4). Nothing decided in
+   transaction A is trusted: a user deactivated, a permission revoked or a limit reached
+   while the body was read is refused here. It writes the upload row and the audit row.
+4. Only after transaction B is committed is the file renamed to `<upload_id>`. On any refusal
+   the `.part` file is deleted. The mover ignores `.part` files.
+
+`kind`, `city_id` and `contract_id` are parts of the body, so the city and the target can be
+checked only in transaction B. Their `404` therefore comes after the file was read; the file
+is deleted and nothing is stored.
+
+**Limits kept from the first version**, because the body is still read by the API process:
+
+- at most 4 uploads being read at once in total and 2 a user (the others get `429`,
+  `upload_limit`). The count is held in the API process; with more than one API process it is
+  a limit per process [U: the production file starts one API process; to be confirmed];
+- the body must be complete within 60 seconds;
+- the production proxy buffers the request body and caps it at 21 MB, so the API reads from
+  the proxy at local speed. The proxy settings belong to the deployment plan and are a check
+  before go-live.
+
+### 2.3 Cleaning
+
+The mover, on every pass; counts only, no names, in the log:
+
+- a `.part` file older than 15 minutes: deleted (the request died);
+- a complete file with no upload row, older than 15 minutes: deleted (transaction B failed
+  after the write);
+- an upload row `received` whose file is missing for 15 minutes: `rejected`,
+  **`upload_again`**. The file is gone and it was not the uploader's fault; the only way
+  forward is a new upload, and the code says so.
+
+**`upload_again` is a new reason code** (closed list of the contract): "not the file's fault;
+the file is no longer held; upload it again". It differs from `try_again_later`, which means
+"do not upload again; an administrator runs it again" and is used only while the file is
+still held. Every place where the file is gone uses `upload_again`: the rule above, the
+24-hour wait of 3.4, a file that does not match its row (3.2, step 1), and the restore of
+2.5. An upload rejected with `upload_again` does not count against the user's daily limit.
+
+### 2.4 Duplicates
+
+The first version said "`200` with the earlier upload in whatever state"; that would refuse a
+retry for ever. Corrected rule. "The same file" means the same SHA-256.
+
+**The caller's own earlier upload of the same file, same kind and same target** answers `200`
+with that upload, and nothing is stored, only while that earlier upload **counts**:
+
+| The earlier upload is | Counts? | Why |
+|---|---|---|
+| not rejected (`queued`, `processing`, `awaiting_confirmation`, `confirmed`) | yes | the file is in the system |
+| rejected, `try_again_later` | yes | the file is still held; an administrator runs it again |
+| rejected for the file itself: `not_a_pdf`, `encrypted`, `too_many_pages`, `too_large`, `damaged`, `malware`, `no_readable_text`, `page_image_too_large` | yes, for **7 days** after the rejection | the same bytes fail the same way, and the user sees why at once, without a job. After 7 days it may be tried again, because signatures and limits change (proposed number) |
+| rejected, `upload_again` | **never** | the user was told to upload again |
+| rejected, `rejected_by_admin` | **never** | the administrator may have rejected a wrong kind or target and asked for a new upload (6.4) |
+| rejected, `duplicate` | **never** | what it duplicated may be gone since |
+
+When several earlier uploads count, the newest is answered. A lock on (user, hash) inside
+`ingest.submit_upload` stops two requests at the same moment from both being new.
+
+**Any other duplicate** is accepted (`202`) and decided when the mover stores it, inside
+`ingest.store_upload`, under a lock on the hash so that two uploads cannot both pass. It
+becomes `rejected`, `duplicate` when the same file:
+
+- is a document of a contract that is not archived (any version, current or not); or
+- belongs to an upload of **another user**, or of the same user for another kind or target,
+  that is not rejected, or is rejected with `try_again_later`.
+
+A **rejected** upload of another user never counts, whatever its reason: one user's failed
+upload must not block another's, and must not be visible to them through a `duplicate`
+answer. As in the contract, `duplicate` names neither the contract nor the user.
+
+### 2.5 Backup and restore
+
+The quarantine volume is **never backed up**, like the scratch volume: it holds unchecked
+files for minutes. After a restore of the database, the upload rows that were `received` at
+backup time have no file. The cleaning rule of 2.3 turns each of them into `rejected`,
+`upload_again` on the mover's first passes (15 minutes), without any manual step. The restore
+test checks it: after the restore, no upload stays `received` for more than 30 minutes. This
+is added to the deployment plan (sections 8.1 and 8.3).
 
 ## 3. The scan (ClamAV, F-140)
 
@@ -91,27 +174,43 @@ clamd. clamd never sees a volume with contracts and has no credentials.
   the digest is written into `compose.yaml` before the image is pulled, as for every image].
   It listens on TCP 3310 on a new internal network `scan` that only the mover joins. No
   published port, no route out, read-only root file system, all capabilities dropped,
-  `no-new-privileges`, a memory limit. It mounts one volume, the signature database,
+  `no-new-privileges`, a memory limit. It mounts one directory, the signature database,
   **read-only**.
-- **One short-lived container, the signature updater**, from the same image, started by a
-  timer (every 4 hours): it runs `freshclam` once and exits. It mounts the signature volume
-  read-write. It is the only new thing with a route out, and only to the signature host on
-  443 [U: the host names ClamAV's update uses today]. In production this goes through a gateway
-  of the same kind as the model gateway of the deployment plan (section 6.3), with the same
-  stated limit. clamd notices new signatures by itself (its periodic self-check) [U].
+- **Signatures: the host runs `freshclam`** (Architect, 2026-12-28), from the distribution's
+  package, on a timer; it writes into one host directory that clamd mounts read-only. No
+  container has a route out for signatures, and no second gateway is needed. **`freshclam`
+  only, never a direct download of the files:** the signature network rate-limits and blocks
+  clients that fetch the files in other ways. The host already may reach 443 for its own
+  updates (deployment plan, 6.4) [U: the host names `freshclam` uses, for the egress rule].
+  **In development** a one-shot updater container, started by hand, fills the same volume; it
+  is not part of the stack that starts by default.
+- **Signature load testing stays on** (`freshclam` loads the new files before it replaces the
+  old ones, so a broken download never reaches clamd) [U: the option name, `TestDatabases`].
+  That test loads the signatures a second time, on the host, outside any container limit.
+- **`ConcurrentDatabaseReload no`** in clamd: during a reload it does not hold the old and the
+  new signatures together, so its peak stays near its steady size; the price is that scans
+  wait during the reload [U: the option name and that behaviour, for the version of the
+  image]. The mover treats that as "scan not possible now" and tries again (3.2).
 - **Licence:** ClamAV is GPL-2.0 [U: checked from memory only]. It runs as a separate program
   that we talk to over a socket; no ClamAV code is linked into ours. The mover speaks the
   `INSTREAM` command itself over a plain socket (a few lines; no client library, so no new
-  Python dependency).
-- **Memory:** clamd holds its signatures in memory, on the order of 1 to 2 GB [U: to be
-  measured in the sandbox before the limit is fixed]. The deployment plan's memory table
-  (section 3.2) has to be recomputed with it. **This is the main cost of the design** on a
-  16 GB machine.
+  Python dependency for the scan).
+- **Memory.** ClamAV's documentation gives 3 GiB as the minimum (Architect, 2026-12-28). The
+  limits of the deployment plan already sum to 12.4 GB of 16, so clamd does not fit beside
+  them. **Planned: the VM at 24 GB** (about 9 USD a month more), unless the measurement shows
+  it is not needed. **The project lead decides the cost.** To be measured in the sandbox
+  before the limit is fixed: clamd idle, clamd during a reload with the setting above, and
+  `freshclam` on the host during its load test.
 
 ### 3.2 What the mover does with one file
 
+The mover learns what to expect from one read function, `ingest.received_uploads()`: the ID,
+SHA-256, size and time of every upload in `received`, and nothing else (no uploader, no file
+name, no city). It compares that list with the quarantine directory.
+
 1. It checks the size on disk and the SHA-256 against the upload row. A file that does not
-   match its row is not scanned and not stored: `rejected`, `damaged`, deleted.
+   match its row is not scanned and not stored: `rejected`, `upload_again`, deleted (our copy
+   is wrong, not the user's file).
 2. It asks clamd for its version and signature date. If clamd does not answer, or the
    signatures are older than 7 days: **no scan, no move.** The file stays where it is and the
    upload stays `queued`. See 3.4.
@@ -123,13 +222,14 @@ clamd. clamd never sees a volume with contracts and has no credentials.
 | clean | goes on to the store (step 5) | | `upload.scan`, `ok`, engine and signature date |
 | a signature matched | `rejected`, `malware` | deleted from quarantine | `upload.scan`, `rejected`, `malware`, the signature's name (a code of the scanner, not text of the file) |
 | a limit of the scanner was passed (size, recursion, files in an archive) | `rejected`, `damaged` | deleted | `upload.scan`, `rejected`, `scan_limit` |
-| an error, a timeout, a broken connection | unchanged; tried again on a later pass | stays | none until it is final |
+| an error, a timeout, a broken connection, a reload in progress | unchanged; tried again on a later pass | stays | none until it is final |
 
 5. A clean file is copied into the store as `<upload_id>.pdf` through a temporary name and a
-   rename, then `ingest.store_upload` marks the upload `stored` and creates its one job in the
-   same transaction, then the quarantine copy is deleted. A crash between any two of these
-   steps is repaired by the next pass: the copy is repeated (same name, same bytes), a row
-   that is already `stored` only has its quarantine file removed.
+   rename, then `ingest.store_upload` decides the duplicate rule of 2.4, marks the upload
+   `stored` and creates its one job in the same transaction, then the quarantine copy is
+   deleted. A crash between any two of these steps is repaired by the next pass: the copy is
+   repeated (same name, same bytes), a row that is already `stored` only has its quarantine
+   file removed, a row rejected as `duplicate` has its store copy removed.
 
 The uploader is told `malware` and nothing else: not the signature's name, not the engine.
 
@@ -146,12 +246,13 @@ The uploader is told `malware` and nothing else: not the signature's name, not t
 
 - A file is never moved to the store without a clean answer. There is no "scan later".
 - While clamd is down or its signatures are too old, accepted uploads wait as `queued`. If an
-  upload has waited 24 hours it becomes `rejected`, `try_again_later`, and its file is
+  upload has waited **24 hours** it becomes `rejected`, **`upload_again`**, and its file is
   deleted; administrators see the count.
-- Admission: when the oldest waiting file is older than 30 minutes, new uploads get `429`,
-  `upload_limit` (the quarantine would only fill up).
+- Admission: when the oldest waiting file is older than **30 minutes**, new uploads get
+  `429`, `upload_limit` (the quarantine would only fill up).
 - Two alarms for the monitoring of the deployment plan (section 11): clamd not answering for
   10 minutes; signatures older than 3 days. Both are numbers, no file names.
+- The three numbers (7 days, 24 hours, 30 minutes) are accepted (Architect, 2026-12-28).
 
 ### 3.5 Development and tests
 
@@ -171,9 +272,10 @@ The uploader is told `malware` and nothing else: not the signature's name, not t
 - **The folder-sync path.** F-140 names uploaded *and synced* files. Sync writes into the
   store through `lease_fetch` today, without a scan. This design scans uploads only. Sync is
   optional and waits for IT (OPEN-17, OPEN-18); before it is used with real data it must go
-  through the same mover step. F-140 stays open for that half until then.
-- Files already in the store. A one-time scan of the store before real data is a separate,
-  small task (the mover's scan function over a list).
+  through the same mover step.
+- **Files already in the store.** A one-time scan of the store before real data is a
+  separate, small task (the mover's scan function over a list).
+- **F-140 stays open for both** (Architect, 2026-12-28) until they are done.
 - A new, unknown malicious PDF. That is what the sandboxes and the fact that no user ever
   receives the original file are for (users see page pictures made in the sandbox).
 
@@ -190,18 +292,22 @@ allow: 20 MB in quarantine, 20 MB in the store, and page pictures in the databas
 100 pages × 4 MB = 400 MB. Typical, from the measurement for OPEN-30: about 17 MB of pictures
 a contract.
 
-### 4.2 Proposal
+### 4.2 Decided (Architect, 2026-12-28)
 
-- **Stop accepting uploads when less than 15 GB is free** on the file system that holds the
-  quarantine. Answer `429`, `upload_limit`, `Retry-After: 3600`, nothing stored; the body does
-  not say which limit it was, as the contract requires. Audited with its own internal reason
-  (`disk_space`), so an administrator can tell the limits apart.
-- **At most 30 uploads not finished** (received, or job queued or running), the admission cap
-  the plan already asks for. The two numbers go together: 30 unfinished × 420 MB + 2 GB of
-  quarantine is under 15 GB, so what was already accepted can always be finished, even in the
-  worst case, after admission stops.
-- **Warn at 25 GB free**: a number for the monitoring of section 11, beside the 80 % alarm
-  that exists in the plan. At 100 GB the 80 % alarm fires at 20 GB free, between the two.
+- **Stop accepting uploads when less than 20 GB is free** on the file system that holds the
+  quarantine (the first version proposed 15; scratch, the database's write-ahead log and the
+  logs were not in that sum). Answer `429`, `upload_limit`, `Retry-After: 3600`, nothing
+  stored; the body does not say which limit it was, as the contract requires. Audited with
+  its own internal reason (`disk_space`), so an administrator can tell the limits apart.
+- **The stop is a setting**, `LEASE_UPLOAD_MIN_FREE_GB`, default 20. With
+  `LEASE_ENVIRONMENT=production` the API and the mover **refuse to start with a lower
+  value**; development may lower it (a laptop's disk).
+- **At most 30 uploads not finished** (received, or job queued or running). 30 unfinished ×
+  420 MB + 2 GB of quarantine is 14.6 GB, under the stop, so what was already accepted can
+  always be finished after admission stops, with room for scratch, the log and the logs.
+- **Warn at 25 GB free**: a number for the monitoring of section 11. The 80 % alarm of the
+  plan fires at 20 GB free on a 100 GB volume, which is now the stop itself; the warning
+  comes before it.
 - **How it is measured:** the API asks the operating system for the free space of the
   quarantine mount (`statvfs`), at most once every 10 seconds. It needs no new privilege and
   no new mount. If the question fails, the answer is "no space": uploads are refused.
@@ -222,55 +328,183 @@ database. That is not designed here.
 
 | Object | What |
 |---|---|
-| `app.uploads` | As in the plan's "Schema": ID, uploader, suggested city, kind, target, SHA-256, size, status (`received`, `stored`, `rejected`), job, reason code, showroom suggestion, document, time. `ENABLE` and `FORCE` row level security. Read: own rows; holders of `contract:read_details` all rows. No insert, update or delete for `lease_app`. An index for every foreign key and for `(uploaded_by, created_at)` |
-| `ingestion_jobs.kind` | The check gains `upload` (gap 2 of the plan). The old check is replaced by a wider one: additive in effect, but it is a constraint change, so the file may need the `.destructive.sql` name by the repository's rule. To be confirmed with the migration test before writing it |
-| `ingest.submit_upload(...)` | Called by the API as the user. Checks `contract:upload`, the city or the target by the rules of OPEN-31, the daily limit (30), the quarantine cap, the unfinished cap. Same `404` for every target or city that is unknown, unreadable, outside the uploader's cities, unconfirmed or archived. Writes the upload row and the audit row. Returns the upload ID, or the earlier upload for the caller's own duplicate |
-| `ingest.store_upload(id)`, `ingest.reject_upload(id, reason)` | Called by the mover only. The first marks `stored` and creates the one job through the existing internal enqueue path; the second marks `rejected` with a code of the closed list. Both refuse an upload that is not `received` |
+| `app.uploads` | ID, uploader, suggested city, kind, target, SHA-256, size, status (`received`, `stored`, `rejected`), job, reason code, showroom suggestion, document, time; and for the decision of section 6: decided by, decided at, the administrator's reason code. `ENABLE` and `FORCE` row level security. **Read: the caller's own rows, and nothing else.** `contract:read_details` and `contract:read_all` open no row; administrators read uploads only through the functions of section 6. No insert, update or delete for `lease_app`. An index for every foreign key, for `(uploaded_by, created_at)` and for `(sha256)` (the duplicate rule) |
+| `app.contract_documents.awaiting_decision` | A mark on a version that an upload brought to an existing contract. While it is set the version cannot become current, whoever writes (the guard trigger of 0022 gains this rule). Only `authz.accept_upload` clears it |
+| `ingestion_jobs.kind` | The check gains `upload` (accepted). The old check is replaced by a wider one: additive in effect, but a constraint change. If the repository's migration rule asks for the `.destructive.sql` name, the file gets it, and the pull request says so for the lead's approval |
+| `ingest.upload_admission()` | Called by the API as the user, read-only (transaction A of 2.2): permission, daily limit, quarantine cap, unfinished cap, oldest waiting file. Returns `ok` or a refusal code |
+| `ingest.submit_upload(...)` | Called by the API as the user (transaction B). Checks everything again: `contract:upload`, the city or the target by the rules of OPEN-31, every limit. Same `404` for every target or city that is unknown, unreadable, outside the uploader's cities, unconfirmed or archived. Writes the upload row and the audit row. Returns the new upload ID, or the caller's earlier upload that counts (2.4) |
+| `ingest.received_uploads()` | **The mover's one read function:** ID, SHA-256, size and time of the uploads in `received`. No other column, no other status |
+| `ingest.store_upload(id)`, `ingest.reject_upload(id, reason)` | Called by the mover only. The first decides `duplicate`, else marks `stored` and creates the one job through the existing internal enqueue path; the second marks `rejected` with a code of the closed list. Both refuse an upload that is not `received` |
 | `authz.list_uploads(...)`, `authz.get_upload(id)` | The uploader's five states and the reason code, derived from the upload row, its job and its contract; own uploads only; an upload of someone else, an unknown ID and a malformed ID are the same `404` |
+| `authz.list_upload_decisions(...)`, `authz.get_upload_decision(id)`, `authz.accept_upload(...)`, `authz.reject_upload(...)` | The administrator's side, section 6 |
+| Role `lease_mover` | A new login (accepted). `EXECUTE` on `ingest.received_uploads`, `ingest.store_upload`, `ingest.reject_upload`, and nothing else: **no table grant**, no other function. Its password is one more secret of the deployment plan (section 7) |
 | Renewed contracts, once per statement | Decided by the Architect, 2026-12-27: one set-returning `authz` function that gives the renewed contracts among those the caller can read, with the access rule of `authz.is_renewed`. Used by the admin table, the reader list and every list that calls `authz.is_renewed` per row. A test that both functions agree for every kind of user; the table measured again, target p95 under 500 ms |
 
-No new permission. Whether a new database login is needed is question 2.
+No new permission (section 6.1).
 
-The reason code for a page picture that is too large (the internal class
-`a1_page_image_too_large`) is added to the closed list of the contract as
-**`page_image_too_large`**: the document needs a new scan at a lower resolution or a smaller
-page size; uploading the same file again does not help.
+**The closed list of reason codes** becomes: `not_a_pdf`, `encrypted`, `too_many_pages`,
+`too_large`, `damaged`, `malware`, `no_readable_text`, `duplicate`, `rejected_by_admin`,
+`try_again_later`, and two new ones: **`upload_again`** (2.3) and
+**`page_image_too_large`** (the internal class `a1_page_image_too_large`: the document needs
+a new scan at a lower resolution or a smaller page size; uploading the same file again does
+not help).
 
-## 6. Differences from the plan, and questions
+## 6. The administrator's decision
 
-1. **When the job is created.** The plan says the request creates the job (`202` with one job
-   queued), and also that an upload is `queued` while there is "no job yet (file still in
-   quarantine, scan or move pending)". A job that exists before its file is in the store
-   would be claimed by the loader and fail. **Proposed:** the request creates the upload row
-   only; the mover creates the job when the clean file is in the store. The uploader sees
-   `queued` in both steps, so the contract does not change. The mover finds its work by
-   reading the quarantine directory, so `app.uploads` is still not a queue.
-2. **The mover's database login.** It needs exactly two functions. Either it uses the
-   existing `lease_fetch` (the login that today brings a file into the store and enqueues it;
-   no new secret, but the sync and the upload path then share a login), or a new login
-   `lease_mover` with only those two functions (one more secret, cleaner separation).
-   **Proposed:** a new login; the two paths fail and are rotated independently.
-3. **clamd's memory** on the 16 GB machine, after it is measured: accept it, or move the scan
-   to a second small machine. Not answerable before the measurement.
-4. **The route out for signature updates:** a second gateway like the model gateway, or the
-   host downloads the files (it already may reach 443 for its own updates, section 6.4) and
-   the containers only read them. **Proposed:** the host does it, so no container but the
-   model gateway has a route out; the price is one more host tool, to be named.
-5. **The thresholds** of section 4.2 (15 GB stop, 25 GB warning, 30 unfinished) and of
-   section 3.4 (7 days, 24 hours, 30 minutes): proposed values, to be confirmed.
-6. **`python-multipart`** (section 2): approve by name, or change the contract.
-7. **The 4 in flight and 60 seconds** of section 2 are new limits that the contract does not
-   name. They answer with the existing `upload_limit`, so no new code is needed.
+The first version left this out. Nothing an upload brings is visible to readers, and no
+version becomes current, before an administrator decides.
 
-## 7. Order of work, once approved
+### 6.1 Permission
 
-1. Migration 0037 with its database tests (every refusal, RLS of `app.uploads`, the same
-   `404` body, read_all without upload rights, mass assignment on the form values), and the
-   renewed-contracts function with its measurement.
-2. The API route with the streaming reader, the limits and the three read routes.
-3. The mover with the fake scanner; then the clamd container, its digest, the EICAR test.
-4. The end-to-end test on the compose stack with a synthetic PDF.
-5. The load test of the plan stays a separate step before real data.
+`contract:assign_city`, the permission that confirms a waiting contract today. No new
+permission: deciding an upload is the same act as confirming a contract that sync brought,
+and the people who hold it are the same. The uploader's name is shown to its holders only.
+A caller without it gets `403` on every route below (audited), as on the existing queue.
+
+### 6.2 When a version becomes current
+
+| Kind | What the loader does | What readers see before the decision | What makes it visible |
+|---|---|---|---|
+| `new` | As today for a contract that sync brings: a new contract in the reserved city with a provisional number; its one document is its current version | Nothing: the contract is in the reserved city, readable only by holders of `contract:assign_city` | The existing confirmation (city, number, terms) |
+| `renewal` | The same as `new`. The proposed link to the target is kept on the upload row only; no link exists yet | Nothing, and the target contract is unchanged (not shown as renewed) | The existing confirmation, with the renewal link |
+| `version` | The document is loaded as the next version of the target contract with `awaiting_decision` set. **The loader does not retire the current version and does not make this one current.** A re-processing of it does not either | The target contract exactly as before: its current version, its text, its page pictures, its search results | `authz.accept_upload`, and nothing else |
+
+So: **a version of an existing contract never becomes current before the administrator's
+decision.** For `new` and `renewal` the document is current inside a contract that no reader
+can read; that is how the confirmation screen shows its pages today, and it does not change.
+The rule for `version` is enforced in the database (the guard trigger), not only in the
+loader, so a later code path cannot promote the version by mistake. To be proven by a test:
+every reader query (list, page, search, chat tools, page pictures) reads the current version
+only [U until that test exists].
+
+### 6.3 Routes
+
+All: session, trusted `Origin` on `POST`, permission `contract:assign_city`, the common
+rules of the contract (one `404` for unknown, unreadable and malformed; `422` for unknown
+fields or query parameters and malformed values).
+
+**`GET /api/admin/uploads`** — the uploads waiting for a decision. Query: `state` =
+`awaiting_confirmation` (default) or `all`; `limit` 1 to 100, default 20; `cursor`. Oldest
+first for the default, newest first for `all`. Response `{"items": [...], "next_cursor"}`.
+Only uploads whose target (if any) the caller can read are listed.
+
+**`GET /api/admin/uploads/{id}`** — one item; `404` for unknown, malformed, or a target the
+caller cannot read.
+
+| Key of an item | Type | Meaning |
+|---|---|---|
+| `id` | UUID | |
+| `kind` | `new` / `version` / `renewal` | What the uploader proposed |
+| `state` | one code | The five states of the uploader's item |
+| `reason_code` | one code or `null` | When `rejected` |
+| `created_at` | date-time | |
+| `uploader` | `{id, display_name}` | Who uploaded |
+| `city` | `{id, code, name, name_ar}` | The suggested city (`new`), or the target's city |
+| `showroom_suggested` | text or `null` | |
+| `target` | `{contract_id, contract_number, city}` or `null` | For `version` and `renewal`: the contract the uploader chose |
+| `contract_id` | UUID or `null` | The contract that holds the uploaded document, once it is loaded: the waiting contract for `new` and `renewal` (the key of the existing confirmation routes), the target for `version` |
+| `document` | `{version, page_count}` or `null` | The loaded document |
+| `current_version` | number or `null` | For `version`: the version of the target that is current now |
+| `decision` | `{by: {id, display_name}, at, reason}` or `null` | Set after an acceptance or a rejection through the routes below |
+
+No file name, no hash, no store key, no job details.
+
+**Confirming.**
+
+- `new` and `renewal`: the **existing** route, `POST /api/admin/pending/{contract_id}/confirm`,
+  with its body unchanged (city, number, terms, showroom, and the renewal link as today).
+  The screen fills the city from `city` and, for a renewal, the link from `target`. The
+  upload's state follows the contract: it becomes `confirmed` when the contract is.
+- `version`: **`POST /api/admin/uploads/{id}/accept`**, body `{"current_version": n}`: the
+  version the administrator saw as current. `204`. In one transaction, under the promotion
+  lock the loader uses: clear `awaiting_decision`, retire the lower current version, make
+  this one current, record the decision. The contract's confirmation then shows
+  `needs_review` by the existing rule when the new version reads different terms.
+
+**Rejecting.** **`POST /api/admin/uploads/{id}/reject`**, body `{"reason": code}` with one of
+`wrong_document`, `wrong_target`, `wrong_kind`, `unreadable`, `other` (a closed list; no free
+text, so nothing personal reaches the audit log). `204`. The upload becomes `rejected`,
+`rejected_by_admin`; the uploader sees that code only, never the administrator's reason or
+name. Nothing is deleted (OPEN-5): for `version` the document stays a version that can never
+become current; for `new` and `renewal` the waiting contract is archived in the same
+transaction (the rule of `authz.archive_contract`), so it leaves the queue.
+
+| Answer of accept and reject | When |
+|---|---|
+| `204` | Done |
+| `403` | No `contract:assign_city` (audited) |
+| `404` | Unknown or malformed ID; a target the caller cannot read; accept on a `new` or `renewal` |
+| `409`, `conflict` | The upload does not wait for a decision (not loaded yet, already decided, already confirmed); or `current_version` is not the current one any more |
+| `422` | Unknown body field, an unknown reason, a `current_version` that is not a whole number |
+
+### 6.4 Changing a wrong proposal
+
+| Wrong | How it is corrected |
+|---|---|
+| The suggested city (`new`, `renewal`) | The administrator chooses another city in the confirmation, as today. The suggestion was never an access decision |
+| The number, the terms, the showroom name | The confirmation, as today |
+| The renewal target, or a `new` that is really a renewal, or a `renewal` that is not one | The confirmation: the administrator sets another link, sets one, or sets none |
+| The target of a `version`; or a `version` that is really a new contract; or a `new` or `renewal` that is really a version | **Reject** (`wrong_target` or `wrong_kind`) and upload again with the right choice. The document's pages, chunks and embeddings carry the contract's ID and its access rule; moving them to another contract is a new ingestion, not an edit. An upload rejected by an administrator never counts as a duplicate (2.4), so the new upload is accepted; the administrator holds `contract:upload` and can do it without the uploader |
+
+### 6.5 Audit
+
+Written by the functions, never by the route: `upload.accept` and `upload.reject`, with the
+actor, the upload, the contract, the outcome and (for a rejection) the reason code; a refused
+call is `denied` with its reason. The confirmation of a `new` or `renewal` writes the rows it
+writes today. No file name and no text of the document in any of them.
+
+### 6.6 What changes in the uploader's item
+
+`state` is derived as in the plan, with two precise rules: `confirmed` is the contract's
+confirmation (`new`, `renewal`) or the acceptance (`version`); `rejected` with
+`rejected_by_admin` is the route of 6.3. `contract_id` of the uploader's item stays hidden
+until the decision and while the caller cannot read the contract.
+
+## 7. Questions that remain
+
+1. **May an administrator decide their own upload?** Administrators hold `contract:upload`
+   (OPEN-31). Proposed: yes, as with every other confirmation today (an organization may have
+   one administrator); the audit row shows the same person as uploader and decider.
+2. **7 days** for a file-fault rejection to count as a duplicate (2.4): a proposed number.
+3. **The 24 GB machine** (3.1): the project lead's decision on the cost, after the
+   measurement.
+4. **API processes** (2.2): the in-flight limit is per process. If production ever runs more
+   than one, the limit moves into the database.
+
+## 8. Order of work, once approved
+
+1. Migration 0037 with its database tests (every refusal, RLS of `app.uploads`: own rows
+   only, also for holders of `contract:read_details` and `contract:read_all`; the same `404`
+   body; mass assignment on the form values; the duplicate table of 2.4 row by row; a version
+   that cannot become current before its acceptance; `lease_mover` can call its three
+   functions and read no table), and the renewed-contracts function with its measurement.
+2. The second form of the request dependency (2.2), then the upload route with the streaming
+   reader, the limits and the read routes; a test that no pool connection is held while a
+   slow body is read.
+3. The administrator's routes of section 6.
+4. The mover with the fake scanner; then the clamd container, its digest, the EICAR test, the
+   memory measurements of 3.1.
+5. The end-to-end test on the compose stack with a synthetic PDF, and the restore case of 2.5.
+6. The load test of the plan stays a separate step before real data.
 
 Not in this pull request: the frontend screens; the folder-sync scan; the one-time scan of the
 store; any change to the deployment package.
+
+## 9. Review of 2026-12-28: what changed
+
+| Point of the review | Where |
+|---|---|
+| 1. `upload_again` when the file is gone | 2.3, 3.2 step 1, 3.4, 2.5, the code list in 5 |
+| 2. Which earlier uploads count as a duplicate | 2.4 |
+| 3. The administrator's decision; when a version becomes current | 6 |
+| 4. One narrow read function for the mover; no table grant | 3.2, 5 |
+| 5. No database connection while the body is read | 2.2 (the current structure cannot; a second form of the dependency is needed) |
+| 6. RLS of `app.uploads`: own rows only | 5, 6.1 |
+| 7. Quarantine never backed up; after a restore `upload_again` | 2.5, deployment plan 8.1 and 8.3 |
+| Q1 job created by the mover; Q2 login `lease_mover` | accepted: 1, 5 |
+| Q3 clamd memory | 3.1 |
+| Q4 signatures by the host's `freshclam` | 3.1 |
+| Q5 thresholds | 4.2, 3.4 |
+| Q6 `python-multipart` | 2.2 |
+| Q7 in-flight and time limits; the wider check on the job kind | 2.2, 5 |
+| F-140 | stays open for sync and for files already in the store: 3.6 |
