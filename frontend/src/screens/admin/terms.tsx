@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { isHijriDate, isIsoDate, termsBody } from '../../api/admin'
+import type { ApiResult } from '../../api/client'
 import {
   REASON_MAX,
   REASON_MIN,
@@ -218,9 +219,20 @@ export const PAGES_NOT_READY =
 
 const ZOOMS = [1, 1.5, 2, 3] as const
 
-export interface PagePanelProps {
-  readonly port: AdminPort
-  readonly contractId: string
+/** Where the pictures come from: one page, fetched when it is shown. A stable function. */
+export type PageSource = (page: number, signal: AbortSignal) => Promise<ApiResult<Blob>>
+
+/**
+ * The contract's current document through the port, or another source: the pages of an uploaded
+ * document that waits for a decision come from the upload's own image route (P-23).
+ */
+type PanelSource =
+  | { readonly port: AdminPort; readonly contractId: string; readonly source?: undefined }
+  | { readonly source: PageSource; readonly port?: undefined; readonly contractId?: undefined }
+
+export type PagePanelProps = PanelSource & {
+  /** The name of the panel and of what its pictures show. Default: the contract. */
+  readonly labels?: { readonly title: string; readonly of: string }
   /** The page shown; the parent keeps it so a reading's button can open its page. */
   readonly page: number
   readonly onPage: (page: number) => void
@@ -228,6 +240,8 @@ export interface PagePanelProps {
   readonly pageCount: number | null
   readonly onSessionEnded: () => void
 }
+
+const CONTRACT_LABELS = { title: 'صفحات العقد', of: 'العقد' }
 
 type Shown =
   | { readonly page: number; readonly url: string }
@@ -239,7 +253,8 @@ type Shown =
  * its object URL is revoked when the page changes and when the panel closes. Nothing is stored,
  * and no extracted text ever stands in for a missing picture.
  */
-export function PagePanel({ port, contractId, page, onPage, pageCount, onSessionEnded }: PagePanelProps) {
+export function PagePanel({ port, contractId, source, labels, page, onPage, pageCount, onSessionEnded }: PagePanelProps) {
+  const { title, of } = labels ?? CONTRACT_LABELS
   const [shown, setShown] = useState<Shown | null>(null)
   const [zoom, setZoom] = useState(0)
   // Counts the retries: a new value asks for the same page again.
@@ -249,7 +264,9 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
   useEffect(() => {
     const controller = new AbortController()
     let url: string | null = null
-    void port.getPageImage(contractId, page, controller.signal).then((result) => {
+    const answer =
+      source !== undefined ? source(page, controller.signal) : port.getPageImage(contractId, page, controller.signal)
+    void answer.then((result) => {
       if (controller.signal.aborted) {
         return
       }
@@ -280,14 +297,14 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
       // back to the same page (1, 2, then 1 before 2 arrived) must wait for the new answer.
       setShown(null)
     }
-  }, [port, contractId, page, attempt, onSessionEnded])
+  }, [port, contractId, source, page, attempt, onSessionEnded])
 
   const current = shown?.page === page ? shown : null
   const last = pageCount !== null && page >= pageCount
   const scale = ZOOMS[zoom] ?? 1
   return (
-    <aside className="terms__page" aria-label="صفحات العقد">
-      <h5 className="admin__subtitle">صفحات العقد</h5>
+    <aside className="terms__page" aria-label={title}>
+      <h5 className="admin__subtitle">{title}</h5>
       <div className="terms__page-tools">
         <button
           type="button"
@@ -345,7 +362,7 @@ export function PagePanel({ port, contractId, page, onPage, pageCount, onSession
         {current !== null && 'url' in current && (
           <img
             src={current.url}
-            alt={`صورة الصفحة ${formatNumber(page)} من العقد`}
+            alt={`صورة الصفحة ${formatNumber(page)} من ${of}`}
             style={{ inlineSize: `${String(scale * 100)}%` }}
           />
         )}

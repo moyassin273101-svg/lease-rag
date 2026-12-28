@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useSearchParams } from 'react-router'
 
 import type { ApiResult } from '../api/client'
 import { isContractId } from '../api/contracts'
@@ -77,10 +78,32 @@ function numberProblem(value: string): string | null {
 
 const percent = (value: number): string => `${formatNumber(Math.round(value * 100))}٪`
 
+/**
+ * What the uploads screen passes for a new contract or a renewal (P-23): the waiting contract,
+ * the city the uploader named and, for a renewal, the contract it renews. IDs only, from the
+ * page's address; each is checked to be a UUID, and the administrator may change both values.
+ */
+interface Prefill {
+  readonly contractId: string
+  readonly cityId: string | null
+  readonly renewsContractId: string | null
+}
+
+function prefillFrom(params: URLSearchParams): Prefill | null {
+  const id = (name: string): string | null => {
+    const value = params.get(name)
+    return value !== null && isContractId(value) ? value : null
+  }
+  const contractId = id('contract')
+  return contractId === null ? null : { contractId, cityId: id('city'), renewsContractId: id('renews') }
+}
+
 interface PendingRowProps {
   readonly port: AdminPort
   readonly cities: readonly City[]
   readonly contract: PendingContract
+  /** Set only for the contract opened from the uploads screen. */
+  readonly prefill: Prefill | null
   readonly onConfirmed: (contract: PendingContract, city: City, number: string) => void
   readonly onGone: () => void
   readonly onSessionEnded: () => void
@@ -96,16 +119,19 @@ function stepFrom(terms: ContractTerms): TermsStep {
   return { terms, draft: draftFrom(terms), errors: {} }
 }
 
-function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnded }: PendingRowProps) {
+function PendingRow({ port, cities, contract, prefill, onConfirmed, onGone, onSessionEnded }: PendingRowProps) {
   const cityId = useId()
   const numberId = useId()
   const problemId = useId()
   const termsId = useId()
-  const suggested = contract.suggestion?.city.id ?? ''
+  // The uploader's city first (a city of the list only), else the system's suggestion.
+  const named = prefill?.cityId ?? null
+  const fromUpload = named !== null && cities.some((city) => city.id === named)
+  const suggested = fromUpload ? named : (contract.suggestion?.city.id ?? '')
   const [choice, setChoice] = useState(cities.some((city) => city.id === suggested) ? suggested : '')
   const renewsId = useId()
   const [number, setNumber] = useState(contract.numberReading?.value ?? '')
-  const [renews, setRenews] = useState('')
+  const [renews, setRenews] = useState(prefill?.renewsContractId ?? '')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   // What the server refused by field code (422), each shown beside its own field.
@@ -314,6 +340,19 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
         <td>{formatDate(contract.receivedAt)}</td>
         <td>
           <form className="row-form" onSubmit={(event) => void openTerms(event)} noValidate>
+            {prefill !== null && (
+              <p className="notice" role="note">
+                فُتح من الملفات المرفوعة:{' '}
+                {fromUpload && prefill.renewsContractId !== null
+                  ? 'المدينة والعقد المجدَّد معبآن مما اختاره الرافع.'
+                  : fromUpload
+                    ? 'المدينة معبأة مما اختاره الرافع.'
+                    : prefill.renewsContractId !== null
+                      ? 'العقد المجدَّد معبأ مما اختاره الرافع.'
+                      : 'لم يُعبأ شيء مما اختاره الرافع.'}{' '}
+                راجع القيم قبل التأكيد.
+              </p>
+            )}
             <label className="form__label" htmlFor={cityId}>
               المدينة
             </label>
@@ -456,8 +495,20 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeRound, setNoticeRound] = useState(0)
 
+  const [params] = useSearchParams()
+  const prefill = prefillFrom(params)
+
   const ready = data.state === 'ready' ? data : null
-  const items = ready === null ? [] : [...ready.data.page.items, ...(more?.items ?? [])]
+  const loaded = ready === null ? [] : [...ready.data.page.items, ...(more?.items ?? [])]
+  // The contract opened from the uploads screen comes first.
+  const items =
+    prefill === null
+      ? loaded
+      : [
+          ...loaded.filter((contract) => contract.id === prefill.contractId),
+          ...loaded.filter((contract) => contract.id !== prefill.contractId),
+        ]
+  const prefillShown = prefill !== null && loaded.some((contract) => contract.id === prefill.contractId)
   const cursor = more === null ? (ready?.data.page.nextCursor ?? null) : more.cursor
 
   function refresh() {
@@ -514,6 +565,12 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
       </p>
       <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة العقود بانتظار المدينة" />
+      {ready !== null && prefill !== null && !prefillShown && (
+        <p className="notice" role="note">
+          العقد الذي فتحته من الملفات المرفوعة ليس ضمن المعروض هنا
+          {cursor !== null ? ': اضغط «عرض المزيد» للوصول إليه.' : ': لم يعد بانتظار التأكيد.'}
+        </p>
+      )}
       {ready !== null && items.length === 0 && (
         <p className="muted">لا توجد عقود بانتظار المدينة.</p>
       )}
@@ -538,6 +595,7 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
                   port={ready.port}
                   cities={ready.data.cities}
                   contract={contract}
+                  prefill={prefill !== null && prefill.contractId === contract.id ? prefill : null}
                   onConfirmed={handleConfirmed}
                   onGone={refresh}
                   onSessionEnded={onSessionEnded}
