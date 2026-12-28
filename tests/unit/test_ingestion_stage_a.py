@@ -295,6 +295,88 @@ def test_a2_refuses_a_page_text_over_the_limit_instead_of_cutting_it(
     assert result.ok and len(result.pages[0].text) == steps.MAX_PAGE_TEXT
 
 
+def _one_ocr_page() -> A1Result:
+    page = A1Page(
+        number=1,
+        source="ocr",
+        image="page-001.png",
+        view="view-001.png",
+        reason="too_few_letters_or_broken",
+    )
+    return A1Result(ok=True, page_count=1, pages=[page])
+
+
+def _failed(returncode: int, stderr: bytes = b"") -> subprocess.CalledProcessError:
+    return subprocess.CalledProcessError(returncode, ["tesseract"], stderr=stderr)
+
+
+_OCR_FAILURES = [
+    # The environment, with evidence: the loader tries the job again.
+    (steps.OcrUnavailable("tesseract is not installed"), "ocr_unavailable"),
+    (FileNotFoundError(2, "tesseract"), "ocr_unavailable"),
+    (PermissionError(13, "tesseract"), "ocr_unavailable"),
+    (OSError(28, "No space left on device"), "ocr_unavailable"),
+    (OSError(12, "Cannot allocate memory"), "ocr_unavailable"),
+    (subprocess.TimeoutExpired(["tesseract"], 120), "ocr_unavailable"),
+    (_failed(-9), "ocr_unavailable"),  # killed: out of memory, a stop
+    (_failed(1, b"Failed loading language 'ara'"), "ocr_unavailable"),
+    (_failed(1, b"Error opening data file /usr/share/tessdata/eng.traineddata"), "ocr_unavailable"),
+    (_failed(1, b"Tesseract couldn't load any languages!"), "ocr_unavailable"),
+    # The cause is not known: never the file's fault without evidence.
+    (_failed(1), "ocr_error"),
+    (_failed(1, b"Error during processing."), "ocr_error"),
+    (_failed(3, b"something new"), "ocr_error"),
+]
+
+
+@pytest.mark.parametrize(("error", "reason"), _OCR_FAILURES)
+def test_a_failed_ocr_call_never_blames_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: BaseException, reason: str
+) -> None:
+    """F-144: no failure of an OCR call ends as ``ocr_failed`` (which an upload reads as "no
+    readable text"). A page without readable text is read, with no text."""
+    directory = job_dir(tmp_path, SCANNED_PDF)
+    write_atomic(result_path(directory, "a1"), _one_ocr_page())
+
+    def fail(_image: Path) -> tuple[str, float]:
+        raise error
+
+    monkeypatch.setattr(steps, "ocr_image", fail)
+    result = steps.run_a2(directory)
+    assert (result.ok, result.reason, result.pages) == (False, reason, [])
+
+
+def test_a_missing_ocr_binary_is_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the real call: no binary on the path. It used to end the step's process."""
+    directory = job_dir(tmp_path, SCANNED_PDF)
+    write_atomic(result_path(directory, "a1"), _one_ocr_page())
+    (directory / "page-001.png").write_bytes(b"not read")
+    monkeypatch.setattr(steps.shutil, "which", lambda _name: None)
+    assert steps.run_a2(directory) == A2Result(ok=False, reason="ocr_unavailable")
+
+
+def test_a_page_without_readable_text_is_read_with_no_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other half of F-144: an empty page is a result of the step, not a failure of it.
+    The loader refuses the document later as ``no_searchable_text``."""
+    directory = job_dir(tmp_path, SCANNED_PDF)
+    write_atomic(result_path(directory, "a1"), _one_ocr_page())
+    monkeypatch.setattr(steps, "_tesseract", lambda: "tesseract")
+
+    def empty_page(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        base = Path(command[2])
+        base.with_suffix(".txt").write_text("", encoding="utf-8")
+        base.with_suffix(".tsv").write_text("header\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(steps.subprocess, "run", empty_page)
+    result = steps.run_a2(directory)
+    assert result.ok and [(p.number, p.text) for p in result.pages] == [(1, "")]
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs POSIX")
 def test_write_atomic_cannot_be_held_or_redirected_by_a_prepared_name(tmp_path: Path) -> None:
     """A sandbox can create entries in its job directory: neither a FIFO nor a link at a

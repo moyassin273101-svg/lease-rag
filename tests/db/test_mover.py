@@ -7,7 +7,9 @@ administrator accepts it. Synthetic files only."""
 
 import asyncio
 import datetime
+import errno
 import hashlib
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
@@ -288,8 +290,9 @@ def test_failed_scans_do_not_count_against_a_file_while_the_scanner_is_down(
 def test_an_unexpected_error_of_one_file_is_skipped_and_ends_as_upload_again(
     stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
-    """An I/O error or a database error of ONE file: the mover goes on with the next file, does
-    not stop, and gives the file up after three tries, so it cannot close admission."""
+    """An I/O error or a data error of the database for ONE file: the mover goes on with the
+    next file, does not stop, and gives the file up after three tries, so it cannot close
+    admission."""
     broken = received(app_sql, stage, PDF + b"\n%broken")
     received(app_sql, stage)
     if where == "read":
@@ -297,7 +300,7 @@ def test_an_unexpected_error_of_one_file_is_skipped_and_ends_as_upload_again(
 
         def digest_of(path: Path) -> tuple[bytes, int]:
             if path.name == str(broken):
-                raise PermissionError("unreadable")
+                raise OSError(errno.EIO, "unreadable")  # a fault of this one file
             return real(path)
 
         monkeypatch.setattr(mover_module, "_digest_of", digest_of)
@@ -307,7 +310,7 @@ def test_an_unexpected_error_of_one_file_is_skipped_and_ends_as_upload_again(
         async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
             if upload == broken:
                 # What a failed statement of this one row raises; the connection stays usable.
-                raise asyncpg.exceptions.RaiseError("refused")
+                raise asyncpg.exceptions.CheckViolationError("refused")
             return await real_store(self, upload, scan, scanner)
 
         monkeypatch.setattr(Mover, "_store", store)
@@ -364,6 +367,165 @@ def test_a_store_that_cannot_be_written_blocks_the_pass_and_rejects_nothing(
             assert report.reasons == {"store_error"}
     assert stage.waiting() == sorted([str(first), str(second)])
     assert stage.run().stored == 2
+
+
+_EVERY_FILE = [
+    # A missing privilege: what a migration that was not applied in full looks like.
+    (asyncpg.exceptions.InsufficientPrivilegeError, "database_error"),
+    (asyncpg.exceptions.UndefinedFunctionError, "database_error"),
+    (asyncpg.exceptions.QueryCanceledError, "database_error"),  # a statement timeout
+    (asyncpg.exceptions.DiskFullError, "database_error"),
+    # No known class, and the database answered for no file of the pass.
+    (asyncpg.exceptions.RaiseError, "database_error"),
+]
+
+
+@pytest.mark.parametrize(("error", "reason"), _EVERY_FILE)
+def test_a_database_error_that_hits_every_file_blocks_the_pass_and_rejects_nothing(
+    stage: Stage,
+    app_sql: Sql,
+    monkeypatch: pytest.MonkeyPatch,
+    error: type[asyncpg.PostgresError],
+    reason: str,
+) -> None:
+    """Review of #88, raised to Medium: three passes with a missing privilege rejected every
+    waiting upload. Now no file is counted, none is rejected and none is removed, however
+    long the fault lasts; when it is repaired the files move."""
+    first, second = received(app_sql, stage), received(app_sql, stage, PDF + b"\n")
+
+    async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
+        raise error("refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Mover, "_store", store)
+        for _ in range(5):
+            report = stage.run()
+            assert (report.waiting, report.failed, report.upload_again) == (2, 0, 0)
+            assert report.reasons == {reason}
+        stage.ahead = datetime.timedelta(hours=25)  # not given up after a day either
+        report = stage.run()
+        assert (report.waiting, report.failed, report.upload_again) == (2, 0, 0)
+        stage.ahead = datetime.timedelta(0)
+    assert stage.waiting() == sorted([str(first), str(second)])
+    for upload in (first, second):
+        assert state(app_sql, "city_a", upload) == ("queued", None)
+    assert stage.run().stored == 2
+
+
+def test_a_blocking_database_error_stops_the_pass_at_the_file_it_met(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One file is stored, the next meets a missing privilege: the files after it are not
+    touched in this pass and none is counted."""
+    received(app_sql, stage)
+    second = received(app_sql, stage, PDF + b"\n")
+    third = received(app_sql, stage, PDF + b"\n\n")
+    real_store = Mover._store
+
+    async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
+        if upload == second:
+            raise asyncpg.exceptions.InsufficientPrivilegeError("refused")
+        return await real_store(self, upload, scan, scanner)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Mover, "_store", store)
+        for stored in (1, 0, 0, 0):
+            report = stage.run()
+            assert (report.stored, report.waiting, report.failed) == (stored, 2, 0)
+            assert report.reasons == {"database_error"}
+    assert stage.waiting() == sorted([str(second), str(third)])
+    assert stage.run().stored == 2
+
+
+def test_a_database_error_of_no_known_class_counts_only_when_another_file_succeeded(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database answers for another file of the pass: the error is this file's. It
+    answers for none: the fault is taken to be the database's, and the file waits."""
+    broken = received(app_sql, stage, PDF + b"\n%broken")
+    real_store = Mover._store
+
+    async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
+        if upload == broken:
+            raise asyncpg.exceptions.RaiseError("refused")
+        return await real_store(self, upload, scan, scanner)
+
+    monkeypatch.setattr(Mover, "_store", store)
+    report = stage.run()  # alone
+    assert (report.failed, report.waiting, report.reasons) == (0, 1, {"database_error"})
+    for number, expected in enumerate([(1, 1, 0), (1, 1, 0), (1, 0, 1)]):
+        received(app_sql, stage, PDF + b"\n" * (number + 1))
+        report = stage.run()
+        assert report.stored == 1
+        assert (report.failed, report.waiting, report.upload_again) == expected
+        assert report.reasons == set()
+    assert state(app_sql, "city_a", broken) == ("rejected", "upload_again")
+
+
+def test_a_data_error_counts_against_its_file_even_when_no_other_file_succeeded(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upload = received(app_sql, stage)
+
+    async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
+        raise asyncpg.exceptions.CheckViolationError("refused")
+
+    monkeypatch.setattr(Mover, "_store", store)
+    for _ in range(2):
+        report = stage.run()
+        assert (report.failed, report.waiting, report.reasons) == (1, 1, set())
+    report = stage.run()
+    assert (report.failed, report.upload_again) == (1, 1)
+    assert state(app_sql, "city_a", upload) == ("rejected", "upload_again")
+
+
+def test_the_list_of_uploads_that_cannot_be_read_blocks_the_pass(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upload = received(app_sql, stage)
+
+    async def refused(self: Mover) -> list[Any]:
+        raise asyncpg.exceptions.InsufficientPrivilegeError("refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Mover, "_received", refused)
+        report = stage.run()
+        assert report.reasons == {"database_error"}
+        assert (report.waiting, report.failed, report.upload_again) == (0, 0, 0)
+    assert stage.waiting() == [str(upload)]
+    assert stage.run().stored == 1
+
+
+@pytest.mark.parametrize("code", [errno.EACCES, errno.EMFILE, errno.ENOMEM])
+def test_a_quarantine_that_cannot_be_read_blocks_the_pass_and_rejects_nothing(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """No permission, no handles, no memory: the configuration or the resources of the
+    service, not a fault of the file that met it."""
+    first, second = received(app_sql, stage), received(app_sql, stage, PDF + b"\n")
+
+    def digest_of(path: Path) -> tuple[bytes, int]:
+        raise OSError(code, "refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mover_module, "_digest_of", digest_of)
+        for _ in range(4):
+            report = stage.run()
+            assert (report.waiting, report.failed, report.upload_again) == (2, 0, 0)
+            assert report.reasons == {"quarantine_error"}
+    assert stage.waiting() == sorted([str(first), str(second)])
+    assert stage.run().stored == 2
+
+
+def test_a_blocked_pass_is_logged_as_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """The alarm of the monitoring list reads this line."""
+    with caplog.at_level(logging.INFO, logger=mover_module.logger.name):
+        mover_module._log(PassReport(stored=1))
+        mover_module._log(PassReport(waiting=2, reasons={"database_error"}))
+    assert [(r.levelname, "blocked=database_error" in r.getMessage()) for r in caplog.records] == [
+        ("INFO", False),
+        ("WARNING", True),
+    ]
 
 
 def test_a_lost_database_connection_is_not_a_failure_of_the_file(

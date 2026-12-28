@@ -347,7 +347,8 @@ class Loader:
                 raise JobFailure("invalid_stage_a_output", retryable=False)
             if not a2.ok:
                 raise JobFailure(
-                    f"a2_{a2.reason or 'failed'}", retryable=a2.reason in ("timeout", "crashed")
+                    f"a2_{a2.reason or 'failed'}",
+                    retryable=a2.reason in ("timeout", "crashed", "ocr_unavailable"),
                 )
             ocr_text = {page.number: (page.text, page.confidence) for page in a2.pages}
         pages: list[PageText] = []
