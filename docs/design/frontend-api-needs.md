@@ -270,8 +270,11 @@ corrects it with the terms; until then the suggestion is shown as unconfirmed.
 
 **Built (part 1, `feat/p23-admin-contracts`, migration 0036):** the two permissions in `/me`;
 the field code on `422`; `GET /api/admin/contracts`; `q` and `scope=upload_target` on
-`GET /api/contracts`; `can_upload` on the user routes. **Not built yet (part 2):**
-`POST /api/uploads`, `GET /api/uploads`, `GET /api/uploads/{id}` and everything about a file.
+`GET /api/contracts`; `can_upload` on the user routes. **Not built yet (part 2, branch
+`feat/p23-uploads`, migration 0037; design approved to build on 2026-12-28,
+[p23-uploads-design.md](p23-uploads-design.md)):** `POST /api/uploads`, `GET /api/uploads`,
+`GET /api/uploads/{id}`, everything about a file, and "Deciding an upload" below. **The
+contract of part 2 is final as written here; build against it.**
 
 As built, where the text below leaves a choice:
 
@@ -406,17 +409,31 @@ Permission `contract:upload`; `403` without it. `multipart/form-data`, one file 
 | Answer | When | Body |
 |---|---|---|
 | `202` | Accepted: stored for checking, one job queued | The upload item (below), `state` `queued` |
-| `200` | The caller already uploaded this same file for the same kind and target | That earlier upload item, in whatever state it is. Nothing new is stored |
+| `200` | The caller already uploaded this same file for the same kind and target, and that earlier upload still counts (below) | That earlier upload item, in the state it is in. Nothing new is stored |
 | `422` | A part is missing, of the wrong form, empty, or does not fit the `kind` | `validation_error`, `details` with `field`: `file`, `kind`, `city_id` or `contract_id` |
 | `413` | The file is larger than 20 MB (the server stops reading there) | `error.code` `too_large` |
 | `415` | The declared type is not `application/pdf`, or the file does not begin as a PDF | `error.code` `not_a_pdf` |
 | `429` | A limit: the user's daily uploads (30), the space for unchecked files, or the length of the queue. Header `Retry-After` (seconds). Nothing is stored. The body does not say which limit | `error.code` `upload_limit` |
 | `404` | The city is not one the caller may upload into, is the reserved one, or is not active; or the target does not exist, cannot be read by the caller, is outside the cities the caller may upload into, is not confirmed, or is archived | `error.code` `not_found`, the same body for every case |
 
-A file that already exists in any other way (another user uploaded it, it is already a
-document of a contract, or the caller uploaded it for another target) is accepted like any
-upload (`202`) and its upload then becomes `rejected` with `reason_code` `duplicate`. Nothing
-names the contract or the user that has it.
+**When the caller's earlier upload counts** (the `200`): while it is not rejected; while it
+is rejected with `try_again_later`; and for 7 days after a rejection for the file itself
+(`not_a_pdf`, `encrypted`, `too_many_pages`, `too_large`, `damaged`, `malware`,
+`no_readable_text`, `page_image_too_large`), so the user sees at once why the same file
+fails. It **never** counts when it was rejected with `upload_again`, `rejected_by_admin` or
+`duplicate`: the same file is then accepted as a new upload (`202`).
+
+A file that already exists in any other way (another user's upload that is not rejected, a
+document of a contract that an administrator did not reject, archived contracts included, or
+the caller's upload for another kind or target) is accepted like any upload (`202`) and its
+upload then becomes `rejected` with `reason_code` `duplicate`. Nothing names the contract or
+the user that has it. A file whose upload an administrator rejected may be uploaded again, by
+anyone.
+
+Two more refusals of `POST /api/uploads`: `429` `upload_limit` also when too many uploads
+are being received at once (4 in all, 2 a user) or the server is short of disk space (then
+`Retry-After: 3600`); `408`, `error.code` `upload_timeout`, when the file did not arrive
+within 60 seconds (nothing stored; the user may try again).
 
 #### `GET /api/uploads` and `GET /api/uploads/{id}`
 
@@ -442,21 +459,114 @@ frontend's own backoff (2 s, 4 s, 8 s … 30 s; poll only while an item shown is
 | `target_contract_number` | text or `null` | For `version` and `renewal`, and only while the caller can read the target; otherwise `null` |
 | `contract_id` | UUID or `null` | Only after an administrator confirmed, and only while the caller can read the contract (a link to the contract page); otherwise `null` |
 
-`reason_code`, the final closed list: `not_a_pdf`, `encrypted`, `too_many_pages`,
-`too_large`, `damaged`, `malware`, `no_readable_text`, `duplicate`, `rejected_by_admin`,
-`try_again_later` (not the file's fault: do not ask the user to upload it again; an
-administrator runs it again and the state returns to `processing`). An unknown code must show
-a generic text, not the code.
+`reason_code`, the final closed list of **twelve** codes. An unknown code must show a
+generic text, not the code.
 
-Two more codes, approved in the design review of 2026-12-28 (part 2, not built; see
-[p23-uploads-design.md](p23-uploads-design.md)): `upload_again` (not the file's fault, and
-the file is no longer held: ask the user to upload it again) and `page_image_too_large`
-(the scan needs a lower resolution or a smaller page size; the same file will fail again).
-The same review narrows the `200` above: the caller's earlier upload is answered only while
-it still counts (never one rejected with `upload_again`, `rejected_by_admin` or
-`duplicate`; the table is in section 2.4 of the design). The administrator's routes for
-deciding an upload (`GET /api/admin/uploads`, accept, reject) are in section 6 of the
-design; they are a proposal until it is approved.
+| Code | Meaning for the uploader |
+|---|---|
+| `not_a_pdf` | The file is not a PDF |
+| `encrypted` | The PDF is protected by a password |
+| `too_many_pages` | More than 100 pages |
+| `too_large` | Larger than the limit |
+| `damaged` | The file cannot be read |
+| `malware` | The scan found a threat. Nothing else is told |
+| `no_readable_text` | No text could be read from it |
+| `page_image_too_large` | **New.** A page picture is too large: scan again at a lower resolution or a smaller page size. The same file will fail again |
+| `duplicate` | The file is already in the system |
+| `rejected_by_admin` | An administrator rejected it. The administrator's reason and name are never shown. The same file may be uploaded again |
+| `try_again_later` | Not the file's fault, and the file is still held: do **not** ask the user to upload it again; an administrator runs it again and the state returns to `processing` |
+| `upload_again` | **New.** Not the file's fault, and the file is no longer held: ask the user to upload it again. It does not count against the daily limit |
+
+`state` of a `version` upload: `awaiting_confirmation` until an administrator accepts it
+(`confirmed`) or rejects it. For `new` and `renewal` it follows the contract's confirmation.
+
+#### Deciding an upload (administrator) — `GET /api/admin/uploads`, accept, reject
+
+Final (Architect, 2026-12-28). Permission for every route here: `contract:assign_city`, the
+permission of the confirmation queue; `403` without it (audited). The common rules hold: one
+`404` for an unknown or malformed ID and for an upload whose target the caller cannot read;
+`422` for an unknown query parameter or body field and a malformed value; `POST` needs a
+trusted `Origin`. Nothing an upload brings is visible to readers before the decision. An
+administrator may decide their own upload.
+
+**`GET /api/admin/uploads`** — query (all optional): `state` = `awaiting_confirmation`
+(default; oldest first) or `all` (newest first); `limit` 1 to 100, default 20; `cursor`
+(valid only with the same `state`, else `422`). Response `{"items": [...], "next_cursor":
+text or null}`.
+
+**`GET /api/admin/uploads/{id}`** — one item, with three more keys (`readings`,
+`confirmed`, `showroom`). Fetch it when the administrator opens an upload, not for every
+row: reading it is audited.
+
+| Key of an item | Type | Meaning |
+|---|---|---|
+| `id` | UUID | |
+| `kind` | `new` / `version` / `renewal` | What the uploader proposed |
+| `state` | one code | The five states of the uploader's item |
+| `reason_code` | one code or `null` | When `rejected`; the list above |
+| `created_at` | date-time | |
+| `uploader` | `{id, display_name}` | Who uploaded |
+| `city` | `{id, code, name, name_ar}` | The suggested city (`new`), or the target's city |
+| `showroom_suggested` | text or `null` | What the file name suggests |
+| `target` | `{contract_id, contract_number, city}` or `null` | For `version` and `renewal`: the contract the uploader chose. `city` as above |
+| `contract_id` | UUID or `null` | The contract that holds the uploaded document, once it is loaded: the waiting contract for `new` and `renewal` (the ID of the existing confirmation routes and of `GET /api/admin/contracts/{id}/terms`), the target for `version`. `null` until then |
+| `document` | `{version, page_count, has_page_images}` or `null` | The loaded document; `null` until it is loaded. `has_page_images`: every page has its picture |
+| `current_version` | integer or `null` | `version` only: the version of the target that is current now (0 while none); `null` for the other kinds |
+| `decision` | `{by: {id, display_name}, at, reason}` or `null` | After an accept (`reason` is `null`) or a reject (`reason` is the code sent) |
+| `readings` | object or `null` | **Single item only; `version` only; once loaded.** What the uploaded version reads, exactly as `readings` of `GET /api/admin/contracts/{id}/terms`: keys `start_date`, `end_date`, `annual_rent`, `start_hijri`, `end_hijri`, each `{value, page, confidence}` or `null`. `page` is a page of the **uploaded** document: show it with the image route below, not with the contract's |
+| `confirmed` | the terms object or `null` | **Single item only; `version` only.** The target's confirmed terms (as `confirmed` of the terms route), to show beside the readings |
+| `showroom` | `{name, suggested}` or `null` | **Single item only; `version` only.** `name`: the target's showroom name; `suggested`: the uploaded file's suggestion |
+
+No file name, no hash, no job details. In the list the three last keys are absent.
+
+**`GET /api/admin/uploads/{id}/pages/{n}/image`** — the picture of page `n` (1 to
+`document.page_count`) of **the uploaded document**, current or not. `200` `image/png`,
+`Cache-Control: private, no-store`; the rules of the contract's image route hold (fetch a
+page when it is shown; object URL; nothing stored; each picture served is audited as a read).
+One `404` for an unknown or malformed upload or page, a target the caller cannot read, a
+document that is not loaded yet, and a picture that is not stored. For a `version` this is
+the only way to see the waiting document: `GET /api/contracts/{id}/pages/{n}/image` keeps
+serving the current version.
+
+**What the screen does, by kind:**
+
+- `new`, `renewal`: confirm with the **existing** route
+  `POST /api/admin/pending/{contract_id}/confirm`, body unchanged, using the item's
+  `contract_id`. Prefill the city from `city` and, for a `renewal`, `renews_contract_id`
+  from `target.contract_id`; the administrator may change both. The upload becomes
+  `confirmed` when the contract is. `accept` on these kinds is a `404`.
+- `version`: show `readings` beside `confirmed`, with the pages, then
+  **`POST /api/admin/uploads/{id}/accept`**, body `{"current_version": n}` with the
+  `current_version` of the item as shown. `204`: the uploaded version is now the current
+  one. If its readings differ from the confirmed terms the contract shows `needs_review`
+  by the existing rule.
+- Any kind: **`POST /api/admin/uploads/{id}/reject`**, body `{"reason": code}`, one of
+  `wrong_document`, `wrong_target`, `wrong_kind`, `unreadable`, `superseded`, `other`.
+  `204`. The uploader sees `rejected`, `rejected_by_admin`, nothing more. A wrong target or
+  a wrong kind cannot be edited: reject, then upload the file again with the right choice
+  (it is accepted: a rejected file is no duplicate).
+
+| Answer of accept and reject | When | `error.code` |
+|---|---|---|
+| `204` | Done | |
+| `403` | No `contract:assign_city` | `forbidden` |
+| `404` | Unknown or malformed ID; a target the caller cannot read; accept on a `new` or `renewal` | `not_found` |
+| `409` | The upload does not wait for a decision (not loaded yet, already decided or confirmed); `current_version` is no longer the current one; or (accept) the uploaded version is not higher than the current one. Load the item again and decide again; never retry with the old body | `conflict` |
+| `409` | Accept only: a page of the uploaded document has no picture (`document.has_page_images` is `false`). Do not retry; the pages are not ready | `no_page_images` |
+| `422` | Unknown body field, an unknown reason, a `current_version` that is not a whole number of 0 or more | `validation_error` |
+
+**Two waiting versions of one contract.** Both are listed. After the higher one is accepted,
+the lower one still waits but can no longer be accepted (`409`): its `document.version` is
+not above `current_version`. Offer only reject for it (`superseded`).
+
+**Effects on shapes the frontend already parses:**
+
+- `newer_version_pending` (contract page, search result, admin table) is `true` while a
+  version with a higher number than the current one exists **and was not rejected**. A
+  version that waits for a decision raises it; a rejected one never does.
+- `GET /api/contracts/{id}/versions`: `state` gains two values, `awaiting_decision` (an
+  uploaded version that waits) and `rejected` (an administrator rejected it). The parser
+  must accept them before uploads are used.
 
 #### Granting upload: `PATCH /api/admin/users/{id}`
 

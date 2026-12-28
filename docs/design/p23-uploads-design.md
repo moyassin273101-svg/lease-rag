@@ -1,9 +1,10 @@
 # P-23, part 2: uploads — design for review
 
-Status: **approved in direction by the Architect, 2026-12-28; nothing built.** This is the
-second version: it holds the seven corrections and the answers of that review (listed in
-section 9). Migration 0037 is not written yet. It covers the ClamAV scan, the quarantine, the
-free-disk threshold, the administrator's decision, and what migration 0037 would hold.
+Status: **approved to build by the Architect, 2026-12-28 (second review).** This is the
+third version: the second held the seven corrections of the first review (section 9); this
+one holds the four corrections and the answers of the second review (section 10). It covers
+the ClamAV scan, the quarantine, the free-disk threshold, the administrator's decision, and
+what migration 0037 holds. No further design round is planned.
 
 It builds on, and does not repeat: [p22-p24-plan.md](p22-p24-plan.md), part P-23 (the flow,
 "Upload is asynchronous", the gaps table, OPEN-28); the API contract in
@@ -102,7 +103,8 @@ is deleted and nothing is stored.
 - at most 4 uploads being read at once in total and 2 a user (the others get `429`,
   `upload_limit`). The count is held in the API process; with more than one API process it is
   a limit per process [U: the production file starts one API process; to be confirmed];
-- the body must be complete within 60 seconds;
+- the body must be complete within 60 seconds; after that the request is refused with
+  `408`, `upload_timeout`, and the `.part` file is deleted;
 - the production proxy buffers the request body and caps it at 21 MB, so the API reads from
   the proxy at local speed. The proxy settings belong to the deployment plan and are a check
   before go-live.
@@ -149,13 +151,32 @@ When several earlier uploads count, the newest is answered. A lock on (user, has
 `ingest.store_upload`, under a lock on the hash so that two uploads cannot both pass. It
 becomes `rejected`, `duplicate` when the same file:
 
-- is a document of a contract that is not archived (any version, current or not); or
+- is a document that was **not rejected** (5, `rejected_at`), any version, current or not,
+  **whether its contract is archived or not** (second review: an archived contract's file
+  still counts; only a rejection by an administrator frees the bytes); or
 - belongs to an upload of **another user**, or of the same user for another kind or target,
   that is not rejected, or is rejected with `try_again_later`.
 
 A **rejected** upload of another user never counts, whatever its reason: one user's failed
 upload must not block another's, and must not be visible to them through a `duplicate`
 answer. As in the contract, `duplicate` names neither the contract nor the user.
+
+**The same rule in the database (second review).** Until 0037 `app.contract_documents` had
+`UNIQUE (content_sha256)`, so the document of a rejected upload would have blocked the same
+bytes for ever, against the table above and against 6.4. From 0037 on:
+
+- a document that an administrator rejected carries `rejected_at` and `rejected_by`
+  (written by `authz.reject_upload`, for all three kinds);
+- the constraint is replaced by a **unique index over the documents that are not rejected**:
+  at most one live document a content, any number of rejected ones;
+- every path that creates a document or a job follows it: the sync registration
+  (`ingest._enqueue`) and `ingest.store_upload` look for a duplicate among the documents
+  that are not rejected; `authz.request_reprocess` and `authz.request_page_image_backfill`
+  never choose a rejected document; no path creates a job for one;
+- the index "one open job a content" becomes **"one open job a document"**. With one live
+  document a content and no new job for a rejected document it is the same rule, and a job
+  that was still open on a document when it was rejected cannot block the job of the
+  re-upload.
 
 ### 2.5 Backup and restore
 
@@ -329,14 +350,19 @@ database. That is not designed here.
 | Object | What |
 |---|---|
 | `app.uploads` | ID, uploader, suggested city, kind, target, SHA-256, size, status (`received`, `stored`, `rejected`), job, reason code, showroom suggestion, document, time; and for the decision of section 6: decided by, decided at, the administrator's reason code. `ENABLE` and `FORCE` row level security. **Read: the caller's own rows, and nothing else.** `contract:read_details` and `contract:read_all` open no row; administrators read uploads only through the functions of section 6. No insert, update or delete for `lease_app`. An index for every foreign key, for `(uploaded_by, created_at)` and for `(sha256)` (the duplicate rule) |
-| `app.contract_documents.awaiting_decision` | A mark on a version that an upload brought to an existing contract. While it is set the version cannot become current, whoever writes (the guard trigger of 0022 gains this rule). Only `authz.accept_upload` clears it |
-| `ingestion_jobs.kind` | The check gains `upload` (accepted). The old check is replaced by a wider one: additive in effect, but a constraint change. If the repository's migration rule asks for the `.destructive.sql` name, the file gets it, and the pull request says so for the lead's approval |
+| `app.contract_documents.awaiting_decision` | A mark on a version that an upload brought to an existing contract. While it is set the version cannot be current, whoever writes: a **check constraint** on the row (`NOT (is_current AND awaiting_decision)`), stronger than the trigger rule the second version proposed. Only `authz.accept_upload` clears it |
+| `app.contract_documents.rejected_at`, `rejected_by` | Set together by `authz.reject_upload`, for `new`, `renewal` and `version`; never cleared. A rejected document can never be current: a check constraint (`NOT (is_current AND rejected_at IS NOT NULL)`). `rejected_by` is a foreign key to the user, with its index |
+| `contract_documents_content_sha256_key` → `contract_documents_live_sha256_key` | **The constraint `UNIQUE (content_sha256)` is dropped** and replaced by a unique index on `(content_sha256) WHERE rejected_at IS NULL` (2.4). No row is deleted |
+| `ingestion_jobs_open_sha256_key` → `ingestion_jobs_open_document_key` | **The index is dropped** and replaced by a unique index on `(document_id)` for open jobs (2.4) |
+| `ingest._enqueue`, `authz.request_reprocess`, `authz.request_page_image_backfill` | Restated (`CREATE OR REPLACE`, same arguments) to follow the rule of 2.4: duplicates among live documents only; a rejected document is never chosen; the open-job test is by document. Re-processing takes the highest version that is not rejected |
+| `ingestion_jobs.kind` | The check gains `upload` (accepted). The old check is dropped and a wider one added |
+| **File name** | `0037_uploads.destructive.sql`: it drops one constraint, one index and one check and deletes no data. **For the lead's approval, listed in the pull request:** the three drops above |
 | `ingest.upload_admission()` | Called by the API as the user, read-only (transaction A of 2.2): permission, daily limit, quarantine cap, unfinished cap, oldest waiting file. Returns `ok` or a refusal code |
 | `ingest.submit_upload(...)` | Called by the API as the user (transaction B). Checks everything again: `contract:upload`, the city or the target by the rules of OPEN-31, every limit. Same `404` for every target or city that is unknown, unreadable, outside the uploader's cities, unconfirmed or archived. Writes the upload row and the audit row. Returns the new upload ID, or the caller's earlier upload that counts (2.4) |
 | `ingest.received_uploads()` | **The mover's one read function:** ID, SHA-256, size and time of the uploads in `received`. No other column, no other status |
 | `ingest.store_upload(id)`, `ingest.reject_upload(id, reason)` | Called by the mover only. The first decides `duplicate`, else marks `stored` and creates the one job through the existing internal enqueue path; the second marks `rejected` with a code of the closed list. Both refuse an upload that is not `received` |
 | `authz.list_uploads(...)`, `authz.get_upload(id)` | The uploader's five states and the reason code, derived from the upload row, its job and its contract; own uploads only; an upload of someone else, an unknown ID and a malformed ID are the same `404` |
-| `authz.list_upload_decisions(...)`, `authz.get_upload_decision(id)`, `authz.accept_upload(...)`, `authz.reject_upload(...)` | The administrator's side, section 6 |
+| `authz.list_upload_decisions(...)`, `authz.get_upload_decision(id)`, `authz.accept_upload(...)`, `authz.reject_upload(...)` | The administrator's side, section 6. The item carries the document's ID for the API only (never sent to the browser): the page picture and the readings of the uploaded document are then read by the API **as the caller, under row level security**, by that ID |
 | Role `lease_mover` | A new login (accepted). `EXECUTE` on `ingest.received_uploads`, `ingest.store_upload`, `ingest.reject_upload`, and nothing else: **no table grant**, no other function. Its password is one more secret of the deployment plan (section 7) |
 | Renewed contracts, once per statement | Decided by the Architect, 2026-12-27: one set-returning `authz` function that gives the renewed contracts among those the caller can read, with the access rule of `authz.is_renewed`. Used by the admin table, the reader list and every list that calls `authz.is_renewed` per row. A test that both functions agree for every kind of user; the table measured again, target p95 under 500 ms |
 
@@ -367,15 +393,44 @@ A caller without it gets `403` on every route below (audited), as on the existin
 |---|---|---|---|
 | `new` | As today for a contract that sync brings: a new contract in the reserved city with a provisional number; its one document is its current version | Nothing: the contract is in the reserved city, readable only by holders of `contract:assign_city` | The existing confirmation (city, number, terms) |
 | `renewal` | The same as `new`. The proposed link to the target is kept on the upload row only; no link exists yet | Nothing, and the target contract is unchanged (not shown as renewed) | The existing confirmation, with the renewal link |
-| `version` | The document is loaded as the next version of the target contract with `awaiting_decision` set. **The loader does not retire the current version and does not make this one current.** A re-processing of it does not either | The target contract exactly as before: its current version, its text, its page pictures, its search results | `authz.accept_upload`, and nothing else |
+| `version` | The document is loaded as the next version of the target contract with `awaiting_decision` set. **The loader does not retire the current version and does not make this one current.** A re-processing of it does not either | The target contract exactly as before: its current version, its text, its page pictures, its search results; and `newer_version_pending: true` (below) | `authz.accept_upload`, and nothing else |
 
 So: **a version of an existing contract never becomes current before the administrator's
 decision.** For `new` and `renewal` the document is current inside a contract that no reader
 can read; that is how the confirmation screen shows its pages today, and it does not change.
-The rule for `version` is enforced in the database (the guard trigger), not only in the
-loader, so a later code path cannot promote the version by mistake. To be proven by a test:
-every reader query (list, page, search, chat tools, page pictures) reads the current version
-only [U until that test exists].
+The rule for `version` is enforced in the database (two check constraints on the document
+row, section 5), not only in the loader, so a later code path cannot promote the version by
+mistake. To be proven by a test: every reader query (list, page, search, chat tools, page
+pictures) reads the current version only [U until that test exists].
+
+**Re-processing and the page-picture backfill (second review).** Neither can make a waiting
+or a rejected version current: the loader's two statements (retire the lower version; become
+current) skip a document that waits or is rejected, and the check constraints refuse it for
+any other writer. A waiting version may be processed again (it stays waiting, with its new
+run); a rejected document gets no new job at all. Rejecting a `new` or `renewal` also takes
+the current mark off its document, so that "a rejected document is never current" holds for
+every kind: the archived contract then has no current version, and if it is ever unarchived
+it cannot be confirmed (`no_page_images`).
+
+**`newer_version_pending` (second review).** It is `true` when the contract has a version
+with a higher number than its current one **that is not rejected**. A waiting version raises
+it (readers learn that a newer file exists, and nothing else); a rejected version never does.
+The same condition in all four statements that derive it: the contract page, the search
+result, the admin contracts table, and the state `pending` of the version list. The version
+list gains two states for its holders (`contract:assign_city`): `awaiting_decision` and
+`rejected`.
+
+**Two waiting versions of one contract (second review).** Each upload takes the next number
+when it is stored, so two can wait together, say 2 and 3 over the current 1.
+
+- Accepting 2 first makes 2 current; 3 still waits and can be accepted after it.
+- Accepting 3 first makes 3 current. **Version 2 is then lower than the current version and
+  can never be accepted:** `accept` answers `409`. Nothing is decided for the administrator
+  automatically: the upload stays in the queue as waiting, its item shows `current_version`
+  above `document.version`, and the only action left is to reject it (reason `superseded`).
+  Until then it raises no `newer_version_pending` (its number is not higher).
+- `accept` refuses, with the same `409`, any version that is not higher than the current
+  one, whatever `current_version` the body carries.
 
 ### 6.3 Routes
 
@@ -389,7 +444,8 @@ first for the default, newest first for `all`. Response `{"items": [...], "next_
 Only uploads whose target (if any) the caller can read are listed.
 
 **`GET /api/admin/uploads/{id}`** — one item; `404` for unknown, malformed, or a target the
-caller cannot read.
+caller cannot read. Reading one item of kind `version` whose document is loaded is audited as
+a read of the contract (it returns readings of the document).
 
 | Key of an item | Type | Meaning |
 |---|---|---|
@@ -403,11 +459,23 @@ caller cannot read.
 | `showroom_suggested` | text or `null` | |
 | `target` | `{contract_id, contract_number, city}` or `null` | For `version` and `renewal`: the contract the uploader chose |
 | `contract_id` | UUID or `null` | The contract that holds the uploaded document, once it is loaded: the waiting contract for `new` and `renewal` (the key of the existing confirmation routes), the target for `version` |
-| `document` | `{version, page_count}` or `null` | The loaded document |
-| `current_version` | number or `null` | For `version`: the version of the target that is current now |
+| `document` | `{version, page_count, has_page_images}` or `null` | The loaded document. `has_page_images`: every page has its picture (`accept` needs it) |
+| `current_version` | number or `null` | For `version`: the version of the target that is current now (0 while none) |
+| `readings` | object or `null` | **One item only (not in the list), `version` only, once loaded.** What the uploaded version reads, in the shape of `readings` of `GET /api/admin/contracts/{id}/terms`: the keys `start_date`, `end_date`, `annual_rent`, `start_hijri`, `end_hijri`, each `{value, page, confidence}` or `null`. `page` is a page of the uploaded document (the image route below) |
+| `confirmed` | the terms object or `null` | **One item only, `version` only.** The target's confirmed terms, as `confirmed` of the same route, to show beside the readings |
+| `showroom` | `{name, suggested}` or `null` | **One item only, `version` only.** `name`: the target's showroom name; `suggested`: what the uploaded file's name suggests |
 | `decision` | `{by: {id, display_name}, at, reason}` or `null` | Set after an acceptance or a rejection through the routes below |
 
 No file name, no hash, no store key, no job details.
+
+**`GET /api/admin/uploads/{id}/pages/{n}/image`** (second review) — the picture of page `n`
+of **the uploaded document**, whether it is current or not: the administrator must see what
+is being accepted, and the reader route serves the current document only. Same permission
+(`contract:assign_city`), same `404` for an unknown or malformed upload or page, a target the
+caller cannot read, a document that is not loaded, and a picture that is not stored. The
+picture is read as the caller under row level security. `image/png`, `Cache-Control: private,
+no-store`, **audited as a read of the contract** (`contract.page_image`, with the upload).
+For `new` and `renewal` it serves the same picture as the existing contract route.
 
 **Confirming.**
 
@@ -420,21 +488,25 @@ No file name, no hash, no store key, no job details.
   lock the loader uses: clear `awaiting_decision`, retire the lower current version, make
   this one current, record the decision. The contract's confirmation then shows
   `needs_review` by the existing rule when the new version reads different terms.
+  **Refused with `409`, `no_page_images`, while any page of that document has no picture**
+  (the code of the confirmation routes: nothing is accepted that could not be seen).
 
 **Rejecting.** **`POST /api/admin/uploads/{id}/reject`**, body `{"reason": code}` with one of
-`wrong_document`, `wrong_target`, `wrong_kind`, `unreadable`, `other` (a closed list; no free
+`wrong_document`, `wrong_target`, `wrong_kind`, `unreadable`, `superseded`, `other` (a closed list; no free
 text, so nothing personal reaches the audit log). `204`. The upload becomes `rejected`,
 `rejected_by_admin`; the uploader sees that code only, never the administrator's reason or
-name. Nothing is deleted (OPEN-5): for `version` the document stays a version that can never
-become current; for `new` and `renewal` the waiting contract is archived in the same
-transaction (the rule of `authz.archive_contract`), so it leaves the queue.
+name. Nothing is deleted (OPEN-5). For all three kinds the document is marked rejected (time
+and actor, section 5): it can never become current, and its bytes may be uploaded again
+(2.4). For `new` and `renewal` the waiting contract is also archived in the same transaction
+(the rule of `authz.archive_contract`), so it leaves the queue. The stored file stays.
 
 | Answer of accept and reject | When |
 |---|---|
 | `204` | Done |
 | `403` | No `contract:assign_city` (audited) |
 | `404` | Unknown or malformed ID; a target the caller cannot read; accept on a `new` or `renewal` |
-| `409`, `conflict` | The upload does not wait for a decision (not loaded yet, already decided, already confirmed); or `current_version` is not the current one any more |
+| `409`, `conflict` | The upload does not wait for a decision (not loaded yet, already decided, already confirmed); or `current_version` is not the current one any more; or (accept) the uploaded version is not higher than the current one |
+| `409`, `no_page_images` | Accept only: a page of the uploaded document has no picture |
 | `422` | Unknown body field, an unknown reason, a `current_version` that is not a whole number |
 
 ### 6.4 Changing a wrong proposal
@@ -460,20 +532,18 @@ confirmation (`new`, `renewal`) or the acceptance (`version`); `rejected` with
 `rejected_by_admin` is the route of 6.3. `contract_id` of the uploader's item stays hidden
 until the decision and while the caller cannot read the contract.
 
-## 7. Questions that remain
+## 7. Questions, answered by the Architect (2026-12-28, second review)
 
-1. **May an administrator decide their own upload?** Administrators hold `contract:upload`
-   (OPEN-31). Proposed: yes, as with every other confirmation today (an organization may have
-   one administrator); the audit row shows the same person as uploader and decider.
-2. **7 days** for a file-fault rejection to count as a duplicate (2.4): a proposed number.
-3. **The 24 GB machine** (3.1): the project lead's decision on the cost, after the
-   measurement.
-4. **API processes** (2.2): the in-flight limit is per process. If production ever runs more
-   than one, the limit moves into the database.
+1. **May an administrator decide their own upload?** **Yes**, audited as proposed: the audit
+   row of the decision carries `own_upload: true` when the decider is the uploader.
+2. **7 days** for a file-fault rejection to count as a duplicate (2.4): **accepted.**
+3. **The 24 GB machine** (3.1): **the project lead decides after the measurement.**
+4. **API processes** (2.2): **accepted: one API process.** The in-flight limit is held in
+   that process; a second process would need the limit in the database.
 
 ## 8. Order of work, once approved
 
-1. Migration 0037 with its database tests (every refusal, RLS of `app.uploads`: own rows
+1. Migration `0037_uploads.destructive.sql` with its database tests (every refusal, RLS of `app.uploads`: own rows
    only, also for holders of `contract:read_details` and `contract:read_all`; the same `404`
    body; mass assignment on the form values; the duplicate table of 2.4 row by row; a version
    that cannot become current before its acceptance; `lease_mover` can call its three
@@ -508,3 +578,30 @@ store; any change to the deployment package.
 | Q6 `python-multipart` | 2.2 |
 | Q7 in-flight and time limits; the wider check on the job kind | 2.2, 5 |
 | F-140 | stays open for sync and for files already in the store: 3.6 |
+
+## 10. Second review of 2026-12-28: what changed
+
+Approved to build with four corrections; they are written in above.
+
+| Point of the second review | Where |
+|---|---|
+| 1. A rejected document must not block its bytes: `rejected_at` and `rejected_by` on the document for all three kinds; unique index over documents that are not rejected; every enqueue path and the open-job index follow it; `.destructive.sql`; an archived contract's file still counts as a duplicate | 2.4, 5, 6.3 (rejecting) |
+| 2. The administrator sees what is accepted: `GET /api/admin/uploads/{id}/pages/{n}/image`, the version's readings beside the confirmed values, `no_page_images` on accept | 6.3 |
+| 3. `newer_version_pending`: never raised by a rejected version, raised by a waiting one, in all four statements | 6.2 |
+| 4. Two waiting versions; `409` for a version that is not higher than the current one; re-processing and backfill never make a waiting or rejected version current | 6.2, 6.3 |
+| Section 7 | answered: 7 |
+
+Choices made while writing the corrections in, for the Architect to see:
+
+- **Check constraints instead of a wider guard trigger** for "waiting or rejected is never
+  current": they hold for every writer and every statement, not only for an update of the
+  current run.
+- **The open-job index is by document**, not by content (2.4).
+- **Rejecting a `new` or `renewal` takes the current mark off its document** (6.2).
+- **A lower waiting version is not rejected automatically**; the administrator rejects it,
+  with the new reason `superseded` (6.2).
+- **The provisional number of an uploaded `new` or `renewal` comes from the upload's ID**
+  (`DOC-` and 16 hex digits), not from the content hash as in the sync path: after a
+  rejection the same bytes make a second contract, and the contract number is unique.
+- **`readings` and `confirmed` are in the single item only**, and reading it is audited.
+
