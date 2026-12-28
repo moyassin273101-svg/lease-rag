@@ -1,6 +1,7 @@
 // The administrator's decision on uploads (P-23) with every API answer stubbed: axe and
 // keyboard-only use of the uploads screen (a version: compare, accept, 409, reject with its
-// confirmation step) and of the confirmation it prefills for a new contract or a renewal. The
+// confirmation step; a renewal: the pages of its uploaded document) and of the confirmation,
+// which reads the upload by its ID and prefills from the server's answer. The
 // shapes are the documented ones (docs/design/frontend-api-needs.md, "Deciding an upload"), so
 // these need no backend; the end-to-end flow against the real API waits for the backend. A
 // request no scenario expects fails the test. Synthetic values only.
@@ -255,6 +256,9 @@ test('a renewal goes to the confirmation, prefilled: axe and keyboard (stubbed A
   const confirms: unknown[] = []
   const { unexpected, asked } = await stubApi(page, {
     'GET /api/admin/uploads': () => ({ json: { items: [renewal], next_cursor: null } }),
+    [`GET /api/admin/uploads/${FIRST_ID}`]: () => ({ json: renewal }),
+    [`GET /api/admin/uploads/${FIRST_ID}/pages/1/image`]: () => ({ png: true }),
+    [`GET /api/admin/uploads/${FIRST_ID}/pages/2/image`]: () => ({ png: true }),
     'GET /api/admin/pending': () => ({
       json: {
         items: [pending(OTHER_WAITING_ID, 'DOC-9002'), pending(WAITING_CONTRACT_ID, 'DOC-9001')],
@@ -285,24 +289,42 @@ test('a renewal goes to the confirmation, prefilled: axe and keyboard (stubbed A
   const panel = page.getByRole('region', { name: /القرار في ملف مرفوع/ })
   await expect(panel.getByRole('button', { name: ACCEPT_LABEL })).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'رفض الملف' })).toBeVisible()
-  expect(await axeIds(page), 'a renewal: link and reject').toEqual([])
-  // A new contract or a renewal is shown from the list: no audited read, no page picture.
-  expect(asked.filter((key) => key.startsWith('GET /api/admin/uploads/'))).toEqual([])
+  // The uploaded document is there to look at before a reject: only the page shown is asked for.
+  await expect(panel.getByRole('img', { name: 'صورة الصفحة ١ من المستند المرفوع' })).toBeVisible()
+  expect(await axeIds(page), 'a renewal: its document, link and reject').toEqual([])
+  const pictures = () => [...new Set(asked.filter((key) => key.includes('/pages/')))]
+  expect(pictures()).toEqual([`GET /api/admin/uploads/${FIRST_ID}/pages/1/image`])
+  await panel.getByRole('button', { name: 'الصفحة التالية' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('img', { name: 'صورة الصفحة ٢ من المستند المرفوع' })).toBeVisible()
+  expect(pictures()).toEqual([
+    `GET /api/admin/uploads/${FIRST_ID}/pages/1/image`,
+    `GET /api/admin/uploads/${FIRST_ID}/pages/2/image`,
+  ])
+  // Shown from the list: the single item is not read on this screen.
+  expect(asked).not.toContain(`GET /api/admin/uploads/${FIRST_ID}`)
 
   await panel.getByRole('link', { name: 'متابعة إلى تأكيد العقد' }).focus()
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(
-    new RegExp(`/admin/pending\\?contract=${WAITING_CONTRACT_ID}&city=${JEDDAH.id}&renews=${TARGET_ID}$`),
-  )
-  // The address carries IDs only, never text the user typed.
-  expect(new URL(page.url()).search).toMatch(/^\?contract=[0-9a-f-]{36}&city=[0-9a-f-]{36}&renews=[0-9a-f-]{36}$/)
+  // The address names the upload and nothing else; the rest is the server's answer.
+  await expect(page).toHaveURL(new RegExp(`/admin/pending\\?upload=${FIRST_ID}$`))
 
   // The contract of the upload comes first, with what the uploader chose.
   const row = page.getByRole('row').nth(1)
   await expect(row).toContainText('DOC-9001')
+  expect(asked).toContain(`GET /api/admin/uploads/${FIRST_ID}`)
   await expect(row.getByRole('note')).toContainText('المدينة والعقد المجدَّد معبآن مما اختاره الرافع.')
   await expect(row.getByLabel('المدينة')).toHaveValue(JEDDAH.id)
-  await expect(row.getByLabel(/يجدد عقد رقم/)).toHaveValue(TARGET_ID)
+  const renews = row.getByLabel(/يجدد عقد رقم/)
+  await expect(renews).toHaveValue(TARGET_ID)
+  // The number of the contract to renew, not only its ID.
+  await expect(renews).toHaveAccessibleDescription(/العقد الذي اختاره الرافع للتجديد: رقم SYN-8001/)
+  // Both stay changeable, by keyboard.
+  await row.getByLabel('المدينة').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect(row.getByLabel('المدينة')).toHaveValue(RIYADH.id)
+  await page.keyboard.press('ArrowDown')
+  await expect(row.getByLabel('المدينة')).toHaveValue(JEDDAH.id)
   expect(await axeIds(page), 'the prefilled confirmation').toEqual([])
 
   await row.getByRole('button', { name: 'متابعة إلى الشروط' }).focus()
@@ -319,5 +341,51 @@ test('a renewal goes to the confirmation, prefilled: axe and keyboard (stubbed A
     contract_number: 'SYN-9101',
     renews_contract_id: TARGET_ID,
   })
+  // Decided: the address no longer names the upload.
+  expect(new URL(page.url()).search).toBe('')
+  expect(unexpected).toEqual([])
+})
+
+test('an upload that is gone or no longer waits prefills nothing: axe (stubbed API)', async ({ page }) => {
+  const pendingItem = {
+    id: WAITING_CONTRACT_ID,
+    contract_number: 'DOC-9001',
+    page_count: 2,
+    received_at: '2026-12-27',
+    suggestion: { city: RIYADH, confidence: 0.82, method: 'label_anchor' },
+    number_reading: null,
+  }
+  const decided = upload({
+    id: SECOND_ID,
+    kind: 'renewal',
+    state: 'rejected',
+    reason_code: 'rejected_by_admin',
+    city: JEDDAH,
+    contract_id: WAITING_CONTRACT_ID,
+    current_version: null,
+  })
+  const { unexpected } = await stubApi(page, {
+    'GET /api/admin/pending': () => ({ json: { items: [pendingItem], next_cursor: null } }),
+    'GET /api/cities': () => ({ json: { items: [RIYADH, JEDDAH] } }),
+    [`GET /api/admin/uploads/${FIRST_ID}`]: () => ({ status: 404, json: { error: { code: 'not_found', message: 'm' } } }),
+    [`GET /api/admin/uploads/${SECOND_ID}`]: () => ({ json: decided }),
+  })
+
+  await page.goto(`/admin/pending?upload=${FIRST_ID}`)
+  const row = page.getByRole('row').nth(1)
+  await expect(row).toContainText('DOC-9001')
+  await expect(page.getByText('الملف المرفوع غير موجود أو لم يعد متاحًا. لم يُعبأ شيء منه.')).toBeVisible()
+  // The system's suggestion, as without an upload, and no claim about an uploader.
+  await expect(row.getByLabel('المدينة')).toHaveValue(RIYADH.id)
+  await expect(row.getByLabel(/يجدد عقد رقم/)).toHaveValue('')
+  await expect(page.getByText(/مما اختاره الرافع/)).toHaveCount(0)
+  expect(await axeIds(page), 'an upload that is gone').toEqual([])
+
+  await page.goto(`/admin/pending?upload=${SECOND_ID}`)
+  await expect(page.getByRole('row').nth(1)).toContainText('DOC-9001')
+  await expect(page.getByText('هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.')).toBeVisible()
+  await expect(page.getByRole('row').nth(1).getByLabel('المدينة')).toHaveValue(RIYADH.id)
+  await expect(page.getByText(/مما اختاره الرافع/)).toHaveCount(0)
+  expect(await axeIds(page), 'an upload that no longer waits').toEqual([])
   expect(unexpected).toEqual([])
 })

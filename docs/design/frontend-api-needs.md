@@ -530,9 +530,14 @@ and keyboard). Notes for the backend and the Architect:
   `contract:assign_city`). `GET /api/admin/uploads?limit=20`; `state=all` is sent only for the
   second choice of the filter, and a cursor only with the state it came with. A `403` or `404`
   on the list shows «لا تملك صلاحية القرار في الملفات المرفوعة».
-- **The single item** (`GET /api/admin/uploads/{id}`, audited) is asked for only when a
-  `version` is opened, and once more after a `409` or by «إعادة التحميل». A `new` or `renewal`
-  is shown from the list item: no single read and no page picture for it here.
+- **The single item** (`GET /api/admin/uploads/{id}`, audited) is asked for when a `version`
+  is opened, and once more after a `409` or by «إعادة التحميل»; and once by the confirmation
+  opened from a `new` or `renewal` (below). On the uploads screen a `new` or `renewal` is shown
+  from the list item.
+- **Pages of the uploaded document** are shown for every kind, so nothing is rejected unseen:
+  `GET /api/admin/uploads/{id}/pages/{n}/image`, one request for the page shown and none for
+  the others (each is audited). With `has_page_images` false the screen says the pictures are
+  not ready and asks for none.
 - **A version**: its readings beside `confirmed` and `showroom`, a mark on each value that
   differs (the rent compared as a number), and the pages from
   `GET /api/admin/uploads/{id}/pages/{n}/image` only — the contract's own image route is never
@@ -545,12 +550,19 @@ and keyboard). Notes for the backend and the Architect:
 - **`409`**: on `conflict` the item is loaded again and the administrator decides again;
   nothing is resent. On `no_page_images` the screen shows its own text, reloads nothing and
   resends nothing. A `404` on a decision says the upload is no longer there and lists again.
-- **`new` and `renewal`** link to `/admin/pending?contract=<contract_id>&city=<city.id>` and,
-  for a renewal, `&renews=<target.contract_id>`. The address carries IDs only (each checked to
-  be a UUID; a city outside `GET /api/cities` fills nothing). The confirmation shows that
-  contract first, with the city and the renewed contract filled and still changeable, and a
-  note that says so. A contract that is not among the first 20 waiting ones gets a notice that
-  points to «عرض المزيد».
+- **`new` and `renewal`** link to `/admin/pending?upload=<id>`: the upload's ID and nothing
+  else. The confirmation reads `GET /api/admin/uploads/{id}` once and takes the waiting
+  contract (`contract_id`), the city (`city`) and, for a renewal, the target (`target`) from
+  the answer, so an address cannot claim what an uploader chose. It shows that contract first,
+  with the city and the renewed contract filled and still changeable, the target's contract
+  NUMBER beside the field, and a note that says so. A city outside `GET /api/cities` is not
+  filled. A `404`, an ID that is not a UUID, or an upload that is not `awaiting_confirmation`
+  (or is a `version`, or has no `contract_id`) shows a plain message and fills nothing. After
+  the confirmation the address no longer names the upload. A contract that is not among the
+  first 20 waiting ones gets a notice that points to «عرض المزيد» (accepted for now).
+- **Target picker of the upload form**: for a `renewal`, a contract whose `status` is `renewed`
+  is shown with «مجدد من قبل» and cannot be chosen; for a `version` it can. Switching the kind
+  from version to renewal clears such a target. Display only: the server still decides.
 - **Upload screen**: `408` has its own text («لم يصل الملف كاملًا… حاول مرة أخرى»);
   `page_image_too_large` and `upload_again` have their own texts; `rejected_by_admin` now says
   the file may be uploaded again. `Retry-After` needed no change (whole seconds from 1 to 3600).

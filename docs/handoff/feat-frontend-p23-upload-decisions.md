@@ -46,3 +46,26 @@
     to press «عرض المزيد».
   - In the development server only, React StrictMode mounts twice, so opening a version asks
     for the single item twice (the first is aborted); a production build asks once.
+
+### Second round, after the Architect's reading — 2026-12-28
+- Three changes in one push; the pull request stays a draft. Changed only `frontend/`,
+  `docs/design/frontend-api-needs.md` (the frontend's own notes) and this note.
+- **Pages for `new` and `renewal`**: the decision panel shows the uploaded document from the
+  upload's own image route for every kind, so nothing is rejected unseen. One request for the
+  page shown, none for the others; with `has_page_images` false it says so and asks for none.
+- **One ID in the link**: `/admin/pending?upload=<id>` replaces `contract`, `city`, `renews`.
+  The confirmation reads `GET /api/admin/uploads/{id}` once and takes the waiting contract, the
+  city and the target from the answer; the target's contract number is shown beside the renewal
+  field (and described to assistive technology). Both values stay changeable. A `404`, a bad
+  ID, a failed read, or an upload that no longer waits: a plain message and nothing prefilled.
+  The old three parameters are ignored. After the confirmation the address is cleared.
+- **Target picker**: for a renewal, a contract with status `renewed` shows «مجدد من قبل» and
+  cannot be chosen; for a new version it can. Switching version → renewal clears such a
+  target. Display only.
+- Checks: Vitest 496 passed; tsc (app and e2e), ESLint clean; Playwright stubbed specs 10
+  passed (axe and keyboard for the three changes).
+- The first-20 limit with «عرض المزيد» is accepted for now (lead, 2026-12-28).
+- Still waiting for the lead's word that #88 is merged: the real end-to-end scenarios, the tab
+  in `e2e/a11y.spec.ts`, and removing the stub in scenario 22.
+- For the Architect: the confirmation's read of the single item is audited, once per visit
+  from an upload (twice in the development server only, where React StrictMode mounts twice).

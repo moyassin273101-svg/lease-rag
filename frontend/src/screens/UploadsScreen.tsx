@@ -109,7 +109,16 @@ type TargetSearch =
   | { readonly state: 'ready'; readonly items: readonly Contract[]; readonly cursor: string | null; readonly q: string }
   | { readonly state: 'problem'; readonly text: string }
 
+/**
+ * A contract that already has a renewal cannot be renewed again: for a renewal it is shown but
+ * cannot be chosen. A convenience of the display only; the server decides.
+ */
+function renewedAlready(kind: UploadKind, contract: Contract): boolean {
+  return kind === 'renewal' && contract.status === 'renewed'
+}
+
 interface TargetPickerProps {
+  readonly kind: UploadKind
   readonly disabled: boolean
   readonly target: Contract | null
   readonly onTarget: (target: Contract | null) => void
@@ -120,7 +129,7 @@ interface TargetPickerProps {
  * The target of a new version or a renewal: `GET /api/contracts?scope=upload_target&q=…`. The
  * server returns only contracts the caller may upload to; this list filters nothing.
  */
-function TargetPicker({ disabled, target, onTarget, onSessionEnded }: TargetPickerProps) {
+function TargetPicker({ kind, disabled, target, onTarget, onSessionEnded }: TargetPickerProps) {
   const ids = useId()
   const [text, setText] = useState('')
   const [search, setSearch] = useState<TargetSearch>({ state: 'idle' })
@@ -221,6 +230,7 @@ function TargetPicker({ disabled, target, onTarget, onSessionEnded }: TargetPick
                   type="radio"
                   name={`${ids}-target`}
                   checked={target?.id === contract.id}
+                  disabled={renewedAlready(kind, contract)}
                   onChange={() => {
                     onTarget(contract)
                   }}
@@ -236,6 +246,12 @@ function TargetPicker({ disabled, target, onTarget, onSessionEnded }: TargetPick
                 )}
                 {' — '}
                 {contract.city.nameAr}
+                {renewedAlready(kind, contract) && (
+                  <>
+                    {' — '}
+                    <span className="badge">مجدد من قبل</span>
+                  </>
+                )}
               </label>
             </li>
           ))}
@@ -376,6 +392,10 @@ function UploadForm({ cities, onUploaded, onSessionEnded }: UploadFormProps) {
                   // longer shown is never sent when the picker comes back.
                   setTarget(null)
                 }
+                if (target !== null && renewedAlready(item, target)) {
+                  // Chosen for a new version; as a renewal it cannot be chosen.
+                  setTarget(null)
+                }
                 setProblem(null)
               }}
             />{' '}
@@ -404,7 +424,7 @@ function UploadForm({ cities, onUploaded, onSessionEnded }: UploadFormProps) {
           </select>
         </label>
       ) : (
-        <TargetPicker disabled={busy} target={target} onTarget={setTarget} onSessionEnded={onSessionEnded} />
+        <TargetPicker kind={shownKind} disabled={busy} target={target} onTarget={setTarget} onSessionEnded={onSessionEnded} />
       )}
       <label className="field" htmlFor={`${ids}-file`}>
         <span>ملف العقد (PDF، حتى ٢٠ ميغابايت)</span>

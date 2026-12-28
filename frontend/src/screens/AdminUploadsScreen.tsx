@@ -2,7 +2,8 @@
 // upload" in docs/design/frontend-api-needs.md). The uploads that wait are listed; an uploaded
 // version is shown beside the contract's confirmed values, with the pages of THE UPLOADED
 // document from the upload's own image route, and is accepted or rejected here. A new contract or
-// a renewal goes to the existing confirmation, prefilled; it can be rejected here.
+// a renewal shows the pages of its uploaded document too, goes to the existing confirmation
+// (which reads the upload by its ID and prefills from the server's answer), or is rejected here.
 //
 // A 409 never resends: the item is loaded again and the administrator decides again.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -240,7 +241,7 @@ function Decision({ listed, onDone, onGone, onClose, onSessionEnded }: DecisionP
   const ids = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
   // A version needs its single item (the readings); a new contract or a renewal is shown from
-  // the list item, so no audited read is made for it.
+  // the list item; of it only the page pictures shown are read.
   const [opened, setOpened] = useState<Opened>(
     listed.kind === 'version' ? { state: 'loading' } : { state: 'ready', item: listed, detail: null },
   )
@@ -365,13 +366,10 @@ function Decision({ listed, onDone, onGone, onClose, onSessionEnded }: DecisionP
     refused(result)
   }
 
+  // The upload's ID only: the confirmation reads the city and the target from the server.
   const pendingLink =
     item !== null && item.kind !== 'version' && item.contractId !== null
-      ? `/admin/pending?${new URLSearchParams({
-          contract: item.contractId,
-          city: item.city.id,
-          ...(item.kind === 'renewal' && item.target !== null ? { renews: item.target.contractId } : {}),
-        }).toString()}`
+      ? `/admin/pending?${new URLSearchParams({ upload: item.id }).toString()}`
       : null
 
   return (
@@ -459,13 +457,37 @@ function Decision({ listed, onDone, onGone, onClose, onSessionEnded }: DecisionP
             </div>
           )}
 
-          {waits && item.kind !== 'version' && (
-            <p className="muted">
-              {item.kind === 'new'
-                ? 'العقد الجديد يُؤكَّد من قائمة «العقود بانتظار المدينة»: المدينة معبأة مما اختاره الرافع، ويمكنك تغييرها.'
-                : 'التجديد يُؤكَّد من قائمة «العقود بانتظار المدينة»: المدينة والعقد المجدَّد معبآن مما اختاره الرافع، ويمكنك تغييرهما.'}{' '}
-              {pendingLink !== null && <Link to={pendingLink}>متابعة إلى تأكيد العقد</Link>}
-            </p>
+          {item.kind !== 'version' && item.document !== null && (
+            <div className="terms__layout">
+              <div className="terms__form">
+                <p className="muted">
+                  {item.document.hasPageImages
+                    ? 'صفحات المستند المرفوع معروضة هنا لتراه قبل القرار.'
+                    : 'صور صفحات المستند المرفوع غير جاهزة بعد، فلا يمكن عرضه هنا الآن.'}
+                </p>
+                {waits && (
+                  <p className="muted">
+                    {item.kind === 'new'
+                      ? 'العقد الجديد يُؤكَّد من قائمة «العقود بانتظار المدينة»: المدينة معبأة مما اختاره الرافع، ويمكنك تغييرها.'
+                      : 'التجديد يُؤكَّد من قائمة «العقود بانتظار المدينة»: المدينة والعقد المجدَّد معبآن مما اختاره الرافع، ويمكنك تغييرهما.'}{' '}
+                    {pendingLink !== null && <Link to={pendingLink}>متابعة إلى تأكيد العقد</Link>}
+                  </p>
+                )}
+              </div>
+              {/* The uploaded document from the upload's own image route. Only the page shown is
+                  asked for: each picture served is audited. */}
+              {item.document.hasPageImages && (
+              <PagePanel
+                key={item.id}
+                source={source}
+                labels={UPLOAD_LABELS}
+                page={page}
+                onPage={setPage}
+                pageCount={item.document.pageCount}
+                onSessionEnded={onSessionEnded}
+              />
+              )}
+            </div>
           )}
 
           {waits && item.kind === 'version' && lower && (

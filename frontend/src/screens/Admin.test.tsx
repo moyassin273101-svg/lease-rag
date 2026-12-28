@@ -589,54 +589,142 @@ describe('pending confirmation queue', () => {
     expect(screen.getByLabelText('تاريخ النهاية (ميلادي)')).toHaveValue('2026-06-30')
   })
 
-  it('opened from an upload: the contract comes first, with the uploader’s city and the renewed contract (P-23)', async () => {
+  describe('opened from an upload (P-23)', () => {
+    const UPLOAD_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1'
     const OTHER_ID = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d2f'
     const RENEWED_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
-    const fetchMock = stubApi(
-      pendingRoutes({
-        [PENDING]: json({
-          items: [{ ...PENDING_ITEM, id: OTHER_ID, contract_number: 'DOC-0002' }, PENDING_ITEM],
-          next_cursor: null,
-        }),
-        [CONFIRM]: empty(204),
-      }),
-    )
-    open(`/admin/pending?contract=${CONTRACT_ID}&city=${JEDDAH_ID}&renews=${RENEWED_ID}`)
+    const UPLOAD = `GET /api/admin/uploads/${UPLOAD_ID}`
+    const FROM_UPLOAD = `/admin/pending?upload=${UPLOAD_ID}`
+    const upload = (change: Record<string, unknown> = {}) => ({
+      id: UPLOAD_ID,
+      kind: 'renewal',
+      state: 'awaiting_confirmation',
+      reason_code: null,
+      created_at: '2026-12-27T09:00:00Z',
+      uploader: { id: USER_ID, display_name: 'رافع تجريبي' },
+      city: JEDDAH,
+      showroom_suggested: null,
+      target: { contract_id: RENEWED_ID, contract_number: 'SYN-8001', city: JEDDAH },
+      contract_id: CONTRACT_ID,
+      document: { version: 1, page_count: 12, has_page_images: true },
+      current_version: null,
+      decision: null,
+      ...change,
+    })
+    const TWO = json({
+      items: [{ ...PENDING_ITEM, id: OTHER_ID, contract_number: 'DOC-0002' }, PENDING_ITEM],
+      next_cursor: null,
+    })
 
-    const row = rowOf(await screen.findByText('DOC-0001'))
-    expect(screen.getAllByRole('row')[1]).toBe(row)
-    // The uploader's city, not the system's suggestion (Riyadh); both can still be changed.
-    expect(within(row).getByLabelText('المدينة')).toHaveValue(JEDDAH_ID)
-    expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue(RENEWED_ID)
-    expect(within(row).getByRole('note')).toHaveTextContent('المدينة والعقد المجدَّد معبآن مما اختاره الرافع. راجع القيم قبل التأكيد.')
-    // The other contract keeps the system's suggestion and gets no note.
-    const other = rowOf(screen.getByText('DOC-0002'))
-    expect(within(other).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
-    expect(within(other).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
-    expect(within(other).queryByRole('note')).not.toBeInTheDocument()
+    it('a renewal: the contract comes first, with the server’s city, target and the target’s number', async () => {
+      const fetchMock = stubApi(pendingRoutes({ [PENDING]: TWO, [UPLOAD]: json(upload()), [CONFIRM]: empty(204) }))
+      open(FROM_UPLOAD)
 
-    fireEvent.click(within(row).getByRole('button', { name: 'متابعة إلى الشروط' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'تأكيد العقد مع الشروط' }))
-    await screen.findByText(/تم تأكيد العقد/)
-    expect(bodyOf(fetchMock, CONFIRM)).toMatchObject({ city_id: JEDDAH_ID, renews_contract_id: RENEWED_ID })
-  })
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(screen.getAllByRole('row')[1]).toBe(row)
+      // The uploader's city, not the system's suggestion (Riyadh); both can still be changed.
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(JEDDAH_ID)
+      const renews = within(row).getByLabelText(/يجدد عقد رقم/)
+      expect(renews).toHaveValue(RENEWED_ID)
+      // The administrator sees the NUMBER of the contract to renew, not only its ID.
+      expect(renews).toHaveAccessibleDescription(/العقد الذي اختاره الرافع للتجديد: رقم SYN-8001/)
+      expect(within(row).getByRole('note')).toHaveTextContent(
+        'المدينة والعقد المجدَّد معبآن مما اختاره الرافع. راجع القيم قبل التأكيد.',
+      )
+      // The other contract keeps the system's suggestion and gets no note.
+      const other = rowOf(screen.getByText('DOC-0002'))
+      expect(within(other).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(other).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(within(other).queryByRole('note')).not.toBeInTheDocument()
 
-  it('opened from an upload: values that are not IDs, or a city outside the list, fill nothing (P-23)', async () => {
-    stubApi(pendingRoutes())
-    open(`/admin/pending?contract=${CONTRACT_ID}&city=${SYSTEM_ID}&renews=../x`)
+      fireEvent.click(within(row).getByRole('button', { name: 'متابعة إلى الشروط' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+      await screen.findByText(/تم تأكيد العقد/)
+      expect(bodyOf(fetchMock, CONFIRM)).toMatchObject({ city_id: JEDDAH_ID, renews_contract_id: RENEWED_ID })
+      // Decided: the address no longer names the upload, and it was read once.
+      expect(window.location.search).toBe('')
+      expect(calls(fetchMock).filter((call) => call === UPLOAD)).toHaveLength(1)
+    })
 
-    const row = rowOf(await screen.findByText('DOC-0001'))
-    expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
-    expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
-    expect(within(row).getByRole('note')).toHaveTextContent('لم يُعبأ شيء مما اختاره الرافع.')
-  })
+    it('the number leaves when the administrator changes the renewed contract', async () => {
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload()) }))
+      open(FROM_UPLOAD)
 
-  it('opened from an upload: says so when the contract is not among the shown ones (P-23)', async () => {
-    stubApi(pendingRoutes())
-    open('/admin/pending?contract=0f1e2d3c-4b5a-4968-8778-695a4b3c2d2f')
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      const renews = within(row).getByLabelText(/يجدد عقد رقم/)
+      fireEvent.change(renews, { target: { value: OTHER_ID } })
+      expect(within(row).queryByText(/العقد الذي اختاره الرافع للتجديد/)).not.toBeInTheDocument()
+      fireEvent.change(within(row).getByLabelText('المدينة'), { target: { value: RIYADH_ID } })
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+    })
 
-    await screen.findByText('DOC-0001')
-    expect(screen.getByText(/العقد الذي فتحته من الملفات المرفوعة ليس ضمن المعروض هنا: لم يعد بانتظار التأكيد\./)).toBeInTheDocument()
+    it('a new contract fills the city only', async () => {
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload({ kind: 'new', target: null })) }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(JEDDAH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(within(row).getByRole('note')).toHaveTextContent('المدينة معبأة مما اختاره الرافع.')
+    })
+
+    it('a city outside the list of cities is not filled', async () => {
+      const outside = { id: SYSTEM_ID, code: 'OTHER', name: 'Other', name_ar: 'مدينة أخرى' }
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload({ kind: 'new', target: null, city: outside })) }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByRole('note')).toHaveTextContent('لم يُعبأ شيء مما اختاره الرافع.')
+    })
+
+    it.each<[string, Handler, string]>([
+      ['a 404', json({ error: { code: 'not_found', message: 'SECRET-DETAIL' } }, 404), 'الملف المرفوع غير موجود أو لم يعد متاحًا. لم يُعبأ شيء منه.'],
+      ['an upload already decided', json(upload({ state: 'confirmed' })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['a rejected upload', json(upload({ state: 'rejected', reason_code: 'rejected_by_admin' })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['a version', json(upload({ kind: 'version', current_version: 1 })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['an upload not loaded yet', json(upload({ contract_id: null, document: null })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['a 500', json({ error: { code: 'x' } }, 500), 'تعذّرت قراءة الملف المرفوع. لم يُعبأ شيء منه'],
+    ])('%s: a plain message and nothing prefilled', async (_name, handler, text) => {
+      stubApi(pendingRoutes({ [UPLOAD]: handler }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(screen.getByText(text, { exact: false })).toBeInTheDocument()
+      // The system's suggestion, as without an upload; no claim about the uploader.
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(within(row).queryByRole('note')).not.toBeInTheDocument()
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع|SECRET-DETAIL/)
+    })
+
+    it('an address cannot claim what the uploader chose: the old parameters and a bad ID fill nothing', async () => {
+      const fetchMock = stubApi(pendingRoutes())
+      open(`/admin/pending?contract=${CONTRACT_ID}&city=${JEDDAH_ID}&renews=${RENEWED_ID}`)
+
+      let row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع/)
+      cleanup()
+
+      // Not a UUID: no request at all, and the plain message.
+      open('/admin/pending?upload=../x')
+      row = rowOf(await screen.findByText('DOC-0001'))
+      expect(screen.getByText('الملف المرفوع غير موجود أو لم يعد متاحًا. لم يُعبأ شيء منه.')).toBeInTheDocument()
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(calls(fetchMock).some((call) => call.includes('/api/admin/uploads'))).toBe(false)
+    })
+
+    it('says so when the contract of the upload is not among the shown ones', async () => {
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload({ contract_id: OTHER_ID })) }))
+      open(FROM_UPLOAD)
+
+      await screen.findByText('DOC-0001')
+      expect(
+        screen.getByText(/العقد الذي فتحته من الملفات المرفوعة ليس ضمن المعروض هنا: لم يعد بانتظار التأكيد\./),
+      ).toBeInTheDocument()
+    })
   })
 
   it.each([

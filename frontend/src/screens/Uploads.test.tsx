@@ -204,6 +204,80 @@ describe('uploads: sending a file', () => {
     expect(row).toHaveTextContent('SYN-8001')
   })
 
+  describe('a contract that was renewed before, as a target', () => {
+    const RENEWED_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2'
+    const RENEWED = { ...TARGET, id: RENEWED_ID, contract_number: 'SYN-8002', status: 'renewed' }
+    const both = () => ({ [TARGETS]: json({ items: [TARGET, RENEWED], next_cursor: null }) })
+    const search = () => {
+      fireEvent.change(screen.getByLabelText('رقم العقد أو اسم المعرض'), { target: { value: 'SYN-8' } })
+      fireEvent.click(screen.getByRole('button', { name: 'بحث عن العقد' }))
+    }
+
+    it('cannot be chosen for a renewal, and says why', async () => {
+      const fetchMock = stubApi(routes(UPLOADER, both()))
+      open()
+      fireEvent.click(await screen.findByRole('radio', { name: 'تجديد لعقد موجود' }))
+      search()
+
+      const renewed = await screen.findByRole('radio', { name: /SYN-8002/ })
+      expect(renewed).toBeDisabled()
+      expect(renewed).toHaveAccessibleName(/مجدد من قبل/)
+      // A contract with no renewal stays selectable and is not marked.
+      const open_ = screen.getByRole('radio', { name: /SYN-8001/ })
+      expect(open_).toBeEnabled()
+      expect(open_).not.toHaveAccessibleName(/مجدد من قبل/)
+
+      choose(pdf())
+      fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+      expect(await screen.findByText('ابحث عن العقد المستهدف واختره.')).toBeInTheDocument()
+      expect(calls(fetchMock)).not.toContain(POST)
+    })
+
+    it('stays selectable for a new version, unmarked, and is sent', async () => {
+      const fetchMock = stubApi(
+        routes(UPLOADER, { ...both(), [POST]: json(item({ kind: 'version', target_contract_number: 'SYN-8002' }), 202) }),
+      )
+      open()
+      fireEvent.click(await screen.findByRole('radio', { name: 'نسخة جديدة لعقد موجود' }))
+      search()
+
+      const renewed = await screen.findByRole('radio', { name: /SYN-8002/ })
+      expect(renewed).toBeEnabled()
+      expect(renewed).not.toHaveAccessibleName(/مجدد من قبل/)
+      fireEvent.click(renewed)
+      choose(pdf())
+      fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+      await screen.findByText('استُلم الملف وهو في الانتظار. تظهر حالته في القائمة أدناه.')
+      expect(sent(fetchMock).get('contract_id')).toBe(RENEWED_ID)
+      expect(sent(fetchMock).get('kind')).toBe('version')
+    })
+
+    it('switching from a new version to a renewal clears it; another target is kept', async () => {
+      const fetchMock = stubApi(routes(UPLOADER, both()))
+      open()
+      fireEvent.click(await screen.findByRole('radio', { name: 'نسخة جديدة لعقد موجود' }))
+      search()
+      fireEvent.click(await screen.findByRole('radio', { name: /SYN-8002/ }))
+      expect(screen.getByRole('radio', { name: /SYN-8002/ })).toBeChecked()
+
+      fireEvent.click(screen.getByRole('radio', { name: 'تجديد لعقد موجود' }))
+      const renewed = screen.getByRole('radio', { name: /SYN-8002/ })
+      expect(renewed).not.toBeChecked()
+      expect(renewed).toBeDisabled()
+      choose(pdf())
+      fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+      expect(await screen.findByText('ابحث عن العقد المستهدف واختره.')).toBeInTheDocument()
+      expect(calls(fetchMock)).not.toContain(POST)
+
+      // A target that can be renewed survives the same switch, in both directions.
+      fireEvent.click(screen.getByRole('radio', { name: /SYN-8001/ }))
+      fireEvent.click(screen.getByRole('radio', { name: 'نسخة جديدة لعقد موجود' }))
+      expect(screen.getByRole('radio', { name: /SYN-8001/ })).toBeChecked()
+      fireEvent.click(screen.getByRole('radio', { name: 'تجديد لعقد موجود' }))
+      expect(screen.getByRole('radio', { name: /SYN-8001/ })).toBeChecked()
+    })
+  })
+
   it('a target picked before the kind went to a new contract and back is not sent: it must be picked again', async () => {
     const fetchMock = stubApi(
       routes(UPLOADER, {

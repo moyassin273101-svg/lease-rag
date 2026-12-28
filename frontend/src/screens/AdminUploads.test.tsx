@@ -449,31 +449,63 @@ describe('the administrator’s uploads: a version', () => {
 })
 
 describe('the administrator’s uploads: a new contract and a renewal', () => {
-  it('a new contract links to the confirmation with the uploader’s city, and reads no single item', async () => {
-    const fresh = item({ kind: 'new', target: null, contract_id: WAITING_CONTRACT_ID, current_version: null })
+  const fresh = item({ kind: 'new', target: null, contract_id: WAITING_CONTRACT_ID, current_version: null })
+  const renewal = item({ kind: 'renewal', contract_id: WAITING_CONTRACT_ID, current_version: null })
+
+  it('a new contract links to the confirmation by the upload’s ID alone, and reads no single item', async () => {
     const fetchMock = stubApi(routes({ [WAITING]: list([fresh]) }))
     open()
     const panel = await openFirst()
 
+    // Nothing but the upload's ID: the confirmation asks the server for the rest.
     expect(within(panel).getByRole('link', { name: 'متابعة إلى تأكيد العقد' })).toHaveAttribute(
       'href',
-      `/admin/pending?contract=${WAITING_CONTRACT_ID}&city=${RIYADH_ID}`,
+      `/admin/pending?upload=${UPLOAD_ID}`,
     )
     expect(within(panel).queryByRole('button', { name: 'قبول النسخة واعتمادها نسخة حالية' })).not.toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'رفض الملف' })).toBeInTheDocument()
     expect(calls(fetchMock)).not.toContain(ONE)
+  })
+
+  it.each([
+    ['a new contract', fresh],
+    ['a renewal', renewal],
+  ])('%s shows the pages of the uploaded document, one request per page shown', async (_name, shown) => {
+    const fetchMock = stubApi(routes({ [WAITING]: list([shown]) }))
+    open()
+    const panel = await openFirst()
+
+    expect(await within(panel).findByRole('img', { name: 'صورة الصفحة ١ من المستند المرفوع' })).toBeInTheDocument()
+    const pictures = () => calls(fetchMock).filter((call) => call.includes('/pages/'))
+    // Only the page shown, from the upload's own route; the other pages are not asked for.
+    expect(pictures()).toEqual([IMAGE(1)])
+    fireEvent.click(within(panel).getByRole('button', { name: 'الصفحة التالية' }))
+    expect(await within(panel).findByRole('img', { name: 'صورة الصفحة ٢ من المستند المرفوع' })).toBeInTheDocument()
+    expect(pictures()).toEqual([IMAGE(1), IMAGE(2)])
+    expect(calls(fetchMock).some((call) => call.includes('/api/contracts/'))).toBe(false)
+    expect(calls(fetchMock)).not.toContain(ONE)
+  })
+
+  it('a document without page images says so and asks for no picture', async () => {
+    const fetchMock = stubApi(
+      routes({ [WAITING]: list([{ ...fresh, document: { version: 1, page_count: 4, has_page_images: false } }]) }),
+    )
+    open()
+    const panel = await openFirst()
+
+    expect(within(panel).getByText(/صور صفحات المستند المرفوع غير جاهزة بعد، فلا يمكن عرضه هنا الآن/)).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'رفض الملف' })).toBeInTheDocument()
     expect(calls(fetchMock).some((call) => call.includes('/pages/'))).toBe(false)
   })
 
-  it('a renewal links with the renewed contract too, and can be rejected here', async () => {
-    const renewal = item({ kind: 'renewal', contract_id: WAITING_CONTRACT_ID, current_version: null })
+  it('a renewal links by the upload’s ID alone, and can be rejected here', async () => {
     const fetchMock = stubApi(routes({ [WAITING]: sequence(list([renewal]), list([])), [REJECT]: empty(204) }))
     open()
     const panel = await openFirst()
 
     expect(within(panel).getByRole('link', { name: 'متابعة إلى تأكيد العقد' })).toHaveAttribute(
       'href',
-      `/admin/pending?contract=${WAITING_CONTRACT_ID}&city=${RIYADH_ID}&renews=${TARGET_ID}`,
+      `/admin/pending?upload=${UPLOAD_ID}`,
     )
     fireEvent.change(within(panel).getByLabelText('سبب الرفض'), { target: { value: 'wrong_kind' } })
     fireEvent.click(within(panel).getByRole('button', { name: 'رفض الملف' }))
