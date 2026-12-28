@@ -74,6 +74,27 @@ describe('reader contracts list: search (P-23)', () => {
     expect(window.location.search).toBe('')
   })
 
+  it('a further page that arrives after a new search began is dropped', async () => {
+    let late: (response: Response) => void = () => undefined
+    stubApi(
+      routes(READER, {
+        [CONTRACTS]: json({ items: [FIRST], next_cursor: 'c2' }),
+        'GET /api/contracts?limit=20&cursor=c2': () => new Promise<Response>((resolve) => { late = resolve }),
+        [query('النخيل')]: json({ items: [SECOND], next_cursor: null }),
+      }),
+    )
+    open('/contracts')
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    fireEvent.change(screen.getByLabelText('رقم العقد أو اسم المعرض'), { target: { value: 'النخيل' } })
+    fireEvent.click(screen.getByRole('button', { name: 'بحث في القائمة' }))
+    await screen.findByText('SYN-9002')
+    // The page of the older listing arrives now, with a cursor of its own.
+    late(new Response(JSON.stringify({ items: [FIRST], next_cursor: 'c3' }), { status: 200 }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByText('SYN-9001')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'عرض المزيد' })).not.toBeInTheDocument()
+  })
+
   it('an empty search goes back to the whole list, and no match says so', async () => {
     const fetchMock = stubApi(
       routes(READER, {
@@ -223,6 +244,11 @@ describe('users screen: the upload grant (P-23)', () => {
     const both = cell('مسؤول يرفع تجريبي')
     expect(both.getByText('يرفع العقود')).toBeInTheDocument()
     expect(both.getByRole('button', { name: 'سحب صلاحية الرفع من مسؤول يرفع تجريبي' })).toBeInTheDocument()
+    // Taking it away says what stays: the administrator role still uploads.
+    fireEvent.click(both.getByRole('button', { name: 'سحب صلاحية الرفع من مسؤول يرفع تجريبي' }))
+    expect(both.getByText(/سحب منحة الرفع الإضافية من مسؤول يرفع تجريبي؟ يبقى قادرًا على رفع العقود ضمن دور مسؤول النظام\./)).toBeInTheDocument()
+    expect(both.queryByText(/لن يتمكن من الرفع/)).not.toBeInTheDocument()
+    fireEvent.click(both.getByRole('button', { name: 'إلغاء' }))
     // A user without the administrator role keeps «لا» and the grant.
     const reader = cell('قارئ تجريبي')
     expect(reader.getByText('لا')).toBeInTheDocument()

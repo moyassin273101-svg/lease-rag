@@ -129,7 +129,8 @@ export async function fetchUploads(
   if (cursor !== null) {
     query.set('cursor', cursor)
   }
-  let retryAfter: number | null = null
+  // Written by onHeaders: an object, so the compiler does not take the first value for the last.
+  const seen: { retryAfter: number | null } = { retryAfter: null }
   const result = await request(
     `/uploads?${query.toString()}`,
     (body) => {
@@ -142,11 +143,17 @@ export async function fetchUploads(
     {
       ...(signal === undefined ? {} : { signal }),
       onHeaders: (headers) => {
-        retryAfter = parseRetryAfter(headers.get('Retry-After'))
+        seen.retryAfter = parseRetryAfter(headers.get('Retry-After'))
       },
     },
   )
-  return result.kind === 'ok' ? { kind: 'ok', data: { ...result.data, retryAfter } } : result
+  if (result.kind === 'ok') {
+    return { kind: 'ok', data: { ...result.data, retryAfter: seen.retryAfter } }
+  }
+  // A 429 names its pause too: the poll must not come back sooner.
+  return result.kind === 'limited' && seen.retryAfter !== null
+    ? { kind: 'limited', retryAfter: seen.retryAfter }
+    : result
 }
 
 export type UploadField = 'file' | 'kind' | 'city_id' | 'contract_id'

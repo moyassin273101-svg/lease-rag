@@ -147,3 +147,34 @@
 - CI: see the pull request checks. #83 stays a draft.
 - Waiting for the lead: the exact contract of the administrator's upload decision, from the
   backend branch `feat/p23-uploads`. Nothing of it is built.
+
+## Sixth round — ready, the CodeRabbit review (2026-12-28)
+
+- The lead's change of plan: #83 is finished now, without the backend's part 2. Marked ready;
+  CodeRabbit reviewed it once (13 threads: 2 Major, 11 Minor, and one note on a document). All
+  were valid against the code and are fixed in one push; every thread is answered.
+- The upload screen got these fixes of defects and nothing of the new contract (reason codes,
+  `408`, the administrator's decision: the next pull request):
+  - a target picked earlier is cleared when the kind goes to a new contract, so a contract
+    that is no longer shown is never sent (Major);
+  - the abort signal exists before the file is read: a form removed meanwhile sends nothing;
+  - an upload accepted before the first list answer arrived stays in the list;
+  - a poll is dropped while a further page loads; the `Retry-After` of a further page and of
+    a `429` on a poll hold the next poll; a `403` on a further page removes form and list;
+  - with more than 100 uploads shown, a poll follows the cursor (pages of 100) only until an
+    upload that can still move is answered. Those page requests of one poll follow each other
+    without the pause; the largest `Retry-After` of the round holds the next poll.
+- Other fixes: scenario 24 targets a user that exists and expects `403`, then checks as the
+  administrator that nothing changed (Major); a further page of the reader list is dropped
+  after a new search; a further page of the full table is ended when the table is left (a late
+  `401` no longer ends a newer session); a `422` on the first confirmation keeps what was typed
+  while the answer was on its way; taking the upload grant from an administrator says that the
+  administrator role still uploads; the design note on the test stack's limit says what is
+  built.
+- `ApiResult` `limited` may carry `retryAfter` (seconds), set only by `fetchUploads`.
+- Tests: Vitest 432 passed (10 new; three of them checked to fail without their fix). No test
+  for the `422` draft fix (one functional state update). ESLint, tsc clean. Whole Playwright
+  suite on a fresh separate stack (`lease-rag-e2e`, limit 1000): 40 passed, 7 skipped, no
+  `429`; stack removed.
+- Next, after #83 is merged: one new draft pull request for the rest of P-23, against the
+  final contract on `origin/feat/p23-uploads` (read there, not merged).

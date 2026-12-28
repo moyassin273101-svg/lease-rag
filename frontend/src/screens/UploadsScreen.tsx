@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
 import { fetchActiveCities } from '../api/cities'
+import type { ApiResult } from '../api/client'
 import { CONTRACTS_Q_MAX, fetchContracts, type Contract } from '../api/contracts'
 import type { City, Me } from '../api/session'
 import {
@@ -17,6 +18,7 @@ import {
   type UploadItem,
   type UploadKind,
   type UploadOutcome,
+  type UploadsPage,
 } from '../api/uploads'
 import { uploadsIntoAnyCity } from '../auth/permissions'
 import { formatDate, formatNumber } from '../utils/format'
@@ -264,6 +266,11 @@ function TargetPicker({ disabled, target, onTarget, onSessionEnded }: TargetPick
   )
 }
 
+/** Read through a function: the compiler does not know that a signal ends while the code waits. */
+function ended(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
 interface UploadFormProps {
   /** The cities a new contract may be uploaded into, as the server reported them. */
   readonly cities: readonly City[]
@@ -323,14 +330,19 @@ function UploadForm({ cities, onUploaded, onSessionEnded }: UploadFormProps) {
     }
     setBusy(true)
     setProblem(null)
+    // Made before the file is read: a form removed meanwhile sends nothing afterwards.
+    const controller = new AbortController()
+    sending.current = controller
     // Saves a request that would be refused; the server checks the file again.
-    if (!(await beginsAsPdf(file))) {
+    const isPdf = await beginsAsPdf(file)
+    if (sending.current !== controller || ended(controller.signal)) {
+      return
+    }
+    if (!isPdf) {
       setBusy(false)
       setProblem({ text: 'الملف ليس PDF.' })
       return
     }
-    const controller = new AbortController()
-    sending.current = controller
     const outcome = await postUpload(
       shownKind === 'new'
         ? { kind: 'new', file, cityId }
@@ -371,6 +383,11 @@ function UploadForm({ cities, onUploaded, onSessionEnded }: UploadFormProps) {
               checked={shownKind === item}
               onChange={() => {
                 setKind(item)
+                if (item === 'new') {
+                  // The picker leaves the form and its choice with it: a target that is no
+                  // longer shown is never sent when the picker comes back.
+                  setTarget(null)
+                }
                 setProblem(null)
               }}
             />{' '}
@@ -475,6 +492,42 @@ function merged(shown: readonly UploadItem[], fresh: readonly UploadItem[]): Upl
   return [...fresh.filter((item) => !known.has(item.id)), ...shown.map((item) => byId.get(item.id) ?? item)]
 }
 
+/** Uploads asked for in the first request of a poll: every upload shown, up to the server's 100. */
+function pollLimit(shown: readonly UploadItem[]): number {
+  return Math.max(PAGE_SIZE, Math.min(100, shown.length))
+}
+
+/**
+ * One poll: one list request for every upload shown, never one per file. Only when more than
+ * 100 are shown and one of those further down can still move does it follow the cursor, a page
+ * of 100 at a time, until that upload is answered: an upload shown as waiting is never left
+ * without an answer. A page that fails ends the round with what was read.
+ */
+export async function pollShown(shown: readonly UploadItem[], signal: AbortSignal): Promise<ApiResult<UploadsPage>> {
+  const first = await fetchUploads(null, pollLimit(shown), signal)
+  if (first.kind !== 'ok') {
+    return first
+  }
+  const items = [...first.data.items]
+  let cursor = first.data.nextCursor
+  let retryAfter = first.data.retryAfter
+  const unanswered = () => {
+    const answered = new Set(items.map((item) => item.id))
+    return shown.some((item) => isMoving(item) && !answered.has(item.id))
+  }
+  // No more pages than the uploads shown can fill.
+  for (let pages = Math.ceil(shown.length / 100); pages > 0 && cursor !== null && unanswered(); pages -= 1) {
+    const next = await fetchUploads(cursor, 100, signal)
+    if (next.kind !== 'ok') {
+      break
+    }
+    items.push(...next.data.items)
+    cursor = next.data.nextCursor
+    retryAfter = Math.max(retryAfter ?? 0, next.data.retryAfter ?? 0) || null
+  }
+  return { kind: 'ok', data: { items, nextCursor: cursor, retryAfter } }
+}
+
 /**
  * Uploading contracts and the caller's own uploads (P-23, `contract:upload`). The list is polled
  * only while an upload shown is queued or being processed: one list request for all of them,
@@ -532,7 +585,11 @@ export function UploadsScreen({ me, onSessionEnded }: { readonly me: Me; readonl
       switch (result.kind) {
         case 'ok':
           serverPause.current = result.data.retryAfter
-          setItems(result.data.items)
+          // An upload accepted while this answer was on its way is not in it: it stays first.
+          setItems((shown) => {
+            const listed = new Set(result.data.items.map((item) => item.id))
+            return [...shown.filter((item) => !listed.has(item.id)), ...result.data.items]
+          })
           setCursor(result.data.nextCursor)
           setLoad({ state: 'ready' })
           break
@@ -569,15 +626,15 @@ export function UploadsScreen({ me, onSessionEnded }: { readonly me: Me; readonl
   const moving = ready && items.some(isMoving)
 
   useEffect(() => {
-    if (!moving || !visible) {
+    // Not while a further page loads: a poll on its way then would replace the list that page
+    // is added to. It starts again, from the longer list, when the page has arrived.
+    if (!moving || !visible || loadingMore) {
       return
     }
     const controller = new AbortController()
     const pause = Math.max(delay.current, (serverPause.current ?? 0) * 1000)
     const timer = setTimeout(() => {
-      // One request for every upload shown (up to the server's 100): never one per file.
-      const limit = Math.max(PAGE_SIZE, Math.min(100, items.length))
-      void fetchUploads(null, limit, controller.signal).then((result) => {
+      void pollShown(items, controller.signal).then((result) => {
         if (controller.signal.aborted) {
           return
         }
@@ -586,7 +643,7 @@ export function UploadsScreen({ me, onSessionEnded }: { readonly me: Me; readonl
             ? POLL_FIRST_MS
             : Math.min(POLL_MAX_MS, delay.current * 2)
           serverPause.current = result.data.retryAfter
-          if (items.length <= limit) {
+          if (items.length <= pollLimit(items)) {
             setItems(result.data.items)
             setCursor(result.data.nextCursor)
           } else {
@@ -600,8 +657,12 @@ export function UploadsScreen({ me, onSessionEnded }: { readonly me: Me; readonl
           setCursor(null)
           setLoad({ state: 'denied' })
         } else {
-          // A refused or failed poll shows nothing; the next one waits longer.
+          // A refused or failed poll shows nothing; the next one waits longer, and no sooner
+          // than the Retry-After of a 429.
           delay.current = Math.min(POLL_MAX_MS, delay.current * 2)
+          if (result.kind === 'limited' && result.retryAfter !== undefined) {
+            serverPause.current = result.retryAfter
+          }
           setPollRound((count) => count + 1)
         }
       })
@@ -610,7 +671,7 @@ export function UploadsScreen({ me, onSessionEnded }: { readonly me: Me; readonl
       clearTimeout(timer)
       controller.abort()
     }
-  }, [moving, visible, items, pollRound, onSessionEnded])
+  }, [moving, visible, loadingMore, items, pollRound, onSessionEnded])
 
   function uploaded(item: UploadItem) {
     delay.current = POLL_FIRST_MS
@@ -629,6 +690,8 @@ export function UploadsScreen({ me, onSessionEnded }: { readonly me: Me; readonl
     const result = await fetchUploads(cursor, PAGE_SIZE)
     setLoadingMore(false)
     if (result.kind === 'ok') {
+      // Before the items: the poll they start again waits for this answer's pause too.
+      serverPause.current = result.data.retryAfter
       setItems((shown) => {
         const known = new Set(shown.map((item) => item.id))
         return [...shown, ...result.data.items.filter((item) => !known.has(item.id))]
@@ -636,6 +699,11 @@ export function UploadsScreen({ me, onSessionEnded }: { readonly me: Me; readonl
       setCursor(result.data.nextCursor)
     } else if (result.kind === 'unauthorized') {
       onSessionEnded()
+    } else if (result.kind === 'forbidden' || result.kind === 'notFound') {
+      // The grant was taken away: as on the first load and on a poll, no form and no list.
+      setItems([])
+      setCursor(null)
+      setLoad({ state: 'denied' })
     } else {
       setMoreProblem(
         result.kind === 'limited' ? 'حاولت كثيرًا، انتظر قليلًا ثم أعد المحاولة.' : 'تعذّر تحميل المزيد.',

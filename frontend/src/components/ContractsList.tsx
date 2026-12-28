@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
 import { CONTRACTS_Q_MAX, fetchContracts, type Contract } from '../api/contracts'
@@ -48,9 +48,14 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
     setApplied({ q: q === '' ? null : q })
   }
 
+  // Raised by every new listing and when the list is removed: the answer of an older listing,
+  // a further page on its way included, is dropped.
+  const round = useRef(0)
+
   useEffect(() => {
     const controller = new AbortController()
     let active = true
+    round.current += 1
     void fetchContracts(null, controller.signal, applied.q === null ? {} : { q: applied.q }).then((result) => {
       if (!active) {
         return
@@ -67,6 +72,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
     })
     return () => {
       active = false
+      round.current += 1
       controller.abort()
     }
   }, [onSessionEnded, applied])
@@ -75,8 +81,12 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
     if (nextCursor === null) {
       return
     }
+    const mine = round.current
     setState('loading')
     const result = await fetchContracts(nextCursor, undefined, filter)
+    if (mine !== round.current) {
+      return
+    }
     if (result.kind === 'ok') {
       setContracts((shown) => [...shown, ...result.data.items])
       setNextCursor(result.data.nextCursor)

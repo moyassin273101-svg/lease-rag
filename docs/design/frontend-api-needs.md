@@ -498,11 +498,13 @@ checked with stubbed answers only. Notes for the backend and the Architect:
 - **Until backend part 2**: `GET /api/uploads` does not exist, and the upload screen treats
   its `404` like a `403` (no form, no list). The form is therefore not usable on a real API
   before part 2; the end-to-end scenario of the target picker stubs that one answer.
-- **A higher general limit for the test stack** (asked of the lead, 2026-12-28): the e2e
-  suite sends more than 120 requests a minute as the seed administrator, so
-  `rate_limit_api_per_minute` answers `429` in the middle of a scenario. `compose.yaml` passes
-  `LEASE_RATE_LIMIT_SEARCH_PER_MINUTE` only; the same for the general limit, set by the e2e
-  job, would end it. Nothing about production changes.
+- **A higher general limit for the test stack** (done, 2026-12-28): the e2e suite sends more
+  than 120 requests a minute as the seed administrator, so `rate_limit_api_per_minute`
+  answered `429` in the middle of a scenario. `compose.yaml` now passes
+  `LEASE_RATE_LIMIT_API_PER_MINUTE` to the `api` service (default 120, unchanged), and only the
+  e2e job of CI sets it to 1000; a local test stack is started the same way
+  ([frontend/e2e/README.md](../../frontend/e2e/README.md), "P-23"). Nothing about production
+  changes.
 - **Field codes of a `422` on the two terms routes**: `api/client.ts` keeps only the `field`
   of each item of `error.details` (a short lowercase code; `loc`, `type`, the message and any
   input are dropped unread). Each code shows the frontend's own message beside its field:

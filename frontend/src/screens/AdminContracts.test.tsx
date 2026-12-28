@@ -283,6 +283,26 @@ describe('admin contracts table: filters, order and pages', () => {
     expect(screen.getByText('عدد العقود المطابقة: ٢، المعروض منها: ٢')).toBeInTheDocument()
   })
 
+  it('a further page answered 401 after the table was left does not end the session', async () => {
+    let late: (response: Response) => void = () => undefined
+    const fetchMock = stubApi(
+      routes(meWith(['contract:read', 'contract:read_details']), {
+        [LIST]: page([CONFIRMED], 'c2', 2),
+        'GET /api/admin/contracts?limit=20&cursor=c2': () => new Promise<Response>((resolve) => { late = resolve }),
+        'GET /api/contracts?limit=20': json({ items: [], next_cursor: null }),
+      }),
+    )
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'التنقل الرئيسي' })).getByRole('link', { name: 'العقود' }))
+    await screen.findByText('لا توجد عقود متاحة لك.')
+    late(new Response(null, { status: 401 }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Still signed in: the login screen would have asked for the development users.
+    expect(screen.getByText('لا توجد عقود متاحة لك.')).toBeInTheDocument()
+    expect(calls(fetchMock).some((call) => call.includes('/auth/'))).toBe(false)
+  })
+
   it('a 422 says the filters were refused and repeats nothing typed', async () => {
     const Q = `GET /api/admin/contracts?${new URLSearchParams({ limit: '20', q: 'نص مرفوض' }).toString()}`
     stubApi(

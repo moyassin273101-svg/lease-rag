@@ -4,8 +4,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
-import { parseRetryAfter, parseUpload } from '../api/uploads'
+import { parseRetryAfter, parseUpload, type UploadItem } from '../api/uploads'
 import { calls, json, jsonResponse, stubApi, urlOf, type Handler, type Routes } from '../test/stubApi'
+import { pollShown } from './UploadsScreen'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -203,6 +204,63 @@ describe('uploads: sending a file', () => {
     expect(row).toHaveTextContent('SYN-8001')
   })
 
+  it('a target picked before the kind went to a new contract and back is not sent: it must be picked again', async () => {
+    const fetchMock = stubApi(
+      routes(UPLOADER, {
+        [TARGETS]: json({ items: [TARGET], next_cursor: null }),
+        [POST]: json(item({ kind: 'renewal', target_contract_number: 'SYN-8001' }), 202),
+      }),
+    )
+    open()
+    fireEvent.click(await screen.findByRole('radio', { name: 'نسخة جديدة لعقد موجود' }))
+    fireEvent.change(screen.getByLabelText('رقم العقد أو اسم المعرض'), { target: { value: 'SYN-8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'بحث عن العقد' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /SYN-8001/ }))
+    // The picker leaves the form with its results, then comes back empty.
+    fireEvent.click(screen.getByRole('radio', { name: 'عقد جديد' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'تجديد لعقد موجود' }))
+    expect(screen.queryByRole('radio', { name: /SYN-8001/ })).not.toBeInTheDocument()
+    choose(pdf())
+    fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('ابحث عن العقد المستهدف واختره.')
+    expect(calls(fetchMock)).not.toContain(POST)
+  })
+
+  it('a form removed while the file is read sends nothing afterwards', async () => {
+    const fetchMock = stubApi(routes(UPLOADER, { [POST]: json(item(), 202) }))
+    open()
+    fireEvent.change(await screen.findByLabelText('المدينة'), { target: { value: RIYADH_ID } })
+    choose(pdf())
+    fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+    cleanup()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(calls(fetchMock)).not.toContain(POST)
+  })
+
+  it('an upload accepted before the first list arrived stays when that older answer comes', async () => {
+    let answer: (response: Response) => void = () => undefined
+    stubApi(
+      routes(UPLOADER, {
+        [LIST]: () => new Promise<Response>((resolve) => { answer = resolve }),
+        [POST]: json(item(), 202),
+      }),
+    )
+    open()
+    fireEvent.change(await screen.findByLabelText('المدينة'), { target: { value: RIYADH_ID } })
+    choose(pdf())
+    fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+    await screen.findByText(/استُلم الملف وهو في الانتظار/)
+    // The list answer was made before the upload: it does not know it.
+    await act(async () => {
+      answer(jsonResponse({ items: [], next_cursor: null }))
+      await Promise.resolve()
+    })
+    const table = await screen.findByRole('table', { name: 'ملفاتي المرفوعة' })
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('في الانتظار')
+    expect(screen.queryByText('لم ترفع أي ملف بعد.')).not.toBeInTheDocument()
+  })
+
   it('Enter in the target search searches and does not send the upload form', async () => {
     const fetchMock = stubApi(routes(UPLOADER, { [TARGETS]: json({ items: [], next_cursor: null }) }))
     open()
@@ -374,6 +432,20 @@ describe('uploads: the list', () => {
     expect(screen.queryByRole('button', { name: 'عرض المزيد' })).not.toBeInTheDocument()
   })
 
+  it('a 403 on a further page (the grant was taken away) removes the uploads and the form', async () => {
+    stubApi(
+      routes(UPLOADER, {
+        [LIST]: list([item({ state: 'confirmed' })], 'c2'),
+        'GET /api/uploads?limit=20&cursor=c2': json({ error: { code: 'forbidden' } }, 403),
+      }),
+    )
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('لا تملك صلاحية رفع العقود.')
+    expect(screen.queryByRole('table', { name: 'ملفاتي المرفوعة' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'رفع عقد' })).not.toBeInTheDocument()
+  })
+
   it('a malformed item makes the list an error', async () => {
     stubApi(routes(UPLOADER, { [LIST]: list([item({ city: null })]) }))
     open()
@@ -496,6 +568,118 @@ describe('uploads: polling', () => {
     expect(polls(fetchMock)).toBe(2)
     await advance(2000)
     expect(polls(fetchMock)).toBe(3)
+  })
+
+  it('a 429 on a poll shows nothing, and the next poll waits for its Retry-After', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let served = 0
+    const fetchMock = stubApi(
+      routes(UPLOADER, {
+        [LIST]: () => {
+          served += 1
+          return served === 2
+            ? new Response(null, { status: 429, headers: { 'Retry-After': '20' } })
+            : jsonResponse({ items: [item()], next_cursor: null })
+        },
+      }),
+    )
+    open()
+    await screen.findByText('في الانتظار')
+    await advance(2500)
+    expect(polls(fetchMock)).toBe(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // Its own pause would be 4 s now: the server asked for 20.
+    await advance(15000)
+    expect(polls(fetchMock)).toBe(2)
+    await advance(5500)
+    expect(polls(fetchMock)).toBe(3)
+  })
+
+  it('the Retry-After of a further page holds the next poll too', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const SECOND = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2'
+    const fetchMock = stubApi(
+      routes(UPLOADER, {
+        [LIST]: list([item()], 'c2'),
+        'GET /api/uploads?limit=20&cursor=c2': list([item({ id: SECOND, state: 'confirmed' })], null, '30'),
+      }),
+    )
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
+    await screen.findByText('مؤكد')
+    await advance(10000)
+    expect(polls(fetchMock)).toBe(1)
+    await advance(20500)
+    expect(polls(fetchMock)).toBe(2)
+  })
+
+  it('a poll on its way when a further page is asked for is dropped: it cannot replace the list', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const SECOND = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2'
+    let served = 0
+    let poll: (response: Response) => void = () => undefined
+    let more: (response: Response) => void = () => undefined
+    stubApi(
+      routes(UPLOADER, {
+        [LIST]: () => {
+          served += 1
+          return served === 1
+            ? jsonResponse({ items: [item()], next_cursor: 'c2' })
+            : new Promise<Response>((resolve) => { poll = resolve })
+        },
+        'GET /api/uploads?limit=20&cursor=c2': () => new Promise<Response>((resolve) => { more = resolve }),
+      }),
+    )
+    open()
+    await screen.findByText('في الانتظار')
+    await advance(2100)
+    expect(served).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: 'عرض المزيد' }))
+    await act(async () => {
+      // The older poll answers first, with a list that has neither upload.
+      poll(jsonResponse({ items: [], next_cursor: null }))
+      await Promise.resolve()
+      more(jsonResponse({ items: [item({ id: SECOND, state: 'confirmed' })], next_cursor: null }))
+      await Promise.resolve()
+    })
+    await screen.findByText('مؤكد')
+    expect(screen.getByText('في الانتظار')).toBeInTheDocument()
+  })
+
+  it('with more than 100 uploads shown, a poll follows the cursor only as far as an upload that can still move', async () => {
+    const shown = (moving: number | null): UploadItem[] =>
+      Array.from({ length: 150 }, (_, index) => {
+        const parsed = parseUpload(
+          item({
+            id: `cccccccc-cccc-4ccc-8ccc-${String(index).padStart(12, '0')}`,
+            state: index === moving ? 'queued' : 'confirmed',
+          }),
+        )
+        if (parsed === null) {
+          throw new Error('the synthetic upload did not parse')
+        }
+        return parsed
+      })
+    const raw = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, index) =>
+        item({ id: `cccccccc-cccc-4ccc-8ccc-${String(from + index).padStart(12, '0')}`, state: 'confirmed' }),
+      )
+    const FIRST = 'GET /api/uploads?limit=100'
+    const REST = 'GET /api/uploads?limit=100&cursor=c100'
+    const fetchMock = stubApi({ [FIRST]: list(raw(0, 100), 'c100', '5'), [REST]: list(raw(100, 150), null, '30') })
+
+    // The moving upload is number 120: the second page is read, and it is answered.
+    const far = await pollShown(shown(120), new AbortController().signal)
+    expect(calls(fetchMock)).toEqual([FIRST, REST])
+    expect(far.kind === 'ok' && far.data.items.length).toBe(150)
+    expect(far.kind === 'ok' && far.data.items[120]?.state).toBe('confirmed')
+    expect(far.kind === 'ok' && far.data.retryAfter).toBe(30)
+
+    // The moving upload is among the first 100: one request, as before.
+    fetchMock.mockClear()
+    const near = await pollShown(shown(3), new AbortController().signal)
+    expect(calls(fetchMock)).toEqual([FIRST])
+    expect(near.kind === 'ok' && near.data.items.length).toBe(100)
   })
 
   it('a 403 while polling (the grant was taken away) removes the uploads and the form', async () => {

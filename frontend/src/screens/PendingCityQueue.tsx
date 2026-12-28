@@ -233,7 +233,8 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
         }
       }
       const placed = Object.keys(refused.errors).length + Object.keys(row).length > 0
-      setStep({ ...step, errors: refused.errors })
+      // Only the errors: what the user typed while the answer was on its way stays.
+      setStep((current) => (current === null ? current : { ...current, errors: refused.errors }))
       setRowProblems(row)
       setProblem(placed && !unplaced ? REFUSED_FIELDS : INVALID_TEXT)
       return

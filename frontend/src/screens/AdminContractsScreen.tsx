@@ -255,8 +255,10 @@ export function AdminContractsScreen({
   const [load, setLoad] = useState<Load>({ state: 'loading' })
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreProblem, setMoreProblem] = useState<string | null>(null)
-  // Raised by every new listing: an answer of an older one (a page on its way) is dropped.
+  // Raised by every new listing and when the table is removed: an answer of an older one (a
+  // page on its way) is dropped, and its request is ended.
   const round = useRef(0)
+  const more = useRef<AbortController | null>(null)
 
   useEffect(() => {
     if (!canListCities) {
@@ -315,6 +317,8 @@ export function AdminContractsScreen({
     })
     return () => {
       controller.abort()
+      round.current += 1
+      more.current?.abort()
     }
   }, [query, onSessionEnded])
 
@@ -336,7 +340,9 @@ export function AdminContractsScreen({
     const mine = round.current
     setLoadingMore(true)
     setMoreProblem(null)
-    const result = await fetchAdminContracts(query, cursor)
+    const controller = new AbortController()
+    more.current = controller
+    const result = await fetchAdminContracts(query, cursor, controller.signal)
     if (mine !== round.current) {
       return
     }

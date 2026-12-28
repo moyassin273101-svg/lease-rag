@@ -346,15 +346,34 @@ test('23. an administrator is not shown as unable to upload', async ({ page }) =
   await expect(row.getByRole('button', { name: /صلاحية الرفع/ })).toHaveCount(0)
 })
 
-test('24. a city user cannot give the right to upload through the API', async ({ page }) => {
-  // The page offers that user no control; the server is the gate.
+/** The users as the administrator sees them, read in the administrator's own browser context. */
+async function usersAsAdmin(browser: Browser): Promise<{ id: string; can_upload: boolean; roles: string[] }[]> {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await signIn(page, userFrom('E2E_ADMIN'))
+  const response = await page.request.get('/api/admin/users')
+  expect(response.status()).toBe(200)
+  const listed = (await response.json()) as { items: { id: string; can_upload: boolean; roles: string[] }[] }
+  await context.close()
+  return listed.items
+}
+
+test('24. a city user cannot give the right to upload through the API', async ({ page, browser }) => {
+  // The page offers that user no control; the server is the gate. The target is a user that
+  // exists and cannot upload: a refusal for an unknown ID would say nothing about the permission.
+  const target = (await usersAsAdmin(browser)).find((item) => !item.can_upload && !item.roles.includes('administrator'))
+  test.skip(target === undefined, 'no user without the right to upload on this stack')
+  const id = target?.id ?? ''
+
   await signIn(page, userFrom('E2E_USER_A'))
   const origin = new URL(page.url()).origin
-  const unknown = crypto.randomUUID()
-  const asCityUser = await page.request.patch(`/api/admin/users/${unknown}`, {
+  const asCityUser = await page.request.patch(`/api/admin/users/${id}`, {
     data: { can_upload: true },
     headers: { Origin: origin },
   })
-  expect([403, 404]).toContain(asCityUser.status())
+  expect(asCityUser.status()).toBe(403)
   expect((await me(page)).permissions).not.toContain('contract:upload')
+  // Nothing changed for the target either.
+  const after = (await usersAsAdmin(browser)).find((item) => item.id === id)
+  expect(after?.can_upload).toBe(false)
 })

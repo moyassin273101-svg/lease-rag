@@ -7,7 +7,8 @@ import { API_BASE } from './health'
 export type ApiResult<T> =
   | { kind: 'ok'; data: T }
   | { kind: 'unauthorized' }
-  | { kind: 'limited' }
+  /** 429. `retryAfter`: whole seconds, only where the caller reads the header (a polled list). */
+  | { kind: 'limited'; retryAfter?: number }
   /** 403: the server refused the action (no permission, or a change to oneself). */
   | { kind: 'forbidden' }
   | { kind: 'notFound'; requestId?: string }
@@ -110,7 +111,7 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
   body?: unknown
   signal?: AbortSignal
-  /** Called with the headers of a successful answer (for `Retry-After` on a polled list). */
+  /** Called with the headers of a successful answer and of a 429 (for `Retry-After` on a polled list). */
   onHeaders?: (headers: Headers) => void
 }
 
@@ -156,6 +157,7 @@ async function answerOf<T>(
     return { kind: 'unauthorized' }
   }
   if (response.status === 429) {
+    options.onHeaders?.(response.headers)
     return { kind: 'limited' }
   }
   if (response.status === 403) {

@@ -183,6 +183,8 @@ function UserRow({
   const [mode, setMode] = useState<'idle' | 'confirm-off' | 'confirm-no-upload' | 'cities' | 'password'>('idle')
   // Shown instead of «لا», and no grant is offered: the role already carries the upload.
   const uploadsByRole = user.canUpload === false && user.roles.includes(ADMINISTRATOR_ROLE)
+  // The grant on top of the administrator role: taking it away leaves the role's own right.
+  const keepsUploadByRole = user.canUpload === true && user.roles.includes(ADMINISTRATOR_ROLE)
   const [loginName, setLoginName] = useState('')
   const [chosen, setChosen] = useState<readonly string[]>(user.cities.map((city) => city.id))
   const [busy, setBusy] = useState(false)
@@ -385,9 +387,20 @@ function UserRow({
         )}
         {mode === 'confirm-no-upload' && (
           <ConfirmStep
-            question={`سحب صلاحية رفع العقود من ${user.displayName}؟ لن يتمكن من الرفع ولا من رؤية حالة ملفاته المرفوعة.`}
+            question={
+              keepsUploadByRole
+                ? `سحب منحة الرفع الإضافية من ${user.displayName}؟ يبقى قادرًا على رفع العقود ضمن دور مسؤول النظام.`
+                : `سحب صلاحية رفع العقود من ${user.displayName}؟ لن يتمكن من الرفع ولا من رؤية حالة ملفاته المرفوعة.`
+            }
             confirmLabel="تأكيد السحب"
-            onConfirm={() => void change({ canUpload: false }, `سُحبت صلاحية رفع العقود من ${user.displayName}.`)}
+            onConfirm={() =>
+              void change(
+                { canUpload: false },
+                keepsUploadByRole
+                  ? `سُحبت منحة الرفع الإضافية من ${user.displayName}. يبقى الرفع متاحًا له ضمن دور مسؤول النظام.`
+                  : `سُحبت صلاحية رفع العقود من ${user.displayName}.`,
+              )
+            }
             onCancel={() => {
               setMode('idle')
             }}
