@@ -431,8 +431,8 @@ the user that has it. A file whose upload an administrator rejected may be uploa
 anyone.
 
 Two more refusals of `POST /api/uploads`: `429` `upload_limit` also when too many uploads
-are being received at once (4 in all, 2 a user) or the server is short of disk space (then
-`Retry-After: 3600`); `408`, `error.code` `upload_timeout`, when the file did not arrive
+are being received at once (4 in all, 2 a user; `Retry-After: 5`) or the server is short of
+disk space (`Retry-After: 3600`); every other limit answers `Retry-After: 60`. `408`, `error.code` `upload_timeout`, when the file did not arrive
 within 60 seconds (nothing stored; the user may try again).
 
 #### `GET /api/uploads` and `GET /api/uploads/{id}`
@@ -443,7 +443,8 @@ someone else, an unknown ID and a malformed ID alike.
 
 List: `limit` (1 to 100, default 20) and `cursor`; newest first. Response
 `{"items": [...], "next_cursor": text or null}`, with the header `Retry-After: <seconds>` on
-every list response: the pause before the next poll. Follow it when it is longer than the
+every list response: the pause before the next poll (5 while an item of the page is `queued`
+or `processing`, else 30). Follow it when it is longer than the
 frontend's own backoff (2 s, 4 s, 8 s … 30 s; poll only while an item shown is `queued` or
 `processing`, never per file).
 

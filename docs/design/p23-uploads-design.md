@@ -245,12 +245,14 @@ name, no city). It compares that list with the quarantine directory.
 | a limit of the scanner was passed (size, recursion, files in an archive) | `rejected`, `damaged` | deleted | `upload.scan`, `rejected`, `scan_limit` |
 | an error, a timeout, a broken connection, a reload in progress | unchanged; tried again on a later pass | stays | none until it is final |
 
-5. A clean file is copied into the store as `<upload_id>.pdf` through a temporary name and a
+5. A clean file is copied into the store as `<sha256>.pdf` (the name the loader reads; see
+   section 11) through a temporary name and a
    rename, then `ingest.store_upload` decides the duplicate rule of 2.4, marks the upload
    `stored` and creates its one job in the same transaction, then the quarantine copy is
    deleted. A crash between any two of these steps is repaired by the next pass: the copy is
    repeated (same name, same bytes), a row that is already `stored` only has its quarantine
-   file removed, a row rejected as `duplicate` has its store copy removed.
+   file removed. A row rejected as `duplicate` keeps the store copy: under that name it is
+   the file of the document that already exists (section 11).
 
 The uploader is told `malware` and nothing else: not the signature's name, not the engine.
 
@@ -605,3 +607,24 @@ Choices made while writing the corrections in, for the Architect to see:
   rejection the same bytes make a second contract, and the contract number is unique.
 - **`readings` and `confirmed` are in the single item only**, and reading it is audited.
 
+
+## 11. As built (2026-12-28): where the code differs from the text above
+
+The four corrections of section 10 are built as written. These points were settled while
+building; where they differ from an earlier section, this section counts.
+
+| Point | Built |
+|---|---|
+| Name in the store (3.2 step 5) | `<sha256>.pdf`, not `<upload_id>.pdf`: the loader reads `store/<sha256>.pdf`, as for every document. Two uploads of the same bytes are the same file |
+| Store copy of a duplicate (3.2 step 5) | Never deleted by the mover. With the name above, the copy of a duplicate IS the file of the existing document; removing it would break that document |
+| Schema of the functions the API calls (2.2, 5) | `authz`, not `ingest`: `authz.upload_admission`, `authz.submit_upload`, `authz.list_uploads`, `authz.get_upload`, `authz.list_upload_decisions`, `authz.get_upload_decision`, `authz.accept_upload`, `authz.reject_upload`, `authz.renewed_contracts`. The schema `ingest` holds only what the mover calls: `ingest.received_uploads`, `ingest.store_upload`, `ingest.reject_upload` |
+| The two transactions of 2.2 | Each is a short transaction of its own that resolves the session and checks the permission again (`Detached.transaction()`); the rate limit is counted once, by the first. No pool connection is held while the body is read (test with a slow body: 0 connections in use) |
+| A document whose processing failed for the file itself | Its upload reads `rejected` at once (the state is derived). The document is marked rejected (`rejected_at`, `rejected_by` NULL: the system) when the same bytes arrive again, inside `ingest.store_upload`, so the 7 days of 2.4 run from the failure and the new upload is not blocked afterwards |
+| A limit of the scanner (3.2) | Upload `rejected`, reason `damaged`; the audit row carries `scanner_code: scan_limit` |
+| `Retry-After` of `POST /api/uploads` (4.3) | 3600 for disk space; 5 when too many bodies are being received; 60 for every other limit (the body never says which) |
+| `Retry-After` of `GET /api/uploads` | 5 while an item of the page is `queued` or `processing`, else 30 |
+| Job of an upload | Kind `upload`; one open job per document (index on `document_id`), which replaces the index on the content hash |
+| clamd in compose (3.1) | Service `clamd`, image `clamav/clamav:1.5.5_base` pinned by digest, started by its own profile `scan` after `clamav-update` filled the signature volume. Its entrypoint is `clamd` itself with `docker/clamav/clamd.conf`, not the image's init script (which starts `freshclam` and changes owners as root). **Not pulled and not run yet**: the EICAR test, the memory measurements and the CI start of 3.5 are still to do |
+
+Still open from section 8: the second half of step 4 (the real clamd container), step 5 (the
+end-to-end run on the compose stack and the restore case of 2.5) and step 6.

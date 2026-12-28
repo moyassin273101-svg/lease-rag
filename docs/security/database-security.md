@@ -244,6 +244,39 @@ Plan and details: [docs/design/phase5b-plan.md](../design/phase5b-plan.md).
 Not verified, because no such environment exists: anything outside the local development
 database.
 
+## Implementation status (P-23 uploads)
+
+Built for the **local development database** and **synthetic contracts** only. Design:
+[docs/design/p23-uploads-design.md](../design/p23-uploads-design.md) (section 11: as built).
+
+- **Migration `0037_uploads.destructive.sql`.** Three drops, each replaced in the same
+  transaction: the unique constraint on `contract_documents.content_sha256` (now a unique
+  index over documents that are not rejected); the open-job index on the content hash (now one
+  open job per document); the check on the job kind (re-added with `upload`).
+- **`app.uploads`**: RLS `ENABLE` and `FORCE`. The runtime role reads its own rows only; it
+  has no `INSERT`, `UPDATE` or `DELETE`. Rows are written by `authz.submit_upload` (as the
+  user, after the checks) and changed by the mover's functions and the administrator's
+  decision. Foreign keys and the policy column are indexed.
+- **Document marks.** `awaiting_decision`, `rejected_at`, `rejected_by` and `is_current`
+  exclude each other by check constraints. The loader never makes a waiting or rejected version
+  current, also not after a reprocess. `authz.request_reprocess` takes the highest version that
+  was not rejected; `authz.request_page_image_backfill` takes current documents only.
+- **The mover login** `lease_mover` (group `lease_mover_x`): three functions, no table. The
+  functions run as `lease_ingest_definer` under policies gated by membership of
+  `lease_mover_x`, and audit themselves (`upload.scan`, `upload.store`).
+- **The decision** (`authz.accept_upload`, `authz.reject_upload`): permission
+  `contract:assign_city`, the same `404` for unknown and unreadable, audited
+  (`upload.accept`, `upload.reject`). An administrator may decide their own upload.
+- **Counts after 0037:** 132 policies; 104 functions in the catalog test of the `authz` and
+  `ingest` schemas (17 new: 13 in `authz`, 4 in `ingest`).
+- **Scan.** The mover moves nothing without a scanner that answers with signatures at most
+  7 days old. `LEASE_UPLOAD_SCAN=off` is refused outside development and marks every audit row
+  `skipped`. **Not verified:** the real clamd container. Its image is pinned in `compose.yaml`
+  and was not pulled; only a fake clamd socket was tested. F-140 stays open.
+
+Not verified, because no such environment exists: anything outside the local development
+database.
+
 ## 1. Data classification
 
 Everything derived from a contract carries the classification of the contract.
@@ -348,6 +381,8 @@ Privileges are held by `NOLOGIN` group roles. Login roles are members and hold n
 | `lease_ingest` | `LOGIN` | **Built (P-13)**, development only. Loader: ingestion Stage B ("load") only, outside the API process | Member of `lease_ingest_rw`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Holds **no Graph credential** and has **no internet egress** (decided P-09, D-26). Stage A (steps A0 validate, A1 parse/render, A2 OCR) runs in separate sandboxes and holds **no** database credentials ([ADR-0004](../adr/0004-mixed-pdfs-sandboxed-stage-a.md), architecture §4). Stage B fails a job with status `integrity_mismatch` and loads nothing if the A0 page count differs from the pages produced by A1/A2. Acts as the service principal (below); what it may touch is decided by the job it has claimed, not by a city (§5.4). Credentials exist only in the Stage B worker |
 | `lease_bootstrap_x` | Group, `NOLOGIN` | **Built (P-13).** First-administrator privilege set | `EXECUTE` on the three `authz.bootstrap_*` functions only; no table privilege |
 | `lease_bootstrap` | `LOGIN` | **Built (P-13).** One-time bootstrap tool | Member of `lease_bootstrap_x`. Password set only for a bootstrap session, then removed (procedure above) |
+| `lease_mover_x` | Group, `NOLOGIN` | **Built (P-23).** Mover privilege set | `EXECUTE` on `ingest.received_uploads()`, `ingest.store_upload(...)`, `ingest.reject_upload(...)` and `USAGE` on schema `ingest`; no table privilege, no other function |
+| `lease_mover` | `LOGIN` | **Built (P-23).** The mover: takes uploads from the quarantine to the scanner and the store | Member of `lease_mover_x`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Learns of an upload only its ID, hash, size and time: no uploader, no file name, no city |
 | `lease_fetch_x` | Group, `NOLOGIN` | **Proposed.** Fetcher privilege set (decided P-09, D-26) | `EXECUTE` on `ingest.enqueue_document(...)` and nothing else: no `SELECT`, `INSERT`, `UPDATE`, or `DELETE` on any table, no other function |
 | `lease_fetch` | `LOGIN` | **Proposed.** Fetcher: the folder-sync process that talks to Microsoft Graph | Member of `lease_fetch_x`. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION`. Owns nothing. Holds the Graph certificate; network egress only to Microsoft Graph endpoints and the database. Cannot read contract data: a compromise of the fetcher exposes no stored contract |
 
