@@ -84,3 +84,37 @@
 - Waiting for the lead: backend PR 2 merged, then upload and its status list against the
   real API, the reason text for a page picture that is too large, mark #83 ready, and ask for
   the CodeRabbit review once.
+
+## Fourth round — the e2e job failed on CI (2026-12-28)
+
+- CI run 52117080983 on `d35f087`: scenarios 19 and 22 of `e2e/p23.spec.ts` failed. Two
+  different causes.
+- **Scenario 22** (a race in the test, fixed): the options of the city list were read with
+  `allInnerTexts`, which does not wait; the route had not rendered yet and the list was empty.
+  Same message locally at 8x CPU throttling, 3 of 3; it passed on a rerun of the same commit
+  on CI. It now waits for the number of options the session reports. Scenario 21 waits for the
+  rows of the answer before it reads their cities.
+- **Scenario 19** (the general limit of the API, NOT fixed here): the administrator of the
+  seed reaches `rate_limit_api_per_minute` (120 requests per user in a fixed window of 60
+  seconds, `src/lease_rag/api/deps.py`) while the suite runs, and the table's request is
+  answered `429`. Evidence: the request log the spec now prints on a failure (CI run
+  52240713101: `/api/admin/contracts [limit,city_id] 429 length=116`); the same on the
+  separate stack, where 118 requests of `/api/me` in a row bring the `429` with `Retry-After`.
+  The run passed locally before only because that machine was slower, so the window had
+  turned over. The compose file passes no variable for this limit, so the test stack cannot
+  raise it without a change to `compose.yaml` and the e2e job: the lead's scope.
+- **A defect of the application behind the 30 seconds** (fixed): `api/client.ts` returned on a
+  `401`, `403` or `429` without reading or ending the body, and the browser then kept the
+  request open; Playwright waited for a body that never ended. `release()` now ends every
+  answer whose body was not read (the generic call, page pictures, the upload). Unit test
+  `src/api/client.test.ts` fails without the change. With it the scenario fails in 4 seconds
+  with «/api/admin/contracts answered: expected 200, received 429».
+- The spec checks the status before it reads a body, and on a failure prints what the page
+  asked and how each request ended (paths, statuses, names of parameters; no values, no
+  bodies), because CI keeps no trace.
+- No timeout raised, no retry added, no test skipped. The e2e job stays red on scenario 19
+  (and on whatever the administrator does next in the same window) until the limit of the
+  test stack is raised.
+- #86 was still open when this was written; the update from main and the full rerun wait for
+  it. The upload contract will change (reason code `upload_again`, an administrator's screen
+  to accept, correct or reject an upload): nothing built, waiting for the exact contract.

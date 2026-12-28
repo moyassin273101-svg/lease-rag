@@ -96,6 +96,16 @@ function errorOf(requestId: string | undefined): { kind: 'error'; requestId?: st
   return requestId === undefined ? { kind: 'error' } : { kind: 'error', requestId }
 }
 
+/**
+ * Ends an answer whose body was not read. Without it the browser keeps the request open, and its
+ * connection with it, long after the screen has shown its message (a 429, a 403, a 401).
+ */
+export function release(response: Response): void {
+  if (!response.bodyUsed) {
+    void response.body?.cancel().catch(() => undefined)
+  }
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
   body?: unknown
@@ -127,47 +137,59 @@ export async function request<T>(
 
   try {
     const response = await fetch(`${API_BASE}${path}`, init)
-    if (response.status === 401) {
-      return { kind: 'unauthorized' }
+    try {
+      return await answerOf(response, parse, options)
+    } finally {
+      release(response)
     }
-    if (response.status === 429) {
-      return { kind: 'limited' }
-    }
-    if (response.status === 403) {
-      return { kind: 'forbidden' }
-    }
-    if (response.status === 409) {
-      return await conflictOf(response)
-    }
-    if (response.status === 404) {
-      const requestId = await requestIdOf(response)
-      return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
-    }
-    if (response.status === 422) {
-      return await invalidOf(response)
-    }
-    if (!response.ok) {
-      return errorOf(await requestIdOf(response))
-    }
-    let body: unknown = null
-    if (response.status !== 204) {
-      try {
-        // An empty success body is `null` for the parser (a 200 with only a cookie, for example).
-        const text = await response.text()
-        body = text.trim() === '' ? null : JSON.parse(text)
-      } catch {
-        // A body that is not JSON: an error, but keep the server's request ID for support.
-        return errorOf(await requestIdOf(response))
-      }
-    }
-    const data = parse(body)
-    if (data !== null) {
-      options.onHeaders?.(response.headers)
-    }
-    return data === null ? errorOf(await requestIdOf(response)) : { kind: 'ok', data }
   } catch {
     return { kind: 'error' }
   }
+}
+
+async function answerOf<T>(
+  response: Response,
+  parse: Parser<T>,
+  options: RequestOptions,
+): Promise<ApiResult<T>> {
+  if (response.status === 401) {
+    return { kind: 'unauthorized' }
+  }
+  if (response.status === 429) {
+    return { kind: 'limited' }
+  }
+  if (response.status === 403) {
+    return { kind: 'forbidden' }
+  }
+  if (response.status === 409) {
+    return await conflictOf(response)
+  }
+  if (response.status === 404) {
+    const requestId = await requestIdOf(response)
+    return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
+  }
+  if (response.status === 422) {
+    return await invalidOf(response)
+  }
+  if (!response.ok) {
+    return errorOf(await requestIdOf(response))
+  }
+  let body: unknown = null
+  if (response.status !== 204) {
+    try {
+      // An empty success body is `null` for the parser (a 200 with only a cookie, for example).
+      const text = await response.text()
+      body = text.trim() === '' ? null : JSON.parse(text)
+    } catch {
+      // A body that is not JSON: an error, but keep the server's request ID for support.
+      return errorOf(await requestIdOf(response))
+    }
+  }
+  const data = parse(body)
+  if (data !== null) {
+    options.onHeaders?.(response.headers)
+  }
+  return data === null ? errorOf(await requestIdOf(response)) : { kind: 'ok', data }
 }
 
 /**
@@ -186,23 +208,27 @@ export async function requestImage(path: string, signal?: AbortSignal): Promise<
   }
   try {
     const response = await fetch(`${API_BASE}${path}`, init)
-    if (response.status === 401) {
-      return { kind: 'unauthorized' }
+    try {
+      if (response.status === 401) {
+        return { kind: 'unauthorized' }
+      }
+      if (response.status === 429) {
+        return { kind: 'limited' }
+      }
+      if (response.status === 403) {
+        return { kind: 'forbidden' }
+      }
+      if (response.status === 404) {
+        const requestId = await requestIdOf(response)
+        return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
+      }
+      if (!response.ok || response.headers.get('Content-Type')?.split(';')[0]?.trim() !== 'image/png') {
+        return errorOf(await requestIdOf(response))
+      }
+      return { kind: 'ok', data: await response.blob() }
+    } finally {
+      release(response)
     }
-    if (response.status === 429) {
-      return { kind: 'limited' }
-    }
-    if (response.status === 403) {
-      return { kind: 'forbidden' }
-    }
-    if (response.status === 404) {
-      const requestId = await requestIdOf(response)
-      return requestId === undefined ? { kind: 'notFound' } : { kind: 'notFound', requestId }
-    }
-    if (!response.ok || response.headers.get('Content-Type')?.split(';')[0]?.trim() !== 'image/png') {
-      return errorOf(await requestIdOf(response))
-    }
-    return { kind: 'ok', data: await response.blob() }
   } catch {
     return { kind: 'error' }
   }

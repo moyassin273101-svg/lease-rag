@@ -3,7 +3,7 @@
 // own origin. The server decides everything: where the caller may upload, the size, the type and
 // the limits. The checks here only save a request that would be refused anyway. Nothing of a file
 // is kept by the frontend: no storage, no cache, no preview.
-import { isRecord, isString, request, requestIdOf, type ApiResult } from './client'
+import { isRecord, isString, release, request, requestIdOf, type ApiResult } from './client'
 import { isContractId } from './contracts'
 import { API_BASE } from './health'
 import { parseCity, parseList, type City } from './session'
@@ -247,39 +247,47 @@ export async function postUpload(upload: UploadRequest, signal?: AbortSignal): P
   }
   try {
     const response = await fetch(`${API_BASE}/uploads`, init)
-    switch (response.status) {
-      case 200:
-      case 202: {
-        let body: unknown
-        try {
-          body = await response.json()
-        } catch {
-          return await errorOutcome(response)
-        }
-        const item = parseUpload(body)
-        if (item === null) {
-          return await errorOutcome(response)
-        }
-        return { kind: response.status === 202 ? 'accepted' : 'existing', upload: item }
-      }
-      case 401:
-        return { kind: 'unauthorized' }
-      case 403:
-        return { kind: 'forbidden' }
-      case 404:
-        return { kind: 'notFound' }
-      case 413:
-        return { kind: 'tooLarge' }
-      case 415:
-        return { kind: 'notPdf' }
-      case 422:
-        return { kind: 'invalid', fields: await invalidFields(response) }
-      case 429:
-        return { kind: 'limited', retryAfter: parseRetryAfter(response.headers.get('Retry-After')) }
-      default:
-        return await errorOutcome(response)
+    try {
+      return await outcomeOf(response)
+    } finally {
+      release(response)
     }
   } catch {
     return { kind: 'error' }
+  }
+}
+
+async function outcomeOf(response: Response): Promise<UploadOutcome> {
+  switch (response.status) {
+    case 200:
+    case 202: {
+      let body: unknown
+      try {
+        body = await response.json()
+      } catch {
+        return await errorOutcome(response)
+      }
+      const item = parseUpload(body)
+      if (item === null) {
+        return await errorOutcome(response)
+      }
+      return { kind: response.status === 202 ? 'accepted' : 'existing', upload: item }
+    }
+    case 401:
+      return { kind: 'unauthorized' }
+    case 403:
+      return { kind: 'forbidden' }
+    case 404:
+      return { kind: 'notFound' }
+    case 413:
+      return { kind: 'tooLarge' }
+    case 415:
+      return { kind: 'notPdf' }
+    case 422:
+      return { kind: 'invalid', fields: await invalidFields(response) }
+    case 429:
+      return { kind: 'limited', retryAfter: parseRetryAfter(response.headers.get('Retry-After')) }
+    default:
+      return await errorOutcome(response)
   }
 }

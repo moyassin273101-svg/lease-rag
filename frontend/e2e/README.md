@@ -107,3 +107,9 @@ search on the reader list, the upload grant and the target picker. Scenario 22 g
 right to upload through the users screen and takes it away again (also in `finally`), so run it
 on a disposable stack. While `GET /api/uploads` does not exist (backend part 2) the scenario
 stubs that one answer; everything else is the real API.
+
+The suite asks more of the API as the seed administrator than the general limit allows (120
+requests per user in 60 seconds): on a fast machine a scenario then gets a `429`. Until the test
+stack has a higher limit, a `429` in the request log of a failing scenario means this, not a
+defect of the scenario. A failing scenario of this spec prints what the page asked the API and how
+each request ended (paths, statuses, parameter names only).

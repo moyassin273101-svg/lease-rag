@@ -2,7 +2,7 @@
 // search on the reader list, the upload grant (`can_upload`) and the target picker, each with a
 // city user who must not see another city. Changes one seeded user (user A gets the right to
 // upload and loses it again); run it on a disposable stack. Synthetic data only.
-import type { Browser, Page } from '@playwright/test'
+import type { Browser, Page, Response } from '@playwright/test'
 import { displayNameOf, expect, me, signIn, test, userFrom } from './support'
 
 const NAV = 'التنقل الرئيسي'
@@ -72,6 +72,16 @@ test.afterEach(async ({ page }, testInfo) => {
   console.log(`${testInfo.title}\n  rows shown: ${String(rows)}, busy regions: ${String(busy)}\n  ${asked.join('\n  ')}`)
 })
 
+/**
+ * The body of an answer the page received, read only after its status was checked: a refusal
+ * (a 429 of the general limit, for one) then fails here by its status, not by a missing body.
+ */
+async function bodyOf<T>(answer: Promise<Response>): Promise<T> {
+  const response = await answer
+  expect(response.status(), `${new URL(response.url()).pathname} answered`).toBe(200)
+  return (await response.json()) as T
+}
+
 async function firstContract(page: Page): Promise<Listed> {
   const response = await page.request.get('/api/contracts?limit=1')
   expect(response.status()).toBe(200)
@@ -112,7 +122,7 @@ test('19. the full contracts table: every city for the administrator, filters se
   const filtered = page.waitForResponse((r) => new URL(r.url()).searchParams.get('q') === ofB.contract_number)
   await form.getByRole('searchbox').fill(ofB.contract_number)
   await form.getByRole('button', { name: 'تطبيق' }).click()
-  const found = (await (await filtered).json()) as { items: Listed[]; total: number }
+  const found = await bodyOf<{ items: Listed[]; total: number }>(filtered)
   expect(found.items.map((item) => item.id)).toContain(ofB.id)
   await expect(table.locator('tbody tr', { hasText: ofB.contract_number }).first()).toBeVisible()
   expectCleanAddress(page)
@@ -123,7 +133,7 @@ test('19. the full contracts table: every city for the administrator, filters se
     await form.getByRole('searchbox').fill('')
     await form.getByRole('combobox').first().selectOption({ label: ofB.city.name_ar })
     await form.getByRole('button', { name: 'تطبيق' }).click()
-    const inCity = (await (await byCity).json()) as { items: Listed[] }
+    const inCity = await bodyOf<{ items: Listed[] }>(byCity)
     expect(inCity.items.length).toBeGreaterThan(0)
     for (const item of inCity.items) {
       expect(item.city?.id).toBe(ofB.city.id)
@@ -182,7 +192,7 @@ test('21. the search on the reader list never finds a contract of another city',
   const mine = page.waitForResponse((r) => new URL(r.url()).searchParams.get('q') === own.contract_number)
   await search.fill(own.contract_number)
   await search.press('Enter')
-  const matching = ((await (await mine).json()) as { items: Listed[] }).items
+  const matching = (await bodyOf<{ items: Listed[] }>(mine)).items
   expect(matching.map((item) => item.id)).toContain(own.id)
   const rows = page.locator('table tbody tr')
   await expect(rows.filter({ hasText: own.contract_number }).first()).toBeVisible()
@@ -281,7 +291,7 @@ test('22. the upload grant: given to a city user, used for a target in their cit
     const mine = pageA.waitForResponse(isTargetSearch(own.contract_number))
     await field.fill(own.contract_number)
     await field.press('Enter')
-    const targets = ((await (await mine).json()) as { items: Listed[] }).items
+    const targets = (await bodyOf<{ items: Listed[] }>(mine)).items
     expect(targets.map((item) => item.id)).toContain(own.id)
     const cityIds = new Set(targets.map((item) => item.city?.id))
     expect(cityIds.has(ofB.city?.id)).toBe(false)
