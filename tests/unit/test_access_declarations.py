@@ -9,7 +9,7 @@ from fastapi import FastAPI, Response
 from fastapi.routing import APIRoute
 
 from lease_rag.api.auth import _clear_session_cookie, _set_session_cookie
-from lease_rag.api.deps import Requirement
+from lease_rag.api.deps import DetachedRequirement, Requirement
 from lease_rag.config import Settings
 from lease_rag.dev import seed
 from lease_rag.domain.permissions import Permission
@@ -49,6 +49,14 @@ EXPECTED: dict[str, Permission | tuple[Permission, ...]] = {
     "/admin/cities/{city_id}": Permission.CITY_MANAGE,
     "/admin/users": (Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES),
     "/admin/users/{user_id}": (Permission.USER_MANAGE, Permission.USER_MANAGE_CITIES),
+    # P-23. POST /uploads binds the detached form (DetachedRequirement): the same declaration.
+    "/uploads": Permission.CONTRACT_UPLOAD,
+    "/uploads/{upload_id}": Permission.CONTRACT_UPLOAD,
+    "/admin/uploads": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/uploads/{upload_id}": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/uploads/{upload_id}/pages/{page_number}/image": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/uploads/{upload_id}/accept": Permission.CONTRACT_ASSIGN_CITY,
+    "/admin/uploads/{upload_id}/reject": Permission.CONTRACT_ASSIGN_CITY,
 }
 
 
@@ -107,6 +115,22 @@ def test_every_route_declares_a_permission_or_is_on_the_public_list() -> None:
                 assert found == [EXPECTED[path]], path
     # Two methods on one path are two routes.
     assert len(rules["/admin/cities"]) == 2
+    assert len(rules["/uploads"]) == 2
+
+
+def test_only_the_upload_route_binds_the_detached_form() -> None:
+    """The route that reads a large body holds no transaction meanwhile (P-23, design 2.2);
+    every other route keeps the transaction of its Requirement until it returns."""
+    app = create_app(Settings(**DATABASE))
+    detached = set()
+    for route in api_routes(app.routes):
+        pending = [route.dependant]
+        while pending:
+            dependant = pending.pop()
+            if isinstance(dependant.call, DetachedRequirement):
+                detached.add((route.path, tuple(sorted(route.methods))))
+            pending.extend(dependant.dependencies)
+    assert detached == {("/uploads", ("POST",))}
 
 
 # P-18: the password login. /auth/login is public (it is the login); /auth/password needs a

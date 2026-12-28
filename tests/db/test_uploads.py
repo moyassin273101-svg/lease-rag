@@ -11,7 +11,7 @@ Dammam, SYN-0009 waits for its city and number, SYN-0010 is archived."""
 import asyncio
 import datetime
 import hashlib
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID, uuid4
@@ -35,14 +35,6 @@ REJECT: Final = "SELECT authz.reject_upload($1, $2)"
 SCANNER: Final = "ClamAV 1.4.3/27500"
 TARGET: Final = contract_id("SYN-0003")
 RIYADH: Final = city_id("RIYADH")
-
-
-@pytest.fixture
-def mover_sql(connect: Callable[[str], Sql]) -> Iterator[Sql]:
-    """A connection as ``lease_mover``: it can only call its three functions."""
-    sql = connect("mover")
-    yield sql
-    sql.close()
 
 
 @pytest.fixture

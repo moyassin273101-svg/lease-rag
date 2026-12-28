@@ -134,6 +134,14 @@ def fetch_sql(connect: Callable[[str], Sql]) -> Iterator[Sql]:
     sql.close()
 
 
+@pytest.fixture
+def mover_sql(connect: Callable[[str], Sql]) -> Iterator[Sql]:
+    """A connection as ``lease_mover`` (P-23): it can only call its three functions."""
+    sql = connect("mover")
+    yield sql
+    sql.close()
+
+
 ClientFactory = Callable[..., AbstractContextManager[TestClient]]
 
 
