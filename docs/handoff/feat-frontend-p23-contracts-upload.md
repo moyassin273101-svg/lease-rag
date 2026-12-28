@@ -118,3 +118,32 @@
 - #86 was still open when this was written; the update from main and the full rerun wait for
   it. The upload contract will change (reason code `upload_again`, an administrator's screen
   to accept, correct or reject an upload): nothing built, waiting for the exact contract.
+
+## Fifth round — the limit of the test stack, update from main (2026-12-28)
+
+- By the lead's instruction, with this exact scope, two files outside `frontend/`:
+  - `compose.yaml`: the `api` service gets `LEASE_RATE_LIMIT_API_PER_MINUTE`, default 120, beside
+    the search limit. No default changed anywhere (`config.py`, `.env.example` untouched).
+  - `.github/workflows/ci.yml`, e2e job only: `LEASE_RATE_LIMIT_API_PER_MINUTE: "1000"` as job
+    `env`, with the reason in a comment; it reaches every start of the `api` in that job.
+- Kept as tests of the `429` (Vitest): `AdminContracts.test.tsx` (the full contracts table shows
+  «حاولت كثيرًا، انتظر قليلًا ثم أعد المحاولة.», no rows, no retry of its own, and shows the rows
+  when the filters are applied again) and `App.test.tsx` (the reader list shows «طلبات كثيرة. حاول
+  مرة أخرى بعد قليل.» and recovers on the next search). No screen changed.
+- `main` (with #86 and #87, dependency updates) merged into the branch; no conflict.
+- Checks: Vitest 422 passed; ESLint, tsc clean.
+- Whole Playwright suite on the separate stack (compose project `lease-rag-e2e`, database on
+  55432, API on 8010, API image `lease-rag-e2e-api:local` built from this branch; the embedder
+  image is the local `lease-rag-embedder:local` under the tag `lease-rag-e2e-embedder:local`, not
+  rebuilt), fresh volume, limit 1000, fake chat model:
+  - fresh stack, run 1: 40 passed, 7 skipped (agentic and password specs: own CI steps);
+  - same stack again at once, without the database setup: 39 passed, scenario 11 failed by its
+    own rule (the one waiting contract of the seed was used by run 1; it asks for a fresh stack
+    or `E2E_DB_SETUP=1`);
+  - stack removed and created again, run 1: 40 passed, 7 skipped; run 2 at once on that stack
+    with `E2E_DB_SETUP=1 E2E_COMPOSE_ARGS="-p lease-rag-e2e"`: 40 passed, 7 skipped.
+  - No `429` in the API log of any run (1,357 requests in the last two runs together).
+  - Stack removed afterwards with `down -v` for that project only.
+- CI: see the pull request checks. #83 stays a draft.
+- Waiting for the lead: the exact contract of the administrator's upload decision, from the
+  backend branch `feat/p23-uploads`. Nothing of it is built.

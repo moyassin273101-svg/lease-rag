@@ -109,7 +109,16 @@ on a disposable stack. While `GET /api/uploads` does not exist (backend part 2) 
 stubs that one answer; everything else is the real API.
 
 The suite asks more of the API as the seed administrator than the general limit allows (120
-requests per user in 60 seconds): on a fast machine a scenario then gets a `429`. Until the test
-stack has a higher limit, a `429` in the request log of a failing scenario means this, not a
-defect of the scenario. A failing scenario of this spec prints what the page asked the API and how
-each request ended (paths, statuses, parameter names only).
+requests per user in 60 seconds): on a fast machine a scenario then gets a `429`. Start the `api`
+of a test stack with a higher limit, as the e2e job of CI does (`compose.yaml` passes the
+variable; its default stays 120):
+
+```sh
+LEASE_RATE_LIMIT_API_PER_MINUTE=1000 LEASE_LLM_PROVIDER=fake \
+  docker compose --env-file .env.dev --profile api up --detach --wait api
+```
+
+Without it, a `429` in the request log of a failing scenario means this limit, not a defect of the
+scenario. What the contracts tables show on a `429`, and that they recover, is checked in Vitest
+(`AdminContracts.test.tsx`, `App.test.tsx`), not here. A failing scenario of this spec prints what
+the page asked the API and how each request ended (paths, statuses, parameter names only).

@@ -496,10 +496,23 @@ describe('signed-in user', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
-  it('says to wait when the request limit is reached', async () => {
-    stubApi({ ...SIGNED_IN, [CONTRACTS]: empty(429) })
+  it('says to wait when the request limit is reached, and recovers on the next search', async () => {
+    let limited = true
+    stubApi({
+      ...SIGNED_IN,
+      [CONTRACTS]: () =>
+        limited
+          ? new Response(null, { status: 429 })
+          : jsonResponse({ items: [contract('SYN-0001')], next_cursor: null }),
+    })
     render(<App />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('طلبات كثيرة')
+    expect(await screen.findByRole('alert')).toHaveTextContent('طلبات كثيرة. حاول مرة أخرى بعد قليل.')
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+
+    limited = false
+    fireEvent.click(screen.getByRole('button', { name: 'بحث في القائمة' }))
+    expect(await screen.findByRole('link', { name: 'SYN-0001' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('goes back to the login screen when the session has ended', async () => {

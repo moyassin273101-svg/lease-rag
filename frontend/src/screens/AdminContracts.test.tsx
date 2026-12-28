@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { App } from '../App'
 import { adminContractsQuery, DEFAULT_QUERY, parseAdminContract } from '../api/adminContracts'
-import { calls, json, stubApi, type Routes } from '../test/stubApi'
+import { calls, json, jsonResponse, stubApi, type Routes } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -299,6 +299,30 @@ describe('admin contracts table: filters, order and pages', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('رفض الخادم المرشحات')
     expect(alert).not.toHaveTextContent('نص مرفوض')
+  })
+
+  // The e2e stack runs with a raised general limit (ci.yml, e2e job), so no browser scenario
+  // meets this answer any more: this is the test that keeps it covered.
+  it('a 429 says to wait, shows no rows, and the table recovers when the filters are applied again', async () => {
+    let limited = true
+    const fetchMock = stubApi(
+      routes(FULL, {
+        [LIST]: () => (limited ? jsonResponse({ error: { code: 'too_many_requests' } }, 429) : jsonResponse({ items: [CONFIRMED], next_cursor: null, total: 1 })),
+        [CITIES]: json({ items: [] }),
+      }),
+    )
+    open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('حاولت كثيرًا، انتظر قليلًا ثم أعد المحاولة.')
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    // No retry of its own: one request for the list so far.
+    expect(calls(fetchMock).filter((call) => call === LIST)).toHaveLength(1)
+
+    limited = false
+    fireEvent.click(screen.getByRole('button', { name: 'تطبيق' }))
+    expect(await screen.findByText('SYN-7001')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('عدد العقود المطابقة: ١، المعروض منها: ١')).toBeInTheDocument()
+    expect(calls(fetchMock).filter((call) => call === LIST)).toHaveLength(2)
   })
 
   it('a failed city list leaves the table usable without the city filter', async () => {
