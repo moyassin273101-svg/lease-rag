@@ -24,7 +24,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, Literal, Protocol, Self
+from typing import Any, BinaryIO, Final, Literal, Protocol, Self
 from uuid import UUID
 
 import asyncpg
@@ -149,7 +149,8 @@ class ClamdScanner:
             )
         except ValueError:
             return None  # no signatures loaded, or an answer of another form
-        text = f"{engine}/{version}"
+        # Engine, signature version and the date of the signatures (design 3.2: the audit row).
+        text = f"{engine}/{version}/{signatures:%Y-%m-%d}"
         if not _SCANNER_TEXT.fullmatch(text):
             return None
         return ScannerStatus(text, signatures)
@@ -210,29 +211,48 @@ def _digest_of(path: Path) -> tuple[bytes, int]:
     return digest.digest(), size
 
 
+class _SourceError(OSError):
+    """The quarantine file could not be opened or read: a matter of this one file, not of the
+    store."""
+
+
+def _read_source(source: BinaryIO) -> bytes:
+    try:
+        return source.read(_CHUNK)
+    except OSError as error:
+        raise _SourceError from error
+
+
 def _copy_into_store(path: Path, store_dir: Path, sha256: bytes) -> bool:
     """Copy the file into the store under its hash, through a temporary name and a rename.
     False when the bytes copied are not the content the upload row names (nothing is kept
-    then). A file that is already there under that name has that content: it is left."""
+    then). A file that is already there under that name has that content: it is left.
+    ``_SourceError`` when the quarantine file cannot be read; any other ``OSError`` is the
+    store's."""
     target = store_dir / f"{sha256.hex()}.pdf"
     if target.exists():
         return True
-    handle, name = tempfile.mkstemp(dir=store_dir, prefix=".incoming-", suffix=".tmp")
-    temporary = Path(name)
     try:
-        digest = hashlib.sha256()
-        with os.fdopen(handle, "wb") as out, path.open("rb") as source:
-            while chunk := source.read(_CHUNK):
-                digest.update(chunk)
-                out.write(chunk)
-            out.flush()
-            os.fsync(out.fileno())
-        if digest.digest() != sha256:
-            return False
-        temporary.replace(target)
-        return True
-    finally:
-        temporary.unlink(missing_ok=True)
+        source = path.open("rb")
+    except OSError as error:
+        raise _SourceError from error
+    with source:
+        handle, name = tempfile.mkstemp(dir=store_dir, prefix=".incoming-", suffix=".tmp")
+        temporary = Path(name)
+        try:
+            digest = hashlib.sha256()
+            with os.fdopen(handle, "wb") as out:
+                while chunk := _read_source(source):
+                    digest.update(chunk)
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            if digest.digest() != sha256:
+                return False
+            temporary.replace(target)
+            return True
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 class Mover:
@@ -441,8 +461,10 @@ class Mover:
                 copied = await asyncio.to_thread(
                     _copy_into_store, path, self._settings.store_dir, digest
                 )
+            except _SourceError:
+                raise  # this file only: counted as its failure by run_once
             except OSError as error:
-                # The file was read a moment ago: it is the store that cannot be written.
+                # Not the quarantine file: it is the store that cannot be written.
                 logger.warning("mover: the store cannot be written (%s)", type(error).__name__)
                 state.blocked = "store_error"
         if state.blocked is not None:

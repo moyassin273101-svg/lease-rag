@@ -202,7 +202,7 @@ CREATE POLICY contract_documents_authz_update ON app.contract_documents
 -- ingest: the mover's path creates the contract (new, renewal), the document and the job, as
 -- the fetch path does (0019), and reads what the duplicate rule needs.
 GRANT USAGE ON SCHEMA ingest TO lease_mover_x;
-GRANT SELECT (rejected_at, awaiting_decision, current_run_id, attention),
+GRANT SELECT (rejected_at, awaiting_decision, current_run_id, attention, is_current),
       INSERT (awaiting_decision), UPDATE (rejected_at, awaiting_decision)
     ON app.contract_documents TO lease_ingest_definer;
 CREATE POLICY contracts_moverfn_select ON app.contracts
@@ -447,6 +447,9 @@ BEGIN
         PERFORM authz._audit(v_actor, c_action, 'ok', 'existing', 'upload', v_existing::text, NULL);
         RETURN 'existing:' || v_existing::text;
     END IF;
+    -- The limits are read before the insert: every submission takes this one lock first, so
+    -- two at the same moment cannot both pass a limit that only one of them fits under.
+    PERFORM pg_catalog.pg_advisory_xact_lock(5037, pg_catalog.hashtext('upload.limits'));
     v_limit := authz._upload_limit(v_actor, p_byte_size);
     IF v_limit IS NOT NULL THEN
         PERFORM authz._audit(v_actor, c_action, 'rejected', 'upload_limit', 'upload', NULL,
@@ -644,6 +647,8 @@ BEGIN
     PERFORM pg_catalog.pg_advisory_xact_lock(
         5022, pg_catalog.hashtext(v_upload.target_contract_id::text));
     PERFORM 1 FROM app.uploads u WHERE u.id = p_upload_id FOR UPDATE;
+    -- The row lock authz.move_contract and the confirmation take: neither runs from here on.
+    PERFORM 1 FROM app.contracts c WHERE c.id = v_upload.target_contract_id FOR UPDATE;
     -- Again under the locks: a move could have taken the target out of the caller's reach.
     IF NOT authz._can_read_contract(v_actor, v_upload.target_contract_id) THEN
         RETURN authz._reject(c_action, 'not_found', 'upload', p_upload_id::text);
@@ -724,6 +729,19 @@ BEGIN
     END IF;
     PERFORM pg_catalog.pg_advisory_xact_lock(5022, pg_catalog.hashtext(v_upload.contract_id::text));
     PERFORM 1 FROM app.uploads u WHERE u.id = p_upload_id FOR UPDATE;
+    -- The rows of the contract that holds the document and of the target, in one order: the
+    -- confirmation (authz.confirm_contract*) and authz.move_contract take the same row lock, so
+    -- neither can finish between the checks below and the changes after them.
+    PERFORM 1 FROM app.contracts c
+    WHERE c.id IN (v_upload.contract_id, v_upload.target_contract_id)
+    ORDER BY c.id
+    FOR UPDATE;
+    -- Again under the locks: a move could have taken the target out of the caller's reach.
+    IF v_upload.target_contract_id IS NOT NULL
+       AND NOT authz._can_read_contract(v_actor, v_upload.target_contract_id) THEN
+        RETURN authz._reject(c_action, 'not_found', 'upload', p_upload_id::text);
+    END IF;
+    -- A contract confirmed meanwhile is not waiting any more: it is not archived here.
     IF (SELECT s.state FROM authz._upload_state(p_upload_id) s)
            IS DISTINCT FROM 'awaiting_confirmation' THEN
         RETURN authz._reject(c_action, 'not_waiting', 'upload', p_upload_id::text);
@@ -1141,7 +1159,7 @@ BEGIN
         CASE WHEN p_scan = 'skipped' THEN 'skipped' END, p_upload_id,
         CASE WHEN p_scanner IS NOT NULL THEN jsonb_build_object('scanner', p_scanner) END);
 
-    SELECT d.id, d.current_run_id, d.attention INTO v_live
+    SELECT d.id, d.current_run_id, d.attention, d.is_current INTO v_live
     FROM app.contract_documents d
     WHERE d.content_sha256 = v_upload.content_sha256 AND d.rejected_at IS NULL
     FOR UPDATE;
@@ -1154,7 +1172,10 @@ BEGIN
         WHERE j.document_id = v_live.id
         ORDER BY j.created_at DESC, j.id DESC
         LIMIT 1;
-        IF EXISTS (SELECT 1 FROM app.uploads o WHERE o.document_id = v_live.id)
+        -- Never the current version of a contract: a failed reprocess of a document that
+        -- loaded before does not take it away, and the same bytes are a duplicate of it.
+        IF NOT v_live.is_current
+           AND EXISTS (SELECT 1 FROM app.uploads o WHERE o.document_id = v_live.id)
            AND ((v_job.status IN ('failed', 'dead', 'integrity_mismatch')
                  AND app.upload_reason(v_job.last_error_class) <> 'try_again_later')
                 OR (v_job.status = 'succeeded' AND v_live.current_run_id IS NULL

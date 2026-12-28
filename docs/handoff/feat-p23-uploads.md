@@ -96,3 +96,22 @@
 - **Not verified:** everything about the real clamd (see F-140); `scripts/dev/add-mover-role.sh`
   was not run (the end-to-end database was new and had the roles from its bootstrap); the
   load test (step 6).
+
+### P-23 uploads: the CodeRabbit review of #88, OPEN-33 closed — 2026-12-28 (third session)
+
+- **OPEN-33 closed** (Architect): no change to 0037 or the upload route; the screen does not
+  offer a renewed contract as the target of a renewal; the confirmation's `409` stays the
+  authority. Written into `frontend-api-needs.md`.
+- **compose:** `restart: unless-stopped` on `db` and `api`, so a restart of Docker does not
+  leave the stack half up (the cause of the loader's loop earlier today).
+- **Review of #88: 13 threads, 12 fixed, 1 answered and recorded as F-144.** The fixes are
+  listed in design section 11, last row but one. **0037 is touched by five of them:** the
+  limits lock in `authz.submit_upload`; the contract row locks and the second access check in
+  `authz.reject_upload` and `authz.accept_upload`; `is_current` in the lazy rejection of
+  `ingest.store_upload`, with the column added to the definer's `SELECT` grant.
+- Not fixed, F-144: Stage A2 reports every OCR error as `ocr_failed`. It is the behaviour of
+  `main` and of the folder-sync path too; the Architect decides.
+- A limit of the mover's rule "one file never stops the pass", seen while testing: a
+  database error that hits every file (a missing privilege, here) counts as a failure of each
+  file, and after three passes every waiting upload ends as `upload_again`. The pass report
+  shows `failed` for all of them; nothing is lost but the users upload again.

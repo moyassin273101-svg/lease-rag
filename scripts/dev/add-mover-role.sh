@@ -10,7 +10,8 @@
 #   sh scripts/dev/add-mover-role.sh <compose-project>     # e.g. lease-rag
 #
 # Only the PostgreSQL superuser creates roles, here, by this explicit command. The password is
-# read inside the container from its environment and is never printed.
+# read inside the container from its environment and is never printed; statement logging is
+# switched off for the session, so the server's log does not get it either.
 set -eu
 
 project="${1:-}"
@@ -24,6 +25,11 @@ docker compose -p "$project" --env-file .env.dev exec -T db sh -c '
 : "${LEASE_DB_MOVER_PASSWORD:?start the db service again after scripts/dev/init-env}"
 PGPASSWORD="$POSTGRES_PASSWORD" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
   -v db="$LEASE_DB_NAME" -v mover_pw="$LEASE_DB_MOVER_PASSWORD" <<"SQL"
+-- As docker/postgres/initdb/10-bootstrap.sh: the server logs DDL (compose.yaml), and the
+-- statement that sets the password must not reach its log.
+SET log_statement = $$none$$;
+SET log_min_error_statement = $$panic$$;
+SET log_min_duration_statement = -1;
 SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $$lease_mover_x$$) AS no_group,
        NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $$lease_mover$$) AS no_login \gset
 \if :no_group

@@ -182,6 +182,17 @@ def test_p19_only_the_api_gets_the_chat_model_settings_and_the_key_is_never_writ
         assert llm == (expected if name == "api" else {}), name
 
 
+def test_the_long_running_services_come_back_after_a_restart_of_docker() -> None:
+    """A stack that is half up loops: the loader and the mover need the database, the frontend
+    needs the API. The one-shot tools never restart."""
+    all_services = services()
+    running = ("db", "api", "worker", "loader", "mover", "embedder", "clamd", *SANDBOXES)
+    for name in running:
+        assert all_services[name]["restart"] == "unless-stopped", name
+    for name in set(all_services) - set(running):
+        assert all_services[name].get("restart", "no") == "no", name
+
+
 def _targets(service: dict[str, Any]) -> dict[str, str]:
     """Volume source -> "target[:mode]" of one service."""
     return dict(str(entry).split(":", 1) for entry in service.get("volumes") or [])

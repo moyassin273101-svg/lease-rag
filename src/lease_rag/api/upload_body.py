@@ -193,6 +193,9 @@ class _FileWriter:
         # closed, and its number never given to another file, under a running write.
         self._lock = threading.Lock()
         self._closed = False
+        # True once THIS writer created the file: a file that was there before is not ours to
+        # remove when the request ends badly.
+        self.created = False
         self.size = 0
 
     def write(self, chunks: list[bytes]) -> None:
@@ -214,6 +217,7 @@ class _FileWriter:
                     raise UploadRefused(*_NOT_A_PDF)
                 # Created new, for the owner only; a name that exists already is an error.
                 self._descriptor = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                self.created = True
                 chunk = bytes(self._head)
             self._digest.update(chunk)
             view = memoryview(chunk)
@@ -303,16 +307,24 @@ async def receive_upload(
             contract_id=collector.text("contract_id"),
         )
     except TimeoutError:
-        _clean(writer, path)
+        await _clean(writer, path)
         raise UploadRefused(HTTPStatus.REQUEST_TIMEOUT, "upload_timeout") from None
     except FormParserError:
-        _clean(writer, path)
+        await _clean(writer, path)
         raise _invalid(_FILE_PART) from None
     except (UploadRefused, ClientDisconnect, OSError, asyncio.CancelledError):
-        _clean(writer, path)
+        await _clean(writer, path)
         raise
 
 
-def _clean(writer: _FileWriter, path: Path) -> None:
-    writer.close()
-    discard(path)
+def _clean_blocking(writer: _FileWriter, path: Path) -> None:
+    writer.close()  # waits for a write that is still running
+    if writer.created:
+        discard(path)
+
+
+async def _clean(writer: _FileWriter, path: Path) -> None:
+    """Close, then remove what this request wrote, in a worker thread: closing waits for a
+    write that is still running, and the event loop must not wait with it. Shielded, so a
+    request that is cancelled again while this runs still gets its file removed."""
+    await asyncio.shield(asyncio.to_thread(_clean_blocking, writer, path))

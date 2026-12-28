@@ -32,7 +32,7 @@ SUBMIT: Final = "SELECT authz.submit_upload($1, $2, $3, $4, $5, $6, $7)"
 ADMISSION: Final = "SELECT authz.upload_admission($1, $2)"
 ACCEPT: Final = "SELECT authz.accept_upload($1, $2)"
 REJECT: Final = "SELECT authz.reject_upload($1, $2)"
-SCANNER: Final = "ClamAV 1.4.3/27500"
+SCANNER: Final = "ClamAV 1.4.3/27500/2026-12-27"
 TARGET: Final = contract_id("SYN-0003")
 RIYADH: Final = city_id("RIYADH")
 
@@ -675,6 +675,29 @@ def test_after_seven_days_the_same_user_may_try_the_same_file_again(
         (2, False, False, True),
         (3, False, True, False),
     ]
+
+
+def test_the_current_version_is_never_rejected_by_the_system_when_its_bytes_come_again(
+    mover_sql: Sql, app_sql: Sql, owner: Owner, pipeline: Pipeline
+) -> None:
+    """A version that loaded, was accepted, and whose later reprocess failed for the file
+    itself stays the current version. The same bytes from someone else are a duplicate of it;
+    the lazy rejection of 2.4 is for documents that never counted."""
+    digest = in_store(pipeline, TEXT_2)
+    upload = loaded_version(app_sql, mover_sql, pipeline)
+    assert app_sql.call(user_id("admin"), ACCEPT, upload, 1) == "ok"
+    document = upload_row(owner, upload)["document_id"]
+    assert versions(owner, TARGET) == [(1, False, False, False), (2, True, False, False)]
+    owner.run(
+        JOBS,
+        "UPDATE app.ingestion_jobs SET status = 'failed', last_error_class = 'a0_unreadable' "
+        "WHERE document_id = $1",
+        document,
+    )
+    theirs, code = submit(app_sql, "city_b", "new", digest, city=city_id("DAMMAM"))
+    assert code == "ok"
+    assert store(mover_sql, theirs) == "duplicate"
+    assert versions(owner, TARGET) == [(1, False, False, False), (2, True, False, False)]
 
 
 def test_a_failure_that_is_not_the_files_fault_keeps_the_file_and_counts(

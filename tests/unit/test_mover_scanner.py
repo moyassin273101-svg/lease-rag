@@ -127,7 +127,7 @@ def test_the_status_is_the_engine_and_the_date_of_the_signatures() -> None:
     )
     assert seen == [(b"zVERSION", b"")]
     assert status is not None
-    assert status.text == "ClamAV 1.4.3/27500"  # type: ignore[attr-defined]
+    assert status.text == "ClamAV 1.4.3/27500/2026-12-26"  # type: ignore[attr-defined]
     assert status.signatures == datetime.datetime(  # type: ignore[attr-defined]
         2026, 12, 26, 9, 41, 2, tzinfo=datetime.UTC
     )

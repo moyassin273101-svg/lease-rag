@@ -827,6 +827,7 @@
    "name": "app.contract_documents.is_current",
    "acl": [
     "lease_authz_definer=w/lease_db_owner",
+    "lease_ingest_definer=r/lease_db_owner",
     "lease_ingest_rw=w/lease_db_owner"
    ]
   },

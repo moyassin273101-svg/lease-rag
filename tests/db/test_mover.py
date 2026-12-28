@@ -36,7 +36,7 @@ from lease_rag.ingestion import mover as mover_module
 from lease_rag.ingestion.mover import Mover, MoverSettings, PassReport, ScannerStatus, ScanResult
 
 NOW: Final = datetime.datetime.now(datetime.UTC)
-FRESH: Final = ScannerStatus("ClamAV 1.4.3/27500", NOW - datetime.timedelta(hours=6))
+FRESH: Final = ScannerStatus("ClamAV 1.4.3/27500/2026-12-27", NOW - datetime.timedelta(hours=6))
 PDF: Final = TEXT_1.read_bytes()
 
 
@@ -321,6 +321,31 @@ def test_an_unexpected_error_of_one_file_is_skipped_and_ends_as_upload_again(
     assert stage.waiting() == []
     assert state(app_sql, "city_a", broken) == ("rejected", "upload_again")
     assert stage.run().anything() is False
+
+
+def test_a_quarantine_file_that_cannot_be_read_while_it_is_copied_is_that_files_failure(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read once for its hash, unreadable a moment later: not the store's fault, so the pass
+    is not blocked and the other file moves."""
+    broken = received(app_sql, stage, PDF + b"\n%broken")
+    received(app_sql, stage)
+    real = mover_module._read_source
+
+    def read_source(source: Any) -> bytes:
+        if Path(source.name).name == str(broken):
+            raise mover_module._SourceError("unreadable")
+        return real(source)
+
+    monkeypatch.setattr(mover_module, "_read_source", read_source)
+    report = stage.run()
+    assert (report.stored, report.failed, report.waiting) == (1, 1, 1)
+    assert report.reasons == set()
+    assert stage.stored() == [name_of(PDF)]  # no temporary file is left in the store
+    stage.run()
+    report = stage.run()
+    assert (report.failed, report.upload_again) == (1, 1)
+    assert state(app_sql, "city_a", broken) == ("rejected", "upload_again")
 
 
 def test_a_store_that_cannot_be_written_blocks_the_pass_and_rejects_nothing(

@@ -266,15 +266,17 @@ corrects it with the terms; until then the suggestion is shown as unconfirmed.
   works for a waiting contract and carries it. No list of showrooms and no autocomplete
   (OPEN-27 decision 1).
 
-### Contracts access and upload (P-23) — exact contract, **built in part** (migration 0036)
+### Contracts access and upload (P-23) — exact contract, **built** (migrations 0036 and 0037)
 
 **Built (part 1, `feat/p23-admin-contracts`, migration 0036):** the two permissions in `/me`;
 the field code on `422`; `GET /api/admin/contracts`; `q` and `scope=upload_target` on
-`GET /api/contracts`; `can_upload` on the user routes. **Not built yet (part 2, branch
-`feat/p23-uploads`, migration 0037; design approved to build on 2026-12-28,
-[p23-uploads-design.md](p23-uploads-design.md)):** `POST /api/uploads`, `GET /api/uploads`,
-`GET /api/uploads/{id}`, everything about a file, and "Deciding an upload" below. **The
-contract of part 2 is final as written here; build against it.**
+`GET /api/contracts`; `can_upload` on the user routes. **Built (part 2, branch
+`feat/p23-uploads`, migration 0037, [p23-uploads-design.md](p23-uploads-design.md)):**
+`POST /api/uploads`, `GET /api/uploads`, `GET /api/uploads/{id}`, everything about a file,
+and "Deciding an upload" below. **The contract of part 2 is final as written here; build
+against it.** One thing is not verified: the real ClamAV scan is postponed (F-140), so
+development runs with the scan off and no real contract is uploaded before that scan has
+passed. The routes and their answers do not change when it is turned on.
 
 As built, where the text below leaves a choice:
 
@@ -394,6 +396,10 @@ Two new optional query parameters:
   the caller can read. For every other uploader: only those in the caller's own cities
   (`cities` of `/me`), also for a holder of `contract:read_all`. Use it with `q`. Any other
   value of `scope` is a `422`.
+  **For a `renewal`, do not offer a contract whose `status` is `renewed`** (OPEN-33, decided
+  2026-12-28): the API accepts such an upload, but the administrator's confirmation with that
+  link is refused (`409`), because a contract is renewed once. It stays a valid target for a
+  new `version`.
 
 #### `POST /api/uploads`
 
@@ -497,7 +503,10 @@ text or null}`.
 
 **`GET /api/admin/uploads/{id}`** — one item, with three more keys (`readings`,
 `confirmed`, `showroom`). Fetch it when the administrator opens an upload, not for every
-row: reading it is audited.
+row. What is audited as a read (`contract.read`, with the upload's ID): the readings of a
+loaded `version`, and every page picture served by the image route below. Opening a `new` or
+a `renewal`, or a version that is not loaded yet, shows no contract content and writes no
+audit row.
 
 | Key of an item | Type | Meaning |
 |---|---|---|

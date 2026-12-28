@@ -200,6 +200,8 @@ def test_an_existing_part_file_is_never_written_over(tmp_path: Path) -> None:
     part_path(tmp_path, upload).write_bytes(b"someone else's")
     with pytest.raises(FileExistsError):
         read(tmp_path, request_of(multipart(FILE, KIND, CITY)), upload)
+    # And it is not removed either: the request cleans up only what it wrote itself.
+    assert part_path(tmp_path, upload).read_bytes() == b"someone else's"
 
 
 def test_four_bodies_at_once_and_two_for_one_user() -> None:

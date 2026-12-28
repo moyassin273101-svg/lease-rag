@@ -343,6 +343,23 @@ def test_a_right_taken_away_while_the_body_is_read_refuses_the_upload(
     assert (left(quarantine), rows(owner)) == ([], [])
 
 
+def test_an_upload_that_is_recorded_keeps_its_file_even_when_its_row_cannot_be_shown(
+    api: TestClient, quarantine: Path, owner: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The right to upload can go between the statement that records the upload and the one
+    that reads it back. The upload is committed then: its file must reach the mover."""
+    from lease_rag.api import uploads
+
+    async def not_shown(*_arguments: Any) -> None:
+        return None
+
+    monkeypatch.setattr(uploads.store, "get_upload", not_shown)
+    assert post(as_user(api, "city_a")).status_code == 404
+    (row,) = rows(owner)
+    assert row["status"] == "received"
+    assert left(quarantine) == [str(row["id"])]
+
+
 # ------------------------------------------------------------------ no connection while reading
 def _slow_body(app: Any, cookies: dict[str, str], pause: float, record: list[int]) -> Any:
     """Send an upload whose body pauses in the middle; ``record`` gets the number of pool

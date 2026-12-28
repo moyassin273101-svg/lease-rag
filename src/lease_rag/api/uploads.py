@@ -425,11 +425,17 @@ async def create_upload(
                 else None
             )
             row = None if shown is None else await store.get_upload(context.tx, shown)
-        if result == "ok" and row is not None:
+        if result == "ok":
             # Only now, after the commit, does the file get its final name: the mover never
-            # sees a file whose upload is not recorded.
-            await asyncio.to_thread(os.replace, part, final_path(quarantine, upload_id))
+            # sees a file whose upload is not recorded. From here the file belongs to that
+            # upload, whatever happens to this request: it is not removed if the request is
+            # cancelled while the rename runs (the rename's thread finishes anyway), and not
+            # if the row cannot be shown (the right to upload was taken away between the two
+            # statements): the upload is recorded, so its file is kept for the mover.
             kept = True
+            await asyncio.to_thread(os.replace, part, final_path(quarantine, upload_id))
+            if row is None:
+                return error_response(HTTPStatus.NOT_FOUND)
             return _upload(row)
         if result.startswith("existing:") and row is not None:
             return JSONResponse(_upload(row).model_dump(mode="json"), status_code=HTTPStatus.OK)
