@@ -7,6 +7,7 @@ the owner, migrator, maintenance, or superuser credentials: the API process neve
 """
 
 from ipaddress import IPv4Network, IPv6Network
+from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
@@ -129,6 +130,18 @@ class Settings(BaseSettings):
     chat_answer_timeout_seconds: float = Field(default=60.0, gt=0, le=60)
     chat_history_turns: int = Field(default=4, ge=0, le=9)
 
+    # Uploads (P-23, docs/design/p23-uploads-design.md). The quarantine is a volume of its own;
+    # without it the upload route answers 503 and nothing else changes.
+    upload_quarantine_dir: Path | None = None
+    # Stop accepting uploads when less than this is free on the quarantine's file system
+    # (design 4.2). Production refuses to start with less than 20.
+    upload_min_free_gb: int = Field(default=20, ge=0, le=10_000)
+    # Bodies being read at once, in this process: in all, and for one user (design 2.2).
+    upload_max_in_flight: int = Field(default=4, ge=1, le=16)
+    upload_max_in_flight_per_user: int = Field(default=2, ge=1, le=16)
+    # The whole body must arrive within this time.
+    upload_body_timeout_seconds: float = Field(default=60.0, gt=0, le=60)
+
     # Automatic city assignment (ADR-0008) is disabled. The capability is not built yet, so the
     # only accepted value is False.
     auto_city_assignment: bool = False
@@ -169,6 +182,9 @@ class Settings(BaseSettings):
         # A chat limit above the default is for the e2e and eval stacks only (F-134).
         if self.rate_limit_chat_per_minute > 10 and self.environment not in ("development", "test"):
             msg = "rate_limit_chat_per_minute above 10 is allowed only in development and test"
+            raise ValueError(msg)
+        if self.upload_min_free_gb < 20 and self.environment == "production":
+            msg = "upload_min_free_gb must be at least 20 in production"
             raise ValueError(msg)
         if self.password_login and not self.database_configured:
             msg = "password_login needs a configured database"

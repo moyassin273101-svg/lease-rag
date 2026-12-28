@@ -58,3 +58,17 @@ def test_the_generator_runs_only_in_development(
     monkeypatch.setenv("LEASE_ENVIRONMENT", "production")
     assert loadgen.main(["--contracts", "1", "--chunks", "2"]) == 2
     assert "refused" in capsys.readouterr().err
+
+
+def test_f142_the_generator_refreshes_the_statistics_of_every_application_table(
+    owner: Owner,
+) -> None:
+    """A table that was never analysed has ``reltuples`` -1; after a bulk load none is left
+    like that, also not the tables the generator did not write (renewal links, uploads)."""
+    never = (
+        "SELECT count(*) FROM pg_catalog.pg_class c "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'app' AND c.relkind = 'r' AND c.reltuples < 0"
+    )
+    generate(owner, 2, 2)
+    assert owner._sql._run(owner._sql._connection.fetchval(never)) == 0

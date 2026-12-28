@@ -214,7 +214,11 @@ _VERSIONS = (
     "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
     "                          AND $3::boolean))) "
     " OR (c.archived AND $4::boolean)) AS own_access, "
+    # P-23 (0037): an uploaded version an administrator rejected, or one that waits for the
+    # decision, is named as such; neither is "pending" or "previous".
     "CASE WHEN d.is_current THEN 'current' "
+    "     WHEN d.rejected_at IS NOT NULL THEN 'rejected' "
+    "     WHEN d.awaiting_decision THEN 'awaiting_decision' "
     "     WHEN d.attention IS NOT NULL THEN 'needs_attention' "
     "     WHEN d.version > COALESCE((SELECT o.version FROM app.contract_documents o "
     "                                WHERE o.contract_id = d.contract_id AND o.is_current), 0) "

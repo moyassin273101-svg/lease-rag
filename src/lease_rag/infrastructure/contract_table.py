@@ -50,7 +50,7 @@ _TEMPLATE: Final = (
     "  COALESCE(c.showroom_name, cur.showroom_suggested) AS showroom_name, "
     "  (c.showroom_name IS NULL AND cur.showroom_suggested IS NOT NULL) "
     "    AS showroom_unconfirmed, "
-    "  CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
+    "  CASE WHEN c.id IN (SELECT authz.renewed_contracts()) THEN 'renewed' "
     "       WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
     "       ELSE 'active' END AS status, "
     # Confirmed values only: nothing of an extraction is shown as a term here.
@@ -130,8 +130,10 @@ _TEMPLATE: Final = (
     "   ORDER BY x.confidence DESC, x.page_number, x.char_start, x.id LIMIT 1) AS unit_number, "
     "  (SELECT count(*) FROM app.contract_documents d WHERE d.contract_id = f.id) "
     "    AS version_count, "
+    # A rejected version never raises it; one that waits for a decision does (0037).
     "  EXISTS (SELECT 1 FROM app.contract_documents n "
-    "          WHERE n.contract_id = f.id AND n.version > f.version) AS newer_version_pending, "
+    "          WHERE n.contract_id = f.id AND n.rejected_at IS NULL "
+    "            AND n.version > f.version) AS newer_version_pending, "
     "  (SELECT count(*) FROM app.contract_pages pg "
     "   WHERE pg.contract_id = f.id AND pg.document_id = f.cur_id) AS page_count "
     " FROM f "

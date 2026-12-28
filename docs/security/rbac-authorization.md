@@ -76,6 +76,11 @@ Notes:
 `contract:change_department` became `contract:change_city` — ADR-0008. `contract:upload` is not
 part of v1: contracts arrive through the folder sync — ADR-0007.)
 
+Uploads as built (P-23): `POST /api/uploads` and the reads of one's own uploads need
+`contract:upload`; a user sees only their own uploads, whatever else they may read. The
+administrator's list, detail, page image, accept and reject under `/api/admin/uploads` need
+`contract:assign_city`; an unknown upload and one the caller may not decide both answer `404`.
+
 Possible starting roles — to be confirmed with the business: administrator, contract manager,
 reader, auditor. The code must work unchanged if these are renamed or split.
 
@@ -336,6 +341,10 @@ contract moved between cities, renewal linked, `contract:read_all` assigned/remo
 (user, permission, resource ID, reason code), administrator actions, authentication failures.
 
 Not logged: contract text, chunk text, extracted fields, question text, tokens, passwords.
+
+Uploads (P-23): `upload.submit` (accepted and refused, with the reason code), `upload.scan`,
+`upload.store`, `upload.accept`, `upload.reject`; a read of a waiting version's readings or
+page image is `contract.read` with the upload ID. No file name and no text of the file.
 
 ## 13. How authorization is tested
 

@@ -120,11 +120,14 @@ def test_a_migration_older_than_an_applied_one_is_refused() -> None:
 # Migrations allowed to DROP, each reviewed in docs/design/phase3b-plan.md section 3 (0021:
 # docs/design/phase4-plan.md section 13; it replaces one CHECK constraint by a wider one and
 # deletes nothing). A new destructive migration must be added here on purpose.
+# 0037 (P-23, docs/design/p23-uploads-design.md section 5) drops one UNIQUE constraint, one
+# index and one CHECK constraint and replaces each in the same file; it deletes no data.
 APPROVED_DESTRUCTIVE = {
     "0009_contract_archiving.destructive.sql",
     "0010_documents_and_pages.destructive.sql",
     "0015_authz_functions.destructive.sql",
     "0021_search_rate_limit.destructive.sql",
+    "0037_uploads.destructive.sql",
 }
 # Migrations that lift FORCE to load reference data and set it again in the same transaction.
 # 0033 adds one row to app.permissions and one to app.role_permissions (contract:confirm_terms
