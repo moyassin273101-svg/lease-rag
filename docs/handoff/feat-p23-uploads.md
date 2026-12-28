@@ -87,6 +87,12 @@
   containers had exited (both with code 255, at the same moment); the loader could not
   resolve `db`. Both containers were started again as they were (ports 55499 and 8011, no
   volume touched, 0037 not applied). Not a code fault; `db` and `api` have no restart policy.
+- **CI on pull request #88:** the first run failed on two points, both fixed in the code:
+  Semgrep refused six statements of `upload_repository.py` that were put together from
+  constants (now each is one constant string), and two upload test modules read a synthetic
+  PDF at import, before the session fixture had generated it on a fresh checkout (the PDFs
+  are now generated at session start). The second run is green, the whole suite included
+  (CI has Tesseract, so the test of F-143 runs there).
 - **Not verified:** everything about the real clamd (see F-140); `scripts/dev/add-mover-role.sh`
   was not run (the end-to-end database was new and had the roles from its bootstrap); the
   load test (step 6).
