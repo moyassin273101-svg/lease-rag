@@ -588,6 +588,68 @@ item of `GET /api/admin/users`, and the `PATCH` answer, gains `can_upload` (bool
 Decided (OPEN-31): the `administrator` role holds `contract:upload`, so an administrator can
 grant it; the rule has no exemption.
 
+### Used by the frontend (P-23)
+
+Built against the contract above while the backend is not built (`feat/frontend-p23-contracts-upload`);
+checked with stubbed answers only. Notes for the backend and the Architect:
+
+- **Admin table** (`/admin/contracts`, tab «كل العقود», last tab, shown with
+  `contract:read_details`): sends only the filters that are set and leaves the default sort
+  out (`limit=20` alone for the first page). Filters and order are applied with a button, not
+  per keystroke. The city filter is shown only to a caller who may read `GET /api/cities`
+  (`contract:assign_city` or `user:manage_cities`); it lists active cities only, so contracts
+  of an inactive city cannot be filtered by city. A row that breaks the documented shape
+  makes the whole answer an error. Actions are links: `pending` → `/admin/pending`, any other
+  state → `/admin/terms?contract=<id>`; the contract number links to the contract page when
+  `city` is not `null`.
+- **Reader list**: a search field sends `q` (trimmed, at most 80 characters); an empty search
+  sends no `q`. The page's own address never carries the text.
+- **Upload** (`/uploads`, menu item «رفع العقود», shown with `contract:upload`): the parts
+  are exactly `file`, `kind` and `city_id` or `contract_id`. The file part is always declared
+  `application/pdf` (some systems give a PDF no type); before sending, the client refuses an
+  empty file, one over 20 MB and one that does not begin with `%PDF-` (a convenience: the
+  server is the control). The target picker calls `GET /api/contracts?scope=upload_target&q=…`
+  only after a search with text. A user with no city is offered `version` and `renewal` only.
+- **Upload list**: one list request for everything shown (`limit` = the number shown, 20 to
+  100), never per file; polled only while an item is `queued` or `processing`: 2 s, 4 s, 8 s …
+  30 s, from 2 s again when a state changes, not while the tab is hidden, and never sooner
+  than `Retry-After` (read as whole seconds from 1 to 3600; anything else is ignored). A
+  failed poll shows nothing and the next one waits longer; a `403` removes the list and the
+  form. `GET /api/uploads/{id}` is not used. An unknown `state` or `reason_code` shows a
+  generic text, never the code.
+- **Upload grant**: the users screen shows `can_upload` and sends `{can_upload: true|false}`
+  alone; taking it away has a confirmation step. When the server does not send `can_upload`
+  (before P-23) no switch is offered.
+- **Administrator and `can_upload`**: `can_upload` reports the uploader role only, so an
+  administrator without that role answers `false` although the administrator role lets them
+  upload. For a user whose `roles` hold `administrator` and whose `can_upload` is `false` the
+  screen shows «الرفع ضمن دور مسؤول النظام» in place of «لا» and offers no grant. The role
+  name is read for this text only; it decides no access.
+- **Until backend part 2**: `GET /api/uploads` does not exist, and the upload screen treats
+  its `404` like a `403` (no form, no list). The form is therefore not usable on a real API
+  before part 2; the end-to-end scenario of the target picker stubs that one answer.
+- **A higher general limit for the test stack** (done, 2026-12-28): the e2e suite sends more
+  than 120 requests a minute as the seed administrator, so `rate_limit_api_per_minute`
+  answered `429` in the middle of a scenario. `compose.yaml` now passes
+  `LEASE_RATE_LIMIT_API_PER_MINUTE` to the `api` service (default 120, unchanged), and only the
+  e2e job of CI sets it to 1000; a local test stack is started the same way
+  ([frontend/e2e/README.md](../../frontend/e2e/README.md), "P-23"). Nothing about production
+  changes.
+- **Field codes of a `422` on the two terms routes**: `api/client.ts` keeps only the `field`
+  of each item of `error.details` (a short lowercase code; `loc`, `type`, the message and any
+  input are dropped unread). Each code shows the frontend's own message beside its field:
+  `start_date`, `end_date`, `annual_rent`, `start_hijri`, `end_hijri`, `showroom_name` and
+  `reason` beside their inputs; `end_not_stated` beside the end date and `rent_not_stated`
+  beside the rent; on the city queue also `city_id`, `contract_number` and
+  `renews_contract_id`. `version`, `terms`, a code outside the list, a code whose field the
+  form does not show, or a `422` with no code keep the general message, so nothing is refused
+  silently. The input is never repeated.
+- **`q` and addresses**: `q` travels only in the query string of the two list requests (the
+  accepted exception in `AGENTS.md`). The address of the page never carries it; the stubbed
+  browser scenarios check that.
+- **Page picture**: after a failed or limited load the panel offers «إعادة المحاولة», which
+  asks for the same page once per press. A `404` («لا توجد صورة لهذه الصفحة») offers none.
+
 ### Used by the frontend (P-19F)
 
 The admin screens call these routes through `src/api/admin.ts`; the typed mock is used only by a

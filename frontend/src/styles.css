@@ -1444,3 +1444,44 @@ input:focus-visible,
   font-size: 0.85em;
   white-space: nowrap;
 }
+
+/* P-23: filters above a list, the upload form and its target picker. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-block: 0.75rem;
+}
+
+.filters .field {
+  min-inline-size: 10rem;
+}
+
+.upload__form {
+  max-inline-size: 32rem;
+  gap: 0.75rem;
+}
+
+.upload__target {
+  gap: 0.5rem;
+}
+
+.upload__targets {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.table details > summary {
+  cursor: pointer;
+  color: var(--brand);
+}
+
+.table details .fields {
+  min-inline-size: 18rem;
+  margin-block-start: 0.5rem;
+}

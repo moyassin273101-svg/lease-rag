@@ -70,6 +70,7 @@ let users: AdminUser[] = [
     isActive: true,
     cities: [RIYADH],
     roles: ['city_reader'],
+    canUpload: false,
   },
   {
     id: '00000000-0000-4000-8000-000000000302',
@@ -77,6 +78,7 @@ let users: AdminUser[] = [
     isActive: false,
     cities: [JEDDAH],
     roles: ['city_reader'],
+    canUpload: false,
   },
 ]
 
@@ -188,6 +190,7 @@ export const mockAdminPort: AdminPort = {
     const updated: AdminUser = {
       ...current,
       ...(change.isActive === undefined ? {} : { isActive: change.isActive }),
+      ...(change.canUpload === undefined ? {} : { canUpload: change.canUpload }),
       ...(change.cityIds === undefined
         ? {}
         : { cities: cities.filter((item) => change.cityIds?.includes(item.id)) }),

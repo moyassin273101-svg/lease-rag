@@ -17,6 +17,7 @@ import {
   checkDraft,
   draftFrom,
   firstPage,
+  serverFieldErrors,
   type Draft,
   type DraftErrors,
 } from './admin/terms'
@@ -28,6 +29,8 @@ const STATE_LABEL: Readonly<Record<TermsQueueItem['state'], string>> = {
   unconfirmed: 'بانتظار التأكيد',
   needs_review: NEEDS_REVIEW,
 }
+
+const REFUSED_FIELDS = 'رفض الخادم بعض القيم. راجع الحقول المشار إليها. لم يُحفظ شيء.'
 
 export const CHANGED_TEXT =
   'تغيّر هذا العقد منذ فتحه. أُعيد تحميل القيم الحالية؛ راجعها ثم احفظ من جديد. لم يُرسل شيء.'
@@ -123,6 +126,19 @@ function TermsEditor({
     } else if (result.kind === 'conflict' && result.code === 'no_page_images') {
       // Not a stale form: reloading would not help, so nothing is reloaded or resent.
       setProblem(PAGES_NOT_READY)
+    } else if (result.kind === 'invalid') {
+      // Each code the server names gets its message beside its field; a code with no field on
+      // this form (the version, the object as a whole) keeps the general message.
+      const refused = serverFieldErrors(result.fields, {
+        showroom: terms.showroom !== null,
+        reason: terms.confirmed !== null,
+      })
+      setErrors(refused.errors)
+      setProblem(
+        Object.keys(refused.errors).length > 0 && refused.rest.length === 0
+          ? REFUSED_FIELDS
+          : failureText(result, SAVE_TEXTS),
+      )
     } else {
       setProblem(failureText(result, SAVE_TEXTS))
       if (result.kind === 'conflict') {

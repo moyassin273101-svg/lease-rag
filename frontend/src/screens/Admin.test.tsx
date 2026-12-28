@@ -516,6 +516,56 @@ describe('pending confirmation queue', () => {
     expect(screen.queryByText(/SECRET-DETAIL/)).not.toBeInTheDocument()
   })
 
+  it('a 422 with field codes puts each message beside its field (P-23)', async () => {
+    stubApi(
+      pendingRoutes({
+        [CONFIRM]: json(
+          {
+            error: {
+              code: 'validation_error',
+              message: 'SECRET-DETAIL',
+              details: [
+                { field: 'city_id' },
+                { field: 'contract_number', input: 'SECRET-INPUT' },
+                { field: 'renews_contract_id' },
+                { field: 'start_date', loc: ['body', 'terms', 'start_date'], type: 'date_parsing' },
+              ],
+            },
+          },
+          422,
+        ),
+      }),
+    )
+    open('/admin/pending')
+
+    const row = await confirmWith('SYN-ECHO-9')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('رفض الخادم بعض القيم. راجع الحقول المشار إليها.')
+    expect(within(row).getByLabelText('المدينة')).toHaveAccessibleDescription(/رفض الخادم المدينة/)
+    expect(within(row).getByLabelText('المدينة')).toHaveAttribute('aria-invalid', 'true')
+    expect(within(row).getByLabelText('رقم العقد')).toHaveAccessibleDescription(/رفض الخادم رقم العقد/)
+    expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveAccessibleDescription(/رفض الخادم معرّف العقد المجدَّد/)
+    expect(screen.getByLabelText('تاريخ البداية (ميلادي)')).toHaveAccessibleDescription(/رفض الخادم تاريخ البداية/)
+    // Only our own texts: no input, no server message, no code.
+    for (const text of screen.getAllByText(/رفض الخادم/)) {
+      expect(text).not.toHaveTextContent('SYN-ECHO-9')
+    }
+    expect(document.body).not.toHaveTextContent(/SECRET|date_parsing|city_id|contract_number/)
+  })
+
+  it.each([
+    ['version', 'version'],
+    ['a code outside the list', 'something_new'],
+    ['reason, which this form does not have', 'reason'],
+  ])('a 422 naming %s keeps the general message', async (_name, field) => {
+    stubApi(pendingRoutes({ [CONFIRM]: json({ error: { code: 'validation_error', details: [{ field }] } }, 422) }))
+    open('/admin/pending')
+
+    await confirmWith('SYN-2002')
+    expect(await screen.findByRole('alert')).toHaveTextContent('رفض الخادم القيم: تحقق من المدينة والرقم والشروط.')
+    expect(document.body).not.toHaveTextContent(field)
+  })
+
   it('a 404 on confirm says the contract no longer waits and refreshes the list', async () => {
     const fetchMock = stubApi(
       pendingRoutes({
