@@ -109,9 +109,19 @@ async def submit_upload(
     )
 
 
-_UPLOAD_COLUMNS: Final = (
+# Each statement is one constant: nothing is put together at run time (CLAUDE.md rule 9), so the
+# column list is written out in both.
+_LIST_UPLOADS: Final = (
+    "SELECT "
     "id, kind, state, reason_code, showroom_suggested, created_at, city_id, city_code, "
-    "city_name, city_name_ar, target_contract_number, contract_id"
+    "city_name, city_name_ar, target_contract_number, contract_id "
+    "FROM authz.list_uploads($1, $2, $3)"
+)
+_GET_UPLOAD: Final = (
+    "SELECT "
+    "id, kind, state, reason_code, showroom_suggested, created_at, city_id, city_code, "
+    "city_name, city_name_ar, target_contract_number, contract_id "
+    "FROM authz.get_upload($1)"
 )
 
 
@@ -134,29 +144,31 @@ async def list_uploads(
 ) -> list[UploadRow]:
     """The caller's own uploads, newest first, before the cursor."""
     when, row_id = before or (None, None)
-    rows = await tx.fetch(
-        f"SELECT {_UPLOAD_COLUMNS} FROM authz.list_uploads($1, $2, $3)",  # noqa: S608
-        limit,
-        when,
-        row_id,
-    )
+    rows = await tx.fetch(_LIST_UPLOADS, limit, when, row_id)
     return [_upload(row) for row in rows]
 
 
 async def get_upload(tx: UserTransaction, upload_id: UUID) -> UploadRow | None:
     """One upload of the caller; None for someone else's and for an unknown ID alike."""
-    row = await tx.fetchrow(
-        f"SELECT {_UPLOAD_COLUMNS} FROM authz.get_upload($1)",  # noqa: S608
-        upload_id,
-    )
+    row = await tx.fetchrow(_GET_UPLOAD, upload_id)
     return None if row is None else _upload(row)
 
 
-_DECISION_COLUMNS: Final = (
+_LIST_DECISIONS: Final = (
+    "SELECT "
     "id, kind, state, reason_code, showroom_suggested, created_at, uploader_id, uploader_name, "
     "city_id, city_code, city_name, city_name_ar, target_id, target_number, contract_id, "
     "document_id, document_version, page_count, has_page_images, current_version, "
-    "decision_reason, decided_by, decided_by_name, decided_at"
+    "decision_reason, decided_by, decided_by_name, decided_at "
+    "FROM authz.list_upload_decisions($1, $2, $3, $4)"
+)
+_GET_DECISION: Final = (
+    "SELECT "
+    "id, kind, state, reason_code, showroom_suggested, created_at, uploader_id, uploader_name, "
+    "city_id, city_code, city_name, city_name_ar, target_id, target_number, contract_id, "
+    "document_id, document_version, page_count, has_page_images, current_version, "
+    "decision_reason, decided_by, decided_by_name, decided_at "
+    "FROM authz.get_upload_decision($1)"
 )
 
 
@@ -192,24 +204,14 @@ async def list_decisions(
     """``awaiting_confirmation``: oldest first, after the cursor. ``all``: newest first, before
     it. No row without ``contract:assign_city``."""
     when, row_id = cursor or (None, None)
-    rows = await tx.fetch(
-        f"SELECT {_DECISION_COLUMNS} "  # noqa: S608
-        "FROM authz.list_upload_decisions($1, $2, $3, $4)",
-        state,
-        limit,
-        when,
-        row_id,
-    )
+    rows = await tx.fetch(_LIST_DECISIONS, state, limit, when, row_id)
     return [_decision(row) for row in rows]
 
 
 async def get_decision(tx: UserTransaction, upload_id: UUID) -> DecisionRow | None:
     """One upload for the administrator; None for an unknown ID and for an upload whose target
     the caller cannot read alike."""
-    row = await tx.fetchrow(
-        f"SELECT {_DECISION_COLUMNS} FROM authz.get_upload_decision($1)",  # noqa: S608
-        upload_id,
-    )
+    row = await tx.fetchrow(_GET_DECISION, upload_id)
     return None if row is None else _decision(row)
 
 
@@ -221,21 +223,20 @@ async def reject_upload(tx: UserTransaction, upload_id: UUID, reason: str) -> st
     return str(await tx.fetchval("SELECT authz.reject_upload($1, $2)", upload_id, reason))
 
 
-# own_access as in repositories._GET_CONTRACT ($3: user, $4: assign_city, $5: archive).
-_OWN_ACCESS: Final = (
-    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
-    "                                    WHERE uc.user_id = $3) "
-    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
-    "                          AND $4::boolean))) "
-    " OR (c.archived AND $5::boolean)) AS own_access "
-)
+# own_access, in both statements below, as in repositories._GET_CONTRACT ($3: user,
+# $4: assign_city, $5: archive). Written out in each: the statements are constants.
 # What ONE document version reads for the terms (the best reading of each field, with its
 # page), beside the confirmed terms of its contract. Under RLS; the document need not be the
 # current one. As _TERMS of admin_repository, for a document that is named.
 _VERSION_READINGS: Final = (
-    "SELECT c.effective_from, c.effective_to, c.annual_rent, c.start_hijri, c.end_hijri, "  # noqa: S608
+    "SELECT c.effective_from, c.effective_to, c.annual_rent, c.start_hijri, c.end_hijri, "
     "c.end_not_stated, c.rent_not_stated, c.terms_confirmed_at, c.showroom_name, "
-    "d.showroom_suggested, " + _OWN_ACCESS + ", "
+    "d.showroom_suggested, "
+    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $3) "
+    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $4::boolean))) "
+    " OR (c.archived AND $5::boolean)) AS own_access, "
     "COALESCE((SELECT jsonb_agg(jsonb_build_object("
     "  'field', r.field_name, 'value', r.value_text, "
     "  'page', r.page_number, 'confidence', r.confidence)) "
@@ -252,7 +253,13 @@ _VERSION_READINGS: Final = (
 )
 # The picture of one page of ONE document version, current or not, under RLS.
 _UPLOAD_PAGE_IMAGE: Final = (
-    "SELECT i.image, " + _OWN_ACCESS + "FROM app.page_images i "
+    "SELECT i.image, "
+    "((NOT c.archived AND (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
+    "                                    WHERE uc.user_id = $3) "
+    "                      OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
+    "                          AND $4::boolean))) "
+    " OR (c.archived AND $5::boolean)) AS own_access "
+    "FROM app.page_images i "
     "JOIN app.contracts c ON c.id = i.contract_id "
     "WHERE i.document_id = $1 AND i.contract_id = $2 AND i.page_number = $6"
 )
