@@ -15,8 +15,11 @@
   (`docs/design/frontend-api-needs.md`, "`results.filters`" and the `summary` line).
 - Prompt (`TOOLS_SYSTEM_PROMPT`): rule 6 sends a rent or payment question that names no
   contract, and asks for no list, count or total, to `search_passages`. Rule 8: several
-  statuses go in one `count_contracts` call; the answer to "how many" is the total alone
-  unless the user asks for each status. No automatic fallback between tools.
+  statuses go in one `count_contracts` call, in `statuses`. No automatic fallback between
+  tools.
+- The model reads the total alone (the line «عدد العقود المطابقة», as before). With the count
+  per status in its text it repeated the parts in every count answer (live run of
+  2026-12-28), so the parts go to the user only, in the `results` event.
 - Documents in the same pull request, as a separate commit: OPEN-32 is closed as an accepted
   exception (`q` in the query string of `GET /api/contracts` and `GET /api/admin/contracts`
   only; the proxy log check stays a release gate); the pull request that folds the session
