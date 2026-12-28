@@ -1,0 +1,48 @@
+### P-23 frontend, the rest: the administrator's decision on uploads — 2026-12-28
+- Branch `feat/frontend-p23-upload-decisions` from `main` (9b852ee, with #83). One draft pull
+  request. Changed only `frontend/`, `docs/design/frontend-api-needs.md` ("Deciding an upload —
+  used by the frontend") and this note. No new dependency.
+- Built against the final contract "Deciding an upload" on `origin/feat/p23-uploads` (read only,
+  not merged). **Those routes are not on `main`**: nothing here ran against a real API, only
+  against stubbed answers (Vitest, and Playwright with axe and keyboard).
+- `/admin/uploads` (tab «الملفات المرفوعة», `contract:assign_city`): the waiting uploads
+  (oldest first) or every upload (newest first), cursor pages.
+  - A `version`: the single item is read when opened; its readings beside the confirmed values
+    and the showroom name, a mark on each value that differs, and the pages of the UPLOADED
+    document from the upload's own image route. Accept sends `{"current_version": n}` as shown.
+  - Reject (any kind): the closed list of six reasons, then a confirmation step; the body is
+    `{"reason": code}`.
+  - `409 conflict`: the item is loaded again, nothing is resent. `409 no_page_images`: its own
+    text, nothing reloaded, nothing resent. A waiting version not above the current one, or one
+    without page images, offers reject only.
+  - `new` / `renewal`: a link to `/admin/pending?contract=…&city=…[&renews=…]` (IDs only, each
+    checked). The confirmation shows that contract first, city and renewed contract filled and
+    changeable, with a note.
+- Upload screen: `408 upload_timeout`, `page_image_too_large`, `upload_again`; the text of
+  `rejected_by_admin` says the file may be uploaded again. Versions list: `awaiting_decision`
+  and `rejected`.
+- `PagePanel` takes either a contract (as before) or a page source; the uploads screen passes
+  the upload's image route. Upload labels moved to `screens/uploadTexts.ts` for both screens.
+- The test left out of #83 is in: a `422` on the first confirmation keeps what was typed while
+  the answer was on its way (fails without the functional `setStep`, checked by undoing it).
+- Found by axe and fixed: the row button's accessible name did not begin with its visible text
+  (WCAG 2.5.3 `label-content-name-mismatch`); it is now «فتح للقرار: الملف N، …».
+- Checks: Vitest 481 passed (49 new; `AdminUploads.test.tsx` 38); tsc (app and e2e), ESLint
+  clean; Playwright stubbed specs 8 passed (2 new scenarios in
+  `e2e/p23-decisions-stubbed.spec.ts`; axe WCAG 2.1 A/AA at every state, keyboard only, no
+  unexpected request).
+- Not done, waits for the lead's word that the backend's pull request is merged:
+  - the real end-to-end scenarios for `/admin/uploads`;
+  - `/admin/uploads` in the admin-tabs scan of `e2e/a11y.spec.ts` (the route answers 404 today);
+  - removing the stub of the `GET /api/uploads` `404` in scenario 22 of `e2e/p23.spec.ts`.
+- Accepted for now (lead, 2026-12-28): until part 2 is on `main`, `POST` and `GET /api/uploads`
+  answer `404` and the upload screen tells an administrator «لا تملك صلاحية». The new tab
+  likewise shows «لا تملك صلاحية القرار في الملفات المرفوعة» on a real API until then.
+- For the Architect:
+  - The link to the confirmation carries three IDs in the page address (precedent:
+    `/admin/terms?contract=<id>`); no user text.
+  - A contract opened from an upload that is not in the first 20 of the waiting list is not
+    fetched on its own (there is no single-item route for a waiting contract); the screen says
+    to press «عرض المزيد».
+  - In the development server only, React StrictMode mounts twice, so opening a version asks
+    for the single item twice (the first is aborted); a production build asks once.
