@@ -39,8 +39,11 @@ lead).
 
 - Unit tests: `tests/unit/test_store_check.py` (12 cases); all unit tests pass.
 - ruff, format, mypy clean.
-- The server: its services use the same images and the same check; the development tools are
-  absent there (deployment plan, "Services absent").
+- The server is planned, not built or verified (deployment plan). As planned it runs the same
+  images, so the loader and the mover make the same check there. The plan lists `seed`,
+  `register` and `scripts/dev/` as absent; the modules of the demo corpus and the evaluation
+  are inside the ingest image, where they run only with `LEASE_ENVIRONMENT=development` and,
+  since this change, refuse to write the store as root or as another user than its owner.
 
 ## Open
 

@@ -8,6 +8,7 @@ import pytest
 from lease_rag.ingestion import loader, mover, register, store_check
 from lease_rag.ingestion.store_check import (
     MISSING,
+    NOT_LISTABLE,
     NOT_WRITABLE,
     UNREADABLE_FILES,
     StoreState,
@@ -45,6 +46,32 @@ def test_a_missing_store_is_not_usable(tmp_path: Path) -> None:
     state = check_store(tmp_path / "absent", write=False)
     assert state.reason == MISSING
     assert "not started" in state.line("loader", "read")
+
+
+def test_a_store_below_a_directory_that_cannot_be_passed_is_not_usable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(self: Path) -> bool:
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "is_dir", refused)
+    state = check_store(tmp_path / "store", write=False)
+    assert state.reason == NOT_LISTABLE
+    assert "not started" in state.line("loader", "read")
+
+
+def test_an_empty_store_that_cannot_be_entered_is_not_usable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path, files=0)
+    real = os.access
+
+    def access(path: object, mode: int) -> bool:  # mode 0400: listed, not entered
+        return not (str(path) == str(store) and mode & os.X_OK) and real(str(path), mode)
+
+    monkeypatch.setattr(store_check.os, "access", access)
+    state = check_store(store, write=False)
+    assert state.reason == NOT_LISTABLE and state.files == 0
 
 
 def test_files_the_process_cannot_read_are_counted(

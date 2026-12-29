@@ -74,13 +74,22 @@ def check_store(store_dir: Path, *, write: bool) -> StoreState:
     """A reader must be able to read every stored file; a writer must be able to add one (it
     is tried with a temporary file, removed at once)."""
     uid = process_uid()
-    if not store_dir.is_dir():
+    try:
+        found = store_dir.is_dir()
+    except OSError:
+        # A parent directory this user cannot pass: the store is there, and out of reach.
+        return StoreState(0, NOT_LISTABLE, process_uid=uid)
+    if not found:
         return StoreState(0, MISSING, process_uid=uid)
     owner = _owner_of(store_dir)
     try:
         names = [entry.name for entry in os.scandir(store_dir) if entry.name.endswith(".pdf")]
     except OSError:
         return StoreState(0, NOT_LISTABLE, process_uid=uid, owner_uid=owner)
+    # Listing needs "read"; opening a file in it needs "search" as well. An empty store that
+    # can be listed and not entered would pass the file check below with nothing to check.
+    if not os.access(store_dir, os.R_OK | os.X_OK):
+        return StoreState(len(names), NOT_LISTABLE, process_uid=uid, owner_uid=owner)
     if write:
         try:
             handle, name = tempfile.mkstemp(dir=store_dir, prefix=".check-", suffix=".tmp")
