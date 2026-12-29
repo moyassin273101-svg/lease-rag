@@ -50,13 +50,38 @@ def test_the_out_of_scope_questions_are_added_after_the_existing_ones() -> None:
     module = evaluation()
     questions = module.questions()
     # Questions 1-31 keep their numbers (resume points of earlier runs).
-    assert len(questions) == 39
+    assert len(questions) == 45
     assert questions[30].answer == module.NO_PAYMENT_SCHEDULE
-    added = questions[31:]
+    added = questions[31:39]
     assert [q.kind for q in added].count("scope") == 7
-    assert [q.answer for q in added if q.kind == "scope"].count(module.GREETING) == 1
+    # The greeting of question 36 is answered by the courtesy list now, with its salam.
+    assert questions[35].text == "السلام عليكم" and questions[35].answer == module.SALAM
     [mixed] = [q for q in added if q.kind == "content"]
     assert mixed.expected == frozenset({"SYN-0002"}) and mixed.absent
+
+
+def test_the_courtesy_questions_are_added_after_the_existing_ones() -> None:
+    from lease_rag.chat.courtesy import courtesy_answer
+    from lease_rag.chat.grounding import FIXED_ANSWERS
+
+    module = evaluation()
+    questions = module.questions()
+    assert [q.text for q in questions[:39]] == [q.text for q in questions][:39]
+    added = questions[39:]
+    assert [q.kind for q in added] == ["scope", "scope", "scope", "scope", "count", "scope"]
+    # One is answered by the list; the others must reach the model.
+    assert courtesy_answer(added[0].text) == added[0].answer
+    assert all(courtesy_answer(q.text) is None for q in added[1:])
+    # What rule 11 may answer is a fixed sentence the citation check lets through.
+    for q in added:
+        if q.kind == "scope":
+            assert {q.answer, *q.also} <= set(FIXED_ANSWERS)
+    either = added[2]
+    assert either.also
+    for text in (either.answer, *either.also):
+        alone = [("delta", {"text": text}), ("citations", []), ("done", {"ungrounded_numbers": 0})]
+        assert module._score(either, alone)["correct"]
+    assert added[5].answer == module.OUT_OF_SCOPE
 
 
 def test_a_scope_question_needs_the_fixed_sentence_alone_and_no_tool() -> None:

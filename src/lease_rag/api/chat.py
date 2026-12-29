@@ -22,6 +22,11 @@ Events (``text/event-stream``, ``Cache-Control: no-store``):
 - ``done``       ``{"request_id": "..."}``, plus ``ungrounded_numbers`` on the agentic path;
 - ``error``      ``{"code", "message", "request_id"}`` — neutral; the stream ends.
 
+Courtesy (``lease_rag.chat.courtesy``): when the last message as a whole is a known courtesy
+phrase («السلام عليكم», «شكرا», "hi"), the answer is that module's fixed sentence. The session, the
+permission check and the request limit apply as for every question; no model, tool or search is
+called, no token is counted, and it is answered also when no chat model is configured.
+
 No prompt, passage, answer or question is logged or audited (CLAUDE.md rule 11).
 """
 
@@ -41,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from lease_rag.api.deps import RequestContext, require_any_permission
 from lease_rag.api.errors import error_response
 from lease_rag.api.search import query_vector, tuning
+from lease_rag.chat.courtesy import courtesy_answer
 from lease_rag.chat.grounding import (
     NO_INFORMATION,
     SYSTEM_PROMPT,
@@ -172,6 +178,24 @@ def _sources(hits: Sequence[ChunkHit], terms: list[str], words: list[str]) -> li
     ]
 
 
+def _previous_assistant(messages: Sequence[TurnIn]) -> str | None:
+    """The assistant's turn right before the last user message, if that is what precedes it."""
+    if len(messages) > 1 and messages[-2].speaker == "assistant":
+        return messages[-2].content
+    return None
+
+
+async def _fixed(text: str, request_id: str, agentic: bool) -> AsyncIterator[bytes]:
+    """A fixed sentence as the events of an answer with no source, in the shape of the path the
+    configured model would have taken."""
+    yield sse("delta", {"text": text})
+    yield sse("citations", [])
+    done: dict[str, Any] = {"request_id": request_id}
+    if agentic:
+        done["ungrounded_numbers"] = 0
+    yield sse("done", done)
+
+
 @router.post("", response_model=None)
 async def chat(
     body: ChatIn, request: Request, context: Annotated[RequestContext, _ACCESS]
@@ -179,7 +203,8 @@ async def chat(
     """A grounded answer to the last user message, streamed as Server-Sent Events."""
     settings: Settings = request.app.state.settings
     model: ChatModel | None = request.app.state.chat_model
-    if model is None:
+    courtesy = courtesy_answer(body.messages[-1].content, _previous_assistant(body.messages))
+    if model is None and courtesy is None:
         return error_response(HTTPStatus.SERVICE_UNAVAILABLE)
 
     tx = context.tx
@@ -187,6 +212,14 @@ async def chat(
     if wait:
         await audit(tx, "request.rate_limited", "denied", "chat_rate_limit")
         return _too_many(wait)
+    if courtesy is not None:
+        # Answered here: no model, so no token budget, no answer slot and nothing to settle.
+        return StreamingResponse(
+            _fixed(courtesy, request_id_var.get(), getattr(model, "supports_tools", False)),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+    assert model is not None  # noqa: S101 (refused above when there is no courtesy)
     if await chat_tokens_used(tx) >= settings.chat_daily_token_budget:
         await audit(tx, "request.rate_limited", "denied", "chat_token_budget")
         return _too_many(3600)

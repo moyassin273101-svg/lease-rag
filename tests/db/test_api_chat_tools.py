@@ -10,9 +10,11 @@ import json
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Final
 
+import pytest
 from dbsupport import ORIGIN, Owner, contract_id, login, user_id
 from fastapi.testclient import TestClient
 
+from lease_rag.chat.courtesy import GOODBYE, SALAM, THANKS, WHO
 from lease_rag.chat.grounding import NO_INFORMATION
 from lease_rag.chat.tools import MAX_TOOL_CALLS
 from lease_rag.dev.data import CONTRACTS
@@ -466,3 +468,55 @@ def test_the_results_event_carries_the_applied_filters(make_client: Any) -> None
     }
     (output,) = tool_outputs(model)
     assert "النهاية من: 2020-01-01" in output
+
+
+# ------------------------------------------------------------------ courtesy
+class Says:
+    """A tool-calling model that calls no tool and writes one text."""
+
+    supports_tools = True
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    async def stream(
+        self, turns: Sequence[ChatTurn], max_tokens: int, tools: Any = None
+    ) -> AsyncIterator[StreamEvent]:
+        yield Delta(self.text)
+        yield Usage(10, 5)
+
+
+@pytest.mark.parametrize(
+    ("message", "sentence"),
+    [("السلام عليكم", SALAM), ("من أنت؟", WHO), ("مع السلامة", GOODBYE)],
+)
+def test_a_courtesy_is_answered_without_the_model_or_a_tool(
+    make_client: Any, message: str, sentence: str
+) -> None:
+    model = Recording()
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        response = ask(client, message)
+    assert response.status_code == 200
+    seen = events(response)
+    # The shape of an agentic answer with no source: the client needs no other case.
+    assert [name for name, _ in seen] == ["delta", "citations", "done"]
+    assert seen[0][1] == {"text": sentence} and seen[1][1] == []
+    assert seen[2][1]["ungrounded_numbers"] == 0 and seen[2][1]["request_id"]
+    assert model.calls == []
+
+
+def test_the_model_may_answer_an_unknown_courtesy_with_a_fixed_sentence_only(
+    make_client: Any,
+) -> None:
+    # Rule 11: a form the list does not know. The model's fixed sentence passes without a
+    # citation, as the module's own text; anything else it writes uncited is still dropped.
+    unknown = "شكرا جزيلا، أفدتني كثيرا اليوم"
+    with make_client(chat_model=Says("العفو، أنا جاهز لأي سؤال آخر عن العقود")) as client:
+        login(client, "city_a")
+        response = ask(client, unknown)
+        assert named(response, "delta") == [{"text": THANKS}]
+        assert named(response, "citations") == [[]]
+    with make_client(chat_model=Says("العفو! هل تعلم أن عاصمة فرنسا باريس؟")) as client:
+        login(client, "city_a")
+        assert named(ask(client, unknown), "delta") == [{"text": NO_INFORMATION}]

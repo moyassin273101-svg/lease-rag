@@ -6,6 +6,7 @@ SYN-0007, reader holds contract:read_all and no city.
 """
 
 import json
+import logging
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Final
 
@@ -13,6 +14,14 @@ import pytest
 from dbsupport import ORIGIN, Owner, contract_id, error_without_request_id, login, user_id
 from fastapi.testclient import TestClient
 
+from lease_rag.chat.courtesy import (
+    ACKNOWLEDGEMENT,
+    GREETING,
+    HOW_ARE_YOU,
+    SALAM,
+    SALAM_RETURNED,
+    THANKS,
+)
 from lease_rag.chat.grounding import NO_INFORMATION
 from lease_rag.ports.llm import ChatModelUnavailable, ChatTurn, Delta, StreamEvent, Usage
 from lease_rag.providers.fake import FakeProvider
@@ -366,3 +375,159 @@ def test_the_limit_rows_are_the_users_own(app_sql: Any, owner: Owner) -> None:
         assert app_sql.execute("UPDATE app.chat_limit_state SET amount = 0") == "UPDATE 1"
     with app_sql.transaction(None):
         assert app_sql.fetch("SELECT 1 FROM app.chat_limit_state") == []
+
+
+# ------------------------------------------------------------------ courtesy
+class Unavailable:
+    """A chat model that cannot be reached, counting how often it was asked."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def stream(
+        self, turns: Sequence[ChatTurn], max_tokens: int
+    ) -> AsyncIterator[StreamEvent]:
+        self.calls += 1
+        raise ChatModelUnavailable
+        yield Delta("")  # pragma: no cover (makes this an async generator)
+
+
+@pytest.mark.parametrize(
+    ("message", "sentence"),
+    [
+        ("السلام عليكم", SALAM),
+        ("مرحباااا 👋", GREETING),
+        ("شكرا جزيلا", THANKS),
+        ("السلام عليكم، كيف حالك؟", f"{SALAM_RETURNED} {HOW_ARE_YOU}"),
+        ("thanks", THANKS),
+    ],
+)
+def test_a_courtesy_is_answered_without_the_model(
+    make_client: Any, owner: Owner, message: str, sentence: str
+) -> None:
+    model = Recording()
+    with make_client(chat_model=model) as client:
+        login(client, "city_b")
+        before = limits(owner, "city_b")
+        marker = owner.audit_marker()
+        response = ask(client, message)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-store"
+    seen = events(response)
+    assert [name for name, _ in seen] == ["delta", "citations", "done"]
+    assert seen[0][1] == {"text": sentence}
+    assert seen[1][1] == []
+    assert set(seen[2][1]) == {"request_id"} and seen[2][1]["request_id"]
+    assert model.calls == []  # no model call, so no search result in a prompt either
+    # Counted as a request; no token, no answer slot, no audit row.
+    after = limits(owner, "city_b")
+    assert after.get("requests", 0) == before.get("requests", 0) + 1
+    assert after.get("tokens", 0) == before.get("tokens", 0)
+    assert after.get("in_flight", 0) == before.get("in_flight", 0) == 0
+    assert owner.audit_since(marker) == []
+
+
+def test_a_courtesy_works_when_the_model_is_unavailable(make_client: Any) -> None:
+    model = Unavailable()
+    with make_client(chat_model=model) as client:
+        login(client, "city_a")
+        assert answer(ask(client, "شكرا")) == (THANKS, [])
+        assert model.calls == 0
+        # A question still needs the model.
+        seen = events(ask(client, "synthetic chunk SYN-0001"))
+        assert seen[-1][0] == "error" and seen[-1][1]["code"] == "model_unavailable"
+        assert model.calls == 1
+
+
+def test_a_courtesy_works_without_a_chat_model(client: TestClient) -> None:
+    login(client, "city_b")
+    assert answer(ask(client, "مرحبا")) == (GREETING, [])
+    assert ask(client, "مرحبا، كم عقد عندي؟").status_code == 503  # not a courtesy alone
+
+
+def test_a_courtesy_with_a_question_goes_to_the_model(make_client: Any) -> None:
+    model = Recording()
+    with make_client(chat_model=model) as client:
+        login(client, "city_b")
+        text, citations = answer(ask(client, "السلام عليكم synthetic chunk SYN-0006"))
+    assert len(model.calls) == 1
+    assert text not in (SALAM, GREETING) and [c["contract_number"] for c in citations]
+
+
+def test_a_short_reply_to_a_question_of_the_assistant_goes_to_the_model(make_client: Any) -> None:
+    model = Recording()
+
+    def history(previous: str) -> dict[str, Any]:
+        return {
+            "messages": [
+                {"role": "user", "content": "synthetic chunk SYN-0006"},
+                {"role": "assistant", "content": previous},
+                {"role": "user", "content": "تمام"},
+            ]
+        }
+
+    with make_client(chat_model=model) as client:
+        login(client, "city_b")
+        asked = client.post("/chat", json=history("هل تقصد العقد SYN-0006؟"), headers=HEAD)
+        assert asked.status_code == 200
+        assert len(model.calls) == 1  # «تمام» answers the assistant's question
+        # After a fixed sentence (it ends with a question) and after a statement: a courtesy.
+        for previous in (GREETING, "Synthetic chunk of SYN-0006 (dev). [1]"):
+            assert answer(client.post("/chat", json=history(previous), headers=HEAD)) == (
+                ACKNOWLEDGEMENT,
+                [],
+            )
+        assert len(model.calls) == 1
+
+
+def test_a_courtesy_needs_a_session_and_a_read_permission(make_client: Any, owner: Owner) -> None:
+    with make_client(chat_model=Recording()) as client:
+        assert ask(client, "السلام عليكم").status_code == 401
+        login(client, "nocity")
+        # A reader without a city may ask (and finds nothing); the permission is what counts.
+        assert ask(client, "السلام عليكم").status_code == 200
+
+
+def test_a_courtesy_counts_against_the_request_limit(make_client: Any, owner: Owner) -> None:
+    model = Recording()
+    with make_client(chat_model=model, rate_limit_chat_per_minute=2) as client:
+        login(client, "city_b")
+        for _ in range(2):
+            assert ask(client, "شكرا").status_code == 200
+        marker = owner.audit_marker()
+        _refused(ask(client, "شكرا"), owner, marker, "chat_rate_limit", "city_b")
+    assert model.calls == []
+
+
+def test_a_courtesy_is_answered_when_the_token_budget_is_spent(
+    make_client: Any, owner: Owner
+) -> None:
+    # No token is used, so the daily budget of model tokens does not refuse it.
+    with make_client(chat_model=Recording(), chat_daily_token_budget=1000) as client:
+        login(client, "city_b")
+        answer(ask(client, "synthetic chunk SYN-0006"))
+        owner.run(
+            ("app.chat_limit_state",),
+            "UPDATE app.chat_limit_state SET amount = 1000 WHERE user_id = $1 AND kind = 'tokens'",
+            user_id("city_b"),
+        )
+        assert ask(client, "synthetic chunk SYN-0006").status_code == 429
+        assert answer(ask(client, "شكرا")) == (THANKS, [])
+        assert limits(owner, "city_b")["tokens"] == 1000
+
+
+def test_no_courtesy_text_reaches_the_logs_or_the_audit(
+    make_client: Any,
+    owner: Owner,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with caplog.at_level(logging.DEBUG), make_client(chat_model=Recording()) as client:
+        login(client, "city_b")
+        marker = owner.audit_marker()
+        assert answer(ask(client, "يا هلا والله"))[0] == GREETING
+        answer(ask(client, "يا هلا والله zzsecretmarker"))  # not a courtesy: the model path
+    everything = repr(owner.audit_since(marker)) + caplog.text + "".join(capsys.readouterr())
+    for text in ("هلا", "zzsecretmarker", GREETING, "أهلًا"):
+        assert text not in everything
