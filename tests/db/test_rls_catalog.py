@@ -84,6 +84,70 @@ POLICIES: Final = (
     ),
     # P-17 (0028): the chat's per-user counters, own rows only, like app.rate_limit_state.
     (
+        "app.chat_conversations",
+        "chat_conversations_authz_delete",
+        "DELETE",
+        "lease_authz_definer",
+        "VIA_AUTHZ_INACTIVE_OWNER",
+        None,
+    ),
+    (
+        "app.chat_conversations",
+        "chat_conversations_authz_select",
+        "SELECT",
+        "lease_authz_definer",
+        "VIA_AUTHZ_INACTIVE_OWNER",
+        None,
+    ),
+    (
+        "app.chat_conversations",
+        "chat_conversations_maint_delete",
+        "DELETE",
+        "lease_maint_definer",
+        "VIA_MAINT_EXPIRED_CHAT",
+        None,
+    ),
+    (
+        "app.chat_conversations",
+        "chat_conversations_maint_select",
+        "SELECT",
+        "lease_maint_definer",
+        "VIA_MAINT_EXPIRED_CHAT",
+        None,
+    ),
+    (
+        "app.chat_conversations",
+        "chat_conversations_owner_delete",
+        "DELETE",
+        "lease_app_rw",
+        "CHAT_OWNER",
+        None,
+    ),
+    (
+        "app.chat_conversations",
+        "chat_conversations_owner_insert",
+        "INSERT",
+        "lease_app_rw",
+        None,
+        "CHAT_OWNER",
+    ),
+    (
+        "app.chat_conversations",
+        "chat_conversations_owner_select",
+        "SELECT",
+        "lease_app_rw",
+        "CHAT_OWNER",
+        None,
+    ),
+    (
+        "app.chat_conversations",
+        "chat_conversations_owner_update",
+        "UPDATE",
+        "lease_app_rw",
+        "CHAT_OWNER",
+        "CHAT_OWNER",
+    ),
+    (
         "app.chat_limit_state",
         "chat_limit_state_app_insert",
         "INSERT",
@@ -106,6 +170,54 @@ POLICIES: Final = (
         "lease_app_rw",
         "OWN_ROWS",
         "OWN_ROWS",
+    ),
+    (
+        "app.chat_message_scope_cities",
+        "chat_message_scope_cities_owner_insert",
+        "INSERT",
+        "lease_app_rw",
+        None,
+        "CHAT_OWNER",
+    ),
+    (
+        "app.chat_message_scope_cities",
+        "chat_message_scope_cities_owner_select",
+        "SELECT",
+        "lease_app_rw",
+        "CHAT_OWNER",
+        None,
+    ),
+    (
+        "app.chat_message_sources",
+        "chat_message_sources_owner_insert",
+        "INSERT",
+        "lease_app_rw",
+        None,
+        "CHAT_OWNER",
+    ),
+    (
+        "app.chat_message_sources",
+        "chat_message_sources_owner_select",
+        "SELECT",
+        "lease_app_rw",
+        "CHAT_OWNER",
+        None,
+    ),
+    (
+        "app.chat_messages",
+        "chat_messages_owner_insert",
+        "INSERT",
+        "lease_app_rw",
+        None,
+        "CHAT_OWNER",
+    ),
+    (
+        "app.chat_messages",
+        "chat_messages_owner_select",
+        "SELECT",
+        "lease_app_rw",
+        "CHAT_OWNER",
+        None,
     ),
     (
         "app.chunk_embeddings",
@@ -937,7 +1049,7 @@ def test_t3_every_table_has_rls_enabled_and_forced(app_sql: Sql) -> None:
         "WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('app', "
         "'authz', 'maint', 'migrate', 'ext', 'public')"
     )
-    assert len(tables) == 26
+    assert len(tables) == 30
     for table in tables:
         assert table["relrowsecurity"], table["name"]
         assert table["relforcerowsecurity"], table["name"]

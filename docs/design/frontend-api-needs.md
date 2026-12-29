@@ -910,6 +910,25 @@ result (`ul` «المرشحات المطبقة»): «الحالة: ساري | م
 «الإيجار من/حتى» in riyals with Arabic-Indic digits. Only what the server sent; the client never
 builds or sends filters.
 
+### Chat archive (P-24) — saved conversations
+
+The exact contract is section 9 of
+[p24-chat-archive-design.md](p24-chat-archive-design.md#9-the-exact-contract-for-the-frontend).
+In short:
+
+- `POST /api/chat` takes `"save": true` and, to continue, `"conversation_id"`. With `save` the
+  body holds **one** message, the new question; the server reads the earlier turns from the
+  stored conversation. Without `save` nothing changes for the client.
+- `done` then carries `"saved": true` and `"conversation_id"`, or `"saved": false`
+  («لم تُحفظ هذه المحادثة»), or neither key for a greeting that starts no conversation.
+- `409` with `conversation_limit` (200 conversations) or `conversation_full` (100 messages);
+  `404` for a conversation that is not the caller's.
+- `GET /api/chat/conversations`, `GET /api/chat/conversations/{id}`,
+  `DELETE /api/chat/conversations/{id}`, `DELETE /api/chat/conversations`.
+- A reopened answer may be `"hidden": true` (no content): show
+  «هذا الرد يستند إلى عقود لم تعد ضمن صلاحياتك». Beside a shown answer:
+  «القيم كما كانت في تاريخ الرد» with its date. Reopened citations have no snippet.
+
 ## 6. Contract page panel (citations)
 
 **`GET /api/contracts/{contract_id}/pages/{page_number}`** — permission `contract:read`.

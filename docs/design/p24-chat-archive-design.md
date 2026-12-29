@@ -1,7 +1,8 @@
 # P-24 — Chat archive: exact contract and migration design
 
-Status: **approved to build (Architect, 2026-12-30) with five corrections, written in below.**
-Branch `docs/p24-chat-archive-design`, no PR. Written 2026-12-29 against OPEN-29 as decided on
+Status: **built on `feat/chat-archive` (2026-12-30)**, approved by the Architect on 2026-12-30
+with five corrections, written in below. Two points differ from this design as built; both are
+in section 8 ("As built"). Written 2026-12-29 against OPEN-29 as decided on
 2026-12-23 and the plan in [p22-p24-plan.md](p22-p24-plan.md) (section "P-24 — Chat archive").
 Section 8 lists the differences from the plan, the corrections of the review and the answers to
 the questions. **The exact API contract for the frontend is section 9.**
@@ -190,10 +191,13 @@ transaction, through the contracts' own RLS.
 - `maint.purge_expired()`: also deletes `app.chat_conversations` with `expires_at <= now()`
   (messages and sources by cascade) and adds `chat_conversations` (a count) to its result and
   audit row. It reads no content.
-- `authz.update_user(uuid, boolean, uuid[])` (the function that sets `is_active`): when it
-  sets a user inactive, it deletes that user's conversations in the same transaction and adds
-  `chat_conversations_deleted` (a count) to the audit row. `authz.import_users` is checked at
-  build time: if it can deactivate a user, it gets the same lines.
+- **As built: a trigger instead of a changed `authz.update_user`.**
+  `users_deactivation_drops_chats` on `app.users` (after an update of `is_active` from true to
+  false) runs `authz._drop_chats_of_deactivated_user()`: it deletes that user's conversations
+  in the same transaction and writes one audit row `chat.conversations_delete`
+  (`user_deactivated`, the user, `{"conversations": n}`) when it deleted any. So every way of
+  deactivating a user reaches it, not only the function of today, and the 100 lines of
+  `authz.update_user` are not restated. `authz.import_users` does not deactivate.
 
 Both are `SECURITY DEFINER` with `search_path = pg_catalog, pg_temp`, as today, and run with
 the column grants and policies of 2.3: they delete and count, they cannot select content.
@@ -447,6 +451,14 @@ Corrections of the Architect's review (2026-12-30), all written in above:
 | c | A courtesy with no conversation yet starts none; inside a conversation it is stored | 1, 3 |
 | d | Parallel turns: adjacent positions, ordered by completion; a deleted conversation is never created again; a limit reached in parallel gives `saved: false` | 3 |
 | e | The definer functions get `SELECT` on the columns they filter by only | 2.3, 2.4 |
+
+As built (2026-12-30), two differences from the text reviewed:
+
+1. Deactivation deletes through a trigger on `app.users`, not through lines added to
+   `authz.update_user` (section 2.4). Same effect and audit; it also covers a future path.
+2. The runtime role holds `DELETE` on `app.chat_conversations`. Until now no login role could
+   delete anything directly (test T47 said so); the owner's delete of their own conversation
+   is the one exception, limited by row level security to the caller's rows. T47 pins it.
 
 Answers to the questions of the first version:
 

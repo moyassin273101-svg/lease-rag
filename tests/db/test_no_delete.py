@@ -67,6 +67,11 @@ APPROVED_DELETE: Final = {
     ("app.sessions", "lease_maint_definer"),  # maint.purge_expired
     ("app.auth_failures", "lease_maint_definer"),
     ("app.rate_limit_state", "lease_maint_definer"),
+    # P-24, the chat archive (not contract tables; the sources and scope rows go by cascade):
+    ("app.chat_conversations", "lease_app_rw"),  # the owner deletes their own conversations
+    ("app.chat_conversations", "lease_app"),  # ... through that role: the one direct delete
+    ("app.chat_conversations", "lease_maint_definer"),  # maint.purge_expired, after 90 days
+    ("app.chat_conversations", "lease_authz_definer"),  # when the owner is deactivated
 }
 
 
@@ -83,7 +88,9 @@ def test_t47_exactly_the_approved_delete_privileges_exist(app_sql: Sql) -> None:
     )
     deleting = {(row["tbl"], row["rolname"]) for row in rows if row["can_delete"]}
     # Login roles included: only the NOLOGIN definer roles hold DELETE, and no login role is a
-    # member of them with INHERIT, so a login role can delete nothing directly.
+    # member of them with INHERIT, so a login role can delete nothing directly. The one
+    # exception (P-24): the runtime role deletes rows of app.chat_conversations, and row level
+    # security leaves it the caller's own conversations only.
     assert deleting == APPROVED_DELETE
     assert not [row for row in rows if row["can_truncate"]]
     assert not [pair for pair in deleting if pair[0] in CONTRACT_TABLES]

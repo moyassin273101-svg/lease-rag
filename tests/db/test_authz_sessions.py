@@ -95,8 +95,10 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
     # _upload_decisions, list_upload_decisions, get_upload_decision, accept_upload,
     # reject_upload, renewed_contracts) and 4 in ingest (_upload_audit, received_uploads,
     # reject_upload, store_upload); request_reprocess, request_page_image_backfill and
-    # ingest._enqueue are replaced, not added.
-    assert len(functions) == 104
+    # ingest._enqueue are replaced, not added. 0038: authz._drop_chats_of_deactivated_user, the
+    # trigger function that deletes a deactivated user's conversations (SECURITY DEFINER,
+    # unlike the two trigger functions above); maint.purge_expired is replaced, not added.
+    assert len(functions) == 105
     superseded = {"complete_password_login", "change_own_password"}
     for row in functions:
         assert not row["public_execute"], row["name"]
@@ -283,6 +285,7 @@ def test_t44_purge_removes_expired_sessions_only(
         "auth_failures": 0,
         "auth_failure_windows": 0,
         "rate_limit_state": 0,
+        "chat_conversations": 0,
     }
 
 
@@ -300,4 +303,5 @@ def test_purge_job_runs_as_the_maintenance_login(owner: Owner) -> None:
         "auth_failures": 0,
         "auth_failure_windows": 0,
         "rate_limit_state": 0,
+        "chat_conversations": 0,
     }
