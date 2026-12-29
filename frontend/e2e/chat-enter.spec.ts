@@ -9,6 +9,7 @@ import { expect, signIn, test, userFrom } from './support'
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 const ENTER_HINT = 'Enter للإرسال، وShift + Enter لسطر جديد.'
+const PRIVACY_HINT = 'يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.'
 const ANSWER = 'إجابة تجريبية.'
 
 function sse(event: string, data: unknown): string {
@@ -52,7 +53,7 @@ test('30. chat by keyboard only: Enter sends, Shift + Enter makes a new line, fo
     await page.keyboard.press('Tab')
   }
   await expect(field).toBeFocused()
-  await expect(field).toHaveAccessibleDescription(new RegExp(`^${ENTER_HINT.replace(/[+.]/g, '\\$&')}`))
+  await expect(field).toHaveAccessibleDescription(`${ENTER_HINT} ${PRIVACY_HINT}`)
   expect(await axe(page), 'axe on the chat screen with the hint').toEqual([])
 
   // Enter on an empty field sends nothing and makes no line.
@@ -109,7 +110,7 @@ test('31. chat on a touch device: Enter makes a new line, the button sends', asy
     const field = page.getByLabel('سؤالك')
     await expect(field).toBeEnabled()
     await expect(page.getByText(ENTER_HINT)).toHaveCount(0)
-    await expect(field).toHaveAccessibleDescription(/لا تُحفظ المحادثة/)
+    await expect(field).toHaveAccessibleDescription(PRIVACY_HINT)
 
     await field.focus()
     await page.keyboard.type('سطر أول')

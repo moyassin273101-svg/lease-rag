@@ -653,7 +653,7 @@ describe('Enter sends the question', () => {
     const input = await typed('سؤال')
 
     expect(screen.queryByTestId('chat-enter-hint')).not.toBeInTheDocument()
-    expect(input).toHaveAccessibleDescription(/لا تُحفظ المحادثة/)
+    expect(input).toHaveAccessibleDescription('يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.')
     expect(press(input)).toBe(false)
     expect(chatBodies(fetchMock)).toEqual([])
 
@@ -670,7 +670,7 @@ describe('Enter sends the question', () => {
 
     expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(ENTER_HINT)
     expect(ENTER_HINT).toBe('Enter للإرسال، وShift + Enter لسطر جديد.')
-    expect(input).toHaveAccessibleDescription(new RegExp(`^${ENTER_HINT.replace(/[+.]/g, '\\$&')}`))
+    expect(input).toHaveAccessibleDescription(`${ENTER_HINT} يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.`)
     expect(screen.getByRole('button', { name: 'إرسال' })).toBeInTheDocument()
   })
 })

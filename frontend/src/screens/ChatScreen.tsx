@@ -426,7 +426,11 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
             'انتظر انتهاء إحدى الإجابتين الجاريتين قبل سؤال جديد.'
           ) : (
             <>
-              {!touch && <span data-testid="chat-enter-hint">{ENTER_HINT} </span>}
+              {!touch && (
+                <>
+                  <span data-testid="chat-enter-hint">{ENTER_HINT}</span>{' '}
+                </>
+              )}
               يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.
             </>
           )}
