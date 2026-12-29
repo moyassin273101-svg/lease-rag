@@ -5,7 +5,7 @@ import { App } from '../App'
 import { splitEvents } from '../api/chat'
 import { CHAT_MAX_TOTAL_CHARS, CHAT_MAX_TURN_CHARS, CHAT_MAX_TURNS, trimHistory, type ChatTurn } from '../ports/chat'
 import { json, stubApi, urlOf, type Handler } from '../test/stubApi'
-import { ENTER_HINT, RECEIVED } from './ChatScreen'
+import { ENTER_HINT, ENTER_WAITS_HINT, RECEIVED } from './ChatScreen'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -626,6 +626,8 @@ describe('Enter sends the question', () => {
     press(input)
     await screen.findByText(RECEIVED)
 
+    // The hint no longer says that Enter sends.
+    expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(ENTER_WAITS_HINT)
     fireEvent.change(input, { target: { value: 'الثاني' } })
     expect(press(input)).toBe(true)
     expect(chatBodies(fetchMock)).toHaveLength(1)
@@ -640,10 +642,65 @@ describe('Enter sends the question', () => {
     await vi.waitFor(() => {
       expect(screen.queryByRole('button', { name: 'إيقاف' })).not.toBeInTheDocument()
     })
+    expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(ENTER_HINT)
     press(input)
     await vi.waitFor(() => {
       expect(chatBodies(fetchMock)).toHaveLength(2)
     })
+  })
+
+  async function fillTheLimit() {
+    const first = openStream()
+    const second = openStream()
+    let call = 0
+    stubApi(
+      routesFor(READER, (init) => {
+        call += 1
+        return (call === 1 ? first : second).handler(init)
+      }),
+    )
+    render(<App />)
+    await ask('الأول')
+    await ask('الثاني')
+    const input = screen.getByLabelText('سؤالك')
+    await vi.waitFor(() => {
+      expect(input).toBeDisabled()
+    })
+    return {
+      input,
+      finishFirst: () => {
+        act(() => {
+          first.send(sse('delta', { text: 'جواب 1' }) + sse('citations', []) + DONE)
+          first.end()
+        })
+      },
+    }
+  }
+
+  it('gives the focus back when a send filled the limit and the field is usable again', async () => {
+    const { input, finishFirst } = await fillTheLimit()
+    // The disabled field and button cannot hold the focus.
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+    finishFirst()
+
+    await vi.waitFor(() => {
+      expect(input).toBeEnabled()
+    })
+    expect(input).toHaveFocus()
+  })
+
+  it('leaves the focus where the user put it while the field was disabled', async () => {
+    const { input, finishFirst } = await fillTheLimit()
+    const elsewhere = screen.getAllByRole('button', { name: 'إلغاء السؤال' })[1]
+    elsewhere?.focus()
+    finishFirst()
+
+    await vi.waitFor(() => {
+      expect(input).toBeEnabled()
+    })
+    expect(elsewhere).toHaveFocus()
   })
 
   it('on a touch device Enter makes a new line, the button sends, and the hint leaves Enter out', async () => {

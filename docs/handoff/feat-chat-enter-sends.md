@@ -25,3 +25,16 @@
   suite 46 passed, 12 skipped (uploads, agentic, password: not enabled in this run), 0 failed.
   Port 5173 was held by a dev server that is not mine, so mine ran on 5183 with a local-only
   override for the API's trusted origin; nothing of that is committed. Stack removed afterwards.
+- CodeQL on the first push: two alerts (a hand-escaped pattern in two tests); the tests now
+  compare the hint as an exact string. CI green on the second commit.
+- CodeRabbit (one review, on the second request: the first was refused by its review limit),
+  three Minor threads, all valid, fixed in one push:
+  - the touch scenario made its own browser context, outside the guard against requests
+    leaving localhost; it now uses the fixture's context with `test.use`;
+  - a send that fills the two-answer limit disables the field: the focus is now given back
+    when the field is usable again, unless the user moved it elsewhere meanwhile;
+  - while an answer is on its way the hint said Enter sends although it does not; it now says
+    «Enter لا يرسل قبل اكتمال الإجابة؛ زر «إرسال» يرسل، وShift + Enter لسطر جديد.» for that
+    time. The wording is mine, not the lead's: to be confirmed.
+  Vitest 519 passed (two new tests seen to fail without their fixes); whole Playwright suite
+  again 46 passed, 12 skipped, 0 failed.

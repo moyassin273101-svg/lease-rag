@@ -90,19 +90,11 @@ test('30. chat by keyboard only: Enter sends, Shift + Enter makes a new line, fo
   expect(new URL(page.url()).search).toBe('')
 })
 
-test('31. chat on a touch device: Enter makes a new line, the button sends', async ({
-  browser,
-  baseURL,
-}) => {
-  const context = await browser.newContext({
-    ...(baseURL === undefined ? {} : { baseURL }),
-    locale: 'ar',
-    hasTouch: true,
-    isMobile: true,
-    viewport: { width: 412, height: 915 },
-  })
-  try {
-    const page = await context.newPage()
+test.describe('a touch device', () => {
+  // The fixture's own context, so the guard against requests leaving localhost applies here too.
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 412, height: 915 } })
+
+  test('31. chat on a touch device: Enter makes a new line, the button sends', async ({ page }) => {
     await signIn(page, userFrom('E2E_USER_A'))
     const questions = await stubChat(page)
     await page.goto('/chat')
@@ -123,7 +115,5 @@ test('31. chat on a touch device: Enter makes a new line, the button sends', asy
     await expect(page.locator('.message--assistant .message__text')).toHaveText(ANSWER)
     expect(questions).toEqual(['سطر أول\nسطر ثان'])
     expect(await axe(page), 'axe on the chat screen on a touch device').toEqual([])
-  } finally {
-    await context.close()
-  }
+  })
 })

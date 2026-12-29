@@ -59,6 +59,9 @@ const PROBLEM = {
 const RESULT_DROPPED = 'تعذّر عرض جزء من النتائج.'
 
 export const ENTER_HINT = 'Enter للإرسال، وShift + Enter لسطر جديد.'
+// While an answer is on its way Enter does not send, so the hint must not say it does.
+export const ENTER_WAITS_HINT =
+  'Enter لا يرسل قبل اكتمال الإجابة؛ زر «إرسال» يرسل، وShift + Enter لسطر جديد.'
 
 // The server reports no progress steps before the first event, so the waiting state claims none:
 // only that the question was received and how long the wait has been.
@@ -183,6 +186,20 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   const full = inFlight >= CHAT_MAX_IN_FLIGHT
   // On a touch device Enter keeps making a new line: the keyboard there has no Shift + Enter.
   const touch = useCoarsePointer()
+  // A send that fills the limit disables the field, so the focus cannot stay there; it is given
+  // back when the field is usable again, unless the user has put it somewhere else meanwhile.
+  const refocus = useRef(false)
+
+  useEffect(() => {
+    if (full || !refocus.current) {
+      return
+    }
+    refocus.current = false
+    const active = document.activeElement
+    if (active === null || active === document.body) {
+      inputRef.current?.focus()
+    }
+  }, [full])
 
   useEffect(() => {
     const open = controllers.current
@@ -244,6 +261,8 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
       // The field stays usable after this question: keep the focus there for the next one, also
       // when the button was pressed.
       inputRef.current?.focus()
+    } else {
+      refocus.current = true
     }
     setAnnouncements([])
     const answerId = makeId()
@@ -428,7 +447,9 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
             <>
               {!touch && (
                 <>
-                  <span data-testid="chat-enter-hint">{ENTER_HINT}</span>{' '}
+                  <span data-testid="chat-enter-hint">
+                    {inFlight > 0 ? ENTER_WAITS_HINT : ENTER_HINT}
+                  </span>{' '}
                 </>
               )}
               يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.
