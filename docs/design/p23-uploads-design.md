@@ -286,7 +286,7 @@ The uploader is told `malware` and nothing else: not the signature's name, not t
   | Database: the login, a missing privilege or object, the server's resources, a timeout or an operator's stop, a system error (SQLSTATE classes 25, 28, 3D, 3F, 42, 53, 54, 57, 58, F0) | blocks the pass, `database_error` |
   | Quarantine: no permission, read-only, no room, no file handles, no memory | blocks the pass, `quarantine_error` |
   | Database: a data error (classes 22 and 23) | counts against the file |
-  | Database: any other class | counts against the file only if the database answered for another file in the same pass; otherwise the pass is blocked, `database_error` |
+  | Database: any other class | counts against the file only if the database answered for another file in the same pass and the pass was not blocked by the database or the quarantine; otherwise the file waits and the pass is blocked, `database_error` |
   | Any other error reading the quarantine file | counts against the file |
   | The store cannot be written | blocks the pass, `store_error` (as before) |
 

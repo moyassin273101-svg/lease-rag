@@ -423,10 +423,12 @@ class Mover:
                 else:
                     await self._failed(upload, path, report, "upload_again", None)
         # A database error of no known class is this file's failure only when the database
-        # answered for another file in the same pass; when it answered for none, the fault is
-        # taken to be the database's and every file waits.
+        # answered for another file in the same pass and the pass was not blocked by the
+        # database or the quarantine. When it answered for none, the fault is taken to be the
+        # database's; when the pass was blocked, the error may be part of the same fault
+        # (CodeRabbit #90). In both cases the file waits and nothing is counted.
         for upload, path in state.undecided:
-            if self._answered:
+            if self._answered and state.blocked not in _HOLD:
                 await self._failed(upload, path, report, "upload_again", None)
             else:
                 state.blocked = state.blocked or "database_error"

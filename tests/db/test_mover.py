@@ -462,6 +462,44 @@ def test_a_database_error_of_no_known_class_counts_only_when_another_file_succee
     assert state(app_sql, "city_a", broken) == ("rejected", "upload_again")
 
 
+def test_a_database_error_of_no_known_class_is_not_counted_in_a_blocked_pass(
+    stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit #90: one file is stored, one meets an error of no known class, and a later
+    one blocks the pass. The error may be part of the fault that blocked the pass, so it is not
+    counted: with two failures behind it, the file would otherwise be rejected and removed."""
+    broken = received(app_sql, stage, PDF + b"\n%broken")
+    real_store = Mover._store
+    refused: set[UUID] = set()
+
+    async def store(self: Mover, upload: UUID, scan: str, scanner: str | None) -> str:
+        if upload == broken:
+            raise asyncpg.exceptions.RaiseError("refused")
+        if upload in refused:
+            raise asyncpg.exceptions.InsufficientPrivilegeError("refused")
+        return await real_store(self, upload, scan, scanner)
+
+    monkeypatch.setattr(Mover, "_store", store)
+    for number in (1, 2):  # two failures that count: another file was stored each time
+        received(app_sql, stage, PDF + b"\n" * number)
+        report = stage.run()
+        assert (report.stored, report.failed, report.upload_again) == (1, 1, 0)
+    received(app_sql, stage, PDF + b"\n\n\n")
+    blocking = received(app_sql, stage, PDF + b"\n\n\n\n")
+    refused.add(blocking)
+    report = stage.run()
+    assert (report.stored, report.failed, report.upload_again) == (1, 0, 0)
+    assert (report.waiting, report.reasons) == (2, {"database_error"})
+    assert state(app_sql, "city_a", broken) == ("queued", None)
+    assert stage.waiting() == sorted([str(broken), str(blocking)])
+    # The fault repaired: the broken file's third failure counts again and ends it.
+    refused.clear()
+    received(app_sql, stage, PDF + b"\n\n\n\n\n")
+    report = stage.run()
+    assert (report.stored, report.failed, report.upload_again) == (2, 1, 1)
+    assert state(app_sql, "city_a", broken) == ("rejected", "upload_again")
+
+
 def test_a_data_error_counts_against_its_file_even_when_no_other_file_succeeded(
     stage: Stage, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -76,3 +76,10 @@
   - Not measured: real contracts and their page counts, the real scan (off), the target
     host, search and chat with a real model during the backlog, the failure runs of the plan
     (a killed worker, a stopped embedder).
+- **Review (CodeRabbit), two threads, both valid.** (1) A step name with a colon made the
+  whole workflow file unparsable, so no job of `ci` ran on that push: my error, the name is
+  reworded and the file is now parsed before a push. (2) The mover counted a database error of
+  no known class against its file when another file had been stored, even if a later file
+  then blocked the pass; with two earlier failures the file was rejected and removed in a
+  blocked pass. Such an error is now not counted when the database or the quarantine blocked
+  the pass (design 3.4), with a test.
