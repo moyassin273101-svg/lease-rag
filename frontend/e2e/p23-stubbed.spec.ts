@@ -1,5 +1,5 @@
 // P-23 screens with every API answer stubbed: axe and keyboard-only use of the full contracts
-// table, the upload screen, the upload grant on the users screen, and the search on the reader
+// table, the upload screen (with its target picker), the upload grant on the users screen, and the search on the reader
 // list. The shapes are the documented ones (docs/design/frontend-api-needs.md, "Contracts access
 // and upload (P-23)"), so these need no backend data; only the end-to-end flow against the real
 // API waits for the backend. A request no scenario expects fails the test. Synthetic values only.
@@ -295,6 +295,54 @@ test('the upload screen: axe, and a new version uploaded by keyboard (stubbed AP
   await expect(list.getByRole('link', { name: 'فتح العقد' })).toHaveAttribute('href', `/contracts/${TARGET_ID}`)
   expect(await axeIds(page), 'after the upload').toEqual([])
   expectCleanAddress(page)
+  expect(unexpected).toEqual([])
+})
+
+test('the target picker: a renewed contract is a target for a version only (stubbed API)', async ({ page }) => {
+  const RENEWED_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2'
+  const unexpected = await stubApi(
+    page,
+    { display_name: 'رافع تجريبي', cities: [RIYADH], permissions: ['contract:read', 'contract:upload'] },
+    {
+      'GET /api/uploads': () => ({ json: { items: [], next_cursor: null } }),
+      'GET /api/contracts': () => ({
+        json: {
+          items: [
+            reader(TARGET_ID, 'SYN-8001', 'معرض الهدف'),
+            { ...reader(RENEWED_ID, 'SYN-8002', 'معرض مجدد'), status: 'renewed' },
+          ],
+          next_cursor: null,
+        },
+      }),
+    },
+  )
+  await page.goto('/uploads')
+  const form = page.getByRole('form', { name: 'رفع عقد' })
+  await form.getByRole('radio', { name: 'عقد جديد' }).focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(form.getByRole('radio', { name: 'نسخة جديدة لعقد موجود' })).toBeChecked()
+  const target = form.getByRole('group', { name: 'العقد المستهدف' })
+  await target.getByLabel('رقم العقد أو اسم المعرض').focus()
+  await page.keyboard.type('SYN-8')
+  await page.keyboard.press('Enter')
+
+  // For a new version it can be chosen and carries no mark.
+  const renewed = target.getByRole('radio', { name: /SYN-8002/ })
+  await expect(renewed).toBeEnabled()
+  await expect(target.getByText('مجدد من قبل')).toHaveCount(0)
+  await renewed.focus()
+  await page.keyboard.press('Space')
+  await expect(renewed).toBeChecked()
+
+  // As a renewal: the choice is cleared, the contract is marked and cannot be chosen.
+  await form.getByRole('radio', { name: 'نسخة جديدة لعقد موجود' }).focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(form.getByRole('radio', { name: 'تجديد لعقد موجود' })).toBeChecked()
+  await expect(renewed).not.toBeChecked()
+  await expect(renewed).toBeDisabled()
+  await expect(target.getByText('مجدد من قبل')).toHaveCount(1)
+  await expect(target.getByRole('radio', { name: /SYN-8001/ })).toBeEnabled()
+  expect(await axeIds(page), 'a renewal: a renewed contract cannot be chosen').toEqual([])
   expect(unexpected).toEqual([])
 })
 

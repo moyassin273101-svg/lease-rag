@@ -251,14 +251,8 @@ test('22. the upload grant: given to a city user, used for a target in their cit
     const meA = await me(pageA)
     expect(meA.permissions).toContain('contract:upload')
     const own = await firstContract(pageA)
-    // The status list is backend part 2. Until that route exists it is the one answer stubbed
-    // here (an empty list), so the form shows; everything else is the real API.
-    if ((await pageA.request.get('/api/uploads?limit=20')).status() === 404) {
-      await pageA.route(
-        (url) => url.pathname === '/api/uploads',
-        (route) => route.fulfill({ json: { items: [], next_cursor: null } }),
-      )
-    }
+    // The user's own list is the real route: nothing is stubbed in this scenario.
+    expect((await pageA.request.get('/api/uploads?limit=20')).status()).toBe(200)
     await pageA.getByRole('navigation', { name: NAV }).getByRole('link', { name: 'رفع العقود' }).click()
     const form = pageA.getByRole('form', { name: 'رفع عقد' })
     // A new contract goes into exactly the cities of /me.

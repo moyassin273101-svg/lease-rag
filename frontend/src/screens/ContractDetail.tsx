@@ -199,6 +199,8 @@ const VERSION_LABELS: Readonly<Record<ContractVersion['state'], string>> = {
   previous: 'نسخة سابقة',
   pending: 'بانتظار المعالجة',
   needs_attention: 'بحاجة إلى متابعة',
+  awaiting_decision: 'مرفوعة، بانتظار قرار مسؤول النظام',
+  rejected: 'رفضها مسؤول النظام',
 }
 
 type VersionsState =
