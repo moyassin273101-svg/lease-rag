@@ -89,3 +89,24 @@
   eval once in a day with no other use of the key (about 90 requests of the 100).
 - Local checks: ruff, format, mypy, check_docs clean; full suite 2286 passed, 3 skipped, 1
   failed (`test_the_loader_stores_a_picture_of_every_page…`, needs Tesseract, absent here).
+
+### After the Architect's review — 2026-12-30
+
+- **Rule 11 has one sentence.** The model gets the greeting sentence only, for every courtesy
+  the closed list does not know (thanks, goodbye, how are you, who are you). The other six
+  sentences are out of the prompt and out of `FIXED_ANSWERS`, which is again three sentences
+  (no payment schedule, out of scope, greeting): if the model writes one of the six, it is
+  dropped like any uncited text. The closed list still sends all seven itself. The two-letter
+  tolerance of `fixed_answer` stays. Eval questions 41 to 43 now expect the greeting.
+- **F-146: `jit = off` in the API's pool** (`SERVER_SETTINGS`, `infrastructure/db.py`), as its
+  own commit. A database test reads the setting on two connections, after a connection went
+  back to the pool, and inside a user's transaction.
+- **The log names the class of a model failure**: `chat answer failed: model_unavailable
+  (status 429)`. The client still gets one code. Only a status, an exception class name or a
+  short fixed phrase is logged; anything else is logged as `other`. Reason: on 2026-12-29 two
+  of three questions on the development stack ended `model_unavailable` and the log could not
+  say why. A probe of the provider on 2026-12-30 answered 200 with 9 of 100 daily requests
+  left and a limit of 8,000 tokens a minute; both limits answer with status 429, so the cause
+  was a limit of the provider, and the log of that day cannot tell which of the two.
+- **The eval was not rerun**: 9 requests were left for the day. Questions 13, 33 to 35 and 41
+  to 45, and then the whole eval, wait for a night the lead has been told about.

@@ -34,6 +34,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterator, Sequence
 from http import HTTPStatus
 from typing import Annotated, Any, Final, Literal
@@ -349,8 +350,7 @@ async def _answer(
                 elif isinstance(event, Usage):
                     tokens = event.prompt_tokens + event.completion_tokens
         except (ChatModelUnavailable, TimeoutError) as error:
-            code = "timeout" if isinstance(error, TimeoutError) else "model_unavailable"
-            logger.warning("chat answer failed: %s", code)
+            code = _failure_code(error)
             yield sse(
                 "error",
                 {
@@ -393,9 +393,24 @@ def _citation(source: Source, terms: list[str]) -> dict[str, Any]:
     }
 
 
-def _failed(error: Exception, request_id: str) -> bytes:
+# What a provider may say about a failure, as it is logged: a status ("status 429"), the name
+# of an exception class, or a short fixed phrase. Anything else is logged as "other".
+_FAILURE_CLASS: Final = re.compile(r"[A-Za-z0-9_ ]{1,40}")
+
+
+def _failure_code(error: Exception) -> str:
+    """The code the client gets, logged with the class of the failure. The client's code stays
+    one word for every cause; the log tells a provider's limit (``status 429``) from a network
+    error or a broken stream. The class never holds text of a question or an answer."""
     code = "timeout" if isinstance(error, TimeoutError) else "model_unavailable"
-    logger.warning("chat answer failed: %s", code)
+    reason = str(error)
+    shown = reason if _FAILURE_CLASS.fullmatch(reason) else "other"
+    logger.warning("chat answer failed: %s (%s)", code, shown if code != "timeout" else "timeout")
+    return code
+
+
+def _failed(error: Exception, request_id: str) -> bytes:
+    code = _failure_code(error)
     return sse(
         "error",
         {"code": code, "message": "The answer could not be completed", "request_id": request_id},

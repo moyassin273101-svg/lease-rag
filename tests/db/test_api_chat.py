@@ -381,14 +381,15 @@ def test_the_limit_rows_are_the_users_own(app_sql: Any, owner: Owner) -> None:
 class Unavailable:
     """A chat model that cannot be reached, counting how often it was asked."""
 
-    def __init__(self) -> None:
+    def __init__(self, reason: str = "") -> None:
         self.calls = 0
+        self.reason = reason
 
     async def stream(
         self, turns: Sequence[ChatTurn], max_tokens: int
     ) -> AsyncIterator[StreamEvent]:
         self.calls += 1
-        raise ChatModelUnavailable
+        raise ChatModelUnavailable(self.reason)
         yield Delta("")  # pragma: no cover (makes this an async generator)
 
 
@@ -438,6 +439,30 @@ def test_a_courtesy_works_when_the_model_is_unavailable(make_client: Any) -> Non
         seen = events(ask(client, "synthetic chunk SYN-0001"))
         assert seen[-1][0] == "error" and seen[-1][1]["code"] == "model_unavailable"
         assert model.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "logged"),
+    [
+        ("status 429", "status 429"),  # the provider's limit
+        ("ConnectionResetError", "ConnectionResetError"),
+        ("incomplete stream", "incomplete stream"),
+        ("", "other"),
+        ("the question was: zzsecretmarker?", "other"),  # never free text
+        ("x" * 41, "other"),
+    ],
+)
+def test_the_log_names_the_class_of_a_model_failure_and_the_client_gets_one_code(
+    make_client: Any, caplog: pytest.LogCaptureFixture, reason: str, logged: str
+) -> None:
+    with caplog.at_level(logging.WARNING), make_client(chat_model=Unavailable(reason)) as client:
+        login(client, "city_a")
+        seen = events(ask(client, "synthetic chunk SYN-0001"))
+    assert seen[-1][0] == "error" and seen[-1][1]["code"] == "model_unavailable"
+    assert set(seen[-1][1]) == {"code", "message", "request_id"}
+    lines = [r.getMessage() for r in caplog.records if "chat answer failed" in r.getMessage()]
+    assert lines == [f"chat answer failed: model_unavailable ({logged})"]
+    assert "zzsecretmarker" not in caplog.text
 
 
 def test_a_courtesy_works_without_a_chat_model(client: TestClient) -> None:
