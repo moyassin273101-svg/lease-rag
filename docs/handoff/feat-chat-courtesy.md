@@ -52,3 +52,18 @@
   setting. It waits for the Architect.
 - Limits: one laptop with other work running; 48,600 of the 50,000 vectors are random
   (the real embedder would have needed about 80 minutes), so search quality was not measured.
+
+### The three Dependabot alerts on main — 2026-12-29
+- All three are one advisory, GHSA-rr9w-vmjp-9cg9 (moderate), in one package, Pillow 13.0.0,
+  listed for `requirements/dev.in`, `requirements/dev.txt` and
+  `spikes/pdf_extraction/requirements.txt`: `ImageMath` integer division or modulo of the
+  smallest 32-bit value by -1 crashes the process.
+- Used at run time: no. Pillow is in the development set and the spike only; it is not in
+  `runtime.txt`, `ingest.txt` or `embedder.txt`, so no image of the stack installs it. In the
+  repository it is imported by `lease_rag/dev/synthetic.py` (synthetic PDFs for tests) and the
+  spike scripts.
+- Reachable: not from this repository's code, which never calls `ImageMath` (searched in
+  `src`, `tests`, `spikes`, `embedder`). Whether a library that uses Pillow calls it inside was
+  not traced.
+- Fixed version: none published. The advisory names every version up to 13.0.0 and 13.0.0 is
+  the newest on PyPI, so there is nothing to update to. Nothing was changed.
