@@ -32,6 +32,7 @@ import asyncpg
 from pydantic import Field, SecretStr, model_validator
 
 from lease_rag.infrastructure.pg import DatabaseTarget, connect
+from lease_rag.ingestion.store_check import check_store
 from lease_rag.log import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -638,6 +639,12 @@ def main() -> int:
         # The message names the setting, never a value of it.
         logger.error("mover not started: invalid settings (%d problems)", _problems(error))
         return 1
+    # Before an upload is taken: a store this user cannot write would fail every upload.
+    store = check_store(settings.store_dir, write=True)
+    if not store.usable:
+        logger.error(store.line("mover", "written"))
+        return 1
+    logger.info(store.line("mover", "written"))
     if settings.upload_scan == "off":
         logger.warning("mover started WITHOUT a scan (development): audit rows say 'skipped'")
 

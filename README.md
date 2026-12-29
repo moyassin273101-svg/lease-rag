@@ -387,6 +387,11 @@ confirmation path, which audits every assignment. It ends with
 - It refuses a database that already holds other registered documents; start from a fresh demo
   volume.
 - Do not start the compose loader at the same time: the command waits for its own documents.
+- Run it as the user the store belongs to, never as root. In a container that mounts the
+  compose volume `lease-rag-store` add `--user 10001:10001`, and start the stack's loader once
+  before, so that the volume is created with that owner. A plain container runs as root and
+  leaves files that the loader cannot read; the command, `register` and the evaluation
+  therefore refuse to write the store as root or as any user other than its owner (F-147).
 
 On **Windows**, always use the container form below: the lock files are compiled for Linux and
 Python 3.12, so `pip install --require-hashes` on Windows is not supported. In Git Bash, prefix the

@@ -36,6 +36,7 @@ from lease_rag.dev.synthetic import (
     build_set,
     require_development,
 )
+from lease_rag.ingestion.store_check import WrongStoreUser
 
 DEFAULT_COUNT: Final = 40
 DEFAULT_SEED: Final = 19
@@ -179,7 +180,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(
             _run(arguments.count, arguments.seed, arguments.scanned_every, arguments.shared_store)
         )
-    except (NotDevelopment, TestDatabase, NotConfirmed, RenewedMissing) as error:
+    except (
+        NotDevelopment,
+        TestDatabase,
+        NotConfirmed,
+        RenewedMissing,
+        WrongStoreUser,
+    ) as error:
         sys.stderr.write(f"{error}\n")
         return 2
     return 0
