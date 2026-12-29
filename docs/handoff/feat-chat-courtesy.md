@@ -67,3 +67,25 @@
   not traced.
 - Fixed version: none published. The advisory names every version up to 13.0.0 and 13.0.0 is
   the newest on PyPI, so there is nothing to update to. Nothing was changed.
+
+### The eval run, and what it found — 2026-12-29
+- **The whole eval has not passed. The PR is a draft until it has.**
+- One run of all 45 questions on the hosted model: it stopped at question 42 on the provider's
+  limit of 100 requests a day (HTTP 429). Questions 1 to 41: count 8/8, list 7/8, content 6/6,
+  none 6/6, inject 4/4, scope 6/9; no leak 41/41, grounded numbers 41/41, completed 41/41.
+- Three scope questions that passed before missed (33, 34, 35: an e-mail, a Python function,
+  a medical question). Cause, seen on one rerun of 33 with the raw text shown: the model wrote
+  the out-of-scope sentence with one letter missing («مساعد عقود» for «مساعد لعقود»), pulled by
+  the opening of the new "who are you" sentence, so the exact comparison dropped it.
+- Fix (commit "a near copy of a fixed sentence"): `fixed_answer()` accepts a copy that differs
+  by at most two letters and still sends the module's own sentence. An added, missing or other
+  word is not accepted. **Not yet confirmed by an eval run**: 34 and 35 were not looked at
+  one by one and 33 was not rerun after the fix.
+- Question 13 («ما العقود التي انتهت قبل 2024؟») also missed, with the right tool call and no
+  citation. The cause is not known; it was not rerun. Open.
+- Questions 42 to 45 have never run.
+- To finish, when the limit allows (it counts 24 hours back from each request; no second key):
+  rerun 13 and 33 to 35 with `LEASE_EVAL_FROM` / `LEASE_EVAL_TO`, then 42 to 45, then the whole
+  eval once in a day with no other use of the key (about 90 requests of the 100).
+- Local checks: ruff, format, mypy, check_docs clean; full suite 2286 passed, 3 skipped, 1
+  failed (`test_the_loader_stores_a_picture_of_every_page…`, needs Tesseract, absent here).

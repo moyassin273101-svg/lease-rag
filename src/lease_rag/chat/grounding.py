@@ -12,6 +12,7 @@ what it returns; it never calls the model and never touches the database.
   citation is dropped; an answer with no cited sentence is replaced by ``NO_INFORMATION``.
 """
 
+import difflib
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -412,8 +413,28 @@ def fixed_answer(raw: str) -> str | None:
     because this is used only when no sentence has a valid citation: a number written after
     the sentence (a user may ask for a fake one) points at nothing. Any other word makes the
     text something else, and it is dropped like every uncited text.
+
+    A copy that differs by a letter or two is still the sentence (eval of 2026-12-29: the model
+    wrote «مساعد عقود» for «مساعد لعقود»). Nothing of the model's text is sent, so the tolerance
+    cannot let other content through; an added or changed word is below it.
     """
-    return _FIXED_BY_PLAIN.get(_plain(raw))
+    plain = _plain(raw)
+    exact = _FIXED_BY_PLAIN.get(plain)
+    if exact is not None:
+        return exact
+    for known, sentence in _FIXED_BY_PLAIN.items():
+        if abs(len(known) - len(plain)) > _NEAR_LETTERS:
+            continue
+        matcher = difflib.SequenceMatcher(None, known, plain, autojunk=False)
+        same = sum(block.size for block in matcher.get_matching_blocks())
+        if max(len(known), len(plain)) - same <= _NEAR_LETTERS:
+            return sentence
+    return None
+
+
+# How many letters a copy of a fixed sentence may differ by. The fixed sentences differ from
+# each other by far more (tests/unit/test_out_of_scope_rule.py checks it).
+_NEAR_LETTERS: Final = 2
 
 
 _ARABIC_DIGITS: Final = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")

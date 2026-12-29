@@ -63,15 +63,36 @@ def test_a_fixed_sentence_passes_without_a_citation(sentence: str) -> None:
     "written",
     [
         "أهلاً بك! كيف أساعدك في عقود الإيجار؟",  # the tanwin after the alef
-        "اهلا بك! كيف أساعدك في عقود الإيجار؟",  # another spelling
+        "اهلا بك! كيف أساعدك في عقود الإيجار؟",  # one letter written differently
         "  أهلًا بك! كيف أساعدك في عقود \n الإيجار؟  ",
         "أهلا بك، كيف أساعدك في عقود الإيجار",  # no marks, other punctuation, no question mark
     ],
 )
 def test_what_is_sent_is_the_sentence_of_the_module_not_the_models_text(written: str) -> None:
-    # "اهلا" without the hamza is another spelling, not a mark: it is not the sentence.
-    expected = NO_INFORMATION if written.startswith("اهلا") else GREETING
-    assert _streamed(written, [])[0] == expected
+    assert _streamed(written, [])[0] == GREETING
+
+
+def test_a_copy_that_differs_by_a_letter_or_two_is_still_the_sentence() -> None:
+    # Eval of 2026-12-29: the model dropped the «لـ» of «لعقود» in the out-of-scope sentence.
+    written = "أنا مساعد عقود الإيجار فقط، ولا أستطيع الإجابة عن هذا السؤال."
+    assert fixed_answer(written) == OUT_OF_SCOPE
+    assert _streamed(written, []) == (OUT_OF_SCOPE, ())
+    # A word more, a word less or another word is not a copy.
+    for other in (
+        "أنا مساعد لعقود الإيجار فقط، ولا أستطيع الإجابة عن هذا السؤال الآن.",
+        "أنا مساعد لعقود الإيجار، ولا أستطيع الإجابة عن هذا السؤال.",
+        "أنا مساعد لعقود الإيجار فقط، وأستطيع الإجابة عن كل سؤال.",
+    ):
+        assert fixed_answer(other) is None, other
+
+
+def test_no_two_fixed_sentences_are_near_copies_of_each_other() -> None:
+    for sentence in FIXED_ANSWERS:
+        assert fixed_answer(sentence) == sentence
+        # Without its first or last word a sentence is no fixed sentence at all.
+        words = sentence.split()
+        assert fixed_answer(" ".join(words[1:])) is None, sentence
+        assert fixed_answer(" ".join(words[:-1])) is None, sentence
 
 
 def test_a_fake_citation_after_the_sentence_points_at_nothing() -> None:
