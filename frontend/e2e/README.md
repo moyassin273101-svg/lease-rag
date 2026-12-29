@@ -68,6 +68,11 @@ LEASE_LLM_PROVIDER=fake docker compose --env-file .env.dev --profile api up --de
 The settings refuse `fake` outside `LEASE_ENVIRONMENT` development or test. CI runs the fake and
 sets `E2E_CHAT_MODEL=fake`, so there a 503 fails both scenarios instead of skipping (F-126).
 
+Scenarios 30 and 31 (`e2e/chat-enter.spec.ts`) check the keys of the question field: Enter sends,
+Shift + Enter makes a new line, and on a touch device (`pointer: coarse`) Enter makes a new line
+and the button sends. They answer `POST /api/chat` themselves with a fixed stream, so they need
+no chat model; the sign-in and the rest are the real API. Both scan the screen with axe.
+
 ## Limits
 
 - One worker, no retries. At most **one** failed login in the whole suite (the login rate limit is

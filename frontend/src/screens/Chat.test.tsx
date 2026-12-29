@@ -5,6 +5,7 @@ import { App } from '../App'
 import { splitEvents } from '../api/chat'
 import { CHAT_MAX_TOTAL_CHARS, CHAT_MAX_TURN_CHARS, CHAT_MAX_TURNS, trimHistory, type ChatTurn } from '../ports/chat'
 import { json, stubApi, urlOf, type Handler } from '../test/stubApi'
+import { ENTER_HINT, ENTER_WAITS_HINT, RECEIVED } from './ChatScreen'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -495,6 +496,263 @@ describe('chat on POST /api/chat', () => {
     const nav = await screen.findByRole('navigation', { name: 'التنقل الرئيسي' })
     expect(within(nav).queryByRole('link', { name: 'المحادثة' })).not.toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'لا تملك صلاحية عرض هذه الصفحة' })).toBeInTheDocument()
+  })
+})
+
+describe('Enter sends the question', () => {
+  const ANSWER = stream([sse('delta', { text: 'جواب' }), sse('citations', []), DONE])
+
+  async function typed(text: string): Promise<HTMLElement> {
+    const input = await readyInput()
+    fireEvent.change(input, { target: { value: text } })
+    return input
+  }
+
+  /** Presses the key; true when the browser's own action (a new line) was prevented. */
+  function press(input: HTMLElement, init: KeyboardEventInit & { keyCode?: number } = {}): boolean {
+    return !fireEvent.keyDown(input, { key: 'Enter', ...init })
+  }
+
+  function coarsePointer(matches: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({
+        matches: matches && query === '(pointer: coarse)',
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }),
+    })
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'matchMedia')
+  })
+
+  it('sends on Enter with no new line, through the same path as the button, focus kept', async () => {
+    const fetchMock = stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await typed('  ما مدة العقد؟  ')
+    input.focus()
+
+    expect(press(input)).toBe(true)
+
+    expect(await screen.findByText('جواب')).toBeInTheDocument()
+    // The same checks as the button: the text is trimmed and the field cleared.
+    expect(chatBodies(fetchMock)).toEqual([{ messages: [{ role: 'user', content: 'ما مدة العقد؟' }] }])
+    expect(input).toHaveValue('')
+    expect(input).toHaveFocus()
+  })
+
+  it('keeps the focus in the field when the button sends', async () => {
+    stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await typed('سؤال')
+    const button = screen.getByRole('button', { name: 'إرسال' })
+    button.focus()
+    fireEvent.click(button)
+
+    expect(await screen.findByText('جواب')).toBeInTheDocument()
+    expect(input).toHaveFocus()
+  })
+
+  it('leaves Shift + Enter to the browser: a new line, nothing sent', async () => {
+    const fetchMock = stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await typed('سطر أول')
+
+    expect(press(input, { shiftKey: true })).toBe(false)
+    expect(chatBodies(fetchMock)).toEqual([])
+    expect(input).toHaveValue('سطر أول')
+  })
+
+  it.each([
+    ['an IME composition (isComposing)', { isComposing: true }],
+    ['an IME composition (keyCode 229)', { keyCode: 229 }],
+    ['Ctrl', { ctrlKey: true }],
+    ['Alt', { altKey: true }],
+    ['Meta', { metaKey: true }],
+  ] as const)('does not send during %s, and leaves the key alone', async (_name, init) => {
+    const fetchMock = stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await typed('سؤال')
+
+    expect(press(input, init)).toBe(false)
+    expect(chatBodies(fetchMock)).toEqual([])
+    expect(input).toHaveValue('سؤال')
+  })
+
+  it('sends once when the key is held down', async () => {
+    const fetchMock = stubApi(routesFor(READER, openStream().handler))
+    render(<App />)
+    const input = await typed('سؤال')
+
+    press(input)
+    expect(press(input, { repeat: true })).toBe(true)
+    expect(press(input, { repeat: true })).toBe(true)
+
+    await screen.findByText(RECEIVED)
+    expect(chatBodies(fetchMock)).toHaveLength(1)
+  })
+
+  it('does not send a repeating key even as the first event the field sees', async () => {
+    const fetchMock = stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await typed('سؤال')
+
+    expect(press(input, { repeat: true })).toBe(true)
+    expect(chatBodies(fetchMock)).toEqual([])
+    expect(input).toHaveValue('سؤال')
+  })
+
+  it.each([
+    ['empty', ''],
+    ['only spaces', '   \n '],
+  ])('does not send a text that is %s', async (_name, text) => {
+    const fetchMock = stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await typed(text)
+
+    expect(press(input)).toBe(true)
+    expect(chatBodies(fetchMock)).toEqual([])
+    expect(screen.queryByRole('list', { name: 'رسائل المحادثة' })).not.toBeInTheDocument()
+  })
+
+  it('while an answer is on its way: nothing sent, the text kept, no new line', async () => {
+    const first = openStream()
+    const fetchMock = stubApi(routesFor(READER, first.handler))
+    render(<App />)
+    const input = await typed('الأول')
+    press(input)
+    await screen.findByText(RECEIVED)
+
+    // The hint no longer says that Enter sends.
+    expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(ENTER_WAITS_HINT)
+    fireEvent.change(input, { target: { value: 'الثاني' } })
+    expect(press(input)).toBe(true)
+    expect(chatBodies(fetchMock)).toHaveLength(1)
+    expect(input).toHaveValue('الثاني')
+
+    // Once the answer is complete, Enter sends the text that waited.
+    act(() => {
+      first.send(sse('delta', { text: 'جواب 1' }) + sse('citations', []) + DONE)
+      first.end()
+    })
+    await screen.findByText('جواب 1')
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'إيقاف' })).not.toBeInTheDocument()
+    })
+    expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(ENTER_HINT)
+    press(input)
+    await vi.waitFor(() => {
+      expect(chatBodies(fetchMock)).toHaveLength(2)
+    })
+  })
+
+  async function fillTheLimit() {
+    const first = openStream()
+    const second = openStream()
+    let call = 0
+    stubApi(
+      routesFor(READER, (init) => {
+        call += 1
+        return (call === 1 ? first : second).handler(init)
+      }),
+    )
+    render(<App />)
+    await ask('الأول')
+    await ask('الثاني')
+    const input = screen.getByLabelText('سؤالك')
+    await vi.waitFor(() => {
+      expect(input).toBeDisabled()
+    })
+    return {
+      input,
+      finishFirst: () => {
+        act(() => {
+          first.send(sse('delta', { text: 'جواب 1' }) + sse('citations', []) + DONE)
+          first.end()
+        })
+      },
+    }
+  }
+
+  it('gives the focus back when a send filled the limit and the field is usable again', async () => {
+    const { input, finishFirst } = await fillTheLimit()
+    // The disabled field and button cannot hold the focus.
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+    finishFirst()
+
+    await vi.waitFor(() => {
+      expect(input).toBeEnabled()
+    })
+    expect(input).toHaveFocus()
+  })
+
+  it('leaves the focus where the user put it while the field was disabled', async () => {
+    const { input, finishFirst } = await fillTheLimit()
+    const elsewhere = screen.getAllByRole('button', { name: 'إلغاء السؤال' })[1]
+    elsewhere?.focus()
+    finishFirst()
+
+    await vi.waitFor(() => {
+      expect(input).toBeEnabled()
+    })
+    expect(elsewhere).toHaveFocus()
+  })
+
+  it('on a touch device Enter makes a new line, the button sends, and the hint leaves Enter out', async () => {
+    coarsePointer(true)
+    const fetchMock = stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await typed('سؤال')
+
+    expect(screen.queryByTestId('chat-enter-hint')).not.toBeInTheDocument()
+    expect(input).toHaveAccessibleDescription('يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.')
+    expect(press(input)).toBe(false)
+    expect(chatBodies(fetchMock)).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
+    expect(await screen.findByText('جواب')).toBeInTheDocument()
+    expect(chatBodies(fetchMock)).toHaveLength(1)
+  })
+
+  it('says it in the hint that describes the field, and keeps the send button', async () => {
+    coarsePointer(false)
+    stubApi(routesFor(READER, ANSWER))
+    render(<App />)
+    const input = await readyInput()
+
+    expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(ENTER_HINT)
+    expect(ENTER_HINT).toBe('Enter للإرسال، وShift + Enter لسطر جديد.')
+    expect(input).toHaveAccessibleDescription(`${ENTER_HINT} يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.`)
+    expect(screen.getByRole('button', { name: 'إرسال' })).toBeInTheDocument()
+  })
+})
+
+describe('a fixed answer without citations', () => {
+  // The exact sentences of src/lease_rag/chat/grounding.py on main.
+  it.each([
+    ['a greeting', 'أهلًا بك، اسألني عن عقود الإيجار المتاحة لك.'],
+    ['out of scope', 'أنا مساعد لعقود الإيجار فقط، ولا أستطيع الإجابة عن هذا السؤال.'],
+  ])('%s is plain text: no sources box, no warning', async (_name, sentence) => {
+    stubApi(routesFor(READER, stream([sse('delta', { text: sentence }), sse('citations', []), DONE])))
+    render(<App />)
+    await ask('مرحبا')
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument()
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'إيقاف' })).not.toBeInTheDocument()
+    })
+    const answer = screen.getByText(sentence).closest('li')
+    expect(answer).not.toBeNull()
+    expect(screen.queryByRole('list', { name: 'مراجع الإجابة' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    // Only the role line and the sentence: nothing else is drawn for this answer.
+    expect(answer?.children).toHaveLength(2)
   })
 })
 
