@@ -856,8 +856,12 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
   "start_date", "end_date", "annual_rent"}` — at most 50; only contracts the caller may read.
   `index` is the `[n]` the answer uses to cite that row; `status` is `active`, `expired` or
   `renewed`; dates ISO or `null`; `annual_rent` a number or `null`.
-- `summary`: count → `{"count"}`; aggregate → `{"op", "value", "contracts_with_rent"}`. The
-  count covers every matching contract, also when `rows` holds only the first 50.
+- `summary`: count → `{"count", "by_status"}`; aggregate →
+  `{"op", "value", "contracts_with_rent"}`. The count covers every matching contract, also
+  when `rows` holds only the first 50. `by_status` (2026-12-27) is an object with one whole
+  number per status counted (`active`, `expired`, `renewed`; only the statuses of the filter,
+  a zero included). It comes from the same query as `count` and adds up to it; the client
+  refuses a result where it does not, and shows the parts only when there are two or more.
 - `citations` entries may have `page: null` (a row of a list, not a page of a passage).
 - A sentence with a number found in no tool result is dropped before it
   streams, like an uncited sentence; with nothing left the answer is the "no information"
@@ -877,7 +881,8 @@ the question. Fixed keys only:
 
 | Key | Value |
 |---|---|
-| `status` | `"active"`, `"expired"`, `"renewed"` or `"any"` (always present) |
+| `status` | `"active"`, `"expired"`, `"renewed"` or `"any"` (present unless `statuses` is) |
+| `statuses` | Only for a count over two statuses (`count_contracts` with `statuses`): the list, in the order `active`, `expired`, `renewed`. Never together with `status`; one status is sent as `status`, all three as `"any"` |
 | `cities` | Arabic names of the matched cities, among the cities the user may read only (`[]` when the asked city matched none; absent without a city filter) |
 | `start_from`, `start_to`, `end_from`, `end_to` | ISO dates (`2031-01-01`), Hijri already converted |
 | `rent_min`, `rent_max` | numbers |
@@ -978,6 +983,9 @@ All mock values are synthetic: contract numbers start with `SYN-`, users are lab
   server still decides, so this is not a security control.
 - No user text is ever placed in an address. The chat question and the search query are POST
   bodies; neither goes into the history state or the document title.
+  One accepted exception (OPEN-32, Architect 2026-12-27): `q` of `GET /api/contracts` and
+  `GET /api/admin/contracts` travels in the query string of a `fetch` call. It is never in
+  the page's own address, a link, browser storage or a log.
 - All mock data carries a visible **mock** badge (`role="note"`).
 - Dates are Arabic with Arabic-Indic digits; contract numbers stay left-to-right identifiers.
 - `GET /api/contracts/{id}` (P-15F): the detail screen sends only an ID of UUID form; any other

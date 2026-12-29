@@ -7,7 +7,7 @@ see is simply not there (so "missing" and "forbidden" cannot differ).
 
 import datetime
 from collections.abc import Awaitable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 from uuid import UUID
 
@@ -913,7 +913,8 @@ _FACTS = (
     " WHERE NOT c.archived"
     "), m AS ("
     " SELECT * FROM f "
-    " WHERE ($1::text IS NULL OR f.status = $1) "
+    # $1: the statuses asked for (a closed list, validated by the caller); NULL is every one.
+    " WHERE ($1::text[] IS NULL OR f.status = ANY ($1)) "
     "   AND ($2::uuid[] IS NULL OR f.city_id = ANY ($2)) "
     "   AND ($3::date IS NULL OR f.effective_from >= $3) "
     "   AND ($4::date IS NULL OR f.effective_from <= $4) "
@@ -939,6 +940,11 @@ _FACTS = (
     "SELECT m.*, count(*) OVER () AS total_n, count(m.annual_rent) OVER () AS total_with_rent, "
     "  min(m.annual_rent) OVER () AS total_min, max(m.annual_rent) OVER () AS total_max, "
     "  round(avg(m.annual_rent) OVER (), 2) AS total_avg, sum(m.annual_rent) OVER () AS total_sum, "
+    # The count per status comes from this statement too: the total is never a sum made
+    # elsewhere (Architect, 2026-12-27).
+    "  count(*) FILTER (WHERE m.status = 'active') OVER () AS total_active, "
+    "  count(*) FILTER (WHERE m.status = 'expired') OVER () AS total_expired, "
+    "  count(*) FILTER (WHERE m.status = 'renewed') OVER () AS total_renewed, "
     "  array_agg(m.id) FILTER (WHERE NOT m.own_access) OVER () AS read_all_ids "
     "FROM m ORDER BY "
     "  CASE WHEN $14 = 'end_date_asc' THEN m.effective_to END ASC NULLS LAST, "
@@ -952,13 +958,16 @@ _FACTS = (
     "LIMIT $13"
 )
 FACT_ROWS_CAP: Final = 50
+# The statuses the statement derives, in the order they are shown.
+FACT_STATUSES: Final = ("active", "expired", "renewed")
 
 
 @dataclass(frozen=True)
 class FactFilters:
     """Validated, normalized filters of the chat tools (``lease_rag.chat.tools``)."""
 
-    status: str | None = None
+    # A subset of FACT_STATUSES, in that order; None is every status.
+    statuses: tuple[str, ...] | None = None
     city_ids: list[UUID] | None = None
     start_from: datetime.date | None = None
     start_to: datetime.date | None = None
@@ -990,7 +999,7 @@ def _fact_arguments(
     tx: UserTransaction, principal: Principal, filters: FactFilters
 ) -> tuple[object, ...]:
     return (
-        filters.status,
+        None if filters.statuses is None else list(filters.statuses),
         filters.city_ids,
         filters.start_from,
         filters.start_to,
@@ -1015,6 +1024,8 @@ class FactTotals:
     max: float | None
     avg: float | None
     sum: float | None
+    # Every status of FACT_STATUSES, from the same statement as ``count`` (they add up to it).
+    by_status: dict[str, int] = field(default_factory=dict)
 
 
 async def contract_facts(
@@ -1059,7 +1070,7 @@ async def contract_facts(
     if only_read_all:
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, only_read_all, "chat")
     if not rows:
-        return facts, FactTotals(0, 0, None, None, None, None)
+        return facts, FactTotals(0, 0, None, None, None, None, dict.fromkeys(FACT_STATUSES, 0))
     first = rows[0]
 
     def number(key: str) -> float | None:
@@ -1072,6 +1083,7 @@ async def contract_facts(
         number("total_max"),
         number("total_avg"),
         number("total_sum"),
+        {status: int(first[f"total_{status}"]) for status in FACT_STATUSES},
     )
     return facts, totals
 

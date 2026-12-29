@@ -46,8 +46,13 @@ export type RentOp = 'min' | 'max' | 'avg' | 'sum'
 export const RESULT_MAX_ROWS = 50
 
 /** The filters a tool applied, as the server sent them (F-135); shown read-only, never sent. */
+export type ContractStatus = 'active' | 'expired' | 'renewed'
+
 export interface AppliedFilters {
-  readonly status: 'active' | 'expired' | 'renewed' | 'any'
+  /** One status or every one; absent when a count covered several (`statuses`). */
+  readonly status?: ContractStatus | 'any'
+  /** Two statuses counted together (count_contracts); never with `status`. */
+  readonly statuses?: readonly ContractStatus[]
   /** Absent without a city filter; empty when the asked city matched none of the user's. */
   readonly cities?: readonly string[]
   readonly startFrom?: string
@@ -68,6 +73,8 @@ type ChatResultBody =
       readonly tool: 'count_contracts'
       readonly rows: readonly ResultRow[]
       readonly count: number
+      /** The count per status, from the same query as `count` (they add up to it). */
+      readonly byStatus?: readonly (readonly [ContractStatus, number])[]
     }
   | {
       readonly tool: 'aggregate_rent'

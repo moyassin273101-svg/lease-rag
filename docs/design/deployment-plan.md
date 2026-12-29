@@ -611,7 +611,10 @@ tokens, no connection strings.
   Notifications [V]; 1,000 e-mails a month are free [V]. Proposed alarms: CPU over 85 % for
   15 minutes, memory over 90 %, disk over 80 %, application not answering for 3 minutes,
   newest backup older than 26 hours, **newest full copy of the original PDFs older than 8
-  days**, certificate under 21 days, any dead ingestion job,
+  days**, certificate under 21 days, any dead ingestion job, **the upload mover blocked for
+  10 minutes** (its pass line in the log is a warning with `blocked=` and the reason:
+  the scanner, the signatures, the disk, the store, the database or the quarantine; counted
+  from the log by the host script, p23-uploads-design.md 3.4),
   **and no data from the VM for 5 minutes**. Whether an alarm can fire on missing data was
   not checked [U]; without it, a VM that is down sends nothing and nobody is told.
 - The policy the VM needs to send custom metrics was not found [U].
