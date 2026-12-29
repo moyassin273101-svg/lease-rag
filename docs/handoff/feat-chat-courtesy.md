@@ -37,3 +37,18 @@
   No frontend change is needed. Not checked in a browser.
 - Eval: question 36 («السلام عليكم») now expects the salam sentence (answered by the list). Six
   questions added at the end, 40 to 45; numbers 1 to 39 unchanged.
+
+### F-146, the cause — 2026-12-29
+- Documents only: the F-146 row in `HANDOFF.md`. No setting, migration or code was changed.
+- Method, on a throwaway stack of its own (removed afterwards): 1,010 contracts and 50,000
+  passages from `lease_rag.dev.loadgen`; `auto_explain` with `log_analyze` for `lease_app` to
+  see the plans of the API's own statements; then, without `auto_explain`, the first nine runs
+  of each request after an API restart under three settings of the role.
+- Cause: JIT. The plan for the values is estimated above `jit_above_cost`; the compilation of
+  2,139 (administrators' table) and 4,154 (chat list as an administrator) functions takes
+  0.7 to 3.0 s. Only an administrator's statements cross the threshold.
+- `jit = off` for `lease_app` alone and `plan_cache_mode = force_generic_plan` alone both
+  remove it; the hybrid search did not get slower with either. Proposed: `jit = off` as a role
+  setting. It waits for the Architect.
+- Limits: one laptop with other work running; 48,600 of the 50,000 vectors are random
+  (the real embedder would have needed about 80 minutes), so search quality was not measured.
