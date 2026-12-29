@@ -21,6 +21,19 @@ TABLES: Final = (
     "app.chat_message_sources",
     "app.chat_message_scope_cities",
 )
+# Constant statements, one per table: no SQL is built from a name (CLAUDE.md rule 9).
+COUNT: Final = {
+    "app.chat_conversations": "SELECT count(*) AS n FROM app.chat_conversations",
+    "app.chat_messages": "SELECT count(*) AS n FROM app.chat_messages",
+    "app.chat_message_sources": "SELECT count(*) AS n FROM app.chat_message_sources",
+    "app.chat_message_scope_cities": "SELECT count(*) AS n FROM app.chat_message_scope_cities",
+}
+DELETE_ALL: Final = {
+    "app.chat_conversations": "DELETE FROM app.chat_conversations WHERE true",
+    "app.chat_messages": "DELETE FROM app.chat_messages WHERE true",
+    "app.chat_message_sources": "DELETE FROM app.chat_message_sources WHERE true",
+    "app.chat_message_scope_cities": "DELETE FROM app.chat_message_scope_cities WHERE true",
+}
 NEW: Final = (
     "INSERT INTO app.chat_conversations (owner_user_id, title) VALUES ($1, 'title') RETURNING id"
 )
@@ -44,7 +57,7 @@ def conversation(app_sql: Sql, owner_id: Any) -> Any:
 
 
 def count(owner: Owner, table: str = "app.chat_conversations") -> int:
-    return int(owner.run(TABLES, f"SELECT count(*) AS n FROM {table}")[0]["n"])  # noqa: S608
+    return int(owner.run(TABLES, COUNT[table])[0]["n"])
 
 
 @pytest.mark.parametrize("other", [B, READER, ADMIN, None])
@@ -54,7 +67,7 @@ def test_nobody_but_the_owner_reaches_a_conversation(
     mine = conversation(app_sql, A)
     with app_sql.transaction(other, commit=True):
         for table in TABLES:
-            assert app_sql.fetchval(f"SELECT count(*) FROM {table}") == 0  # noqa: S608
+            assert app_sql.fetchval(COUNT[table]) == 0
         assert app_sql.execute("DELETE FROM app.chat_conversations WHERE true") == "DELETE 0"
         assert (
             app_sql.execute("UPDATE app.chat_conversations SET message_count = 9 WHERE true")
@@ -124,10 +137,7 @@ def test_no_other_login_reads_or_deletes_the_archive(
     sql = connect(login_role)
     try:
         for table in TABLES:
-            for statement in (
-                f"SELECT count(*) FROM {table}",  # noqa: S608
-                f"DELETE FROM {table} WHERE true",  # noqa: S608
-            ):
+            for statement in (COUNT[table], DELETE_ALL[table]):
                 error = sql.error(None, statement)
                 assert isinstance(
                     error, asyncpg.InsufficientPrivilegeError | asyncpg.InvalidSchemaNameError
