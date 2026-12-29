@@ -663,5 +663,10 @@ building; where they differ from an earlier section, this section counts.
 | Follow-ups of #88 (2026-12-29) | The mover's classes of errors (3.4). Stage A2 no longer answers `ocr_failed`: an OCR call that fails is `ocr_unavailable` (the environment, with evidence; tried again) or `ocr_error` (cause not known), and both read `try_again_later`. `a2_ocr_failed` stays in `app.upload_reason` for jobs that failed before. A page without readable text is read with no text and refused as `no_searchable_text`, which reads `no_readable_text` |
 | clamd in compose (3.1) | Service `clamd`, image `clamav/clamav:1.5.5_base` pinned by digest, started by its own profile `scan` after `clamav-update` filled the signature volume. Its entrypoint is `clamd` itself with `docker/clamav/clamd.conf`, not the image's init script (which starts `freshclam` and changes owners as root). **Postponed (3.5): not pulled, never run.** A health check (`PING` over its port) is declared and equally untested |
 
-Still open from section 8: the real clamd container (postponed, 3.5) and the load test
-(step 6). Step 5 was run with the scan off; its result is in the session note.
+Still open from section 8: the real clamd container (postponed, 3.5). Step 5 was run with
+the scan off; its result is in the session note. The load test (step 6) was run on
+2026-12-29 in the form the project lead asked for (30 uploads waiting, four bodies at once,
+the contracts table and the chat tools at 1,000 contracts; synthetic data, one laptop, the
+scan off); the numbers and what was not measured are in
+[the session note](../handoff/fix-uploads-followups.md). The burst of 1,000 files, the
+steady hour and the failure runs of the plan (p22-p24-plan.md) were not run.
