@@ -202,7 +202,11 @@ export function fetchContracts(
   return request(`/contracts?${query.toString()}`, parsePage, signal ? { signal } : {})
 }
 
-export type VersionState = 'current' | 'previous' | 'pending' | 'needs_attention'
+/**
+ * `awaiting_decision`: an uploaded version that waits for an administrator. `rejected`: an
+ * administrator rejected it (P-23, "Deciding an upload").
+ */
+export type VersionState = 'current' | 'previous' | 'pending' | 'needs_attention' | 'awaiting_decision' | 'rejected'
 
 export interface ContractVersion {
   version: number
@@ -212,7 +216,14 @@ export interface ContractVersion {
   state: VersionState
 }
 
-const VERSION_STATES: readonly string[] = ['current', 'previous', 'pending', 'needs_attention']
+const VERSION_STATES: readonly string[] = [
+  'current',
+  'previous',
+  'pending',
+  'needs_attention',
+  'awaiting_decision',
+  'rejected',
+]
 
 function parseVersion(value: unknown): ContractVersion | null {
   if (

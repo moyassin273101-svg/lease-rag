@@ -22,25 +22,7 @@ import {
 } from '../api/uploads'
 import { uploadsIntoAnyCity } from '../auth/permissions'
 import { formatDate, formatNumber } from '../utils/format'
-
-const KIND_LABELS: Readonly<Record<UploadKind, string>> = {
-  new: 'عقد جديد',
-  version: 'نسخة جديدة لعقد موجود',
-  renewal: 'تجديد لعقد موجود',
-}
-
-const STATE_LABELS: Readonly<Record<string, string>> = {
-  queued: 'في الانتظار',
-  processing: 'قيد المعالجة',
-  awaiting_confirmation: 'بانتظار التأكيد',
-  confirmed: 'مؤكد',
-  rejected: 'مرفوض',
-}
-
-const STATE_BADGES: Readonly<Record<string, string>> = {
-  confirmed: 'badge badge--ok',
-  rejected: 'badge badge--down',
-}
+import { KIND_LABELS, STATE_BADGES, STATE_LABELS, STATE_UNKNOWN } from './uploadTexts'
 
 /** What the uploader can do about a rejection. An unknown code gets the generic text, never the code. */
 const REASON_TEXTS: Readonly<Record<string, string>> = {
@@ -51,14 +33,18 @@ const REASON_TEXTS: Readonly<Record<string, string>> = {
   damaged: 'الملف تالف ولا يمكن قراءته. ارفع نسخة سليمة.',
   malware: 'رُفض الملف في الفحص الأمني.',
   no_readable_text: 'لم يُستخرج من الملف نص مقروء. ارفع نسخة أوضح.',
+  // The same file will fail again: the user is told what to change.
+  page_image_too_large: 'صورة إحدى الصفحات أكبر من الحد المسموح. امسح المستند من جديد بدقة أقل أو بمقاس صفحة أصغر ثم ارفعه.',
   duplicate: 'هذا الملف موجود في النظام من قبل.',
-  rejected_by_admin: 'رفضه مسؤول النظام.',
+  // The administrator's reason and name are never shown; the same file may be uploaded again.
+  rejected_by_admin: 'رفضه مسؤول النظام. يمكن رفع الملف من جديد بالاختيار الصحيح.',
   // Not the file's fault: an administrator runs it again; the user is not asked to upload again.
   try_again_later: 'تعذّرت المعالجة لسبب لا يتعلق بالملف. لا تُعد رفعه؛ سيعيد مسؤول النظام تشغيله.',
+  // Not the file's fault either, but the file is no longer held: here the user is asked for it.
+  upload_again: 'تعذّرت المعالجة لسبب لا يتعلق بالملف، ولم يعد الملف محفوظًا. ارفعه من جديد؛ لا يُحتسب ذلك من حدّك اليومي.',
 }
 
 const REASON_UNKNOWN = 'رُفض الملف.'
-const STATE_UNKNOWN = 'حالة غير معروفة'
 
 const PAGE_SIZE = 20
 
@@ -101,6 +87,8 @@ function refusal(outcome: Exclude<UploadOutcome, { kind: 'accepted' | 'existing'
       return { text: 'الملف ليس PDF. لم يُحفظ شيء.' }
     case 'limited':
       return { text: `وصلت إلى أحد حدود الرفع، ولم يُحفظ شيء. ${pauseText(outcome.retryAfter)}` }
+    case 'timeout':
+      return { text: 'لم يصل الملف كاملًا في الوقت المسموح، ولم يُحفظ شيء. حاول مرة أخرى.' }
     case 'invalid':
       return {
         text:
@@ -121,7 +109,16 @@ type TargetSearch =
   | { readonly state: 'ready'; readonly items: readonly Contract[]; readonly cursor: string | null; readonly q: string }
   | { readonly state: 'problem'; readonly text: string }
 
+/**
+ * A contract that already has a renewal cannot be renewed again: for a renewal it is shown but
+ * cannot be chosen. A convenience of the display only; the server decides.
+ */
+function renewedAlready(kind: UploadKind, contract: Contract): boolean {
+  return kind === 'renewal' && contract.status === 'renewed'
+}
+
 interface TargetPickerProps {
+  readonly kind: UploadKind
   readonly disabled: boolean
   readonly target: Contract | null
   readonly onTarget: (target: Contract | null) => void
@@ -132,7 +129,7 @@ interface TargetPickerProps {
  * The target of a new version or a renewal: `GET /api/contracts?scope=upload_target&q=…`. The
  * server returns only contracts the caller may upload to; this list filters nothing.
  */
-function TargetPicker({ disabled, target, onTarget, onSessionEnded }: TargetPickerProps) {
+function TargetPicker({ kind, disabled, target, onTarget, onSessionEnded }: TargetPickerProps) {
   const ids = useId()
   const [text, setText] = useState('')
   const [search, setSearch] = useState<TargetSearch>({ state: 'idle' })
@@ -233,6 +230,7 @@ function TargetPicker({ disabled, target, onTarget, onSessionEnded }: TargetPick
                   type="radio"
                   name={`${ids}-target`}
                   checked={target?.id === contract.id}
+                  disabled={renewedAlready(kind, contract)}
                   onChange={() => {
                     onTarget(contract)
                   }}
@@ -248,6 +246,12 @@ function TargetPicker({ disabled, target, onTarget, onSessionEnded }: TargetPick
                 )}
                 {' — '}
                 {contract.city.nameAr}
+                {renewedAlready(kind, contract) && (
+                  <>
+                    {' — '}
+                    <span className="badge">مجدد من قبل</span>
+                  </>
+                )}
               </label>
             </li>
           ))}
@@ -388,6 +392,10 @@ function UploadForm({ cities, onUploaded, onSessionEnded }: UploadFormProps) {
                   // longer shown is never sent when the picker comes back.
                   setTarget(null)
                 }
+                if (target !== null && renewedAlready(item, target)) {
+                  // Chosen for a new version; as a renewal it cannot be chosen.
+                  setTarget(null)
+                }
                 setProblem(null)
               }}
             />{' '}
@@ -416,7 +424,7 @@ function UploadForm({ cities, onUploaded, onSessionEnded }: UploadFormProps) {
           </select>
         </label>
       ) : (
-        <TargetPicker disabled={busy} target={target} onTarget={setTarget} onSessionEnded={onSessionEnded} />
+        <TargetPicker kind={shownKind} disabled={busy} target={target} onTarget={setTarget} onSessionEnded={onSessionEnded} />
       )}
       <label className="field" htmlFor={`${ids}-file`}>
         <span>ملف العقد (PDF، حتى ٢٠ ميغابايت)</span>

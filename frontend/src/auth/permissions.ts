@@ -62,6 +62,11 @@ export const ADMIN_TABS: readonly AdminTab[] = [
     permissions: [PERMISSION.contractAssignCity],
   },
   {
+    path: '/admin/uploads',
+    label: 'الملفات المرفوعة',
+    permissions: [PERMISSION.contractAssignCity],
+  },
+  {
     path: '/admin/attention',
     label: 'بحاجة إلى متابعة',
     permissions: [PERMISSION.contractAssignCity],

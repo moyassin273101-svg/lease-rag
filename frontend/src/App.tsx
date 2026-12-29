@@ -20,6 +20,7 @@ import { LoginScreen } from './components/LoginScreen'
 import { Logo } from './components/Logo'
 import { MainNav } from './components/MainNav'
 import { AdminContractsScreen } from './screens/AdminContractsScreen'
+import { AdminUploadsScreen } from './screens/AdminUploadsScreen'
 import { AdminIndex, AdminPage } from './screens/AdminPage'
 import { ChatScreen } from './screens/ChatScreen'
 import { CityListScreen } from './screens/CityListScreen'
@@ -216,6 +217,16 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
           element={
             hasAnyPermission(me, [PERMISSION.contractAssignCity]) ? (
               <PendingCityQueue onSessionEnded={onSessionEnded} />
+            ) : (
+              <NoPermission />
+            )
+          }
+        />
+        <Route
+          path="uploads"
+          element={
+            hasAnyPermission(me, [PERMISSION.contractAssignCity]) ? (
+              <AdminUploadsScreen onSessionEnded={onSessionEnded} />
             ) : (
               <NoPermission />
             )
