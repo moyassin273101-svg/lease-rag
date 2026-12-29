@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
 import { ChatResultView, contractsLabel } from '../components/ChatResults'
@@ -15,6 +15,7 @@ import {
 } from '../ports/chat'
 import { usePort } from '../ports/usePort'
 import { formatNumber } from '../utils/format'
+import { useCoarsePointer } from '../utils/pointer'
 
 type AnswerState = 'streaming' | 'done' | 'stopped' | 'incomplete' | 'failed'
 
@@ -56,6 +57,8 @@ const PROBLEM = {
 } as const
 
 const RESULT_DROPPED = 'تعذّر عرض جزء من النتائج.'
+
+export const ENTER_HINT = 'Enter للإرسال، وShift + Enter لسطر جديد.'
 
 // The server reports no progress steps before the first event, so the waiting state claims none:
 // only that the question was received and how long the wait has been.
@@ -178,6 +181,8 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     (message) => message.role === 'assistant' && message.state === 'streaming' && !isWaiting(message),
   )
   const full = inFlight >= CHAT_MAX_IN_FLIGHT
+  // On a touch device Enter keeps making a new line: the keyboard there has no Shift + Enter.
+  const touch = useCoarsePointer()
 
   useEffect(() => {
     const open = controllers.current
@@ -235,6 +240,11 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     }
     const turns = trimHistory(historyOf(messages), text)
     setQuestion('')
+    if (inFlight + 1 < CHAT_MAX_IN_FLIGHT) {
+      // The field stays usable after this question: keep the focus there for the next one, also
+      // when the button was pressed.
+      inputRef.current?.focus()
+    }
     setAnnouncements([])
     const answerId = makeId()
     setMessages((current) => [
@@ -315,6 +325,35 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     }
   }
 
+  /**
+   * Enter sends through the form's own submit, so the button and the key share `send` and its
+   * checks. Shift + Enter, and Enter with Ctrl, Alt or Meta, are left to the browser.
+   */
+  function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      event.key !== 'Enter' ||
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      touch
+    ) {
+      return
+    }
+    // Enter that ends an input-method composition chooses a candidate; it is not a send.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- some browsers report a composition only as keyCode 229
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return
+    }
+    // From here Enter never makes a new line: that is Shift + Enter.
+    event.preventDefault()
+    if (event.repeat || inFlight > 0) {
+      // A key held down sends once; while an answer is on its way the text simply stays.
+      return
+    }
+    event.currentTarget.form?.requestSubmit()
+  }
+
   return (
     <section className="panel chat" aria-labelledby="chat-title">
       <div className="panel__head">
@@ -380,11 +419,17 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
           onChange={(event) => {
             setQuestion(event.target.value)
           }}
+          onKeyDown={onKeyDown}
         />
         <p id={hintId} className="muted form__hint">
-          {full
-            ? 'انتظر انتهاء إحدى الإجابتين الجاريتين قبل سؤال جديد.'
-            : 'يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.'}
+          {full ? (
+            'انتظر انتهاء إحدى الإجابتين الجاريتين قبل سؤال جديد.'
+          ) : (
+            <>
+              {!touch && <span data-testid="chat-enter-hint">{ENTER_HINT} </span>}
+              يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.
+            </>
+          )}
         </p>
         <button
           type="submit"
