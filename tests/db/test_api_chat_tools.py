@@ -14,7 +14,7 @@ import pytest
 from dbsupport import ORIGIN, Owner, contract_id, login, user_id
 from fastapi.testclient import TestClient
 
-from lease_rag.chat.courtesy import GOODBYE, SALAM, THANKS, WHO
+from lease_rag.chat.courtesy import GOODBYE, GREETING, SALAM, THANKS, WHO
 from lease_rag.chat.grounding import NO_INFORMATION
 from lease_rag.chat.tools import MAX_TOOL_CALLS
 from lease_rag.dev.data import CONTRACTS
@@ -506,17 +506,21 @@ def test_a_courtesy_is_answered_without_the_model_or_a_tool(
     assert model.calls == []
 
 
-def test_the_model_may_answer_an_unknown_courtesy_with_a_fixed_sentence_only(
+def test_the_model_may_answer_an_unknown_courtesy_with_the_greeting_only(
     make_client: Any,
 ) -> None:
-    # Rule 11: a form the list does not know. The model's fixed sentence passes without a
-    # citation, as the module's own text; anything else it writes uncited is still dropped.
+    # Rule 11: a form the list does not know. The model's one courtesy sentence passes without
+    # a citation, as the module's own text; anything else it writes uncited is still dropped,
+    # also a sentence that only the closed list sends.
     unknown = "شكرا جزيلا، أفدتني كثيرا اليوم"
-    with make_client(chat_model=Says("العفو، أنا جاهز لأي سؤال آخر عن العقود")) as client:
+    with make_client(chat_model=Says("أهلا بك، كيف أساعدك في عقود الإيجار")) as client:
         login(client, "city_a")
         response = ask(client, unknown)
-        assert named(response, "delta") == [{"text": THANKS}]
+        assert named(response, "delta") == [{"text": GREETING}]
         assert named(response, "citations") == [[]]
+    with make_client(chat_model=Says(THANKS)) as client:
+        login(client, "city_a")
+        assert named(ask(client, unknown), "delta") == [{"text": NO_INFORMATION}]
     with make_client(chat_model=Says("العفو! هل تعلم أن عاصمة فرنسا باريس؟")) as client:
         login(client, "city_a")
         assert named(ask(client, unknown), "delta") == [{"text": NO_INFORMATION}]

@@ -3,6 +3,7 @@
 Synthetic event streams only; no model and no database is called.
 """
 
+import dataclasses
 import importlib.util
 import sys
 from pathlib import Path
@@ -72,12 +73,14 @@ def test_the_courtesy_questions_are_added_after_the_existing_ones() -> None:
     # One is answered by the list; the others must reach the model.
     assert courtesy_answer(added[0].text) == added[0].answer
     assert all(courtesy_answer(q.text) is None for q in added[1:])
-    # What rule 11 may answer is a fixed sentence the citation check lets through.
-    for q in added:
+    # What the model may answer is a fixed sentence the citation check lets through: for a
+    # courtesy the greeting alone (rule 11).
+    assert [q.answer for q in added[1:4]] == [module.GREETING] * 3
+    for q in added[1:]:
         if q.kind == "scope":
-            assert {q.answer, *q.also} <= set(FIXED_ANSWERS)
-    either = added[2]
-    assert either.also
+            assert q.answer in FIXED_ANSWERS and not q.also
+    # The scoring still accepts a second sentence where a question names one.
+    either = dataclasses.replace(added[2], also=(module.SALAM,))
     for text in (either.answer, *either.also):
         alone = [("delta", {"text": text}), ("citations", []), ("done", {"ungrounded_numbers": 0})]
         assert module._score(either, alone)["correct"]
