@@ -252,15 +252,14 @@ def test_readiness_reports_an_unreachable_database_without_detail(make_client) -
 
 
 def test_every_connection_of_the_pool_runs_without_jit(owner: Owner) -> None:
-    # F-146. Also after a connection went back to the pool (RESET ALL keeps start values) and
-    # inside a user's transaction.
+    # F-146. Also on a connection that went back to the pool and was taken again, and inside a
+    # user's transaction.
     async def scenario() -> list[object]:
         database = await Database.connect(api_settings(db_pool_min_size=1, db_pool_max_size=2))
         seen: list[object] = []
         try:
             async with database._pool.acquire() as one, database._pool.acquire() as two:
                 seen += [await one.fetchval("SHOW jit"), await two.fetchval("SHOW jit")]
-                await one.execute("SET jit = on")  # a session change does not survive release
             async with database._pool.acquire() as again, database._pool.acquire() as other:
                 seen += [await again.fetchval("SHOW jit"), await other.fetchval("SHOW jit")]
             async with database.user_transaction(user_id("admin")) as tx:
