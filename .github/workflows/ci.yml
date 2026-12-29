@@ -599,7 +599,7 @@ jobs:
       - name: API log on failure (request lines only; the API logs no content)
         if: failure()
         run: docker compose --env-file .env.dev --profile api logs --no-color --tail 80 api
-      - name: Vite log on failure (the dev server's own lines: paths and errors, no content)
+      - name: Vite log on failure (the dev server's own lines, paths and errors; no content)
         if: failure()
         run: tail -n 60 "$RUNNER_TEMP/vite.log" || true
       - name: Ingestion logs on failure (states and error classes; these services log no content)
