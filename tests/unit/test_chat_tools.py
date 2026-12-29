@@ -88,9 +88,12 @@ def test_a_count_takes_a_closed_list_of_statuses() -> None:
         "renewed",
     ]
     # Only the count takes the list: the other tools keep one status.
-    for model in (ListArgs, AggregateArgs):
+    # Each with an input that is valid without the list, so the list alone is refused.
+    assert ListArgs.model_validate({}) is not None
+    assert AggregateArgs.model_validate({"op": "avg"}) is not None
+    for model, valid in ((ListArgs, {}), (AggregateArgs, {"op": "avg"})):
         with pytest.raises(ValidationError):
-            model.model_validate({"op": "avg", "statuses": ["active"]})
+            model.model_validate({**valid, "statuses": ["active"]})
 
 
 def test_an_aggregate_needs_a_known_operation() -> None:

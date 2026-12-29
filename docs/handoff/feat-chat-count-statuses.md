@@ -32,3 +32,8 @@
     written there by #83 (frontend), not by this branch.
   - The hosted model's free tier allows 100 requests a day: a full run of the 39 questions
     needs most of them, so two full runs on one day are not possible.
+- 2026-12-29: updated from `main` twice (after #88 and after #89; one conflict, the open
+  decisions table, both rows kept). All 39 questions passed on the final wording. The
+  CodeRabbit review gave one thread: the test that only the count takes `statuses` gave
+  `ListArgs` an `op` it never accepts, so it would have passed for the wrong reason; each
+  model now gets an input that is valid without the list.
