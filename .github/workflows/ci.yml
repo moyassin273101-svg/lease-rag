@@ -456,6 +456,9 @@ jobs:
           node-version: "24"
           # No dependency cache: a shared cache is a way for one run to influence another.
           package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Model files of earlier runs (used only when they match embedder/model.lock)
         # The embedding model is about 0.7 GB from Hugging Face, and that download failed runs.
         # The cache is keyed on the lock (repository, revision, SHA-256 of every file) and is
@@ -530,6 +533,37 @@ jobs:
           # out the window so the second spec never meets a 429.
           sleep 61
           npx playwright test e2e/agentic-ui.spec.ts
+      - name: Synthetic PDFs and the ingestion image for the upload scenarios
+        # P-23: four synthetic text PDFs with a seed of their own, written outside the checkout
+        # (no PDF is committed), by the generator the tests use: it needs reportlab, so the
+        # locked development requirements are installed as in python-quality. Then the image of
+        # the mover, the sandboxes and the loader, built as python-quality builds it.
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --disable-pip-version-check --require-hashes \
+            --only-binary=:all: -r requirements/dev.txt
+          mkdir -p "$RUNNER_TEMP/upload-pdfs"
+          LEASE_ENVIRONMENT=development PYTHONPATH=src python -m lease_rag.dev.synthetic \
+            --out "$RUNNER_TEMP/upload-pdfs" --count 4 --seed 2323 --scanned-every 0 > /dev/null
+          docker build --quiet --tag lease-rag-ingest:local --file Dockerfile.ingest .
+      - name: Playwright, uploads end to end (e2e/uploads.spec.ts)
+        # Scenarios 25 to 29 against the real mover, the three sandboxes and the loader, on this
+        # job's throwaway stack only. The scan is off (LEASE_UPLOAD_SCAN=off, written by
+        # init-env; the real scanner is postponed, F-140): this checks the flow, not the scan.
+        # Before the password step, because the scenarios sign in with the development login,
+        # and after the other specs, because they change seeded contracts.
+        working-directory: frontend
+        env:
+          E2E_USER_A: city_a
+          E2E_USER_B: city_b
+          E2E_ADMIN: admin
+          E2E_UPLOADS: "1"
+        run: |
+          set -euo pipefail
+          grep -qx 'LEASE_UPLOAD_SCAN=off' ../.env.dev
+          (cd .. && docker compose --env-file .env.dev --profile ingest up --detach \
+            stage-a0 stage-a1 stage-a2 loader mover)
+          E2E_UPLOAD_PDFS="$RUNNER_TEMP/upload-pdfs" npx playwright test e2e/uploads.spec.ts
       - name: Playwright, password login (e2e/password.spec.ts)
         # One step, so the temporary password stays in a shell variable: never printed, never a
         # step output. It is synthetic and lives only in this runner's throwaway database.
@@ -557,9 +591,14 @@ jobs:
       - name: API log on failure (request lines only; the API logs no content)
         if: failure()
         run: docker compose --env-file .env.dev --profile api logs --no-color --tail 80 api
+      - name: Ingestion logs on failure (states and error classes; these services log no content)
+        if: failure()
+        run: >-
+          docker compose --env-file .env.dev --profile ingest logs --no-color --tail 40
+          mover stage-a0 stage-a1 stage-a2 loader
       - name: Stop the stack
         if: always()
-        run: docker compose --env-file .env.dev --profile api down --volumes
+        run: docker compose --env-file .env.dev --profile api --profile ingest down --volumes
 
   embedder-image:
     # P-16 (ADR-0013): the embedder image with PyTorch (CPU) and the model, verified file by file
