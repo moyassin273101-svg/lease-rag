@@ -251,6 +251,28 @@ def test_readiness_reports_an_unreachable_database_without_detail(make_client) -
         assert client.get("/health/ready").json() == {"status": "ok"}
 
 
+def test_every_connection_of_the_pool_runs_without_jit(owner: Owner) -> None:
+    # F-146. Also after a connection went back to the pool (RESET ALL keeps start values) and
+    # inside a user's transaction.
+    async def scenario() -> list[object]:
+        database = await Database.connect(api_settings(db_pool_min_size=1, db_pool_max_size=2))
+        seen: list[object] = []
+        try:
+            async with database._pool.acquire() as one, database._pool.acquire() as two:
+                seen += [await one.fetchval("SHOW jit"), await two.fetchval("SHOW jit")]
+                await one.execute("SET jit = on")  # a session change does not survive release
+            async with database._pool.acquire() as again, database._pool.acquire() as other:
+                seen += [await again.fetchval("SHOW jit"), await other.fetchval("SHOW jit")]
+            async with database.user_transaction(user_id("admin")) as tx:
+                seen.append(await tx.fetchval("SELECT current_setting('jit')"))
+                seen.append(await tx.fetchval("SELECT current_setting('application_name')"))
+        finally:
+            await database.close()
+        return seen
+
+    assert asyncio.run(scenario()) == ["off", "off", "off", "off", "off", "lease-api"]
+
+
 def test_t12_one_pooled_connection_carries_no_context_between_users(owner: Owner) -> None:
     async def scenario() -> list[object]:
         database = await Database.connect(api_settings(db_pool_min_size=1, db_pool_max_size=1))

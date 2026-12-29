@@ -19,7 +19,7 @@ transaction-local context.
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
@@ -194,6 +194,16 @@ class PasswordCredentials:
     must_change: bool
 
 
+# What every connection of the API's pool starts with; ``RESET ALL`` (asyncpg, when a connection
+# goes back to the pool) returns to these values. ``jit = off`` (F-146): the plan PostgreSQL
+# makes for an administrator's values of a list statement is estimated above ``jit_above_cost``,
+# and compiling it took 0.7 to 3.0 s on each of the first five runs per connection, for a
+# statement that runs in about 0.1 s. Measured 2026-12-29 on 1,038 contracts: without JIT the
+# table, the chat tools and the hybrid search were as fast or faster for every kind of user.
+# Set here and not on the role, so that it is the same in every environment and tested.
+SERVER_SETTINGS: Final = {"application_name": "lease-api", "jit": "off"}
+
+
 class Database:
     """The ``lease_app`` connection pool."""
 
@@ -217,7 +227,7 @@ class Database:
             max_size=settings.db_pool_max_size,
             timeout=10,
             command_timeout=10,
-            server_settings={"application_name": "lease-api"},
+            server_settings=dict(SERVER_SETTINGS),
         )
         return cls(pool)
 
