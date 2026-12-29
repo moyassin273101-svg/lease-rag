@@ -19,7 +19,7 @@ export function contractsLabel(count: number): string {
 }
 
 // The same words as the status badges of the table (one wording for contract status).
-const FILTER_STATUS: Readonly<Record<AppliedFilters['status'], string>> = {
+const FILTER_STATUS: Readonly<Record<NonNullable<AppliedFilters['status']>, string>> = {
   active: STATUS_LABELS['active'] ?? 'ساري',
   expired: STATUS_LABELS['expired'] ?? 'منتهي',
   renewed: STATUS_LABELS['renewed'] ?? 'منتهي — تم تجديده',
@@ -32,7 +32,8 @@ function hasText(value: string | undefined): value is string {
 
 /** The chips' text, exactly from the server's filters; dates as sent (ISO), rents in riyals. */
 export function filterChips(filters: AppliedFilters): string[] {
-  const chips = [`الحالة: ${FILTER_STATUS[filters.status]}`]
+  const statuses = filters.statuses ?? [filters.status ?? 'any']
+  const chips = [`الحالة: ${statuses.map((status) => FILTER_STATUS[status]).join(' أو ')}`]
   for (const city of (filters.cities ?? []).filter(hasText)) {
     chips.push(`المدينة: ${city}`)
   }
@@ -78,6 +79,13 @@ export function ChatResultView({ result }: { readonly result: ChatResult }) {
         <p className="chat-result__figure">
           <span className="chat-result__value">{formatNumber(result.count)}</span>
           <span className="chat-result__label">عدد العقود المطابقة</span>
+        </p>
+      )}
+      {result.tool === 'count_contracts' && (result.byStatus?.length ?? 0) > 1 && (
+        <p className="chat-result__parts">
+          {(result.byStatus ?? [])
+            .map(([status, count]) => `${FILTER_STATUS[status]}: ${formatNumber(count)}`)
+            .join(' · ')}
         </p>
       )}
       {result.tool === 'aggregate_rent' && (

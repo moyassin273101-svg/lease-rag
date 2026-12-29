@@ -354,6 +354,11 @@ def test_the_tools_prompt_routes_content_questions_to_search_passages() -> None:
     assert "search_passages" in rule
     assert "list_contracts" in rule
     assert "يدفع" in rule
+    # Architect 2026-12-27: a rent or payment question that names no contract is a search
+    # too, unless it asks for a list, a count or a total.
+    assert "يدفعه المستأجر" in rule
+    assert "لم يسم" in rule
+    assert rule.count("search_passages") >= 2
     # A city the question names goes to the search too.
     assert "city" in rule
 
@@ -365,3 +370,6 @@ def test_the_tools_prompt_counts_all_statuses_once_with_any() -> None:
     assert "count_contracts" in rule
     assert '"any"' in rule
     assert "لا تجمع الأرقام" in rule
+    # Architect 2026-12-27: several statuses go in one call, in statuses.
+    assert "statuses" in rule
+    assert "مرة واحدة" in rule

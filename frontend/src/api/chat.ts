@@ -6,6 +6,7 @@
 import {
   RESULT_MAX_ROWS,
   type AppliedFilters,
+  type ContractStatus,
   type ChatOutcome,
   type ChatPort,
   type ChatResult,
@@ -181,6 +182,31 @@ function parseRow(value: unknown): ResultRow | null {
   }
 }
 
+/** The count per status: known statuses only, whole counts that add up to the total. */
+function parseByStatus(value: unknown, total: number): [ContractStatus, number][] | null {
+  if (!isRecord(value)) {
+    return null
+  }
+  const keys = Object.keys(value)
+  if (keys.length === 0 || !keys.every((key) => STATUSES.includes(key))) {
+    return null
+  }
+  const out: [ContractStatus, number][] = []
+  let sum = 0
+  for (const status of STATUSES) {
+    const count = value[status]
+    if (count === undefined) {
+      continue
+    }
+    if (!isCount(count)) {
+      return null
+    }
+    sum += count
+    out.push([status as ContractStatus, count])
+  }
+  return sum === total ? out : null
+}
+
 const FILTER_DATES = ['start_from', 'start_to', 'end_from', 'end_to'] as const
 const FILTER_RENTS = ['rent_min', 'rent_max'] as const
 const FILTER_STATUSES = ['active', 'expired', 'renewed', 'any']
@@ -190,8 +216,11 @@ function parseFilters(value: unknown): AppliedFilters | null {
   if (!isRecord(value) || !isFilters(value)) {
     return null
   }
-  const out: { -readonly [K in keyof AppliedFilters]: AppliedFilters[K] } = {
-    status: value['status'] as AppliedFilters['status'],
+  const out: { -readonly [K in keyof AppliedFilters]: AppliedFilters[K] } = {}
+  if (Array.isArray(value['statuses'])) {
+    out.statuses = value['statuses'] as ContractStatus[]
+  } else {
+    out.status = value['status'] as NonNullable<AppliedFilters['status']>
   }
   if (Array.isArray(value['cities'])) {
     out.cities = value['cities'].filter(isString)
@@ -214,12 +243,24 @@ function parseFilters(value: unknown): AppliedFilters | null {
 }
 
 function isFilters(value: Record<string, unknown>): boolean {
-  const allowed = ['status', 'cities', ...FILTER_DATES, ...FILTER_RENTS]
+  const allowed = ['status', 'statuses', 'cities', ...FILTER_DATES, ...FILTER_RENTS]
   if (!Object.keys(value).every((key) => allowed.includes(key))) {
     return false
   }
+  // Exactly one of the two: one status (or any), or the list of a count over several.
   const status = value['status']
-  if (!isString(status) || !FILTER_STATUSES.includes(status)) {
+  const statuses = value['statuses']
+  if (statuses === undefined) {
+    if (!isString(status) || !FILTER_STATUSES.includes(status)) {
+      return false
+    }
+  } else if (
+    status !== undefined ||
+    !Array.isArray(statuses) ||
+    statuses.length < 2 ||
+    new Set(statuses).size !== statuses.length ||
+    !statuses.every((item) => isString(item) && STATUSES.includes(item))
+  ) {
     return false
   }
   const cities = value['cities']
@@ -279,10 +320,16 @@ export function parseResults(data: unknown): ChatResult | null {
   }
   if (tool === 'count_contracts') {
     const count = summary['count']
-    if (!hasExactKeys(summary, ['count']) || !isCount(count) || count < rows.length) {
+    const withStatuses = Object.hasOwn(summary, 'by_status')
+    const keys = withStatuses ? ['count', 'by_status'] : ['count']
+    if (!hasExactKeys(summary, keys) || !isCount(count) || count < rows.length) {
       return null
     }
-    return { tool, rows, count, filters }
+    if (!withStatuses) {
+      return { tool, rows, count, filters }
+    }
+    const byStatus = parseByStatus(summary['by_status'], count)
+    return byStatus === null ? null : { tool, rows, count, byStatus, filters }
   }
   if (tool === 'aggregate_rent') {
     const op = summary['op']
