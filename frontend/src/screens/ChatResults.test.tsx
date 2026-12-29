@@ -127,6 +127,47 @@ describe('chat results (P-19 results event)', () => {
     expect(within(screen.getByRole('table')).getAllByRole('rowheader')).toHaveLength(50)
   })
 
+  it('a count over several statuses shows the total and the count of each', async () => {
+    const summary = { count: 5, by_status: { active: 3, expired: 2 } }
+    const filters = { statuses: ['active', 'expired'] }
+    answer(sse('results', { tool: 'count_contracts', rows: [], summary, filters }), DONE)
+    await ask()
+    expect(await screen.findByText('٥', { selector: '.chat-result__value' })).toBeInTheDocument()
+    expect(screen.getByText('ساري: ٣ · منتهي: ٢')).toBeInTheDocument()
+    expect(screen.getByText('الحالة: ساري أو منتهي')).toBeInTheDocument()
+  })
+
+  it('a count of one status shows the total alone', async () => {
+    const summary = { count: 4, by_status: { active: 4 } }
+    answer(sse('results', { tool: 'count_contracts', rows: [], summary }), DONE)
+    await ask()
+    expect(await screen.findByText('٤', { selector: '.chat-result__value' })).toBeInTheDocument()
+    expect(document.querySelector('.chat-result__parts')).toBeNull()
+  })
+
+  it.each([
+    ['counts that do not add up to the total', { count: 5, by_status: { active: 3, expired: 1 } }, undefined],
+    ['an unknown status', { count: 5, by_status: { active: 3, deleted: 2 } }, undefined],
+    ['a count that is not a whole number', { count: 5, by_status: { active: '5' } }, undefined],
+    ['no status at all', { count: 0, by_status: {} }, undefined],
+    ['another key', { count: 5, by_status: { active: 5 }, total: 5 }, undefined],
+    ['both status and statuses', { count: 1 }, { status: 'any', statuses: ['active', 'expired'] }],
+    ['one status as a list', { count: 1 }, { statuses: ['active'] }],
+    ['a repeated status', { count: 1 }, { statuses: ['active', 'active'] }],
+    ['an unknown status in the list', { count: 1 }, { statuses: ['active', 'any'] }],
+  ])('drops a count with %s', async (_name, summary, filters) => {
+    const body = filters === undefined ? {} : { filters }
+    answer(
+      sse('results', { tool: 'count_contracts', rows: [], summary, ...body }),
+      sse('delta', { text: 'نص الإجابة [1].' }),
+      DONE,
+    )
+    await ask()
+    expect(await screen.findByText('نص الإجابة [1].')).toBeInTheDocument()
+    expect(screen.getByText('تعذّر عرض جزء من النتائج.')).toBeInTheDocument()
+    expect(document.querySelector('.chat-result__value')).toBeNull()
+  })
+
   it('an aggregate shows the value in riyals with its label', async () => {
     answer(
       sse('results', {

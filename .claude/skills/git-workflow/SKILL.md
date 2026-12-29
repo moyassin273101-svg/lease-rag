@@ -63,10 +63,9 @@ Every agent and every branch, the frontend agent's included (Architect, 2026-12-
   every later push (`auto_incremental_review: false` in `.coderabbit.yaml`).
 - Reports and investigations never get a pull request: they go into the final report.
 - Do not mix unrelated features in one pull request.
-- Not settled yet (review of #84): the periodic pull request that folds the session notes into
-  `HANDOFF.md` (above) is documents-only. Until the Architect decides whether it is an
-  exception or moves into a feature pull request, it is opened only when the project lead
-  asks for it.
+- Second exception (Architect, 2026-12-27): the pull request that folds the session notes of
+  `docs/handoff/` into `HANDOFF.md` (above) may be documents-only. It is opened only when the
+  project lead asks for it.
 
 ## Merging
 

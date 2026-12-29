@@ -5,6 +5,7 @@ in test_api_chat.py: city_a reads SYN-0001..0005, city_b reads SYN-0006 and SYN-
 holds contract:read_all and no city.
 """
 
+import datetime
 import json
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Final
@@ -14,12 +15,29 @@ from fastapi.testclient import TestClient
 
 from lease_rag.chat.grounding import NO_INFORMATION
 from lease_rag.chat.tools import MAX_TOOL_CALLS
+from lease_rag.dev.data import CONTRACTS
 from lease_rag.ports.llm import ChatTurn, Delta, StreamEvent, ToolCall, ToolCalls, Usage
 from lease_rag.providers.fake import E2E_TOOL_QUESTIONS, FakeToolProvider
 
 HEAD: Final = {"Origin": ORIGIN}
 CITY_A: Final = {f"SYN-{n:04d}" for n in range(1, 6)}
 CITY_B: Final = {"SYN-0006", "SYN-0007"}
+
+
+def by_status(numbers: set[str], *statuses: str) -> dict[str, int]:
+    """The count per status of the seeded contracts, worked out from the seed data alone."""
+    renewed = {c.renews for c in CONTRACTS if c.renews}
+    today = datetime.datetime.now(tz=datetime.UTC).date().isoformat()
+    found = dict.fromkeys(statuses or ("active", "expired", "renewed"), 0)
+    for c in CONTRACTS:
+        if c.number not in numbers:
+            continue
+        status = "renewed" if c.number in renewed else "expired"
+        if status == "expired" and c.effective_to >= today:
+            status = "active"
+        if status in found:
+            found[status] += 1
+    return found
 
 
 class Recording:
@@ -140,7 +158,7 @@ def test_another_citys_name_matches_nothing(make_client: Any) -> None:
         login(client, "city_a")
         response = ask(client, f"كم عقدا في {other}؟")
     count, listing = named(response, "results")
-    assert count["summary"] == {"count": 0}
+    assert count["summary"] == {"count": 0, "by_status": {"active": 0}}
     assert listing["rows"] == []
     # F-135: the applied filters show no city outside the caller's scope (nor the name asked).
     assert count["filters"]["cities"] == listing["filters"]["cities"] == []
@@ -260,7 +278,7 @@ def test_a_sentence_with_an_invented_number_is_dropped(make_client: Any) -> None
         login(client, "city_a")
         response = ask(client, "كم عقدا لدي؟")
     (result,) = named(response, "results")
-    assert result["summary"] == {"count": len(CITY_A)}
+    assert result["summary"] == {"count": len(CITY_A), "by_status": by_status(CITY_A)}
     text = _text(response)
     assert "5" in text
     assert "987654" not in text
@@ -310,9 +328,60 @@ def test_tools_assume_active_contracts_unless_asked(make_client: Any) -> None:
         login(client, "city_a")
         response = ask(client, "كم عقدا؟")
     active, every, listing = named(response, "results")
-    assert active["summary"] == {"count": 1}
-    assert every["summary"] == {"count": len(CITY_A)}
+    assert active["summary"] == {"count": 1, "by_status": {"active": 1}}
+    assert every["summary"] == {"count": len(CITY_A), "by_status": by_status(CITY_A)}
     assert [r["contract_number"] for r in listing["rows"]] == ["SYN-0002"]
+
+
+def test_a_count_over_several_statuses_is_one_call_with_one_total(make_client: Any) -> None:
+    # Architect 2026-12-27: a closed list of statuses; the total and the count per status come
+    # from one query, and the list replaces filters.status.
+    two = by_status(CITY_A, "active", "expired")
+    assert 0 < sum(two.values()) < len(CITY_A)  # the seed has a renewed contract to leave out
+    recorded = scripted(
+        ("count_contracts", {"statuses": ["expired", "active", "expired"]}),
+        ("count_contracts", {"statuses": ["renewed"], "filters": {"status": "active"}}),
+        ("count_contracts", {"statuses": ["active", "expired", "renewed"]}),
+    )
+    with make_client(chat_model=recorded) as client:
+        login(client, "city_a")
+        response = ask(client, "كم عقدا ساريا ومنتهيا؟")
+    both, renewed, every = named(response, "results")
+    assert both["summary"] == {"count": sum(two.values()), "by_status": two}
+    assert both["filters"] == {"statuses": ["active", "expired"]}
+    assert {r["status"] for r in both["rows"]} == {"active", "expired"}
+    one = by_status(CITY_A, "renewed")
+    assert renewed["summary"] == {"count": one["renewed"], "by_status": one}
+    assert renewed["filters"] == {"status": "renewed"}
+    assert every["summary"] == {"count": len(CITY_A), "by_status": by_status(CITY_A)}
+    assert every["filters"] == {"status": "any"}
+    first, second, third = tool_outputs(recorded)
+    assert first.startswith("المرشحات المطبقة: الحالة: active أو expired\n")
+    # The model reads the total alone; the count per status goes to the user (the event).
+    assert f"عدد العقود المطابقة: {sum(two.values())}\n" in first + "\n"
+    assert "سارية" not in first
+    assert second.startswith("المرشحات المطبقة: الحالة: renewed\n")
+    assert third.startswith("المرشحات المطبقة: الحالة: كل الحالات\n")
+
+
+def test_a_count_refuses_statuses_outside_the_closed_list(make_client: Any) -> None:
+    bad: list[dict[str, Any]] = [
+        {"statuses": []},
+        {"statuses": ["any"]},
+        {"statuses": ["active", "deleted"]},
+        {"statuses": "active"},
+    ]
+    assert len(bad) <= MAX_TOOL_CALLS
+    recorded = scripted(*[("count_contracts", args) for args in bad])
+    with make_client(chat_model=recorded) as client:
+        login(client, "city_a")
+        response = ask(client, "كم عقدا؟")
+    assert named(response, "results") == []
+    outputs = tool_outputs(recorded)
+    assert len(outputs) == len(bad)
+    # The field that failed is named (statuses, or statuses.1 for one item), never its value.
+    assert all(o.startswith("خطأ في المعاملات: statuses") for o in outputs)
+    assert not any("deleted" in o for o in outputs)
 
 
 def test_read_all_totals_are_audited_beyond_the_rows_shown(make_client: Any, owner: Owner) -> None:
@@ -340,7 +409,7 @@ def test_the_e2e_fake_answers_its_three_questions_with_results(make_client: Any)
         seen = {q: named(ask(client, q), "results") for q in E2E_TOOL_QUESTIONS}
     (listing,), (count,), (aggregate,) = seen.values()
     assert sorted(r["contract_number"] for r in listing["rows"]) == sorted(CITY_A)
-    assert count["summary"] == {"count": len(CITY_A)}
+    assert count["summary"] == {"count": len(CITY_A), "by_status": by_status(CITY_A)}
     assert aggregate["summary"] == {"op": "avg", "value": None, "contracts_with_rent": 0}
 
 

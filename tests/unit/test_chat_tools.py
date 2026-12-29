@@ -13,6 +13,7 @@ from lease_rag.chat.grounding import Source, numbers_in, passages_block, ungroun
 from lease_rag.chat.tools import (
     TOOL_SPECS,
     AggregateArgs,
+    CountArgs,
     Filters,
     ListArgs,
     SearchArgs,
@@ -69,6 +70,30 @@ def test_search_takes_an_optional_city_and_nothing_else() -> None:
     (spec,) = [s["function"] for s in TOOL_SPECS if s["function"]["name"] == "search_passages"]
     assert spec["parameters"]["required"] == ["query"]
     assert set(spec["parameters"]["properties"]) == {"query", "city"}
+
+
+def test_a_count_takes_a_closed_list_of_statuses() -> None:
+    assert CountArgs.model_validate({}).statuses is None
+    assert CountArgs.model_validate({"statuses": ["active", "expired"]}).statuses == [
+        "active",
+        "expired",
+    ]
+    for bad in ([], ["any"], ["deleted"], "active", ["active"] * 4, [1]):
+        with pytest.raises(ValidationError):
+            CountArgs.model_validate({"statuses": bad})
+    (spec,) = [s["function"] for s in TOOL_SPECS if s["function"]["name"] == "count_contracts"]
+    assert spec["parameters"]["properties"]["statuses"]["items"]["enum"] == [
+        "active",
+        "expired",
+        "renewed",
+    ]
+    # Only the count takes the list: the other tools keep one status.
+    # Each with an input that is valid without the list, so the list alone is refused.
+    assert ListArgs.model_validate({}) is not None
+    assert AggregateArgs.model_validate({"op": "avg"}) is not None
+    for model, valid in ((ListArgs, {}), (AggregateArgs, {"op": "avg"})):
+        with pytest.raises(ValidationError):
+            model.model_validate({**valid, "statuses": ["active"]})
 
 
 def test_an_aggregate_needs_a_known_operation() -> None:
