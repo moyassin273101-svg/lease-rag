@@ -360,6 +360,25 @@ function parseReading(value: unknown): TermsReading | null | undefined {
   return { value: value['value'], page: value['page'], confidence: value['confidence'] }
 }
 
+/** The five readings, every key present, each `{value, page, confidence}` or `null`. */
+export function parseReadings(raw: unknown): Record<TermsField, TermsReading | null> | null {
+  if (!isRecord(raw)) {
+    return null
+  }
+  const readings: Partial<Record<TermsField, TermsReading | null>> = {}
+  for (const field of TERMS_FIELDS) {
+    if (!(field in raw)) {
+      return null
+    }
+    const reading = parseReading(raw[field])
+    if (reading === undefined) {
+      return null
+    }
+    readings[field] = reading
+  }
+  return readings as Record<TermsField, TermsReading | null>
+}
+
 export function parseContractTerms(body: unknown): ContractTerms | null {
   if (
     !isRecord(body) ||
@@ -372,17 +391,9 @@ export function parseContractTerms(body: unknown): ContractTerms | null {
   ) {
     return null
   }
-  const rawReadings = body['readings']
-  const readings: Partial<Record<TermsField, TermsReading | null>> = {}
-  for (const field of TERMS_FIELDS) {
-    if (!(field in rawReadings)) {
-      return null
-    }
-    const reading = parseReading(rawReadings[field])
-    if (reading === undefined) {
-      return null
-    }
-    readings[field] = reading
+  const readings = parseReadings(body['readings'])
+  if (readings === null) {
+    return null
   }
   let confirmed: Terms | null = null
   if (body['confirmed'] !== null) {
@@ -405,7 +416,7 @@ export function parseContractTerms(body: unknown): ContractTerms | null {
     confirmed,
     confirmedAt: body['confirmed_at'],
     needsReview: body['needs_review'],
-    readings: readings as Record<TermsField, TermsReading | null>,
+    readings,
     version: body['version'],
   }
 }

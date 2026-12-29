@@ -204,6 +204,80 @@ describe('uploads: sending a file', () => {
     expect(row).toHaveTextContent('SYN-8001')
   })
 
+  describe('a contract that was renewed before, as a target', () => {
+    const RENEWED_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2'
+    const RENEWED = { ...TARGET, id: RENEWED_ID, contract_number: 'SYN-8002', status: 'renewed' }
+    const both = () => ({ [TARGETS]: json({ items: [TARGET, RENEWED], next_cursor: null }) })
+    const search = () => {
+      fireEvent.change(screen.getByLabelText('رقم العقد أو اسم المعرض'), { target: { value: 'SYN-8' } })
+      fireEvent.click(screen.getByRole('button', { name: 'بحث عن العقد' }))
+    }
+
+    it('cannot be chosen for a renewal, and says why', async () => {
+      const fetchMock = stubApi(routes(UPLOADER, both()))
+      open()
+      fireEvent.click(await screen.findByRole('radio', { name: 'تجديد لعقد موجود' }))
+      search()
+
+      const renewed = await screen.findByRole('radio', { name: /SYN-8002/ })
+      expect(renewed).toBeDisabled()
+      expect(renewed).toHaveAccessibleName(/مجدد من قبل/)
+      // A contract with no renewal stays selectable and is not marked.
+      const open_ = screen.getByRole('radio', { name: /SYN-8001/ })
+      expect(open_).toBeEnabled()
+      expect(open_).not.toHaveAccessibleName(/مجدد من قبل/)
+
+      choose(pdf())
+      fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+      expect(await screen.findByText('ابحث عن العقد المستهدف واختره.')).toBeInTheDocument()
+      expect(calls(fetchMock)).not.toContain(POST)
+    })
+
+    it('stays selectable for a new version, unmarked, and is sent', async () => {
+      const fetchMock = stubApi(
+        routes(UPLOADER, { ...both(), [POST]: json(item({ kind: 'version', target_contract_number: 'SYN-8002' }), 202) }),
+      )
+      open()
+      fireEvent.click(await screen.findByRole('radio', { name: 'نسخة جديدة لعقد موجود' }))
+      search()
+
+      const renewed = await screen.findByRole('radio', { name: /SYN-8002/ })
+      expect(renewed).toBeEnabled()
+      expect(renewed).not.toHaveAccessibleName(/مجدد من قبل/)
+      fireEvent.click(renewed)
+      choose(pdf())
+      fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+      await screen.findByText('استُلم الملف وهو في الانتظار. تظهر حالته في القائمة أدناه.')
+      expect(sent(fetchMock).get('contract_id')).toBe(RENEWED_ID)
+      expect(sent(fetchMock).get('kind')).toBe('version')
+    })
+
+    it('switching from a new version to a renewal clears it; another target is kept', async () => {
+      const fetchMock = stubApi(routes(UPLOADER, both()))
+      open()
+      fireEvent.click(await screen.findByRole('radio', { name: 'نسخة جديدة لعقد موجود' }))
+      search()
+      fireEvent.click(await screen.findByRole('radio', { name: /SYN-8002/ }))
+      expect(screen.getByRole('radio', { name: /SYN-8002/ })).toBeChecked()
+
+      fireEvent.click(screen.getByRole('radio', { name: 'تجديد لعقد موجود' }))
+      const renewed = screen.getByRole('radio', { name: /SYN-8002/ })
+      expect(renewed).not.toBeChecked()
+      expect(renewed).toBeDisabled()
+      choose(pdf())
+      fireEvent.click(screen.getByRole('button', { name: 'رفع الملف' }))
+      expect(await screen.findByText('ابحث عن العقد المستهدف واختره.')).toBeInTheDocument()
+      expect(calls(fetchMock)).not.toContain(POST)
+
+      // A target that can be renewed survives the same switch, in both directions.
+      fireEvent.click(screen.getByRole('radio', { name: /SYN-8001/ }))
+      fireEvent.click(screen.getByRole('radio', { name: 'نسخة جديدة لعقد موجود' }))
+      expect(screen.getByRole('radio', { name: /SYN-8001/ })).toBeChecked()
+      fireEvent.click(screen.getByRole('radio', { name: 'تجديد لعقد موجود' }))
+      expect(screen.getByRole('radio', { name: /SYN-8001/ })).toBeChecked()
+    })
+  })
+
   it('a target picked before the kind went to a new contract and back is not sent: it must be picked again', async () => {
     const fetchMock = stubApi(
       routes(UPLOADER, {
@@ -322,6 +396,10 @@ describe('uploads: sending a file', () => {
     ['415', refused(415), 'الملف ليس PDF. لم يُحفظ شيء.'],
     ['429 with seconds', refused(429, undefined, { 'Retry-After': '45' }), 'وصلت إلى أحد حدود الرفع، ولم يُحفظ شيء. حاول مرة أخرى بعد ٤٥ ثانية.'],
     ['429 with a long pause', refused(429, undefined, { 'Retry-After': '1800' }), 'حاول مرة أخرى بعد ٣٠ دقيقة.'],
+    // The contract's values: 5 for too many uploads at once, 3600 when the disk is low.
+    ['429 while other uploads run', refused(429, undefined, { 'Retry-After': '5' }), 'حاول مرة أخرى بعد ٥ ثانية.'],
+    ['429 with an hour', refused(429, undefined, { 'Retry-After': '3600' }), 'حاول مرة أخرى بعد ٦٠ دقيقة.'],
+    ['408', refused(408, { error: { code: 'upload_timeout', message: 'm' } }), 'لم يصل الملف كاملًا في الوقت المسموح، ولم يُحفظ شيء. حاول مرة أخرى.'],
     ['429 without a usable header', refused(429, undefined, { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' }), 'حاول مرة أخرى لاحقًا.'],
     ['404', refused(404), 'لا يمكن الرفع إلى هذه المدينة. لم يُحفظ شيء.'],
     ['403', refused(403), 'لا تملك صلاحية رفع العقود.'],
@@ -415,6 +493,18 @@ describe('uploads: the list', () => {
     open()
     const table = await screen.findByRole('table', { name: 'ملفاتي المرفوعة' })
     expect(table).toHaveTextContent('لا تُعد رفعه؛ سيعيد مسؤول النظام تشغيله.')
+  })
+
+  it.each([
+    ['page_image_too_large', 'امسح المستند من جديد بدقة أقل'],
+    ['upload_again', 'ارفعه من جديد؛ لا يُحتسب ذلك من حدّك اليومي.'],
+    ['rejected_by_admin', 'رفضه مسؤول النظام. يمكن رفع الملف من جديد بالاختيار الصحيح.'],
+  ])('the reason %s has its own text', async (code, text) => {
+    stubApi(routes(UPLOADER, { [LIST]: list([item({ state: 'rejected', reason_code: code })]) }))
+    open()
+    const table = await screen.findByRole('table', { name: 'ملفاتي المرفوعة' })
+    expect(table).toHaveTextContent(text)
+    expect(table).not.toHaveTextContent(code)
   })
 
   it('loads the next page with the cursor', async () => {

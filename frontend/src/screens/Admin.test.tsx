@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
@@ -551,6 +551,213 @@ describe('pending confirmation queue', () => {
       expect(text).not.toHaveTextContent('SYN-ECHO-9')
     }
     expect(document.body).not.toHaveTextContent(/SECRET|date_parsing|city_id|contract_number/)
+  })
+
+  it('a 422 on the first confirmation keeps what was typed while the answer was on its way (P-23)', async () => {
+    let answer: (response: Response) => void = () => undefined
+    stubApi(
+      pendingRoutes({
+        [CONFIRM]: () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve
+          }),
+      }),
+    )
+    open('/admin/pending')
+
+    await confirmWith('SYN-ECHO-9')
+    // The request is on its way; the terms fields stay open and the user goes on typing.
+    const rent = screen.getByLabelText('الأجرة السنوية (ريال)')
+    const end = screen.getByLabelText('تاريخ النهاية (ميلادي)')
+    fireEvent.change(rent, { target: { value: '51000' } })
+    fireEvent.change(end, { target: { value: '2026-06-30' } })
+
+    await act(async () => {
+      answer(
+        jsonResponse(
+          { error: { code: 'validation_error', message: 'm', details: [{ field: 'start_date' }] } },
+          422,
+        ),
+      )
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('رفض الخادم بعض القيم. راجع الحقول المشار إليها.')
+    expect(screen.getByLabelText('تاريخ البداية (ميلادي)')).toHaveAccessibleDescription(/رفض الخادم تاريخ البداية/)
+    // The answer brought only the errors: nothing typed meanwhile went back to what was sent.
+    expect(screen.getByLabelText('الأجرة السنوية (ريال)')).toHaveValue('51000')
+    expect(screen.getByLabelText('تاريخ النهاية (ميلادي)')).toHaveValue('2026-06-30')
+  })
+
+  describe('opened from an upload (P-23)', () => {
+    const UPLOAD_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1'
+    const OTHER_ID = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d2f'
+    const RENEWED_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
+    const UPLOAD = `GET /api/admin/uploads/${UPLOAD_ID}`
+    const FROM_UPLOAD = `/admin/pending?upload=${UPLOAD_ID}`
+    const upload = (change: Record<string, unknown> = {}) => ({
+      id: UPLOAD_ID,
+      kind: 'renewal',
+      state: 'awaiting_confirmation',
+      reason_code: null,
+      created_at: '2026-12-27T09:00:00Z',
+      uploader: { id: USER_ID, display_name: 'رافع تجريبي' },
+      city: JEDDAH,
+      showroom_suggested: null,
+      target: { contract_id: RENEWED_ID, contract_number: 'SYN-8001', city: JEDDAH },
+      contract_id: CONTRACT_ID,
+      document: { version: 1, page_count: 12, has_page_images: true },
+      current_version: null,
+      decision: null,
+      ...change,
+    })
+    const TWO = json({
+      items: [{ ...PENDING_ITEM, id: OTHER_ID, contract_number: 'DOC-0002' }, PENDING_ITEM],
+      next_cursor: null,
+    })
+
+    it('a renewal: the contract comes first, with the server’s city, target and the target’s number', async () => {
+      const fetchMock = stubApi(pendingRoutes({ [PENDING]: TWO, [UPLOAD]: json(upload()), [CONFIRM]: empty(204) }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(screen.getAllByRole('row')[1]).toBe(row)
+      // The uploader's city, not the system's suggestion (Riyadh); both can still be changed.
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(JEDDAH_ID)
+      const renews = within(row).getByLabelText(/يجدد عقد رقم/)
+      expect(renews).toHaveValue(RENEWED_ID)
+      // The administrator sees the NUMBER of the contract to renew, not only its ID.
+      expect(renews).toHaveAccessibleDescription(/العقد الذي اختاره الرافع للتجديد: رقم SYN-8001/)
+      expect(within(row).getByRole('note')).toHaveTextContent(
+        'المدينة والعقد المجدَّد معبآن مما اختاره الرافع. راجع القيم قبل التأكيد.',
+      )
+      // The other contract keeps the system's suggestion and gets no note.
+      const other = rowOf(screen.getByText('DOC-0002'))
+      expect(within(other).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(other).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(within(other).queryByRole('note')).not.toBeInTheDocument()
+
+      fireEvent.click(within(row).getByRole('button', { name: 'متابعة إلى الشروط' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'تأكيد العقد مع الشروط' }))
+      await screen.findByText(/تم تأكيد العقد/)
+      expect(bodyOf(fetchMock, CONFIRM)).toMatchObject({ city_id: JEDDAH_ID, renews_contract_id: RENEWED_ID })
+      // Decided: the address no longer names the upload, and it was read once.
+      expect(window.location.search).toBe('')
+      expect(calls(fetchMock).filter((call) => call === UPLOAD)).toHaveLength(1)
+    })
+
+    it('the number leaves when the administrator changes the renewed contract', async () => {
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload()) }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      const renews = within(row).getByLabelText(/يجدد عقد رقم/)
+      fireEvent.change(renews, { target: { value: OTHER_ID } })
+      expect(within(row).queryByText(/العقد الذي اختاره الرافع للتجديد/)).not.toBeInTheDocument()
+      fireEvent.change(within(row).getByLabelText('المدينة'), { target: { value: RIYADH_ID } })
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+    })
+
+    it('a new contract fills the city only', async () => {
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload({ kind: 'new', target: null })) }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(JEDDAH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(within(row).getByRole('note')).toHaveTextContent('المدينة معبأة مما اختاره الرافع.')
+    })
+
+    it('a city outside the list of cities is not filled', async () => {
+      const outside = { id: SYSTEM_ID, code: 'OTHER', name: 'Other', name_ar: 'مدينة أخرى' }
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload({ kind: 'new', target: null, city: outside })) }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByRole('note')).toHaveTextContent('لم يُعبأ شيء مما اختاره الرافع.')
+    })
+
+    it.each<[string, Handler, string]>([
+      ['a 404', json({ error: { code: 'not_found', message: 'SECRET-DETAIL' } }, 404), 'الملف المرفوع غير موجود أو لم يعد متاحًا. لم يُعبأ شيء منه.'],
+      ['an upload already decided', json(upload({ state: 'confirmed' })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['a rejected upload', json(upload({ state: 'rejected', reason_code: 'rejected_by_admin' })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['a version', json(upload({ kind: 'version', current_version: 1 })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['an upload not loaded yet', json(upload({ contract_id: null, document: null })), 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'],
+      ['a 500', json({ error: { code: 'x' } }, 500), 'تعذّرت قراءة الملف المرفوع. لم يُعبأ شيء منه'],
+    ])('%s: a plain message and nothing prefilled', async (_name, handler, text) => {
+      stubApi(pendingRoutes({ [UPLOAD]: handler }))
+      open(FROM_UPLOAD)
+
+      const row = rowOf(await screen.findByText('DOC-0001'))
+      expect(screen.getByText(text, { exact: false })).toBeInTheDocument()
+      // The system's suggestion, as without an upload; no claim about the uploader.
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(within(row).queryByRole('note')).not.toBeInTheDocument()
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع|SECRET-DETAIL/)
+    })
+
+    it('an address cannot claim what the uploader chose: the old parameters and a bad ID fill nothing', async () => {
+      const fetchMock = stubApi(pendingRoutes())
+      open(`/admin/pending?contract=${CONTRACT_ID}&city=${JEDDAH_ID}&renews=${RENEWED_ID}`)
+
+      let row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع/)
+      cleanup()
+
+      // Not a UUID: no request at all, and the plain message.
+      open('/admin/pending?upload=../x')
+      row = rowOf(await screen.findByText('DOC-0001'))
+      expect(screen.getByText('الملف المرفوع غير موجود أو لم يعد متاحًا. لم يُعبأ شيء منه.')).toBeInTheDocument()
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(calls(fetchMock).some((call) => call.includes('/api/admin/uploads'))).toBe(false)
+    })
+
+    it('coming back to the same upload asks again and keeps nothing of the earlier answer', async () => {
+      const fetchMock = stubApi(
+        pendingRoutes({
+          [UPLOAD]: sequence(json(upload()), json(upload({ state: 'rejected', reason_code: 'rejected_by_admin' }))),
+        }),
+      )
+      open(FROM_UPLOAD)
+      let row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(JEDDAH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue(RENEWED_ID)
+
+      // The tab's own link names no upload: the row starts over, without the uploader's values.
+      fireEvent.click(screen.getByRole('link', { name: 'العقود بانتظار المدينة' }))
+      await waitFor(() => {
+        expect(window.location.search).toBe('')
+      })
+      row = rowOf(await screen.findByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع/)
+
+      // Back to the same address: the upload is read again; it no longer waits.
+      act(() => {
+        window.history.back()
+      })
+      expect(await screen.findByText('هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.')).toBeInTheDocument()
+      row = rowOf(screen.getByText('DOC-0001'))
+      expect(within(row).getByLabelText('المدينة')).toHaveValue(RIYADH_ID)
+      expect(within(row).getByLabelText(/يجدد عقد رقم/)).toHaveValue('')
+      expect(document.body).not.toHaveTextContent(/مما اختاره الرافع/)
+      expect(calls(fetchMock).filter((call) => call === UPLOAD)).toHaveLength(2)
+    })
+
+    it('says so when the contract of the upload is not among the shown ones', async () => {
+      stubApi(pendingRoutes({ [UPLOAD]: json(upload({ contract_id: OTHER_ID })) }))
+      open(FROM_UPLOAD)
+
+      await screen.findByText('DOC-0001')
+      expect(
+        screen.getByText(/العقد الذي فتحته من الملفات المرفوعة ليس ضمن المعروض هنا: لم يعد بانتظار التأكيد\./),
+      ).toBeInTheDocument()
+    })
   })
 
   it.each([

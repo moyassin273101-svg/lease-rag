@@ -65,6 +65,7 @@ test('a11y: admin tabs and contract detail with versions (admin)', async ({ page
   await signIn(page, userFrom('E2E_ADMIN'))
   const tabs = [
     ['/admin/pending', 'العقود بانتظار تأكيد المدينة'],
+    ['/admin/uploads', 'الملفات المرفوعة'],
     ['/admin/attention', 'نسخ بحاجة إلى متابعة'],
     ['/admin/cities', 'المدن'],
     ['/admin/users', 'المستخدمون'],

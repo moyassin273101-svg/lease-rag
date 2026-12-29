@@ -1,5 +1,7 @@
-import { useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useSearchParams } from 'react-router'
 
+import { fetchAdminUpload } from '../api/adminUploads'
 import type { ApiResult } from '../api/client'
 import { isContractId } from '../api/contracts'
 import type { City } from '../api/session'
@@ -77,10 +79,98 @@ function numberProblem(value: string): string | null {
 
 const percent = (value: number): string => `${formatNumber(Math.round(value * 100))}٪`
 
+/**
+ * What an upload of a new contract or a renewal brings to the confirmation (P-23): the waiting
+ * contract, the city the uploader named and, for a renewal, the contract it renews. All of it is
+ * the server's answer to GET /api/admin/uploads/{id}; the page's address carries the upload's ID
+ * only, so an address cannot claim what an uploader chose. The administrator may change both.
+ */
+interface Prefill {
+  readonly contractId: string
+  readonly city: City
+  readonly target: { readonly contractId: string; readonly contractNumber: string } | null
+}
+
+type FromUpload =
+  /** The address names no upload. */
+  | { readonly state: 'none' }
+  | { readonly state: 'loading' }
+  | { readonly state: 'ready'; readonly prefill: Prefill }
+  /** Nothing is prefilled; `text` says why, in plain words. */
+  | { readonly state: 'unusable'; readonly text: string }
+
+const UPLOAD_GONE = 'الملف المرفوع غير موجود أو لم يعد متاحًا. لم يُعبأ شيء منه.'
+const UPLOAD_NOT_WAITING = 'هذا الملف المرفوع لا ينتظر تأكيدًا الآن. لم يُعبأ شيء منه.'
+const UPLOAD_UNREAD = 'تعذّرت قراءة الملف المرفوع. لم يُعبأ شيء منه؛ يمكنك فتحه من «الملفات المرفوعة» من جديد.'
+
+/** Reads the upload named in the address (`?upload=<id>`), once per visit of that address. */
+function useUploadPrefill(onSessionEnded: () => void): { from: FromUpload; clear: () => void } {
+  const [params, setParams] = useSearchParams()
+  const named = params.get('upload')
+  const uploadId = named !== null && isContractId(named) ? named : null
+  const [read, setRead] = useState<{ readonly id: string; readonly from: FromUpload } | null>(null)
+
+  useEffect(() => {
+    if (uploadId === null) {
+      return
+    }
+    const controller = new AbortController()
+    void fetchAdminUpload(uploadId, controller.signal).then((result) => {
+      if (controller.signal.aborted) {
+        return
+      }
+      if (result.kind === 'unauthorized') {
+        onSessionEnded()
+        return
+      }
+      let from: FromUpload
+      if (result.kind === 'ok') {
+        const upload = result.data
+        from =
+          upload.state === 'awaiting_confirmation' && upload.kind !== 'version' && upload.contractId !== null
+            ? {
+                state: 'ready',
+                prefill: {
+                  contractId: upload.contractId,
+                  city: upload.city,
+                  target:
+                    upload.kind === 'renewal' && upload.target !== null
+                      ? { contractId: upload.target.contractId, contractNumber: upload.target.contractNumber }
+                      : null,
+                },
+              }
+            : { state: 'unusable', text: UPLOAD_NOT_WAITING }
+      } else {
+        from = { state: 'unusable', text: result.kind === 'notFound' ? UPLOAD_GONE : UPLOAD_UNREAD }
+      }
+      setRead({ id: uploadId, from })
+    })
+    return () => {
+      controller.abort()
+      // The answer belongs to this visit only: coming back to the same upload asks again and
+      // waits for that answer, since the upload may no longer wait.
+      setRead(null)
+    }
+  }, [uploadId, onSessionEnded])
+
+  const clear = () => {
+    setParams({}, { replace: true })
+  }
+  if (named === null) {
+    return { from: { state: 'none' }, clear }
+  }
+  if (uploadId === null) {
+    return { from: { state: 'unusable', text: UPLOAD_GONE }, clear }
+  }
+  return { from: read !== null && read.id === uploadId ? read.from : { state: 'loading' }, clear }
+}
+
 interface PendingRowProps {
   readonly port: AdminPort
   readonly cities: readonly City[]
   readonly contract: PendingContract
+  /** Set only for the contract of the upload opened from the uploads screen. */
+  readonly prefill: Prefill | null
   readonly onConfirmed: (contract: PendingContract, city: City, number: string) => void
   readonly onGone: () => void
   readonly onSessionEnded: () => void
@@ -96,16 +186,21 @@ function stepFrom(terms: ContractTerms): TermsStep {
   return { terms, draft: draftFrom(terms), errors: {} }
 }
 
-function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnded }: PendingRowProps) {
+function PendingRow({ port, cities, contract, prefill, onConfirmed, onGone, onSessionEnded }: PendingRowProps) {
   const cityId = useId()
   const numberId = useId()
   const problemId = useId()
   const termsId = useId()
-  const suggested = contract.suggestion?.city.id ?? ''
+  // The uploader's city first (a city of the list only), else the system's suggestion.
+  const named = prefill?.city.id ?? null
+  const fromUpload = named !== null && cities.some((city) => city.id === named)
+  const suggested = fromUpload ? named : (contract.suggestion?.city.id ?? '')
   const [choice, setChoice] = useState(cities.some((city) => city.id === suggested) ? suggested : '')
   const renewsId = useId()
   const [number, setNumber] = useState(contract.numberReading?.value ?? '')
-  const [renews, setRenews] = useState('')
+  const [renews, setRenews] = useState(prefill?.target?.contractId ?? '')
+  // The number of the contract the uploader chose, shown while the field still holds its ID.
+  const chosenTarget = prefill?.target != null && renews.trim() === prefill.target.contractId ? prefill.target : null
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   // What the server refused by field code (422), each shown beside its own field.
@@ -314,6 +409,19 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
         <td>{formatDate(contract.receivedAt)}</td>
         <td>
           <form className="row-form" onSubmit={(event) => void openTerms(event)} noValidate>
+            {prefill !== null && (
+              <p className="notice" role="note">
+                فُتح من الملفات المرفوعة:{' '}
+                {fromUpload && prefill.target !== null
+                  ? 'المدينة والعقد المجدَّد معبآن مما اختاره الرافع.'
+                  : fromUpload
+                    ? 'المدينة معبأة مما اختاره الرافع.'
+                    : prefill.target !== null
+                      ? 'العقد المجدَّد معبأ مما اختاره الرافع.'
+                      : 'لم يُعبأ شيء مما اختاره الرافع.'}{' '}
+                راجع القيم قبل التأكيد.
+              </p>
+            )}
             <label className="form__label" htmlFor={cityId}>
               المدينة
             </label>
@@ -367,11 +475,23 @@ function PendingRow({ port, cities, contract, onConfirmed, onGone, onSessionEnde
               value={renews}
               disabled={busy}
               aria-invalid={rowProblems.renews !== undefined}
-              aria-describedby={described(rowProblems.renews, `${problemId}-renews`)}
+              aria-describedby={
+                [chosenTarget === null ? null : `${renewsId}-chosen`, described(rowProblems.renews, `${problemId}-renews`)]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
               onChange={(event) => {
                 setRenews(event.target.value)
               }}
             />
+            {chosenTarget !== null && (
+              <p id={`${renewsId}-chosen`} className="muted">
+                العقد الذي اختاره الرافع للتجديد: رقم{' '}
+                <bdi dir="ltr" className="table__code">
+                  {chosenTarget.contractNumber}
+                </bdi>
+              </p>
+            )}
             {fieldProblem(rowProblems.renews, `${problemId}-renews`)}
             {step === null && (
               <button type="submit" className="button button--primary" disabled={busy}>
@@ -456,8 +576,21 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeRound, setNoticeRound] = useState(0)
 
-  const ready = data.state === 'ready' ? data : null
-  const items = ready === null ? [] : [...ready.data.page.items, ...(more?.items ?? [])]
+  const { from, clear } = useUploadPrefill(onSessionEnded)
+  const prefill = from.state === 'ready' ? from.prefill : null
+
+  // The rows take their first values from the upload, so they wait for its answer.
+  const ready = data.state === 'ready' && from.state !== 'loading' ? data : null
+  const loaded = ready === null ? [] : [...ready.data.page.items, ...(more?.items ?? [])]
+  // The contract opened from the uploads screen comes first.
+  const items =
+    prefill === null
+      ? loaded
+      : [
+          ...loaded.filter((contract) => contract.id === prefill.contractId),
+          ...loaded.filter((contract) => contract.id !== prefill.contractId),
+        ]
+  const prefillShown = prefill !== null && loaded.some((contract) => contract.id === prefill.contractId)
   const cursor = more === null ? (ready?.data.page.nextCursor ?? null) : more.cursor
 
   function refresh() {
@@ -497,6 +630,10 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
   function handleConfirmed(contract: PendingContract, city: City, number: string) {
     setNoticeRound((count) => count + 1)
     setNotice(`تم تأكيد العقد ${contract.contractNumber}: المدينة ${city.nameAr}، الرقم ${number}.`)
+    if (prefill !== null && prefill.contractId === contract.id) {
+      // The upload is decided: the address no longer names it.
+      clear()
+    }
     refresh()
   }
 
@@ -514,6 +651,22 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
       </p>
       <DoneNotice message={notice} round={noticeRound} />
       <AdminLoadStatus data={data} what="قائمة العقود بانتظار المدينة" />
+      {data.state === 'ready' && from.state === 'loading' && (
+        <p className="muted" role="status">
+          جارٍ قراءة الملف المرفوع…
+        </p>
+      )}
+      {from.state === 'unusable' && (
+        <p className="notice" role="note">
+          {from.text}
+        </p>
+      )}
+      {ready !== null && prefill !== null && !prefillShown && (
+        <p className="notice" role="note">
+          العقد الذي فتحته من الملفات المرفوعة ليس ضمن المعروض هنا
+          {cursor !== null ? ': اضغط «عرض المزيد» للوصول إليه.' : ': لم يعد بانتظار التأكيد.'}
+        </p>
+      )}
       {ready !== null && items.length === 0 && (
         <p className="muted">لا توجد عقود بانتظار المدينة.</p>
       )}
@@ -534,10 +687,13 @@ export function PendingCityQueue({ onSessionEnded }: { readonly onSessionEnded: 
             <tbody>
               {items.map((contract) => (
                 <PendingRow
-                  key={contract.id}
+                  // A row takes its first values from the upload: when the address stops naming
+                  // it, or names it again, the row starts over and keeps nothing of it.
+                  key={prefill !== null && prefill.contractId === contract.id ? `${contract.id}:upload` : contract.id}
                   port={ready.port}
                   cities={ready.data.cities}
                   contract={contract}
+                  prefill={prefill !== null && prefill.contractId === contract.id ? prefill : null}
                   onConfirmed={handleConfirmed}
                   onGone={refresh}
                   onSessionEnded={onSessionEnded}

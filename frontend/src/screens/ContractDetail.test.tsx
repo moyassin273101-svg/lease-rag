@@ -313,6 +313,27 @@ describe('contract status and versions', () => {
     expect(items[1]).toHaveTextContent('١ يونيو ٢٠٢٦')
   })
 
+  it('shows an uploaded version that waits for a decision, and a rejected one (P-23)', async () => {
+    stubApi({
+      ...base({ [DETAIL]: json(CONTRACT) }),
+      [ME]: json(ASSIGNER),
+      [VERSIONS]: json({
+        items: [
+          { version: 3, received_at: '2026-12-27T10:00:00Z', page_count: 14, state: 'awaiting_decision' },
+          { version: 2, received_at: '2026-12-20T10:00:00Z', page_count: 14, state: 'rejected' },
+          { version: 1, received_at: '2026-06-01T10:00:00Z', page_count: 12, state: 'current' },
+        ],
+      }),
+    })
+    open(`/contracts/${ID}`)
+
+    const list = await screen.findByRole('list', { name: 'نسخ المستند' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('النسخة ٣: مرفوعة، بانتظار قرار مسؤول النظام')
+    expect(items[1]).toHaveTextContent('النسخة ٢: رفضها مسؤول النظام')
+    expect(items[2]).toHaveTextContent('النسخة ١: النسخة الحالية')
+  })
+
   it('does not ask for versions without contract:assign_city', async () => {
     const fetchMock = stubApi(base({ [DETAIL]: json(CONTRACT) }))
     open(`/contracts/${ID}`)
