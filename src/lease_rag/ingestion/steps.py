@@ -278,10 +278,14 @@ def _mean_confidence(tsv: str) -> float:
     return round(sum(values) / len(values) / 100, 3) if values else 0.0
 
 
+class OcrUnavailable(RuntimeError):
+    """The OCR engine cannot run here: no binary, no language data."""
+
+
 def _tesseract() -> str:
     path = shutil.which("tesseract")
     if path is None:
-        raise RuntimeError("tesseract is not installed")
+        raise OcrUnavailable("tesseract is not installed")
     return path
 
 
@@ -330,6 +334,36 @@ def ocr_image(image: Path) -> tuple[str, float]:
     return normalized, _mean_confidence(tsv)
 
 
+# What Tesseract writes when it cannot load its language data (its own messages, in English).
+_NO_LANGUAGE_DATA: Final = (
+    b"Failed loading language",
+    b"Error opening data file",
+    b"couldn't load any languages",
+    b"Could not initialize tesseract",
+)
+
+
+def ocr_failure_reason(error: BaseException) -> str:
+    """Why an OCR call failed, as the reason of the step (F-144). An OCR call that fails says
+    nothing about the page: a page without readable text is read, with no text, and is refused
+    later as ``no_searchable_text``. So no failure here blames the file.
+
+    ``ocr_unavailable``  the environment, with evidence: no binary or language data, no
+                         memory, no disk, a killed process, a timeout. The loader tries again.
+    ``ocr_error``        the engine ended with an error and the cause is not known. Not tried
+                         again by itself; an administrator runs the document again.
+
+    Both read ``try_again_later`` for an upload (``app.upload_reason``)."""
+    if isinstance(error, subprocess.CalledProcessError):
+        killed = error.returncode < 0  # ended by a signal (out of memory, a stop)
+        stderr = error.stderr if isinstance(error.stderr, bytes) else b""
+        if killed or any(text in stderr for text in _NO_LANGUAGE_DATA):
+            return "ocr_unavailable"
+        return "ocr_error"
+    # No binary, a timeout, the process could not be started, a file could not be written.
+    return "ocr_unavailable"
+
+
 def run_a2(job_dir: Path) -> A2Result:
     from lease_rag.ingestion.stage_a import read_result
 
@@ -344,8 +378,8 @@ def run_a2(job_dir: Path) -> A2Result:
             text, confidence = ocr_image(job_dir / page.image)
         except OcrTextTooLong:
             return A2Result(ok=False, reason="ocr_text_too_long")
-        except (subprocess.SubprocessError, OSError):
-            return A2Result(ok=False, reason="ocr_failed")
+        except (OcrUnavailable, subprocess.SubprocessError, OSError) as error:
+            return A2Result(ok=False, reason=ocr_failure_reason(error))
         pages.append(A2Page(number=page.number, text=text, confidence=confidence))
     return A2Result(ok=True, pages=pages)
 

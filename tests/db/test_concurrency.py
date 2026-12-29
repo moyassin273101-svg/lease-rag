@@ -6,6 +6,7 @@ import contextlib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -242,3 +243,31 @@ def test_two_loaders_promoting_two_versions_of_one_contract_together(
     assert sorted(outcomes) == ["succeeded", "succeeded"]
     current = [(v, is_current) for v, is_current, _, _ in _versions(owner)]
     assert current == [(1, False), (2, True)]
+
+
+def test_two_uploads_at_the_same_moment_cannot_both_take_the_last_free_place(
+    loop: asyncio.AbstractEventLoop, owner: Owner
+) -> None:
+    """Review of #88: 29 unfinished uploads, the limit is 30. Each of two submissions would
+    pass alone; with the limits lock the second waits, counts again and is refused."""
+    from test_uploads import RIYADH, SUBMIT, UPLOADS, _rows, content, make_uploader
+
+    for username in ("city_a", "city_b"):
+        make_uploader(owner, username)
+    owner.run(
+        ("app.user_cities",),
+        "INSERT INTO app.user_cities (user_id, city_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        user_id("city_b"),
+        RIYADH,
+    )
+    _rows(owner, "admin", 29)
+
+    def call(username: str) -> Call:
+        arguments = (uuid4(), "new", RIYADH, None, content(username), 1000, None)
+        return Call(user_id(username), SUBMIT, arguments)
+
+    result = interleave(run_on(loop), call("city_a"), call("city_b"))
+    assert result.second_waited
+    assert (result.first, result.second) == ("ok", "rejected:upload_limit")
+    (count,) = owner.run(UPLOADS, "SELECT count(*) AS n FROM app.uploads WHERE status = 'received'")
+    assert count["n"] == 30

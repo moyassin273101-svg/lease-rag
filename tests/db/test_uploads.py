@@ -772,6 +772,11 @@ def test_a_reprocess_takes_a_version_whose_last_run_failed_and_else_the_current_
         ("a0_timeout", "try_again_later"),
         ("a1_crashed", "try_again_later"),
         ("a2_no_a1_result", "try_again_later"),
+        # F-144: an OCR call that failed says nothing about the page.
+        ("a2_ocr_unavailable", "try_again_later"),
+        ("a2_ocr_error", "try_again_later"),
+        ("a2_timeout", "try_again_later"),
+        ("a2_crashed", "try_again_later"),
         ("stored_file_missing", "try_again_later"),
         ("stage_a_timeout", "try_again_later"),
         ("integrity_mismatch", "try_again_later"),

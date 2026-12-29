@@ -139,7 +139,8 @@ data, and an uploader cannot name another city's contract.
 
 They are skipped unless both variables are set, because the stack must run the `ingest` profile
 (mover, the three sandboxes, loader) with `LEASE_UPLOAD_SCAN=off` (what `scripts/dev/init-env`
-writes), which the e2e job of CI does not start:
+writes). The e2e job of CI sets both and starts these services in a step of its own, after the
+other specs and before the password login:
 
 | Variable | Value |
 |---|---|

@@ -13,6 +13,7 @@ The log has counts and codes only: no file name of a user, no hash, no signature
 
 import asyncio
 import datetime
+import errno
 import hashlib
 import logging
 import os
@@ -202,6 +203,43 @@ class PassReport:
         )
 
 
+# SQLSTATE classes of an error that is not about one upload (design 3.4): the login, a missing
+# privilege or object (a migration that was not applied), the server's resources, an
+# operator's stop or a timeout, a system error. They block the pass and count against no file.
+_BLOCKING_SQLSTATE_CLASSES: Final = frozenset(
+    {"25", "28", "3D", "3F", "42", "53", "54", "57", "58", "F0"}
+)
+# Classes that are about the values of one call: a data exception, a constraint.
+_DATA_SQLSTATE_CLASSES: Final = frozenset({"22", "23"})
+# The same for the quarantine: no permission, no room, no handles, no memory.
+_BLOCKING_ERRNOS: Final = frozenset(
+    {
+        errno.EACCES,
+        errno.EPERM,
+        errno.EROFS,
+        errno.ENOSPC,
+        errno.EDQUOT,
+        errno.EMFILE,
+        errno.ENFILE,
+        errno.ENOMEM,
+    }
+)
+# A pass blocked for one of these keeps every file and rejects nothing, however long it lasts:
+# the rejection itself needs the database, and the files are not at fault.
+_HOLD: Final = frozenset({"database_error", "quarantine_error"})
+
+
+def _database_error_kind(error: asyncpg.PostgresError) -> str:
+    """'blocking', 'data' or 'other', from the class of the SQLSTATE (its first two
+    characters). An error without a code is 'other'."""
+    state = getattr(error, "sqlstate", None) or ""
+    if state[:2] in _BLOCKING_SQLSTATE_CLASSES:
+        return "blocking"
+    if state[:2] in _DATA_SQLSTATE_CLASSES:
+        return "data"
+    return "other"
+
+
 def _digest_of(path: Path) -> tuple[bytes, int]:
     digest, size = hashlib.sha256(), 0
     with path.open("rb") as source:
@@ -220,7 +258,7 @@ def _read_source(source: BinaryIO) -> bytes:
     try:
         return source.read(_CHUNK)
     except OSError as error:
-        raise _SourceError from error
+        raise _SourceError(error.errno, "the quarantine file cannot be read") from error
 
 
 def _copy_into_store(path: Path, store_dir: Path, sha256: bytes) -> bool:
@@ -235,7 +273,7 @@ def _copy_into_store(path: Path, store_dir: Path, sha256: bytes) -> bool:
     try:
         source = path.open("rb")
     except OSError as error:
-        raise _SourceError from error
+        raise _SourceError(error.errno, "the quarantine file cannot be opened") from error
     with source:
         handle, name = tempfile.mkstemp(dir=store_dir, prefix=".incoming-", suffix=".tmp")
         temporary = Path(name)
@@ -278,6 +316,8 @@ class Mover:
         self._free_bytes = free_bytes
         # Failed tries of an upload that is still waiting, while the services were healthy.
         self._failures: dict[UUID, int] = {}
+        # Calls for one upload that the database answered in the current pass.
+        self._answered = 0
 
     # -- the three functions the login may call, each in its own short transaction
     async def _received(self) -> list[Any]:
@@ -294,14 +334,17 @@ class Mover:
             await self._connection.fetchval(
                 "SELECT ingest.reject_upload($1, $2, $3)", upload, reason, detail
             )
+        self._answered += 1
 
     async def _store(self, upload: UUID, scan: str, scanner: str | None) -> str:
         async with self._connection.transaction():
-            return str(
+            code = str(
                 await self._connection.fetchval(
                     "SELECT ingest.store_upload($1, $2, $3)", upload, scan, scanner
                 )
             )
+        self._answered += 1
+        return code
 
     # -- the quarantine
     def _age(self, path: Path) -> datetime.timedelta:
@@ -336,13 +379,22 @@ class Mover:
         never stops the files after it: only a scanner that does not answer, signatures that
         are too old, a full disk or a store that cannot be written block the pass."""
         report = PassReport()
-        rows = await self._received()
+        try:
+            rows = await self._received()
+        except (asyncpg.PostgresConnectionError, asyncpg.InterfaceError):
+            raise
+        except asyncpg.PostgresError as error:
+            # Not even the list can be read (a missing privilege, a migration not applied).
+            logger.warning("mover: the uploads cannot be listed (%s)", type(error).__name__)
+            report.reasons.add("database_error")
+            return report
         quarantine = self._settings.upload_quarantine_dir
         names = {str(r["id"]) for r in rows}
         report.removed_files = await asyncio.to_thread(self._clean, names)
         # Failures are remembered only for uploads that are still waiting.
         self._failures = {k: v for k, v in self._failures.items() if str(k) in names}
         state = _PassState()
+        self._answered = 0
         for row in rows:
             upload: UUID = row["id"]
             path = quarantine / str(upload)
@@ -350,10 +402,39 @@ class Mover:
                 await self._one(row, path, report, state)
             except (ConnectionError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError):
                 raise  # the database is gone: not a matter of this file
-            except (OSError, asyncpg.PostgresError) as error:
+            except asyncpg.PostgresError as error:
                 # The class of the error only: its text may carry a path or a value.
+                kind = _database_error_kind(error)
+                logger.warning(
+                    "mover: upload %s: database error (%s, %s)", upload, type(error).__name__, kind
+                )
+                if kind == "blocking":
+                    state.blocked = "database_error"
+                    report.waiting += 1
+                elif kind == "data":
+                    await self._failed(upload, path, report, "upload_again", None)
+                else:
+                    state.undecided.append((upload, path))
+            except OSError as error:
                 logger.warning("mover: upload %s failed (%s)", upload, type(error).__name__)
+                if error.errno in _BLOCKING_ERRNOS:
+                    state.blocked = "quarantine_error"
+                    report.waiting += 1
+                else:
+                    await self._failed(upload, path, report, "upload_again", None)
+        # A database error of no known class is this file's failure only when the database
+        # answered for another file in the same pass and the pass was not blocked by the
+        # database or the quarantine. When it answered for none, the fault is taken to be the
+        # database's; when the pass was blocked, the error may be part of the same fault
+        # (CodeRabbit #90). In both cases the file waits and nothing is counted.
+        for upload, path in state.undecided:
+            if self._answered and state.blocked not in _HOLD:
                 await self._failed(upload, path, report, "upload_again", None)
+            else:
+                state.blocked = state.blocked or "database_error"
+                report.waiting += 1
+        if state.blocked is not None:
+            report.reasons.add(state.blocked)
         return report
 
     async def _give_up_or_wait(
@@ -412,6 +493,9 @@ class Mover:
     async def _one(self, row: Any, path: Path, report: PassReport, state: "_PassState") -> None:
         upload: UUID = row["id"]
         waited = self._now() - row["created_at"]
+        if state.blocked in _HOLD:
+            report.waiting += 1  # nothing is rejected and no file is touched
+            return
         if not path.is_file() or path.is_symlink():
             # The file is gone (a restore, a cleaned volume): the user uploads it again.
             if waited > ABANDONED_AFTER:
@@ -499,11 +583,15 @@ class _PassState:
 
     status: ScannerStatus | None = None
     blocked: str | None = None
+    # Uploads whose call failed with a database error of no known class.
+    undecided: list[tuple[UUID, Path]] = field(default_factory=list)
 
 
 def _log(report: PassReport) -> None:
     if report.anything():
-        logger.info(
+        # A blocked pass is a warning: the alarm of the monitoring list reads this line.
+        logger.log(
+            logging.WARNING if report.reasons else logging.INFO,
             "mover pass: stored=%d duplicate=%d malware=%d damaged=%d upload_again=%d "
             "waiting=%d failed=%d removed_files=%d blocked=%s",
             report.stored,

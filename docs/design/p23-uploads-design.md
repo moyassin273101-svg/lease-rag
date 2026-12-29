@@ -276,6 +276,28 @@ The uploader is told `malware` and nothing else: not the signature's name, not t
 - Two alarms for the monitoring of the deployment plan (section 11): clamd not answering for
   10 minutes; signatures older than 3 days. Both are numbers, no file names.
 - The three numbers (7 days, 24 hours, 30 minutes) are accepted (Architect, 2026-12-28).
+- **An error that is not about one file blocks the pass and counts against no file**
+  (Architect, 2026-12-29; before it, a missing privilege made three passes reject every
+  waiting upload as `upload_again`). The mover sorts an error by its class, never by its
+  text:
+
+  | Error | The mover |
+  |---|---|
+  | Database: the login, a missing privilege or object, the server's resources, a timeout or an operator's stop, a system error (SQLSTATE classes 25, 28, 3D, 3F, 42, 53, 54, 57, 58, F0) | blocks the pass, `database_error` |
+  | Quarantine: no permission, read-only, no room, no file handles, no memory | blocks the pass, `quarantine_error` |
+  | Database: a data error (classes 22 and 23) | counts against the file |
+  | Database: any other class | counts against the file only if the database answered for another file in the same pass and the pass was not blocked by the database or the quarantine; otherwise the file waits and the pass is blocked, `database_error` |
+  | Any other error reading the quarantine file | counts against the file |
+  | The store cannot be written | blocks the pass, `store_error` (as before) |
+
+  A pass blocked by `database_error` or `quarantine_error` **rejects nothing and removes
+  nothing, however long it lasts**: the 24-hour rule above does not apply, because the
+  rejection itself needs the database and the files are not at fault. Admission closes
+  after 30 minutes as for any waiting file. A file counted three times ends as
+  `upload_again`, as before.
+- A third alarm for the monitoring list: **the mover is blocked** (its pass line is a
+  warning and names `blocked=` with the reason) for 10 minutes. Without it a blocked mover
+  is seen only when uploads are refused.
 
 ### 3.5 Development and tests
 
@@ -638,7 +660,13 @@ building; where they differ from an earlier section, this section counts.
 | `app.uploads` and the runtime role (5, 6.1) | No grant and no policy for `lease_app_rw`: a user's own uploads are read through `authz.list_uploads` and `authz.get_upload` only |
 | `authz.request_reprocess` (6.3) | The highest version that is not rejected only when it has no current run (never loaded, or loaded without searchable text) or its last finished job failed (the `try_again_later` case); otherwise the current version; without a current version the highest one that is neither rejected nor waiting |
 | Review of #88 (CodeRabbit, 2026-12-28) | One lock for the limits in `authz.submit_upload`, so two submissions at the same moment cannot both pass a limit. `authz.reject_upload` and `authz.accept_upload` lock the contract rows (the lock of the confirmation and of `authz.move_contract`) before they check access and state again. The system never rejects a document that is the current version: the same bytes are a duplicate of it. The scanner text in the audit row carries the signature date (`ClamAV 1.4.3/27500/2026-12-26`). A quarantine file that cannot be read while it is copied is that file's failure, not a blocked pass. A recorded upload keeps its file when the request is cancelled during the rename or its row cannot be shown. The body reader removes only a file it created, and cleans up off the event loop |
+| Follow-ups of #88 (2026-12-29) | The mover's classes of errors (3.4). Stage A2 no longer answers `ocr_failed`: an OCR call that fails is `ocr_unavailable` (the environment, with evidence; tried again) or `ocr_error` (cause not known), and both read `try_again_later`. `a2_ocr_failed` stays in `app.upload_reason` for jobs that failed before. A page without readable text is read with no text and refused as `no_searchable_text`, which reads `no_readable_text` |
 | clamd in compose (3.1) | Service `clamd`, image `clamav/clamav:1.5.5_base` pinned by digest, started by its own profile `scan` after `clamav-update` filled the signature volume. Its entrypoint is `clamd` itself with `docker/clamav/clamd.conf`, not the image's init script (which starts `freshclam` and changes owners as root). **Postponed (3.5): not pulled, never run.** A health check (`PING` over its port) is declared and equally untested |
 
-Still open from section 8: the real clamd container (postponed, 3.5) and the load test
-(step 6). Step 5 was run with the scan off; its result is in the session note.
+Still open from section 8: the real clamd container (postponed, 3.5). Step 5 was run with
+the scan off; its result is in the session note. The load test (step 6) was run on
+2026-12-29 in the form the project lead asked for (30 uploads waiting, four bodies at once,
+the contracts table and the chat tools at 1,000 contracts; synthetic data, one laptop, the
+scan off); the numbers and what was not measured are in
+[the session note](../handoff/fix-uploads-followups.md). The burst of 1,000 files, the
+steady hour and the failure runs of the plan (p22-p24-plan.md) were not run.
