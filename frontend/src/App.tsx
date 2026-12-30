@@ -22,7 +22,7 @@ import { MainNav } from './components/MainNav'
 import { AdminContractsScreen } from './screens/AdminContractsScreen'
 import { AdminUploadsScreen } from './screens/AdminUploadsScreen'
 import { AdminIndex, AdminPage } from './screens/AdminPage'
-import { ChatScreen } from './screens/ChatScreen'
+import { ChatPage } from './screens/ChatPage'
 import { CityListScreen } from './screens/CityListScreen'
 import { ContractDetailScreen } from './screens/ContractDetail'
 import { NoPermission, NotFound } from './screens/Messages'
@@ -206,7 +206,10 @@ function SignedInRoutes({ me, onSessionEnded }: { me: Me; onSessionEnded: () => 
         path="/uploads"
         element={canUpload(me) ? <UploadsScreen me={me} onSessionEnded={onSessionEnded} /> : <NoPermission />}
       />
-      <Route path="/chat" element={canUseChat(me) ? <ChatScreen onSessionEnded={onSessionEnded} /> : <NoPermission />} />
+      <Route
+        path="/chat/:conversationId?"
+        element={canUseChat(me) ? <ChatPage onSessionEnded={onSessionEnded} /> : <NoPermission />}
+      />
       <Route
         path="/admin"
         element={canManageAdmin(me) ? <AdminPage me={me} /> : <NoPermission />}

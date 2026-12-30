@@ -93,12 +93,14 @@ shows them. CI runs both in the fake_tools step.
 
 ## Stubbed scenarios (no backend)
 
-`e2e/terms-axe.spec.ts`, `e2e/p23-stubbed.spec.ts` and `e2e/p23-decisions-stubbed.spec.ts` answer
-every `/api` request themselves (`page.route`) with the shapes documented in
-`docs/design/frontend-api-needs.md`. They need only the Vite dev server and no user variable:
+`e2e/terms-axe.spec.ts`, `e2e/p23-stubbed.spec.ts`, `e2e/p23-decisions-stubbed.spec.ts` and
+`e2e/chat-archive-stubbed.spec.ts` answer every `/api` request themselves (`page.route`) with the
+shapes documented in `docs/design/frontend-api-needs.md` (saved conversations, P-24: section 9 of
+`docs/design/p24-chat-archive-design.md`). They need only the Vite dev server and no user variable:
 
 ```sh
-npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts e2e/p23-decisions-stubbed.spec.ts
+npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts \
+  e2e/p23-decisions-stubbed.spec.ts e2e/chat-archive-stubbed.spec.ts
 ```
 
 `p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the

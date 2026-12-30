@@ -1,5 +1,6 @@
 // Enter sends the chat question. POST /api/chat is answered by the test (a fixed event stream),
-// so the scenario runs on a stack with or without a chat model; everything else is the real API.
+// so the scenario runs on a stack with or without a chat model, and so is the list of saved
+// conversations (P-24, e2e/chat-archive-stubbed.spec.ts); everything else is the real API.
 // The keys are real key presses: the field's own handling of Enter and Shift + Enter is checked,
 // and so is the new line the browser makes.
 import AxeBuilder from '@axe-core/playwright'
@@ -9,7 +10,7 @@ import { expect, signIn, test, userFrom } from './support'
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 const ENTER_HINT = 'Enter للإرسال، وShift + Enter لسطر جديد.'
-const PRIVACY_HINT = 'يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.'
+const PRIVACY_HINT = 'يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة.'
 const ANSWER = 'إجابة تجريبية.'
 
 function sse(event: string, data: unknown): string {
@@ -19,6 +20,9 @@ function sse(event: string, data: unknown): string {
 /** Answers every chat request with one fixed answer; returns the questions that were sent. */
 async function stubChat(page: Page): Promise<string[]> {
   const questions: string[] = []
+  await page.route('**/api/chat/conversations?*', (route) =>
+    route.fulfill({ json: { items: [], next_cursor: null, total: 0, max_conversations: 200 } }),
+  )
   await page.route('**/api/chat', async (route) => {
     const body = route.request().postDataJSON() as { messages: { content: string }[] }
     questions.push(body.messages.at(-1)?.content ?? '')

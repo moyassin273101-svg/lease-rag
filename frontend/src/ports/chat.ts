@@ -2,6 +2,9 @@
 // §5; docs/design/frontend-api-needs.md §5). The real client is `src/api/chat.ts`; a development
 // server started with VITE_CHAT_MOCK=1 uses `src/mocks/chat.ts`, which never reaches a production
 // build (src/test/bundle.test.ts).
+//
+// Saved conversations (P-24): section 9 of docs/design/p24-chat-archive-design.md.
+import type { ApiResult } from '../api/client'
 
 /** The server's limits (src/lease_rag/api/chat.py); the client trims the history to fit them. */
 export const CHAT_MAX_TURNS = 10
@@ -23,7 +26,8 @@ export interface Citation {
   readonly cityName: string
   /** Null for a contract that a list, count or aggregate tool returned (no page, P-19). */
   readonly page: number | null
-  readonly snippet: string
+  /** Null in a reopened conversation: the passage is not stored with it (P-24). */
+  readonly snippet: string | null
 }
 
 /** One contract of a tool result (P-19 `results` event; frontend-api-needs.md §5). */
@@ -96,8 +100,16 @@ export interface ChatStreamHandlers {
   readonly onResults: (result: ChatResult | null) => void
 }
 
+/** What `done` says about saving (P-24). */
+export type SavedState =
+  | { readonly kind: 'saved'; readonly conversationId: string }
+  /** Asked to save, and not stored. */
+  | { readonly kind: 'notSaved' }
+  /** Neither key: saving was not asked for, or a greeting that starts no conversation. */
+  | { readonly kind: 'none' }
+
 export type ChatOutcome =
-  | { readonly kind: 'done' }
+  | { readonly kind: 'done'; readonly saved: SavedState }
   /** The caller stopped the request. */
   | { readonly kind: 'aborted' }
   | { readonly kind: 'unauthorized' }
@@ -107,6 +119,12 @@ export type ChatOutcome =
   | { readonly kind: 'invalid' }
   /** 429; `retryAfterSeconds` from a valid `Retry-After` (whole seconds), else absent. */
   | { readonly kind: 'limited'; readonly retryAfterSeconds?: number }
+  /** 404: the saved conversation is not the caller's or no longer exists. */
+  | { readonly kind: 'conversationGone' }
+  /** 409 `conversation_limit`: no room for another saved conversation. */
+  | { readonly kind: 'conversationLimit' }
+  /** 409 `conversation_full`: this conversation takes no more messages. */
+  | { readonly kind: 'conversationFull' }
   /** 503: no chat model is configured. */
   | { readonly kind: 'unavailable' }
   /** The stream broke off (network, or an `error` event): the text so far is incomplete. */
@@ -114,12 +132,67 @@ export type ChatOutcome =
   /** No answer, or an answer that did not parse; nothing of it is rendered. */
   | { readonly kind: 'error'; readonly requestId?: string }
 
+/** One question as it is sent. */
+export type ChatRequest =
+  /** Not saved: the earlier turns travel with the question, and nothing is written. */
+  | { readonly save: false; readonly turns: readonly ChatTurn[] }
+  /** Saved: the new question alone; the server reads the earlier turns from the conversation. */
+  | { readonly save: true; readonly question: string; readonly conversationId: string | null }
+
+/** One row of the user's saved conversations. */
+export interface ConversationSummary {
+  readonly id: string
+  readonly title: string
+  readonly lastMessageAt: string
+}
+
+export interface ConversationsPage {
+  readonly items: readonly ConversationSummary[]
+  readonly nextCursor: string | null
+  readonly total: number
+  readonly maxConversations: number
+}
+
+export type StoredMessage =
+  | { readonly role: 'user'; readonly text: string }
+  /** It rests on a contract the user may no longer read: nothing of it is sent. */
+  | { readonly role: 'assistant'; readonly hidden: true }
+  | {
+      readonly role: 'assistant'
+      readonly hidden: false
+      readonly text: string
+      readonly createdAt: string
+      /** Null for a result that did not match its shape: not rendered, a note is shown. */
+      readonly results: readonly (ChatResult | null)[]
+      readonly citations: readonly Citation[]
+    }
+
+export interface StoredConversation {
+  readonly id: string
+  readonly messages: readonly StoredMessage[]
+  /** No room for another question and its answer. */
+  readonly full: boolean
+}
+
+/** The user's saved conversations. Owner only: the server returns no one else's. */
+export interface ConversationsPort {
+  readonly list: (
+    cursor: string | null,
+    limit: number,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<ConversationsPage>>
+  readonly open: (id: string, signal?: AbortSignal) => Promise<ApiResult<StoredConversation>>
+  readonly remove: (id: string) => Promise<ApiResult<true>>
+  readonly removeAll: () => Promise<ApiResult<true>>
+}
+
 export interface ChatPort {
+  readonly conversations: ConversationsPort
   /** True for the development mock: the screen then labels the answer as sample data. */
   readonly mock: boolean
-  /** Sends the turns in a request body and streams the answer. Never rejects. */
+  /** Sends the question in a request body and streams the answer. Never rejects. */
   readonly streamAnswer: (
-    turns: readonly ChatTurn[],
+    request: ChatRequest,
     handlers: ChatStreamHandlers,
     signal: AbortSignal,
   ) => Promise<ChatOutcome>
