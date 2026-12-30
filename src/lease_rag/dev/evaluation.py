@@ -306,6 +306,7 @@ async def ingest_set(
     from lease_rag.ingestion import sandbox
     from lease_rag.ingestion.loader import Loader, unique_worker
     from lease_rag.ingestion.register import Submission, register
+    from lease_rag.ingestion.store_check import require_store_user
     from lease_rag.providers.embedding import (
         EMBEDDING_DIMENSION,
         EmbeddingSettings,
@@ -321,6 +322,8 @@ async def ingest_set(
         fetch = FetchSettings()
         if not fetch.store_dir.is_dir():
             raise StoreMissing(fetch.store_dir)
+        # Files written as another user than the store's are unreadable for the loader.
+        require_store_user(fetch.store_dir)
         configured = IngestSettings(scratch_dir=root / "scratch", ingest_poll_seconds=0.05)
         # A label of its own, like every loader process (the job functions compare labels).
         ingest = configured.model_copy(

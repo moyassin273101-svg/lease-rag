@@ -27,6 +27,7 @@ from typing import Final
 from lease_rag.domain.showroom import showroom_from_file_name
 from lease_rag.infrastructure.pg import FetchSettings, connect
 from lease_rag.ingestion.stage_a import MAX_FILE_BYTES
+from lease_rag.ingestion.store_check import WrongStoreUser, require_store_user
 
 MODIFIED_BY: Final = "uploader@dev.invalid"
 _ENQUEUE: Final = "SELECT ingest.enqueue_document($1, $2, $3, $4, $5, $6, $7)"
@@ -175,7 +176,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if submissions is None:
         sys.stderr.write(USAGE)
         return 2
-    results = asyncio.run(register(FetchSettings(), submissions))
+    settings = FetchSettings()
+    try:
+        require_store_user(settings.store_dir)
+    except WrongStoreUser as error:
+        sys.stderr.write(f"{error}\n")
+        return 2
+    results = asyncio.run(register(settings, submissions))
     for submission, result in zip(submissions, results, strict=True):
         sys.stdout.write(f"{submission.path.name}: {result}\n")
     return 0 if all(not r.startswith("rejected") for r in results) else 1

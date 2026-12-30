@@ -52,6 +52,7 @@ from lease_rag.ingestion.stage_a import (
     real_directories,
     write_atomic,
 )
+from lease_rag.ingestion.store_check import check_store
 from lease_rag.ingestion.view_image import ViewRefused, check_view, view_name
 from lease_rag.log import configure_logging
 from lease_rag.ports.llm import EmbeddingProvider
@@ -648,6 +649,12 @@ def main() -> int:
     settings = configured.model_copy(
         update={"ingest_worker": unique_worker(configured.ingest_worker)}
     )
+    # Before a job is claimed: a store this user cannot read would end every job as dead.
+    store = check_store(settings.store_dir, write=False)
+    if not store.usable:
+        logger.error(store.line("loader", "read"))
+        return 1
+    logger.info(store.line("loader", "read"))
 
     async def serve() -> None:
         stop = asyncio.Event()
