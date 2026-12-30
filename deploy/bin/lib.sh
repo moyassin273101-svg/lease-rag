@@ -1,0 +1,63 @@
+# shellcheck shell=bash
+# Shared by the scripts of this directory (sourced, never run). Settings and release file are
+# read here; no script takes a secret as an argument or prints one.
+set -euo pipefail
+umask 077
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+LEASE_ETC="${LEASE_ETC:-/etc/lease-rag}"
+SETTINGS="$LEASE_ETC/settings.env"
+RELEASE="$LEASE_ETC/release.env"
+export ROOT
+
+say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
+die() { say "STOPPED: $*"; exit 1; }
+
+[ -r "$SETTINGS" ] || die "$SETTINGS is missing (copy deploy/settings.env.example)"
+set -a
+# shellcheck disable=SC1090
+. "$SETTINGS"
+set +a
+: "${LEASE_STATE_DIR:?}" "${LEASE_SECRETS_DIR:?}" "${LEASE_DB_TLS_DIR:?}"
+
+# Docker Compose on the production file (LEASE_PROJECT: the restore test uses a project of its own). LEASE_TEST_OVERRIDE is for the local test of this
+# package only (deploy/test): it may replace the scanner, so verify.sh fails while it is set.
+compose() {
+  local files=(-f "$ROOT/compose.prod.yaml")
+  [ -z "${LEASE_TEST_OVERRIDE:-}" ] || files+=(-f "$LEASE_TEST_OVERRIDE")
+  docker compose --project-name "${LEASE_PROJECT:-lease-rag-prod}" --project-directory "$ROOT" --env-file "$SETTINGS" --env-file "$RELEASE" "${files[@]}" "$@"
+}
+
+# One at a time: start, release, backup and restore must not run into each other.
+only_one() {
+  mkdir -p "$LEASE_STATE_DIR"
+  exec 9> "$LEASE_STATE_DIR/lock"
+  flock --wait "${1:-5}" 9 || die "another script of this package is running"
+}
+
+# Waits until every started service runs and is healthy, twice in a row 5 seconds apart (a
+# container that starts and stops again is caught). Not compose's own --wait: some versions
+# refuse services without a health check.
+wait_ready() {
+  local limit=$((SECONDS + ${1:-420})) good=0 waiting
+  while [ "$SECONDS" -lt "$limit" ]; do
+    waiting="$(compose ps --all --format '{{.Service}} {{.State}} {{.Health}}' | grep -Ev ' running (healthy)?$' || true)"
+    if [ -z "$waiting" ]; then good=$((good + 1)); else good=0; fi
+    [ "$good" -lt 2 ] || return 0
+    sleep 5
+  done
+  say "not ready: $(tr '\n' ';' <<< "$waiting")"
+  return 1
+}
+
+# The migrations of an API image that this database does not have, one name a line. The list is
+# the image's own: it is what will run. An empty database has none applied: all are listed.
+pending_migrations() {
+  local applied
+  applied="$(compose exec -T db sh /lease/dump.sh migrations < /dev/null)" || return 1
+  docker run --rm --network none --entrypoint sh "$1" -c 'cd /app/migrations && ls *.sql' |
+    awk -v applied="$applied" 'BEGIN { split(applied, a, /[ \n]+/); for (i in a) if (a[i] != "") have[a[i] + 0] = 1 }
+      !(substr($0, 1, 4) + 0 in have)'
+}
+
+secret_names() { awk '!/^#/ && NF == 2 { print $1 }' "$ROOT/deploy/secrets.list"; }

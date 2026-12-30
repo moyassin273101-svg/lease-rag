@@ -1,0 +1,437 @@
+# Lease-RAG production (docs/design/deployment-plan.md section 3). A file of its own, never an
+# override of compose.yaml: no build, no development service, no published port but the proxy's.
+#
+# Run through the scripts of deploy/bin only (runbook: docs/deployment/runbook.md). They give it
+#   the settings file   deploy/settings.env.example   names, addresses, sizes; no secret
+#   the release file    release.env                   the images, each as name@sha256:...
+# Secrets are files in memory (LEASE_SECRETS_DIR, tmpfs), one mount a secret, only for the
+# service that needs it. They are never in an environment entry of this file: Docker writes a
+# container's configured environment to its disk. deploy/with-secrets.sh exports them inside the
+# container just before the program starts.
+name: lease-rag-prod
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-hardened: &hardened
+  logging: *logging
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+
+x-app: &app
+  <<: *hardened
+  image: ${LEASE_IMAGE_API:?release file}
+  entrypoint: ["sh", "/lease/with-secrets.sh"]
+  volumes: &app-mounts
+    - ./deploy/with-secrets.sh:/lease/with-secrets.sh:ro
+    - ${LEASE_DB_TLS_DIR:?}/ca.crt:/lease/db-ca.crt:ro
+
+x-ingest: &ingest
+  <<: *hardened
+  image: ${LEASE_IMAGE_INGEST:?release file}
+
+# verify-full for every service: the job settings do not refuse a weaker mode by themselves.
+x-database: &database
+  LEASE_ENVIRONMENT: production
+  LEASE_DB_HOST: db
+  LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+  LEASE_DB_SSLMODE: verify-full
+  PGSSLROOTCERT: /lease/db-ca.crt
+
+x-embedding-client: &embedding-client
+  LEASE_EMBEDDING_PROVIDER: local
+  LEASE_EMBEDDER_URL: http://embedder:8090
+  LEASE_EMBEDDER_MODEL_NAME: intfloat/multilingual-e5-small
+
+x-sandbox: &sandbox
+  <<: *ingest
+  network_mode: none
+  restart: unless-stopped
+  tmpfs: ["/tmp:size=64m"]
+  mem_limit: 1g
+  pids_limit: 64
+  environment:
+    LEASE_SCRATCH_DIR: /scratch
+  volumes:
+    - scratch:/scratch
+
+x-tool: &tool
+  <<: *app
+  profiles: ["tools"]
+  depends_on:
+    db: { condition: service_healthy }
+  networks: ["app"]
+  mem_limit: 512m
+  pids_limit: 64
+
+services:
+  db:
+    image: ${LEASE_IMAGE_DB:?release file}
+    logging: *logging
+    restart: unless-stopped
+    networks: ["app", "ingest-db"]
+    # Copies the server's key where PostgreSQL accepts it, then the image's own entrypoint.
+    entrypoint: ["sh", "/lease/start.sh"]
+    command:
+      - postgres
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_connections=on
+      - -c
+      - log_statement=ddl
+      # Bind parameters never reach the server log (database-security.md section 14).
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+      - -c
+      - shared_buffers=${LEASE_DB_SHARED_BUFFERS:-2GB}
+      # TLS only, over the network (deploy/db/pg_hba.conf has no line for a plain connection).
+      - -c
+      - ssl=on
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - ssl_cert_file=/run/lease-tls/server.crt
+      - -c
+      - ssl_key_file=/run/lease-tls/server.key
+      - -c
+      - hba_file=/lease/pg_hba.conf
+    environment:
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      LEASE_DB_NAME: ${LEASE_DB_NAME:?}
+    secrets:
+      - LEASE_DB_SUPERUSER_PASSWORD
+      - LEASE_DB_MIGRATOR_PASSWORD
+      - LEASE_DB_APP_PASSWORD
+      - LEASE_DB_MAINT_PASSWORD
+      - LEASE_DB_INGEST_PASSWORD
+      - LEASE_DB_BOOTSTRAP_PASSWORD
+      - LEASE_DB_FETCH_PASSWORD
+      - LEASE_DB_MOVER_PASSWORD
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ./deploy/db:/lease:ro
+      - ${LEASE_DB_TLS_DIR:?}:/lease-tls:ro
+    healthcheck:
+      # TCP on purpose: during the one-time bootstrap the server listens on its socket only.
+      test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --dbname \"$$LEASE_DB_NAME\" --username lease_app --quiet"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    read_only: true
+    tmpfs: ["/tmp:size=64m", "/run:size=16m"]
+    shm_size: 256m
+    cap_drop: ["ALL"]
+    # What the image's entrypoint needs to hand the data directory to the postgres user.
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 5g
+    pids_limit: 256
+
+  api:
+    <<: *app
+    # The image's command, named again: an entrypoint in this file clears it.
+    command: ["uvicorn", "lease_rag.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--ws", "none", "--no-proxy-headers"]
+    depends_on:
+      db: { condition: service_healthy }
+      embedder: { condition: service_healthy }
+    restart: unless-stopped
+    networks: ["app", "embed", "llm"]
+    environment:
+      <<: [*database, *embedding-client]
+      LEASE_DEV_AUTH: "false"
+      LEASE_PASSWORD_LOGIN: "true"
+      LEASE_PASSWORD_HASH_CONCURRENCY: "2"
+      LEASE_SESSION_COOKIE_SECURE: "true"
+      LEASE_TRUSTED_ORIGINS: '["${LEASE_ORIGIN:?}"]'
+      LEASE_HSTS_ENABLED: ${LEASE_HSTS_ENABLED:-false}
+      # The proxy's one address on the network "app", not the range (section 5.3).
+      LEASE_TRUSTED_PROXIES: '["${LEASE_PROXY_ADDRESS:-10.213.77.10}/32"]'
+      LEASE_ENABLE_OPENAPI: "false"
+      LEASE_UPLOAD_QUARANTINE_DIR: /quarantine
+      LEASE_UPLOAD_MIN_FREE_GB: "20"
+      # The model host is one setting for the address, the gateway and the alias.
+      LEASE_LLM_PROVIDER: openai_compatible
+      LEASE_LLM_BASE_URL: https://${LEASE_MODEL_HOST:?}${LEASE_MODEL_PATH:?}
+      LEASE_LLM_MODEL: ${LEASE_LLM_MODEL:?}
+      LEASE_LLM_ZERO_DATA_RETENTION: "true"
+      LEASE_LLM_TOOLS: "true"
+    secrets: ["LEASE_DB_APP_PASSWORD", "LEASE_AUTH_HMAC_KEY", "LEASE_EMBEDDER_KEY", "LEASE_LLM_API_KEY"]
+    volumes:
+      - ./deploy/with-secrets.sh:/lease/with-secrets.sh:ro
+      - ${LEASE_DB_TLS_DIR:?}/ca.crt:/lease/db-ca.crt:ro
+      - quarantine:/quarantine
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 1g
+    pids_limit: 128
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "lease_rag.infrastructure.worker"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+    networks: ["app"]
+    environment: *database
+    secrets: ["LEASE_DB_MAINT_PASSWORD"]
+    healthcheck: { disable: true }
+    mem_limit: 256m
+    pids_limit: 64
+
+  embedder:
+    <<: *hardened
+    image: ${LEASE_IMAGE_EMBEDDER:?release file}
+    entrypoint: ["sh", "/lease/with-secrets.sh"]
+    command: ["python", "-m", "lease_rag.embedder"]
+    restart: unless-stopped
+    networks: ["embed"]
+    environment:
+      LEASE_EMBEDDER_MODEL_NAME: intfloat/multilingual-e5-small
+      LEASE_EMBEDDER_QUERY_PREFIX: "query: "
+      LEASE_EMBEDDER_PASSAGE_PREFIX: "passage: "
+      LEASE_EMBEDDER_THREADS: "2"
+    secrets: ["LEASE_EMBEDDER_KEY"]
+    volumes:
+      - ./deploy/with-secrets.sh:/lease/with-secrets.sh:ro
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 2g
+    pids_limit: 128
+    cpus: 1.0
+
+  # Ingestion: exactly one of each (section 12, no lanes).
+  stage-a0:
+    <<: *sandbox
+    command: ["python", "-m", "lease_rag.ingestion.sandbox", "a0"]
+  stage-a1:
+    <<: *sandbox
+    command: ["python", "-m", "lease_rag.ingestion.sandbox", "a1"]
+  stage-a2:
+    <<: *sandbox
+    command: ["python", "-m", "lease_rag.ingestion.sandbox", "a2"]
+    cpus: 1.0
+
+  loader:
+    <<: *ingest
+    entrypoint: ["sh", "/lease/with-secrets.sh"]
+    command: ["python", "-m", "lease_rag.ingestion.loader"]
+    depends_on:
+      db: { condition: service_healthy }
+      embedder: { condition: service_healthy }
+    restart: unless-stopped
+    networks: ["ingest-db", "embed"]
+    environment:
+      <<: [*database, *embedding-client]
+    secrets: ["LEASE_DB_INGEST_PASSWORD", "LEASE_EMBEDDER_KEY"]
+    volumes:
+      - ./deploy/with-secrets.sh:/lease/with-secrets.sh:ro
+      - ${LEASE_DB_TLS_DIR:?}/ca.crt:/lease/db-ca.crt:ro
+      - scratch:/scratch
+      - store:/store:ro
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 1g
+    pids_limit: 64
+
+  # Uploads (P-23). The scan is required: the mover refuses to start in production with it off,
+  # and without a scanner that answers with fresh signatures nothing moves.
+  mover:
+    <<: *ingest
+    entrypoint: ["sh", "/lease/with-secrets.sh"]
+    command: ["python", "-m", "lease_rag.ingestion.mover"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+    networks: ["ingest-db", "scan"]
+    environment:
+      <<: *database
+      LEASE_UPLOAD_SCAN: clamd
+      LEASE_UPLOAD_MIN_FREE_GB: "20"
+    secrets: ["LEASE_DB_MOVER_PASSWORD"]
+    volumes:
+      - ./deploy/with-secrets.sh:/lease/with-secrets.sh:ro
+      - ${LEASE_DB_TLS_DIR:?}/ca.crt:/lease/db-ca.crt:ro
+      - quarantine:/quarantine
+      - store:/store
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 256m
+    pids_limit: 64
+
+  # The bytes arrive over the socket; it mounts nothing of ours and holds no credential. The
+  # host runs freshclam and owns the signatures (p23-uploads-design.md 3.1).
+  clamd:
+    <<: *hardened
+    image: ${LEASE_IMAGE_CLAMAV:?release file}
+    entrypoint: ["clamd", "--foreground", "--config-file=/etc/lease/clamd.conf"]
+    user: clamav
+    restart: unless-stopped
+    networks: ["scan"]
+    volumes:
+      - ./docker/clamav/clamd.conf:/etc/lease/clamd.conf:ro
+      - ${LEASE_CLAMAV_DB_DIR:?}:/var/lib/clamav:ro
+    tmpfs: ["/tmp:size=128m"]
+    healthcheck:
+      test: ["CMD-SHELL", "printf 'zPING\\0' | nc -w 3 127.0.0.1 3310 | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+    mem_limit: 3g
+    pids_limit: 64
+
+  proxy:
+    <<: *hardened
+    image: ${LEASE_IMAGE_PROXY:?release file}
+    command: ["proxy"]
+    # Docker answers the name "api" itself. Any other name would be asked outside, since "edge"
+    # is not internal: that question goes to an address where nobody listens instead.
+    dns: ["127.0.0.1"]
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    networks:
+      edge: {}
+      app:
+        ipv4_address: ${LEASE_PROXY_ADDRESS:-10.213.77.10}
+    ports:
+      # One IPv4 address, written out: an IPv6 connection would arrive with Docker's address.
+      - "${LEASE_BIND_ADDRESS:?}:${LEASE_HTTPS_PORT:-443}:8443"
+    environment:
+      LEASE_HOST_NAME: ${LEASE_HOST_NAME:?}
+      LEASE_ALLOWED_SOURCES: ${LEASE_ALLOWED_SOURCES:?}
+      LEASE_HSTS_ENABLED: ${LEASE_HSTS_ENABLED:-false}
+    secrets: ["LEASE_TLS_KEY"]
+    volumes:
+      - ${LEASE_TLS_CERT_FILE:?}:/etc/lease/tls.crt:ro
+    tmpfs: ["/tmp:size=32m,uid=10001,mode=0700"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsk -o /dev/null --max-time 3 --resolve \"$$LEASE_HOST_NAME:8443:127.0.0.1\" \"https://$$LEASE_HOST_NAME:8443/\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 128m
+    pids_limit: 64
+
+  # The only container with a route out (section 6.3). The API finds it under the model host's
+  # own name and checks that host's certificate as before; here only encrypted bytes pass.
+  model-gateway:
+    <<: *hardened
+    image: ${LEASE_IMAGE_PROXY:?release file}
+    command: ["gateway"]
+    restart: unless-stopped
+    networks:
+      egress: {}
+      llm:
+        aliases: ["${LEASE_MODEL_HOST:?}"]
+    environment:
+      LEASE_MODEL_HOST: ${LEASE_MODEL_HOST:?}
+      LEASE_GATEWAY_RESOLVER: ${LEASE_GATEWAY_RESOLVER:?}
+    # Port 443 as a user without privileges (Docker's default, written out).
+    sysctls: { net.ipv4.ip_unprivileged_port_start: "0" }
+    tmpfs: ["/tmp:size=8m,uid=10001,mode=0700"]
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 && nc -z 127.0.0.1 443"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 64m
+    pids_limit: 32
+
+  # ------------------------------------------------------------------ run by hand (tools)
+  migrate:
+    <<: *tool
+    command: ["python", "-m", "lease_rag.infrastructure.migrate"]
+    environment: *database
+    secrets: ["LEASE_DB_MIGRATOR_PASSWORD"]
+
+  purge:
+    <<: *tool
+    command: ["python", "-m", "lease_rag.infrastructure.purge"]
+    environment: *database
+    secrets: ["LEASE_DB_MAINT_PASSWORD"]
+
+  # `deploy/bin/tool.sh bootstrap administrator --email ... --display-name ...`
+  bootstrap:
+    <<: *tool
+    entrypoint: ["sh", "/lease/with-secrets.sh", "python", "-m", "lease_rag.infrastructure.bootstrap"]
+    command: ["--help"]
+    environment: *database
+    secrets: ["LEASE_DB_BOOTSTRAP_PASSWORD"]
+
+  backfill-embeddings:
+    <<: *tool
+    command: ["python", "-m", "lease_rag.infrastructure.backfill_embeddings"]
+    depends_on:
+      db: { condition: service_healthy }
+      embedder: { condition: service_healthy }
+    networks: ["app", "embed"]
+    environment:
+      <<: [*database, *embedding-client]
+    secrets: ["LEASE_DB_MIGRATOR_PASSWORD", "LEASE_EMBEDDER_KEY"]
+
+  # Reads the original PDFs for the backup, and writes them back in a restore. No network.
+  store-tool:
+    <<: *ingest
+    profiles: ["tools"]
+    network_mode: none
+    entrypoint: ["sh", "/lease/store.sh"]
+    command: ["list"]
+    volumes:
+      - ./deploy/store.sh:/lease/store.sh:ro
+      - store:/store
+    mem_limit: 256m
+    pids_limit: 32
+
+networks:
+  # The published port only. No address translation for connections that start here, so the
+  # proxy has no working way out; the host firewall drops them as well.
+  edge:
+    driver_opts:
+      com.docker.network.bridge.name: lr-edge
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  # The way out: model-gateway only.
+  egress:
+    driver_opts:
+      com.docker.network.bridge.name: lr-egress
+  # The internal ones: no route out and, "isolated", no address of the host on them either.
+  app:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+    ipam:
+      config: [{ subnet: "${LEASE_APP_SUBNET:-10.213.77.0/24}" }]
+  ingest-db:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+  embed:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+  scan:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+  llm:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+
+volumes:
+  pgdata:
+  store:
+  # Never backed up: files being processed, and uploads that were not scanned yet.
+  scratch:
+  quarantine:
+
+secrets:
+  LEASE_DB_SUPERUSER_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_SUPERUSER_PASSWORD" }
+  LEASE_DB_MIGRATOR_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_MIGRATOR_PASSWORD" }
+  LEASE_DB_APP_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_APP_PASSWORD" }
+  LEASE_DB_MAINT_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_MAINT_PASSWORD" }
+  LEASE_DB_INGEST_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_INGEST_PASSWORD" }
+  LEASE_DB_BOOTSTRAP_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_BOOTSTRAP_PASSWORD" }
+  LEASE_DB_FETCH_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_FETCH_PASSWORD" }
+  LEASE_DB_MOVER_PASSWORD: { file: "${LEASE_SECRETS_DIR:?}/LEASE_DB_MOVER_PASSWORD" }
+  LEASE_AUTH_HMAC_KEY: { file: "${LEASE_SECRETS_DIR:?}/LEASE_AUTH_HMAC_KEY" }
+  LEASE_EMBEDDER_KEY: { file: "${LEASE_SECRETS_DIR:?}/LEASE_EMBEDDER_KEY" }
+  LEASE_LLM_API_KEY: { file: "${LEASE_SECRETS_DIR:?}/LEASE_LLM_API_KEY" }
+  LEASE_TLS_KEY: { file: "${LEASE_SECRETS_DIR:?}/LEASE_TLS_KEY" }

@@ -1,0 +1,14 @@
+[Unit]
+Description=Lease-RAG: firewall rules for the containers
+# Docker makes its own chains when it starts; the rules go in again whenever it does.
+After=docker.service
+Before=lease-rag.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/lease-rag/deploy/bin/firewall.sh
+
+[Install]
+WantedBy=multi-user.target docker.service

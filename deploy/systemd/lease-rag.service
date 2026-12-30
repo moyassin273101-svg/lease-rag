@@ -1,0 +1,13 @@
+[Unit]
+Description=Lease-RAG
+Requires=docker.service lease-rag-secrets.service lease-rag-firewall.service
+After=docker.service lease-rag-secrets.service lease-rag-firewall.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/lease-rag/deploy/bin/start.sh
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

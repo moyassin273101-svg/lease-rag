@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design for review. Nothing in this document is built or verified.** No cloud resource, account, file or image was created for it |
+| Status | Design. The package it describes is built and tested **on a development machine only** (branch `feat/deployment-package`, 2026-12-30: [runbook](../deployment/runbook.md), [session note](../handoff/feat-deployment-package.md) with the differences from this plan). Nothing exists in Oracle and no control counts as in place |
 | Date | 2026-12-24 |
 | Decision it follows | OPEN-12, decided 2026-12-24: [ADR-0016](../adr/0016-hosting-oci-single-vm.md) |
 | Review | ADR-0016 decisions 4 to 9 accepted by the Architect on 2026-12-27, except the access option (section 4) and the certificate (section 5.2), which wait for the project lead. Revised the same day after the review of pull request 82 (sections 4, 5.1, 6.3, 6.4, 7.3, 8, 11, 13, 15, 17) |
@@ -365,8 +365,8 @@ never a container.
 
 ### 7.1 What is a secret here
 
-Seven database passwords (`LEASE_DB_SUPERUSER_PASSWORD`, `…MIGRATOR…`, `…APP…`, `…MAINT…`,
-`…INGEST…`, `…BOOTSTRAP…`, `…FETCH…`), `LEASE_AUTH_HMAC_KEY`, `LEASE_EMBEDDER_KEY`,
+Eight database passwords (`LEASE_DB_SUPERUSER_PASSWORD`, `…MIGRATOR…`, `…APP…`, `…MAINT…`,
+`…INGEST…`, `…BOOTSTRAP…`, `…FETCH…`, and since P-23 `…MOVER…`), `LEASE_AUTH_HMAC_KEY`, `LEASE_EMBEDDER_KEY`,
 `LEASE_LLM_API_KEY`, the TLS private key, and the registry pull credential if one is needed
 (section 9). None of them is in an image, in the repository, in the compose file or in
 GitHub.
