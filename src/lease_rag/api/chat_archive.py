@@ -29,7 +29,7 @@ from lease_rag.api.errors import error_body
 from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure import chat_archive as store
 from lease_rag.infrastructure.db import Database, UserTransaction
-from lease_rag.infrastructure.repositories import Principal, audit_read_all
+from lease_rag.infrastructure.repositories import Principal, audit_read_all, load_principal
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +91,11 @@ def _conflict(code: str, message: str) -> JSONResponse:
     return JSONResponse(error_body(code, message), status_code=HTTPStatus.CONFLICT)
 
 
+async def held_at_start(tx: UserTransaction, principal: Principal) -> store.Held:
+    """What the caller can read in the request's first transaction, before the model runs."""
+    return await store.held_scope(tx, **_rights(principal))
+
+
 async def conversation_refused(
     tx: UserTransaction, conversation_id: UUID | None, stored: StoredTurns | None
 ) -> JSONResponse | None:
@@ -111,16 +116,25 @@ async def conversation_refused(
 # ------------------------------------------------------------------ POST /chat: after the answer
 @dataclass
 class Recorder:
-    """What ``archived`` needs to store one turn, in a transaction of the caller."""
+    """What ``archived`` needs to store one turn, in a transaction of the caller.
+
+    ``started`` is what the caller could read when the request began. The stored scope is that
+    together with what the caller can read when the answer is stored: a right taken away or
+    given while the answer ran is in it, because the answer may have been computed with it."""
 
     database: Database
-    principal: Principal
+    user_id: UUID
+    started: store.Held
     conversation_id: UUID | None
     question: str
 
     async def store(self, turn: store.Turn) -> UUID | None:
-        async with self.database.user_transaction(self.principal.user_id) as tx:
-            return await store.store_turn(tx, self.conversation_id, turn, **_rights(self.principal))
+        async with self.database.user_transaction(self.user_id) as tx:
+            principal = await load_principal(tx)
+            if principal is None:
+                return None  # deactivated while the answer ran: nothing is kept for them
+            now = await store.held_scope(tx, **_rights(principal))
+            return await store.store_turn(tx, self.conversation_id, turn, self.started | now)
 
 
 def _event(name: str, data: Any) -> bytes:

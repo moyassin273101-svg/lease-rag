@@ -127,7 +127,11 @@ Notes on the choices:
   `'all'` for a caller who read everything (`contract:read_all`), else `'cities'` with one row
   per city the caller could read at that moment. The city that holds contracts waiting for a
   city (the fixed ID of migration 0006) is one of these rows for a caller who saw it through
-  `contract:assign_city`. `'none'` is only for an answer no tool ran for: a courtesy, the
+  `contract:assign_city`. **Both ends of the answer count** (Architect's review of the build,
+  2026-12-30): what the caller could read is taken in the request's first transaction and again
+  when the answer is stored, and the union is written. `contract:read_all` held at either end
+  gives `'all'`. A city taken away while the answer ran is therefore in the scope, and the old
+  total is hidden. Not covered: a city both given and taken away between the two moments. `'none'` is only for an answer no tool ran for: a courtesy, the
   out-of-scope sentence, the no-payment-schedule sentence. `scope_city_count` plays the part
   of `source_count`: a city that is deleted takes its rows with it and the answer stays hidden.
 - `results` is the list of the `results` events as sent (fixed keys, see
@@ -149,7 +153,25 @@ Notes on the choices:
 | `chat_message_scope_cities (city_id)` | the foreign key (cascade of a city) |
 
 Every foreign key and every RLS column is indexed (rule 13): the composite foreign keys are
-covered by the primary keys they start with. Query plans are to be attached to the build PR.
+covered by the primary keys they start with.
+
+**Query plans (2026-12-30).** `EXPLAIN (ANALYZE, BUFFERS)` of the module's own statements, as
+`lease_app` with the context of a user of two cities (the purge as `lease_maint_definer`, rolled
+back), PostgreSQL 17.12, a throwaway database at the design's limits: 66 users with 200
+conversations each (13,200), 269,280 messages, 673,200 source rows, 269,280 scope rows, 1,000
+contracts; one conversation of each user is full (100 messages, 50 answers of 5 sources).
+
+| Statement | How the archive tables are reached | Time |
+|---|---|---|
+| List, first page | index scan on `chat_conversations_owner_recent_idx`, 22 rows read for 21; a small sort for `id` within one time | 0.2 ms |
+| Count for the limit | bitmap scan on the same index | 0.8 ms |
+| Read of a full conversation with the re-check | `chat_messages_owner_key`; per answer the primary keys of the source and scope rows and `contracts_id_city_archived_key` | 9.3 ms (15.5 ms planning) |
+| Its citations | bitmap of `chat_message_sources_pkey` and `chat_message_sources_owner_idx` | 1.5 ms (5.2 ms planning) |
+| Purge of 206 expired conversations | bitmap scan on `chat_conversations_expires_idx`; the cascades by the children's primary keys | 112 ms |
+
+No sequential scan of an archive table. Two notes: PostgreSQL evaluates the re-check three times
+an answer (once for each `CASE` that reads `visible`); at 9 ms for the largest conversation this
+is left as it is. The times are of one laptop with other work running.
 
 ### 2.3 Row level security and grants
 
@@ -426,6 +448,8 @@ another city, is shown as it was answered; the message carries its date and the 
   adjacent pairs in completion order; a conversation deleted while an answer runs is not
   created again and `done` says `saved: false`; the 100th message and the 200th conversation
   reached in parallel give `saved: false` and status 200.
+- Rights that change while an answer runs: a city taken away, a city given, `contract:read_all`
+  lost or gained are all in the stored scope; for a user deactivated meanwhile nothing is stored.
 - Logs: no title, question or answer text in logs or audit.
 - Catalog and snapshot: section 2.5.
 

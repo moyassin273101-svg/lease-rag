@@ -559,11 +559,26 @@ class Gate(Answers):
             yield event
 
 
-def _while_the_answer_runs(make_client: Any, username: str, body: dict[str, Any], act: Any) -> Any:
+class GateAfterTools(Gate):
+    """Holds the answer AFTER the tools ran, so the total is computed before ``act``."""
+
+    async def stream(
+        self, turns: Sequence[ChatTurn], max_tokens: int, tools: Any = None
+    ) -> AsyncIterator[StreamEvent]:
+        if any(t.is_tool for t in turns):
+            self.reached.set()
+            await self.opened.wait()
+        async for event in Answers.stream(self, turns, max_tokens, tools=tools):
+            yield event
+
+
+def _while_the_answer_runs(
+    make_client: Any, username: str, body: dict[str, Any], act: Any, model: Any = None
+) -> Any:
     """Send ``body``; when the model was reached, run ``act(client)``, then let it answer."""
     import threading
 
-    model = Gate([], OUT_OF_SCOPE)
+    model = model or Gate([], OUT_OF_SCOPE)
     with make_client(chat_model=model) as client:
         login(client, username)
         prepared = act(client, None)
@@ -593,6 +608,98 @@ def test_a_conversation_deleted_while_its_answer_runs_is_not_created_again(
 
     body = {"messages": [{"role": "user", "content": "ما عاصمة اليابان؟"}], "save": True}
     data = done(_while_the_answer_runs(make_client, "city_a", body, act))
+    assert data["saved"] is False and "conversation_id" not in data
+    for table in CHAT_TABLES:
+        assert rows(owner, table) == 0
+
+
+def _set_role(owner: Owner, username: str, role: str) -> None:
+    owner.run(
+        ("app.user_roles",),
+        "UPDATE app.user_roles SET role_id = $2 WHERE user_id = $1 RETURNING 1",
+        user_id(username),
+        role_id(role),
+    )
+
+
+def _scope(owner: Owner) -> tuple[str, set[UUID]]:
+    """The scope of the one stored answer, and its cities."""
+    (answer,) = owner.run(
+        CHAT_TABLES, "SELECT scope FROM app.chat_messages WHERE speaker = 'assistant'"
+    )
+    cities = owner.run(CHAT_TABLES, "SELECT city_id FROM app.chat_message_scope_cities")
+    return answer["scope"], {row["city_id"] for row in cities}
+
+
+SAVE_COUNT: Final = {"messages": [{"role": "user", "content": "كم عقدا لدي؟"}], "save": True}
+
+
+def test_a_city_taken_away_while_the_answer_runs_is_in_its_scope(
+    make_client: Any, owner: Owner
+) -> None:
+    # The count is computed over RIYADH and JEDDAH; JEDDAH goes before the answer is stored.
+    def act(client: TestClient, payload: dict[str, Any] | None) -> None:
+        if payload is not None:
+            take_city(owner, "city_a", "JEDDAH")
+
+    model = GateAfterTools(COUNT, COUNTED)
+    data = done(_while_the_answer_runs(make_client, "city_a", SAVE_COUNT, act, model))
+    assert data["saved"] is True
+    assert _scope(owner) == ("cities", {city_id("RIYADH"), city_id("JEDDAH")})
+    with make_client(chat_model=Answers(COUNT, COUNTED)) as client:
+        login(client, "city_a")
+        (hidden,) = answers(client, data["conversation_id"])
+        assert hidden["hidden"] is True and "content" not in hidden
+        give_city(owner, "city_a", "JEDDAH")
+        assert answers(client, data["conversation_id"])[0]["hidden"] is False
+
+
+def test_a_city_given_while_the_answer_runs_is_in_its_scope(make_client: Any, owner: Owner) -> None:
+    def act(client: TestClient, payload: dict[str, Any] | None) -> None:
+        if payload is not None:
+            give_city(owner, "city_a", "DAMMAM")
+
+    model = GateAfterTools(COUNT, COUNTED)
+    data = done(_while_the_answer_runs(make_client, "city_a", SAVE_COUNT, act, model))
+    assert data["saved"] is True
+    assert _scope(owner) == (
+        "cities",
+        {city_id("RIYADH"), city_id("JEDDAH"), city_id("DAMMAM")},
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"), [("reader_all", "city_reader"), ("city_reader", "reader_all")]
+)
+def test_read_all_held_at_either_end_of_the_answer_makes_the_scope_all(
+    make_client: Any, owner: Owner, before: str, after: str
+) -> None:
+    def act(client: TestClient, payload: dict[str, Any] | None) -> None:
+        _set_role(owner, "reader", before if payload is None else after)
+
+    model = GateAfterTools(COUNT, "العدد معروض في الجدول [1].")
+    data = done(_while_the_answer_runs(make_client, "reader", SAVE_COUNT, act, model))
+    assert data["saved"] is True
+    assert _scope(owner) == ("all", set())
+    with make_client(chat_model=Answers(COUNT, COUNTED)) as client:
+        login(client, "reader")
+        (answer,) = answers(client, data["conversation_id"])
+        assert answer["hidden"] is (after == "city_reader")
+
+
+def test_a_user_deactivated_while_the_answer_runs_keeps_nothing(
+    make_client: Any, owner: Owner
+) -> None:
+    def act(client: TestClient, payload: dict[str, Any] | None) -> None:
+        if payload is not None:
+            owner.run(
+                ("app.users",),
+                "UPDATE app.users SET is_active = false WHERE id = $1 RETURNING 1",
+                user_id("city_a"),
+            )
+
+    model = GateAfterTools(COUNT, COUNTED)
+    data = done(_while_the_answer_runs(make_client, "city_a", SAVE_COUNT, act, model))
     assert data["saved"] is False and "conversation_id" not in data
     for table in CHAT_TABLES:
         assert rows(owner, table) == 0
@@ -644,13 +751,15 @@ def test_two_turns_of_one_conversation_take_adjacent_pairs_in_completion_order(
         def turn(text: str) -> store.Turn:
             return store.Turn(f"q {text}", f"a {text}", None, (), computed=False)
 
+        held = store.Held(False, frozenset())
+
         async with database.user_transaction(owner_id) as tx:
-            first = await store.store_turn(tx, None, turn("0"), read_all=False, assign_city=False)
+            first = await store.store_turn(tx, None, turn("0"), held)
 
         async def one(text: str, delay: float) -> None:
             await asyncio.sleep(delay)
             async with database.user_transaction(owner_id) as tx:
-                await store.store_turn(tx, first, turn(text), read_all=False, assign_city=False)
+                await store.store_turn(tx, first, turn(text), held)
 
         await asyncio.gather(one("asked first", 0.2), one("asked second", 0.0), one("third", 0.1))
         async with database.user_transaction(owner_id) as tx:

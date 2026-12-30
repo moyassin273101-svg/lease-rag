@@ -44,7 +44,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from lease_rag.api.chat_archive import Recorder, archived, conversation_refused, stored_turns
+from lease_rag.api.chat_archive import (
+    Recorder,
+    archived,
+    conversation_refused,
+    held_at_start,
+    stored_turns,
+)
 from lease_rag.api.deps import RequestContext, require_any_permission
 from lease_rag.api.errors import error_response
 from lease_rag.api.search import query_vector, tuning
@@ -248,7 +254,8 @@ async def chat(
                 return refused
             recorder = Recorder(
                 request.app.state.database,
-                context.principal,
+                context.principal.user_id,
+                await held_at_start(tx, context.principal),
                 body.conversation_id,
                 body.messages[-1].content,
             )

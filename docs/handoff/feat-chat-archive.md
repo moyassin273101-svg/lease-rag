@@ -30,7 +30,8 @@ stores courtesy turns; the PR is opened as a draft after #92 is merged.
 
 - A scope is stored for every answer of the search path, and on the tools path when a tool
   ran. An answer the model gave without a tool (a fixed sentence) has scope `none`.
-- The scope of a city user is every city granted at that moment, plus the city of waiting
+- The scope of a city user is every city granted when the request began or when the answer was
+  stored (see "After the Architect's review"), plus the city of waiting
   contracts for a holder of `contract:assign_city`; not only the cities a tool's filter named.
 - History for the model: at most 10 stored messages, 2,000 characters each, 6,000 together,
   then the setting `chat_history_turns` as before.
@@ -41,10 +42,21 @@ stores courtesy turns; the PR is opened as a draft after #92 is merged.
 
 ## Checks
 
-See the report of the session for the numbers of the last run.
+2026-12-30, in a Linux container with Tesseract and PostgreSQL 17 (as CI): 2,381 passed, 1 skipped
+(the live eval). ruff, format and mypy clean.
+
+## After the Architect's review (2026-12-30)
+
+- The Low finding is fixed: the cities and `contract:read_all` are read in the request's first
+  transaction and again at storing, and the union is stored (`Held` in
+  `infrastructure/chat_archive.py`, `Recorder.started` in `api/chat_archive.py`). Four tests change
+  the rights after the tool ran and before the answer is stored; two of them fail on the old code.
+- With it, the rights at storing are read from the database again, no longer from the principal of
+  the request. A user deactivated while the answer ran gets nothing stored; before, a new
+  conversation could be created after the deactivation had deleted the others.
+- The query plans are in the design, section 2.2.
 
 ## Open
 
 - The frontend is not built: the page still sends earlier turns and no `save`.
-- Query plans for the list, the read and the purge are not attached yet (design 2.2).
 - No end-to-end test in the browser.

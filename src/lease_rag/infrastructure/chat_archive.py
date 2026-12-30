@@ -41,6 +41,17 @@ class SourceRef:
 
 
 @dataclass(frozen=True)
+class Held:
+    """What the contracts' policy lets a caller read at one moment."""
+
+    read_all: bool
+    cities: frozenset[UUID]
+
+    def __or__(self, other: "Held") -> "Held":
+        return Held(self.read_all or other.read_all, self.cities | other.cities)
+
+
+@dataclass(frozen=True)
 class Turn:
     """A question and its answer, as they were sent."""
 
@@ -190,13 +201,17 @@ async def message_count(tx: UserTransaction, conversation_id: UUID) -> int | Non
     return None if count is None else int(count)
 
 
+async def held_scope(tx: UserTransaction, *, read_all: bool, assign_city: bool) -> Held:
+    """What the caller can read now: the granted cities, and the city of waiting contracts for
+    a holder of contract:assign_city. The two permissions come from the session's principal."""
+    cities = {row["city_id"] for row in await tx.fetch(_MY_CITIES, tx.user_id)}
+    if assign_city:
+        cities.add(UNASSIGNED_CITY)
+    return Held(read_all, frozenset(cities))
+
+
 async def store_turn(
-    tx: UserTransaction,
-    conversation_id: UUID | None,
-    turn: Turn,
-    *,
-    read_all: bool,
-    assign_city: bool,
+    tx: UserTransaction, conversation_id: UUID | None, turn: Turn, held: Held
 ) -> UUID | None:
     """Store a completed turn; the conversation's ID, or None when nothing was stored: the
     caller has the most conversations allowed, the conversation is full, or it was deleted
@@ -204,7 +219,10 @@ async def store_turn(
 
     The caller's turns are stored one after another (an advisory lock on the user for this
     transaction), so a question and its answer take two adjacent positions and the turns of a
-    conversation are in the order their answers were completed."""
+    conversation are in the order their answers were completed.
+
+    ``held`` is what the answer may have been computed over: what the caller could read when
+    the request began, together with what the caller can read now."""
     owner = tx.user_id
     if len(turn.sources) > MAX_SOURCES:
         return None  # more contracts than the re-check could cover: not stored
@@ -221,14 +239,8 @@ async def store_turn(
         count = int(found)
     assert conversation_id is not None  # noqa: S101 (created or found above)
     sources = turn.sources
-    scope: Scope = "none" if not turn.computed else ("all" if read_all else "cities")
-    cities: list[UUID] = []
-    if scope == "cities":
-        # What the contracts' policy reads: the granted cities, and the city of waiting
-        # contracts for a holder of contract:assign_city (from the session's principal).
-        cities = [row["city_id"] for row in await tx.fetch(_MY_CITIES, owner)]
-        if assign_city:
-            cities.append(UNASSIGNED_CITY)
+    scope: Scope = "none" if not turn.computed else ("all" if held.read_all else "cities")
+    cities = sorted(held.cities) if scope == "cities" else []
     results = None if turn.results is None else json.dumps(turn.results, ensure_ascii=False)
     await tx.execute(
         _MESSAGE, conversation_id, owner, count + 1, "user", turn.question[:CONTENT_CHARS],
