@@ -62,6 +62,7 @@ def test_contract_fields_are_an_allow_list(client: TestClient) -> None:
         "status": "active",
         "effective_from": "2024-01-01",
         "renewed_by": None,
+        "renewal_confirmed": False,
         "effective_to": "2034-12-31",
         "showroom_name": None,
         "unconfirmed": [],

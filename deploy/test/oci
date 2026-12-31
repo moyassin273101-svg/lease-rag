@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""A stand-in for Oracle's command-line tool in the LOCAL test: the vault and the bucket are
+directories under $FAKE_OCI. It accepts only the calls the scripts make, with the options they
+must give, and answers nothing else."""
+
+import base64
+import os
+import shutil
+import sys
+from pathlib import Path
+
+home = Path(os.environ["FAKE_OCI"])
+words, options = [], {}
+arguments = sys.argv[1:]
+while arguments:
+    word = arguments.pop(0)
+    if not word.startswith("--"):
+        words.append(word)
+    elif word in ("--raw-output", "--no-overwrite"):
+        options[word] = ""
+    else:
+        options[word] = arguments.pop(0)
+if options.get("--auth") != "instance_principal" or "--region" not in options:
+    sys.exit("no identity or region")
+command = " ".join(words)
+if command == "secrets secret-bundle get-secret-bundle-by-name":
+    file = home / "vault" / options["--secret-name"]
+    if not options["--vault-id"] or not file.is_file():
+        sys.exit("NotAuthorizedOrNotFound")
+    print(base64.b64encode(file.read_bytes()).decode())
+elif command == "os object put":
+    target = home / "bucket" / options["--bucket-name"] / options["--name"]
+    if options["--file"] != "-" or target.exists() or "--no-overwrite" not in options:
+        sys.exit("refused")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("wb") as out:
+        shutil.copyfileobj(sys.stdin.buffer, out)
+elif command == "monitoring metric-data post":
+    if not options["--endpoint"].startswith("https://telemetry-ingestion."):
+        sys.exit("wrong endpoint")
+    with (home / "metrics.jsonl").open("a") as out:
+        out.write(options["--metric-data"] + "\n")
+else:
+    sys.exit("not known here: " + command)

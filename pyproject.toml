@@ -29,6 +29,8 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+# Scripts of the host and its local test: they print, and start docker, curl and oci by name.
+"deploy/**" = ["S104", "S603", "S607", "T201", "INP001"]
 "tests/**" = ["S101"] # assert is the point of a test
 # Arabic and Persian letters in these files are the data being normalized, not look-alikes.
 "src/lease_rag/ingestion/**" = ["RUF001"]

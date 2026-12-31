@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design for review. Nothing in this document is built or verified.** No cloud resource, account, file or image was created for it |
+| Status | Design. The package it describes is built and tested **on a development machine only** (branch `feat/deployment-package`, 2026-12-30: [runbook](../deployment/runbook.md), [session note](../handoff/feat-deployment-package.md) with the differences from this plan). Nothing exists in Oracle and no control counts as in place |
 | Date | 2026-12-24 |
 | Decision it follows | OPEN-12, decided 2026-12-24: [ADR-0016](../adr/0016-hosting-oci-single-vm.md) |
 | Review | ADR-0016 decisions 4 to 9 accepted by the Architect on 2026-12-27, except the access option (section 4) and the certificate (section 5.2), which wait for the project lead. Revised the same day after the review of pull request 82 (sections 4, 5.1, 6.3, 6.4, 7.3, 8, 11, 13, 15, 17) |
@@ -85,6 +85,11 @@ Section 6 uses a pass-through gateway that needs no code change.
 
 ## 3. The production compose file
 
+> **Changed on 2026-12-31 (Architect):** the machine has **24 GB** of memory, not 16, because of the
+> virus scanner (3.2). Images are built on the lead's workstation in the first phase, not by a
+> GitHub job (9.1). The restore test runs on the server, with the private key in memory only while
+> it runs (8.3). Where an older sentence of this plan says otherwise, this note holds.
+
 **Proposed:** a separate file, `compose.prod.yaml`, never an override on top of
 `compose.yaml`. The development file says on its first line that it is not a production
 deployment, and an override could leave a development value in force without anyone seeing
@@ -148,10 +153,8 @@ synthetic load before any real contract (section 15).
 **Not in the table yet: the upload scan (P-23 part 2, not built).** `clamd` needs 3 GiB at
 the least by ClamAV's documentation (Architect, 2026-12-28), and the host runs `freshclam`,
 which loads the signatures once more when it tests them. That does not fit in 16 GB beside
-the 12.4 GB above. Planned: the VM at 24 GB (about 9 USD a month more), unless the
-measurement shows it is not needed; the project lead decides the cost
-([p23-uploads-design.md](p23-uploads-design.md), 3.1). Sections 13 and 17 are not changed
-until that decision.
+the 12.4 GB above. **Decided 2026-12-31: the VM has 24 GB** (about 9 USD a month more,
+[p23-uploads-design.md](p23-uploads-design.md), 3.1).
 
 ### 3.3 Hardening kept from the development file
 
@@ -365,8 +368,8 @@ never a container.
 
 ### 7.1 What is a secret here
 
-Seven database passwords (`LEASE_DB_SUPERUSER_PASSWORD`, `…MIGRATOR…`, `…APP…`, `…MAINT…`,
-`…INGEST…`, `…BOOTSTRAP…`, `…FETCH…`), `LEASE_AUTH_HMAC_KEY`, `LEASE_EMBEDDER_KEY`,
+Eight database passwords (`LEASE_DB_SUPERUSER_PASSWORD`, `…MIGRATOR…`, `…APP…`, `…MAINT…`,
+`…INGEST…`, `…BOOTSTRAP…`, `…FETCH…`, and since P-23 `…MOVER…`), `LEASE_AUTH_HMAC_KEY`, `LEASE_EMBEDDER_KEY`,
 `LEASE_LLM_API_KEY`, the TLS private key, and the registry pull credential if one is needed
 (section 9). None of them is in an image, in the repository, in the compose file or in
 GitHub.
@@ -457,8 +460,9 @@ option for later, with the scratch volume moved off the disk first.
    so no second copy of the store lies on the VM's disk; that the upload tool accepts a
    stream was not checked [U].
 3. Dumps and store copies are **encrypted on the VM before they leave it**, to a public
-   key. The private key is not on the VM: a stolen VM, or a stolen bucket, cannot read a
-   backup. The lead holds the private key offline, with a second sealed copy. **Losing it
+   key. The private key is not on the VM, except in memory while a restore or a restore
+   test runs: a stolen VM, or a stolen bucket, cannot read a backup. Two named people keep
+   the private key offline (decided 2026-12-31; the runbook has the table). **Losing it
    loses every backup.** The tool is a new dependency (proposed: `age`; `gpg`, already in
    Ubuntu, is the alternative) and needs approval.
 4. The encrypted files go to a private Object Storage bucket in Riyadh with the VM's own
@@ -497,7 +501,8 @@ region of backups and says so.
 
 ### 8.3 Restore test
 
-A backup counts only after a restore from it has worked.
+A backup counts only after a restore from it has worked. The test runs on the server
+(decided 2026-12-31): the private key is in `/run` only while it runs, and the script deletes it.
 
 - **Before any real contract, and then monthly:** take the newest dump, the newest full
   store copy and every increment after it from the Riyadh bucket (and once from Jeddah),
@@ -535,6 +540,10 @@ A backup counts only after a restore from it has worked.
 ## 9. Images and releases
 
 ### 9.1 Images
+
+> **First phase (decided 2026-12-31):** no release job in GitHub. The lead's workstation builds and
+> pushes with `deploy/bin/build-images.sh`, and the script compares the digests with the registry's
+> (runbook, "Images"). The release job below is a later improvement.
 
 - Four images: API, ingestion, embedder, and the proxy with the built frontend. CI builds
   the first three today, scans them with Trivy and **pushes nothing**. New: a release job
@@ -677,10 +686,10 @@ and its price feed, read 2026-12-24 (section 14).
 | Item | Unit price | Quantity | Month |
 |---|---|---|---|
 | E4 Flex OCPU | 0.025 an OCPU-hour | 2 × 744 | 37.20 |
-| E4 Flex memory | 0.0015 a GB-hour | 16 × 744 | 17.86 |
+| E4 Flex memory | 0.0015 a GB-hour | 24 × 744 | 26.78 |
 | Volume, storage | 0.0255 a GB-month | 100 GB | 2.55 |
 | Volume, Balanced performance | 0.017 a GB-month (10 units × 0.0017) | 100 GB | 1.70 |
-| **Machine and disk** | | | **59.31** |
+| **Machine and disk** | | | **68.23** |
 | Database dumps in Riyadh, 30 copies | 0.0255 a GB-month, first 10 GB free | synthetic phase: under 10 GB | 0.00 |
 | | | 1,000 contracts, low estimate (about 2 GB a copy, 60 GB) | about 1.30 |
 | | | 1,000 contracts, high estimate (about 17 GB a copy, 510 GB) | about 12.75 |
@@ -699,8 +708,8 @@ and its price feed, read 2026-12-24 (section 14).
 | NAT gateway | **not found** | | ? |
 | Public address (option C only) | **not found** | | ? |
 | Budget alert | **not found** | | ? |
-| **Expected, synthetic phase** | | | **about 60** |
-| **Expected, 1,000 contracts, both regions** | | | **about 63 to 93** |
+| **Expected, synthetic phase** | | | **about 69** |
+| **Expected, 1,000 contracts, both regions** | | | **about 72 to 102** |
 
 One-time: a week at 4 OCPU and 32 GB adds 12.43; at 8 OCPU and 64 GB, 37.30 (the other 576
 hours at the normal size).
@@ -777,9 +786,11 @@ line has passed and been recorded.** One observation is not part of a line and d
 block: that an object is really gone from the bucket after 30 days can only be seen on day
 31. What the Backups line requires before real data is that the 30-day deletion rule is on
 the bucket; the day-31 observation is recorded later, when it can be made (Architect,
-2026-12-27). The checks are one of three conditions for real
-contracts: the others are the answer to OPEN-7 and the CEO's written risk acceptance for
-the interim password login (ADR-0015; without it ADR-0012 requires Microsoft Entra ID).
+2026-12-27). Real contracts need four things in writing
+(Architect, 2026-12-31): the CEO's approval to use real contracts on this system, which
+includes but is more than the risk acceptance for the interim password login (ADR-0015;
+without it ADR-0012 requires Microsoft Entra ID); the answer to OPEN-7; the real virus scan
+passed (F-140); and every line below passed.
 
 | Control | Check |
 |---|---|
@@ -863,6 +874,8 @@ section 16; the public address of the place you will administer from.
 
 ### Step 1. Create the Oracle account
 
+**Not before the Architect says so.** The region is permanent and the trial credit starts at sign-up.
+
 1. Sign up for Oracle Cloud with the company e-mail. When asked for the **home region**,
    choose **Saudi Arabia Central (Riyadh)**. The home region cannot be changed later.
    **Stop if Riyadh is not offered** and report it: the plan depends on it.
@@ -903,7 +916,7 @@ section 16; the public address of the place you will administer from.
 ### Step 6. The machine
 
 1. Compute, Instances, Create instance. Name `lease-rag-1`, compartment `lease-rag`.
-2. Image: Canonical Ubuntu 24.04. Shape: AMD, `VM.Standard.E4.Flex`, 2 OCPU, 16 GB.
+2. Image: Canonical Ubuntu 24.04. Shape: AMD, `VM.Standard.E4.Flex`, 2 OCPU, 24 GB.
    **Stop if this shape is not offered in Riyadh** and report which ones are.
 3. Networking: the subnet from step 5; no public address for option A; the group
    `lease-rag-vm`.
@@ -911,7 +924,7 @@ section 16; the public address of the place you will administer from.
    on your computer only; never send it to anyone.
 5. Boot volume: 100 GB, Balanced.
 6. Under "Oracle Cloud Agent", turn on **Bastion** and **Compute Instance Monitoring**.
-7. Check: the instance turns green ("Running"). Its page shows 2 OCPU, 16 GB, and the boot
+7. Check: the instance turns green ("Running"). Its page shows 2 OCPU, 24 GB, and the boot
    volume shows as encrypted.
 
 ### Step 7. Administration access
@@ -1009,11 +1022,12 @@ contract.** The remaining three lines are step 14.
    deleted is seen on day 31 at the earliest: write the date of that observation down when
    it is made. It is not a line of section 15 and does not block (Architect, 2026-12-27).
 3. **No real contract is loaded before that.** Passing the checks is not enough by itself.
-   Two more conditions, both in writing, both outside this runbook:
+   Three more conditions, all in writing (Architect, 2026-12-31):
+   - the CEO approves the use of real contracts on this system, not only the interim password
+     login (ADR-0015). Without the acceptance of that login the condition of ADR-0012 stands:
+     real contracts need sign-in through Microsoft Entra ID;
    - OPEN-7 is answered;
-   - the CEO's written risk acceptance for the interim password login exists (ADR-0015).
-     Without it the condition of ADR-0012 stands: real contracts need sign-in through
-     Microsoft Entra ID.
+   - the real virus scan has passed on the machine (F-140).
 4. If a line fails, stop and report it; do not go on with the others as if it had passed.
 
 ### When something goes wrong

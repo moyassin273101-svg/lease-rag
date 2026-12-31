@@ -1,0 +1,7 @@
+[Unit]
+Description=Lease-RAG: numbers for the monitoring
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/lease-rag/deploy/monitoring/monitor.py run
+TimeoutStartSec=55

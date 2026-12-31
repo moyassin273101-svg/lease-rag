@@ -125,7 +125,9 @@ async def measure_statement(contracts: int, runs: int, show_plans: bool) -> list
                             # reaches it; the values travel as bind parameters. A second copy
                             # of the statement text would measure something else over time.
                             # nosemgrep: lease-rag-sql-built-from-strings
-                            explained = await tx.fetchval(_PLAN, terms, depth, candidates)
+                            explained = await tx.fetchval(
+                                _PLAN, terms, depth, candidates, None, None
+                            )
                         if step >= 2:  # the first two warm the cache
                             facts.append(plan_facts(explained))
                         if show_plans and step == 2:

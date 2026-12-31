@@ -45,6 +45,7 @@ ITEM_KEYS = {
     "unconfirmed",
     "city",
     "status",
+    "renewal_confirmed",
     "renewed_by",
     "effective_from",
     "effective_to",
@@ -73,6 +74,7 @@ READER_KEYS = {
     "showroom_name",
     "city",
     "status",
+    "renewal_confirmed",
     "renewed_by",
     "effective_from",
     "effective_to",
@@ -146,6 +148,7 @@ def test_the_administrator_sees_every_contract_with_an_allow_list_of_fields(
     assert first["renewed_by"] == {
         "contract_id": str(contract_id("SYN-0002")),
         "contract_number": "SYN-0002",
+        "starts_on": None,
     }
     assert first["city"]["code"] == "RIYADH"
     assert (first["version"], first["version_count"], first["page_count"]) == (1, 1, 3)

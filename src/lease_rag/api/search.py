@@ -15,7 +15,7 @@ Response fields are an allow-list: no score, no total, no chunk or document ID.
 
 import asyncio
 import logging
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from lease_rag.api.deps import RequestContext, RouteLimit, require_permission
 from lease_rag.config import Settings
 from lease_rag.domain.permissions import Permission
-from lease_rag.infrastructure.repositories import SearchTuning, search_chunks
+from lease_rag.infrastructure.repositories import SearchTuning, number_words, search_chunks
 from lease_rag.infrastructure.vectors import vector_literal
 from lease_rag.log import request_id_var
 from lease_rag.ports.llm import EmbeddingProvider
@@ -49,6 +49,9 @@ class SearchIn(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_CHARS)
     ]
     limit: int = Field(default=DEFAULT_RESULTS, ge=1, le=MAX_RESULTS)
+    # The derived status of the contracts searched. A contract whose number stands in the query
+    # is searched whatever its status. The search screen opens on "active".
+    status: Literal["active", "expired", "renewed", "not_started", "any"] = "any"
 
 
 class HighlightOut(BaseModel):
@@ -67,6 +70,7 @@ class SearchResultOut(BaseModel):
     # The contract has a newer document version that is not the current one (not processed yet,
     # or failed): the passage is from the version before it.
     newer_version_pending: bool
+    status: Literal["active", "expired", "renewed", "not_started"]
 
 
 class SearchOut(BaseModel):
@@ -119,7 +123,14 @@ async def search(
     )
     try:
         hits = await search_chunks(
-            context.tx, context.principal, terms, body.limit, tuning(settings), vector
+            context.tx,
+            context.principal,
+            terms,
+            body.limit,
+            tuning(settings),
+            vector,
+            statuses=None if body.status == "any" else (body.status,),
+            named=number_words(body.query),
         )
     finally:
         if not vector.done():
@@ -136,6 +147,7 @@ async def search(
                 snippet=cut.text,
                 highlights=[HighlightOut(start=a, end=b) for a, b in cut.highlights],
                 newer_version_pending=hit.newer_version_pending,
+                status=hit.status,
             )
         )
     return SearchOut(results=results, request_id=request_id_var.get())

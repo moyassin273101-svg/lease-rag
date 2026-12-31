@@ -760,7 +760,7 @@ def test_confirmed_terms_replace_the_extracted_values(client: TestClient, owner:
     item = listed(client, number)
     assert (item["effective_from"], item["effective_to"]) == ("2031-03-01", None)
     assert item["unconfirmed"] == []
-    assert item["status"] == "active"
+    assert item["status"] == "not_started"  # it starts in 2031
     detail = client.get(f"/contracts/{contract_id(number)}").json()
     assert (detail["effective_from"], detail["effective_to"]) == ("2031-03-01", None)
     assert detail["unconfirmed"] == []

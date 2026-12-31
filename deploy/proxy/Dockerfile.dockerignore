@@ -1,0 +1,5 @@
+# Allow-list for this Dockerfile only (the repository's .dockerignore serves the other images).
+*
+!deploy/proxy/start.sh
+!deploy/proxy/*.template
+!frontend/dist/**

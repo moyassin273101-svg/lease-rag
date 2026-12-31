@@ -1,0 +1,146 @@
+# The reverse proxy (docs/design/deployment-plan.md section 5.1). Rendered by start.sh.
+worker_processes 2;
+pid /tmp/nginx.pid;
+error_log /tmp/error.fifo warn;
+
+events {
+    worker_connections 512;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    server_tokens off;
+    sendfile on;
+
+    client_body_temp_path /tmp/body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+
+    # The path as the client sent it, WITHOUT the query string: the contract list's cursor and
+    # search text travel there (F-60). No referrer, no cookie, no user agent.
+    map $request_uri $path_only {
+        "~^(?<before>[^?]*)" $before;
+    }
+    log_format access escape=json
+        '{"ts":"$time_iso8601","client":"$remote_addr","method":"$request_method",'
+        '"path":"$path_only","status":"$status","bytes":"$body_bytes_sent",'
+        '"seconds":"$request_time","request_id":"$request_id"}';
+    access_log /dev/stdout access;
+
+    # Docker's own resolver: the API is found again after it was recreated.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    upstream api {
+        zone api 64k;
+        server api:8000 resolve;
+        keepalive 8;
+    }
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_session_cache shared:tls:2m;
+    ssl_session_tickets off;
+    ssl_certificate /etc/lease/tls.crt;
+    ssl_certificate_key /run/secrets/LEASE_TLS_KEY;
+
+    # Any other name: the TLS greeting is refused, no certificate and no page.
+    server {
+        listen 8443 ssl default_server;
+        ssl_reject_handshake on;
+    }
+
+    server {
+        listen 8443 ssl;
+        http2 on;
+        server_name ${LEASE_HOST_NAME};
+
+        # A second layer under Oracle's network rule. 127.0.0.1: the container's own checks.
+        allow 127.0.0.1;
+        ${LEASE_ALLOW_LINES}
+        deny all;
+
+        client_max_body_size 1m;
+        client_body_timeout 30s;
+        client_header_timeout 15s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # Replaced, never passed on: what the client claims about itself is not believed (5.3).
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Real-IP "";
+        # One ID in both logs.
+        proxy_set_header X-Request-ID $request_id;
+        # An answer is never written to a file of the proxy.
+        proxy_max_temp_file_size 0;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 65s;
+
+        # The API sends its own security headers; these locations add none. When the API gives no
+        # answer, or a body is too large, the client gets JSON as from the API.
+        location /api/ {
+            error_page 413 @too_large;
+            error_page 502 504 =503 @api_down;
+            proxy_pass http://api/;
+        }
+        # Server-Sent Events. An answer may take 60 s and there is no heartbeat.
+        location = /api/chat {
+            error_page 413 @too_large;
+            error_page 502 504 =503 @api_down;
+            proxy_buffering off;
+            proxy_read_timeout 120s;
+            proxy_pass http://api/chat;
+        }
+        # A contract of at most 20 MB, handed on as it arrives and never stored here.
+        location = /api/uploads {
+            error_page 413 @too_large;
+            error_page 502 504 =503 @api_down;
+            client_max_body_size 21m;
+            client_body_timeout 60s;
+            proxy_request_buffering off;
+            proxy_pass http://api/uploads;
+        }
+        location @api_down {
+            internal;
+            default_type application/json;
+            add_header Cache-Control no-store always;
+            add_header X-Content-Type-Options nosniff always;
+            return 503 '{"error":{"code":"service_unavailable","message":"Service Unavailable","request_id":"$request_id"}}';
+        }
+        location @too_large {
+            internal;
+            default_type application/json;
+            add_header Cache-Control no-store always;
+            add_header X-Content-Type-Options nosniff always;
+            return 413 '{"error":{"code":"payload_too_large","message":"Content Too Large","request_id":"$request_id"}}';
+        }
+
+        # The built frontend. nginx drops inherited add_header lines in a block that has its
+        # own, so each location below repeats the whole list.
+        root /usr/share/nginx/html;
+        location /assets/ {
+            add_header Cache-Control "public, max-age=31536000, immutable";
+            add_header Content-Security-Policy "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy no-referrer always;
+            add_header Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()" always;
+            add_header Strict-Transport-Security "${LEASE_HSTS_VALUE}" always;
+            try_files $uri =404;
+        }
+        location / {
+            add_header Cache-Control no-cache always;
+            add_header Content-Security-Policy "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy no-referrer always;
+            add_header Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()" always;
+            add_header Strict-Transport-Security "${LEASE_HSTS_VALUE}" always;
+            # The addresses of the application's screens are its own: they all get index.html.
+            try_files $uri /index.html;
+        }
+    }
+}

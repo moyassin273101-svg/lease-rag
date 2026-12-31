@@ -113,6 +113,7 @@ def test_an_answer_is_streamed_with_citations_and_a_request_id(make_client: Any)
         "contract_number": "SYN-0006",
         "city_name": citations[0]["city_name"],
         "page": 1,
+        "status": "active",
         "snippet": "Synthetic chunk of SYN-0006 (dev).",
     }
     assert events(response)[-1][1] == {"request_id": response.headers["X-Request-ID"]}
