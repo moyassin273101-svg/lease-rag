@@ -21,13 +21,13 @@ from urllib.parse import urlsplit
 
 origin, certificate, temporary, directory = sys.argv[1:5]
 where = urlsplit(origin)
-context = ssl.create_default_context(cafile=certificate)
-context.minimum_version = ssl.TLSVersion.TLSv1_2
 cookie = ""
 
 
 class Connection(http.client.HTTPSConnection):
     def connect(self) -> None:  # the name is not in any DNS: the address is the loopback
+        context = ssl.create_default_context(cafile=certificate)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         raw = socket.create_connection(("127.0.0.1", self.port), self.timeout)
         self.sock = context.wrap_socket(raw, server_hostname=self.host)
 
@@ -113,7 +113,7 @@ expect("22 MB on the upload route: 413 as JSON", status == 413 and b'"code"' in 
 status, _, body = call("POST", "/search", b"x" * (2 * 1024 * 1024))
 expect("2 MB on another route: 413 as JSON", status == 413 and b"payload_too_large" in body, status)
 
-end = time.time() + 150
+end = time.time() + 300
 states: dict[str, str] = {}
 while time.time() < end:
     states = {
@@ -123,6 +123,8 @@ while time.time() < end:
         break
     time.sleep(3)
 print("      states:", sorted(states.values()))
+waiting = {"received", "processing", "queued"} & set(states.values())
+expect("every file was processed within 5 minutes", not waiting, sorted(waiting))
 expect("the refused file is rejected", states[bad] == "rejected", states[bad])
 expect("the others were read", all(states[key] != "rejected" for key in uploads), states)
 

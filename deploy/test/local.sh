@@ -37,7 +37,7 @@ case "${1:-}" in
       -e LEASE_ETC="$disk/etc" -e FAKE_OCI="$disk/oracle" -e LEASE_TEST_OVERRIDE="$disk/app/deploy/test/compose.test.yaml" \
       --init lease-rag-prodhost:local sleep infinity > /dev/null
     sync
-    docker exec -i "$host" sh -c "mkdir -p $disk/etc && cat > $disk/etc/release.env && chmod 0644 $disk/etc/release.env" < "$release"
+    docker exec -i "$host" sh -c "mkdir -p $disk/etc && cat > $disk/etc/release.env && chmod 0644 $disk/etc/release.env && ln -s $disk/etc /etc/lease-rag" < "$release"
     run bash deploy/test/prepare.sh "$disk" "$memory" "${LEASE_TEST_PORT:-18443}" "${LEASE_TEST_MODEL_HOST:-model.synthetic.example}"
     ;;
   sync) sync ;;
