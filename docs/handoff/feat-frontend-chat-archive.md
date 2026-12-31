@@ -33,3 +33,8 @@
   Only in the stubbed tests: `409 conversation_limit` and `conversation_full`, `saved: false`,
   «عرض المزيد» and deleting all.
 - Whole CI sequence run locally on a disposable stack (`lease-rag-e2e`): see the PR.
+- Review round of #94 (CodeRabbit, 2026-12-31): four minor findings, all fixed. An answer saved late
+  no longer ties the page to a conversation it left; «عرض المزيد» waits while the list is read again
+  (each with a test that failed on the old code). The request guard also covers the extra browser
+  contexts of `chat-archive.spec.ts`, not yet those of the older specs; the stubbed back-button
+  check tells the two conversations apart. Vitest 567 passed.

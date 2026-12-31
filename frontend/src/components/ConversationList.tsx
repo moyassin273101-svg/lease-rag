@@ -51,6 +51,10 @@ export function ConversationList({
   const [size, setSize] = useState<{ total: number; max: number } | null>(null)
   const [state, setState] = useState<LoadState>('loading')
   const [attempt, setAttempt] = useState(0)
+  // The reading from the start that ended last. While another one runs, «عرض المزيد» waits: its
+  // page and cursor would belong to the list that is about to be replaced.
+  const wanted = `${String(round)}-${String(attempt)}`
+  const [settled, setSettled] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -77,6 +81,7 @@ export function ConversationList({
       if (controller.signal.aborted) {
         return
       }
+      setSettled(wanted)
       if (result.kind === 'ok') {
         shown.current = result.data.items.length
         setItems(result.data.items)
@@ -93,7 +98,7 @@ export function ConversationList({
       controller.abort()
       reading.current += 1
     }
-  }, [port, round, attempt, onSessionEnded])
+  }, [port, wanted, onSessionEnded])
 
   useLayoutEffect(() => {
     if (focusRow.current !== null) {
@@ -269,7 +274,12 @@ export function ConversationList({
           </>
         )}
         {state === 'ready' && nextCursor !== null && (
-          <button type="button" className="button" onClick={() => void loadMore()}>
+          <button
+            type="button"
+            className="button"
+            disabled={settled !== wanted}
+            onClick={() => void loadMore()}
+          >
             عرض المزيد
           </button>
         )}

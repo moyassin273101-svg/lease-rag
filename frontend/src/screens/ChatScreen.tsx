@@ -299,6 +299,9 @@ export function ChatScreen({
   const [conversationFull, setConversationFull] = useState(storedFull)
   // The conversation shown was not saved to its end: the next question starts another one.
   const [detached, setDetached] = useState(false)
+  // Raised when the page leaves a saved conversation: an answer asked before that, and still on
+  // its way, no longer decides which conversation the next question continues.
+  const generation = useRef(0)
   // One node per result (unique key), so the same text twice, or two results arriving in one
   // chunk, are each announced. Cleared when a new question is sent.
   const announced = useRef(0)
@@ -430,6 +433,7 @@ export function ChatScreen({
 
     const controller = new AbortController()
     controllers.current.set(answerId, controller)
+    const askedIn = generation.current
     const outcome = await port.streamAnswer(
       save
         ? { save: true, question: text, conversationId }
@@ -480,7 +484,9 @@ export function ChatScreen({
       settle(message, controller.signal.aborted ? { kind: 'aborted' } : outcome),
     )
     if (!controller.signal.aborted) {
-      follow(outcome)
+      if (askedIn === generation.current) {
+        follow(outcome)
+      }
       if (GIVEN_BACK.includes(outcome.kind)) {
         // Unless the user typed another meanwhile.
         setQuestion((current) => (current === '' ? text : current))
@@ -501,6 +507,7 @@ export function ChatScreen({
       outcome.kind === 'conversationGone' ||
       (outcome.kind === 'done' && outcome.saved.kind === 'notSaved')
     ) {
+      generation.current += 1
       setDetached(true)
       onConversation(null)
     } else if (outcome.kind === 'conversationFull') {

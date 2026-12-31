@@ -285,6 +285,38 @@ describe('saving a conversation', () => {
     })
   })
 
+  it('an earlier answer that is saved late does not tie the page to the conversation it left', async () => {
+    const early = open()
+    const late = open()
+    const fetchMock = start({
+      [CHAT]: inTurn(saved('جواب 1'), early.handler, late.handler, saved('جواب 4', B)),
+    })
+    await ask('الأول')
+    await screen.findByText('جواب 1')
+    await vi.waitFor(() => {
+      expect(window.location.pathname).toBe(`/chat/${A}`)
+    })
+    await ask('الثاني')
+    await ask('الثالث')
+    late.send(
+      sse('delta', { text: 'جواب 3' }) + sse('citations', []) + sse('done', { request_id: 'r', saved: false }),
+    )
+    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument()
+    early.send(
+      sse('delta', { text: 'جواب 2' }) +
+        sse('citations', []) +
+        sse('done', { request_id: 'r', conversation_id: A, saved: true }),
+    )
+    expect(await screen.findByText('جواب 2')).toBeInTheDocument()
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'إيقاف' })).not.toBeInTheDocument()
+    })
+    expect(saving()).toHaveTextContent(STARTS_ANOTHER)
+    await ask('الرابع')
+    await screen.findByText('جواب 4')
+    expect(bodies(fetchMock)[3]).toEqual({ messages: one('الرابع'), save: true })
+  })
+
   it('a greeting that starts no conversation shows nothing and keeps the choice open', async () => {
     const fetchMock = start({ [CHAT]: inTurn(answer('أهلًا بك', {}), saved('جواب')) })
     await ask('مرحبا')
@@ -387,6 +419,31 @@ describe('the list of saved conversations', () => {
     start({})
     expect(await screen.findByText('لا توجد محادثات محفوظة.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'حذف كل المحادثات' })).not.toBeInTheDocument()
+  })
+
+  it('«عرض المزيد» waits while the list is read again, so an old page never replaces the new list', async () => {
+    let finish: (response: Response) => void = () => undefined
+    const refreshed = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const fetchMock = start({
+      [LIST]: inTurn(json(list([row(B, 'محادثة ب')], 'old', 2)), () => refreshed),
+      [CHAT]: saved('جواب'),
+    })
+    expect(await screen.findByRole('button', { name: 'عرض المزيد' })).toBeEnabled()
+    await ask('سؤال جديد')
+    await screen.findByText('جواب')
+    await vi.waitFor(() => {
+      expect(calls(fetchMock).filter((call) => call === LIST)).toHaveLength(2)
+    })
+    expect(button('عرض المزيد')).toBeDisabled()
+
+    await act(async () => {
+      finish(Response.json(list([row(A, 'سؤال جديد'), row(B, 'محادثة ب')], 'new', 3)))
+      await refreshed
+    })
+    expect(await screen.findByRole('link', { name: /سؤال جديد/ })).toBeInTheDocument()
+    expect(button('عرض المزيد')).toBeEnabled()
   })
 
   it.each([

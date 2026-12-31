@@ -8,7 +8,7 @@
 // before, and these two ask 4 more. Do not add questions here without counting.
 import type { Page } from '@playwright/test'
 
-import { displayNameOf, expect, signIn, test, userFrom } from './support'
+import { displayNameOf, expect, guardContext, signIn, test, userFrom } from './support'
 
 const QUESTION = 'من يتحمل صيانة المصاعد في العقد؟'
 const FOLLOW_UP = 'وهل صيانة المصاعد طوال مدة الإيجار؟'
@@ -85,6 +85,7 @@ async function removeConversation(page: Page, id: string | null): Promise<void> 
 test('32. a saved conversation: saved, reopened after a reload, continued and deleted (real API)', async ({
   page,
   browser,
+  externalRequests,
 }) => {
   await signIn(page, userFrom('E2E_USER_A'))
   await page.goto('/chat')
@@ -142,6 +143,7 @@ test('32. a saved conversation: saved, reopened after a reload, continued and de
 
     // The ID is no proof of access: user B gets the answer of an unknown conversation.
     const contextB = await browser.newContext()
+    await guardContext(contextB, externalRequests)
     const pageB = await contextB.newPage()
     await signIn(pageB, userFrom('E2E_USER_B'))
     expect((await pageB.request.get(`${LIST}/${id}`)).status()).toBe(404)
@@ -171,9 +173,11 @@ test('32. a saved conversation: saved, reopened after a reload, continued and de
 test('33. an answer is hidden once the user loses the city of its contract (real API)', async ({
   page,
   browser,
+  externalRequests,
 }) => {
   const userA = userFrom('E2E_USER_A')
   const contextAdmin = await browser.newContext()
+  await guardContext(contextAdmin, externalRequests)
   const admin = await contextAdmin.newPage()
   await signIn(admin, userFrom('E2E_ADMIN'))
   const target = await displayNameOf(admin, userA)

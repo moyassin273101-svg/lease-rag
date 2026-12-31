@@ -42,7 +42,7 @@ function detail(id: string) {
         position: 2,
         role: 'assistant',
         hidden: false,
-        content: 'جواب محفوظ [1]',
+        content: id === NEW_ID ? 'جواب المحادثة الجديدة [1]' : 'جواب محفوظ [1]',
         created_at: WHEN,
         results: [
           {
@@ -181,15 +181,20 @@ test('chat archive: saved by default, reopened, continued and deleted (mocked AP
   await page.keyboard.press('Escape')
 
   // The browser's back button opens the conversation before it, read again from the server.
+  const readAgain = page.waitForRequest(
+    (r) => r.method() === 'GET' && new URL(r.url()).pathname === `/api/chat/conversations/${NEW_ID}`,
+  )
   await page.goBack()
+  await readAgain
   await expect(page).toHaveURL(new RegExp(`/chat/${NEW_ID}$`))
-  await expect(page.getByText('جواب محفوظ [1]')).toBeVisible()
+  await expect(page.getByText('جواب المحادثة الجديدة [1]')).toBeVisible()
+  await expect(page.getByText('جواب محفوظ [1]')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'حذف كل المحادثات' }).click()
   expect(await axe(page), 'the confirmation step').toEqual([])
   await page.getByRole('button', { name: 'نعم، احذف الكل' }).click()
   await expect(page.getByText('لا توجد محادثات محفوظة.')).toBeVisible()
-  await expect(page.getByText('جواب محفوظ [1]')).toHaveCount(0)
+  await expect(page.getByText('جواب المحادثة الجديدة [1]')).toHaveCount(0)
   await expect(page).toHaveURL(/\/chat$/)
 
   const stored = await page.evaluate(() => localStorage.length + sessionStorage.length)
