@@ -483,8 +483,21 @@ Cost, 30,000 passages, as `lease_app` under RLS, median (95th percentile) in ms 
 | Two cities | 52 (69) | 50 (62) | 15 (16) | 20 (28) |
 
 All 50 candidates came back each time, all active. The filtered vector search did not use the
-HNSW index at this size; it is measured again at 50,000 and 150,000 passages before the merge. The
-targets of F-108 stand (300 ms, 800 ms).
+HNSW index at this size. The targets of F-108 stand (300 ms, 800 ms).
+
+Measured again on the built search (part 1), 50 passages a contract, the same mix of statuses, random
+vectors, without the time of the query embedding; median (95th percentile) in ms [M]:
+
+| | Passages | Keyword, any | Keyword, active | Both halves, any | Both halves, active |
+|---|---|---|---|---|---|
+| Reads everything | 50,000 | 202 (234) | 183 (289) | 253 (292) | 258 (295) |
+| Two cities | 50,000 | 78 (110) | 124 (140) | 94 (134) | 136 (219) |
+| Reads everything | 150,000 | 274 (322) | 288 (407) | 521 (614) | 553 (631) |
+| Two cities | 150,000 | 114 (172) | 166 (216) | 159 (197) | 218 (261) |
+
+The targets hold at 50,000 passages. At 150,000 the slowest keyword searches of a user who reads
+everything are over 300 ms, with the filter and without it. The list of contracts is passed as a
+hashed subquery: with `= ANY` in a prepared statement the last row took 1,520 ms.
 
 ### 6.3 When only old contracts match
 

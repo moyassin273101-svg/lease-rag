@@ -640,8 +640,10 @@ _KEYWORD_CANDIDATES = (
     "  WHERE ch.search_keys && (SELECT keys FROM query) AND NOT ch.archived "
     # Narrows what RLS already allows, never widens it; NULL means every readable city.
     "    AND ($4::uuid[] IS NULL OR ch.city_id = ANY ($4)) "
-    # The same for the contracts of the statuses asked for (_SEARCHED).
-    "    AND ($5::uuid[] IS NULL OR ch.contract_id = ANY ($5)) "
+    # The same for the contracts of the statuses asked for (_SEARCHED). A subquery and not
+    # "= ANY": in a prepared statement PostgreSQL compares every passage with the whole array,
+    # one by one (thousands of contracts); the subquery is hashed.
+    "    AND ($5::uuid[] IS NULL OR ch.contract_id IN (SELECT unnest($5::uuid[]))) "
     "    AND ((ch.document_id, ch.extraction_run_id) IN ("
     "           SELECT d.id, d.current_run_id FROM app.contract_documents d "
     "           WHERE d.is_current)) IS TRUE), "
@@ -675,7 +677,7 @@ _VECTOR_CANDIDATES = (
     "FROM app.chunk_embeddings e "
     "WHERE NOT e.archived "
     "  AND ($3::uuid[] IS NULL OR e.city_id = ANY ($3)) "
-    "  AND ($4::uuid[] IS NULL OR e.contract_id = ANY ($4)) "
+    "  AND ($4::uuid[] IS NULL OR e.contract_id IN (SELECT unnest($4::uuid[]))) "
     "  AND EXISTS (SELECT 1 FROM app.contract_documents d "
     "              WHERE d.id = e.document_id AND d.is_current "
     "                AND d.current_run_id = e.extraction_run_id) "
