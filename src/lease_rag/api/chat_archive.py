@@ -15,7 +15,7 @@ import datetime
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPStatus
 from typing import Annotated, Any, Final
 from uuid import UUID
@@ -63,8 +63,23 @@ class StoredTurns:
     """The saved conversation a request continues, as the caller may see it now."""
 
     message_count: int
-    # (speaker, text), oldest first, cut to what a request may carry.
-    turns: list[tuple[str, str]]
+    # Oldest first, cut to what a request may carry.
+    turns: list[store.HistoryTurn]
+
+    def given(self, limit: int) -> list[store.HistoryTurn]:
+        """The turns the model gets when at most ``limit`` are allowed."""
+        return self.turns[-limit:] if limit else []
+
+
+def carried_contracts(given: list[store.HistoryTurn]) -> frozenset[UUID]:
+    """The contracts the given earlier answers rest on."""
+    return frozenset().union(*(turn.contracts for turn in given))
+
+
+async def audit_given(tx: UserTransaction, given: list[store.HistoryTurn]) -> None:
+    """As reading the conversation: contracts that only contract:read_all shows."""
+    only = frozenset[UUID]().union(*(turn.read_all_only for turn in given))
+    await audit_read_all(tx, sorted(only), "chat_archive")
 
 
 async def stored_turns(
@@ -75,14 +90,16 @@ async def stored_turns(
     if count is None:
         return None
     shown = await store.history(tx, conversation_id, _HISTORY_MESSAGES, **_rights(principal))
-    turns: list[tuple[str, str]] = []
+    turns: list[store.HistoryTurn] = []
     total = 0
-    for speaker, text in reversed(shown):
-        text = text[:_HISTORY_TURN_CHARS]
-        if total + len(text) > _HISTORY_TOTAL_CHARS:
+    carried: frozenset[UUID] = frozenset()
+    for turn in reversed(shown):
+        text = turn.text[:_HISTORY_TURN_CHARS]
+        carried |= turn.contracts
+        if total + len(text) > _HISTORY_TOTAL_CHARS or len(carried) > store.MAX_CARRIED:
             break
         total += len(text)
-        turns.append((speaker, text))
+        turns.append(replace(turn, text=text))
     turns.reverse()
     return StoredTurns(count, turns)
 
@@ -127,9 +144,12 @@ class Recorder:
     started: store.Held
     conversation_id: UUID | None
     question: str
+    # The contracts of the earlier answers given to the model with the question.
+    carried: frozenset[UUID] = frozenset()
 
     async def store(self, turn: store.Turn) -> UUID | None:
         async with self.database.user_transaction(self.user_id) as tx:
+            await store.lock_owner(tx)  # before the check: see migration 0038, the trigger
             principal = await load_principal(tx)
             if principal is None:
                 return None  # deactivated while the answer ran: nothing is kept for them
@@ -190,12 +210,15 @@ async def _stored(
     if not answer.strip() or len(answer) > store.CONTENT_CHARS:
         return None
     try:
+        computed = computed or bool(results) or bool(citations)
+        sources = store.sources_of(citations, results)
         turn = store.Turn(
             question=recorder.question,
             answer=answer,
             results=results or None,
-            sources=store.sources_of(citations, results),
-            computed=computed or bool(results) or bool(citations),
+            # Without a tool only a fixed sentence is left of the text: it rests on nothing.
+            sources=store.with_carried(sources, recorder.carried) if computed else sources,
+            computed=computed,
         )
         async with asyncio.timeout(_STORE_SECONDS):
             return await recorder.store(turn)

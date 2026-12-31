@@ -298,3 +298,14 @@ def test_no_filler_is_a_phrase_and_no_phrase_is_empty() -> None:
     phrases = {normalize(p) for group in PHRASES.values() for p in group}
     assert "" not in phrases
     assert not {normalize(f) for f in FILLERS} & phrases
+
+
+def test_the_first_word_of_a_goodbye_is_not_an_answer_to_the_question_before_it() -> None:
+    # «good» alone is an acknowledgement; in «good bye» it is not one (CodeRabbit #92).
+    asked = "هل تريد تفاصيل العقد؟"
+    for goodbye in ("good bye", "Good bye!", "good night", "thanks, good bye"):
+        assert courtesy_answer(goodbye, asked) is not None, goodbye
+    assert courtesy_answer("good bye", asked) == GOODBYE
+    # An answer to the question still reaches the model.
+    for reply in ("good", "good thanks", "ok good bye", "نعم شكرا"):
+        assert courtesy_answer(reply, asked) is None, reply

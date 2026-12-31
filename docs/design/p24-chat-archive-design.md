@@ -223,6 +223,8 @@ transaction, through the contracts' own RLS.
 
 Both are `SECURITY DEFINER` with `search_path = pg_catalog, pg_temp`, as today, and run with
 the column grants and policies of 2.3: they delete and count, they cannot select content.
+- The trigger takes the advisory lock (5038, user) that storing a turn takes before it checks that
+  the user is active. So a turn stored at the same moment is deleted, or not stored (review of #96).
 
 ### 2.5 Snapshot and catalog tests
 
@@ -372,6 +374,13 @@ Passes when `readable = source_count`. It fails when:
   without `contract:archive`; the re-check follows RLS), or the caller lost `contract:read`:
   the contract row is not visible, `readable` is lower;
 - the contract was deleted: its source rows are gone, `readable` is lower for good.
+
+**Earlier answers count too (review of #96).** The model gets earlier answers as history and may
+repeat a name from one of them. An answer computed with a tool therefore also stores the contracts
+of the earlier answers it was given, as `result_row`, so the client sees no extra citation. At most
+150 contracts are carried: an earlier answer that would pass this is not given to the model.
+Continuing a conversation is audited like reading it (`contract.read`, `chat_archive`) for contracts
+that only `contract:read_all` shows.
 
 ### 5.2 The scope the answer was computed over (correction a)
 

@@ -247,6 +247,9 @@ AS $$
 DECLARE
     v_gone integer;
 BEGIN
+    -- The lock of a turn being stored (infrastructure/chat_archive.py): either that turn is
+    -- committed and the delete below sees it, or it waits and then finds the user inactive.
+    PERFORM pg_catalog.pg_advisory_xact_lock(5038, pg_catalog.hashtext(NEW.id::text));
     WITH gone AS (
         DELETE FROM app.chat_conversations c WHERE c.owner_user_id = NEW.id RETURNING 1
     ) SELECT count(*) INTO v_gone FROM gone;

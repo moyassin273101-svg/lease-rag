@@ -24,6 +24,9 @@ MAX_MESSAGES: Final = 100
 TITLE_CHARS: Final = 80
 CONTENT_CHARS: Final = 8000
 MAX_SOURCES: Final = 400
+# The contracts of earlier answers a request may carry on (HistoryTurn.contracts). Together with
+# the rows and passages of its own tool calls an answer stays under MAX_SOURCES.
+MAX_CARRIED: Final = 150
 # The city of contracts that wait for a city (migration 0003); read through
 # contract:assign_city, not through a city grant.
 UNASSIGNED_CITY: Final = UUID("00000000-0000-0000-0000-000000000001")
@@ -94,6 +97,17 @@ class MessageRow:
     @property
     def hidden(self) -> bool:
         return self.content is None
+
+
+@dataclass(frozen=True)
+class HistoryTurn:
+    """A stored message the caller may still see, for the model."""
+
+    speaker: str
+    text: str
+    # Every contract the answer rests on, and those of them that only contract:read_all shows.
+    contracts: frozenset[UUID] = frozenset()
+    read_all_only: frozenset[UUID] = frozenset()
 
 
 def title_of(question: str) -> str:
@@ -201,6 +215,12 @@ async def message_count(tx: UserTransaction, conversation_id: UUID) -> int | Non
     return None if count is None else int(count)
 
 
+async def lock_owner(tx: UserTransaction) -> None:
+    """One turn of the caller is stored at a time. The deactivation of the user takes the same
+    lock (migration 0038), so this comes before the check that the user is active."""
+    await tx.execute(_LOCK, str(tx.user_id))
+
+
 async def held_scope(tx: UserTransaction, *, read_all: bool, assign_city: bool) -> Held:
     """What the caller can read now: the granted cities, and the city of waiting contracts for
     a holder of contract:assign_city. The two permissions come from the session's principal."""
@@ -217,16 +237,16 @@ async def store_turn(
     caller has the most conversations allowed, the conversation is full, or it was deleted
     while the answer ran (it is never created again).
 
-    The caller's turns are stored one after another (an advisory lock on the user for this
-    transaction), so a question and its answer take two adjacent positions and the turns of a
-    conversation are in the order their answers were completed.
+    The caller's turns are stored one after another (``lock_owner``), so a question and its
+    answer take two adjacent positions and the turns of a conversation are in the order their
+    answers were completed.
 
     ``held`` is what the answer may have been computed over: what the caller could read when
     the request began, together with what the caller can read now."""
     owner = tx.user_id
     if len(turn.sources) > MAX_SOURCES:
         return None  # more contracts than the re-check could cover: not stored
-    await tx.execute(_LOCK, str(owner))
+    await lock_owner(tx)
     if conversation_id is None:
         if await conversation_count(tx) >= MAX_CONVERSATIONS:
             return None
@@ -287,19 +307,36 @@ async def _messages(
 
 async def history(
     tx: UserTransaction, conversation_id: UUID, turns: int, *, read_all: bool, assign_city: bool
-) -> list[tuple[str, str]]:
-    """The last ``turns`` messages of the conversation for the model, as (speaker, text). A
-    hidden answer and the question before it are left out."""
+) -> list[HistoryTurn]:
+    """The last ``turns`` messages of the conversation for the model. A hidden answer and the
+    question before it are left out."""
     messages = await _messages(tx, conversation_id, read_all=read_all, assign_city=assign_city)
-    shown: list[tuple[str, str]] = []
+    shown: list[MessageRow] = []
     for index, message in enumerate(messages):
         following = messages[index + 1] if index + 1 < len(messages) else None
         if message.content is None:
             continue
         if message.speaker == "user" and following is not None and following.hidden:
             continue
-        shown.append((message.speaker, message.content))
-    return shown[-turns:] if turns else []
+        shown.append(message)
+    kept = shown[-turns:] if turns else []
+    contracts: dict[int, set[UUID]] = {}
+    read_all_only: dict[int, set[UUID]] = {}
+    positions = [message.position for message in kept if message.speaker == "assistant"]
+    if positions:
+        for row in await tx.fetch(_CITATIONS, conversation_id, tx.user_id, positions):
+            contracts.setdefault(row["position"], set()).add(row["contract_id"])
+            if not row["own_access"]:
+                read_all_only.setdefault(row["position"], set()).add(row["contract_id"])
+    return [
+        HistoryTurn(
+            message.speaker,
+            message.content or "",
+            frozenset(contracts.get(message.position, ())),
+            frozenset(read_all_only.get(message.position, ())),
+        )
+        for message in kept
+    ]
 
 
 async def get_conversation(
@@ -418,3 +455,11 @@ def sources_of(
                 seen.add(key)
                 refs.append(SourceRef("result_row", key[1]))
     return tuple(refs)
+
+
+def with_carried(refs: tuple[SourceRef, ...], carried: frozenset[UUID]) -> tuple[SourceRef, ...]:
+    """The sources of an answer and the contracts of the earlier answers the model was given
+    with it: a name from one of them may be in the text. They are no citation: the client does
+    not see them, but the answer is hidden when one of them is no longer readable."""
+    known = {ref.contract_id for ref in refs}
+    return refs + tuple(SourceRef("result_row", one) for one in sorted(carried - known))

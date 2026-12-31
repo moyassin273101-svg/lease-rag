@@ -448,6 +448,15 @@ def _lookup(words: tuple[str, ...], later: bool) -> tuple[bool, Category | None]
     return False, None
 
 
+def _opens_a_goodbye(words: tuple[str, ...], start: int, size: int) -> bool:
+    """Whether a longer goodbye phrase begins with the ``size`` words at ``start``."""
+    longest = min(_LONGEST, len(words) - start)
+    return any(
+        _lookup(words[start : start + longer], later=start > 0)[1] == "goodbye"
+        for longer in range(size + 1, longest + 1)
+    )
+
+
 def _categories(words: tuple[str, ...]) -> set[Category] | None:
     """The categories of a message that is known phrases and fillers from its first word to
     its last, or None when any word is left over."""
@@ -460,6 +469,8 @@ def _categories(words: tuple[str, ...]) -> set[Category] | None:
             known, category = _lookup(words[start : start + size], later=start > 0)
             if not known:
                 continue
+            if category == "acknowledgement" and _opens_a_goodbye(words, start, size):
+                continue  # the «good» of «good bye» is not an answer of its own
             end = start + size
             here = reach[start] | ({category} if category is not None else set())
             # The cover with the most categories is kept, so no phrase is lost to a filler.

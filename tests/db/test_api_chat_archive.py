@@ -13,7 +13,7 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 import pytest
-from dbsupport import ORIGIN, Owner, city_id, contract_id, login, role_id, user_id
+from dbsupport import ORIGIN, Owner, Sql, city_id, contract_id, login, role_id, user_id
 from fastapi.testclient import TestClient
 
 from lease_rag.chat.courtesy import GREETING, THANKS
@@ -330,6 +330,22 @@ def test_a_fixed_sentence_of_the_model_has_no_scope_and_stays_shown(
     assert answer["hidden"] is False and answer["content"] == OUT_OF_SCOPE
 
 
+def test_an_answer_from_the_history_alone_never_repeats_what_it_says(
+    make_client: Any, owner: Owner
+) -> None:
+    # Without a tool there is no source to cite, so the model's own text is dropped. Otherwise
+    # a name of an earlier answer could be stored again without a source and without a scope.
+    with make_client(chat_model=Answers(COUNT, COUNTED)) as client:
+        login(client, "city_a")
+        first = saved(client, "كم عقدا لدي؟")
+        client.app.state.chat_model = Answers([], "المستأجر هو شركة zzsecretmarker [1].")
+        data = done(ask(client, "من المستأجر؟", save=True, conversation_id=first))
+        assert "zzsecretmarker" not in json.dumps(conversation(client, first))
+    if data["saved"]:
+        scopes = owner.run(CHAT_TABLES, "SELECT content FROM app.chat_messages WHERE position = 4")
+        assert "zzsecretmarker" not in scopes[0]["content"]
+
+
 # ------------------------------------------------------------------ owner only
 def test_a_conversation_is_its_owners_alone(make_client: Any) -> None:
     with make_client(chat_model=Answers(COUNT, COUNTED)) as client:
@@ -496,6 +512,64 @@ def test_a_read_only_read_all_allowed_is_audited(make_client: Any, owner: Owner)
     shown = {row["contract_id"] for row in answer["results"][0]["rows"]}
     audited = [r for r in owner.audit_since(marker) if r["action"] == "contract.read"]
     assert {r["target_id"] for r in audited} == shown and len(shown) == 2
+    assert {r["detail"]["operation"] for r in audited} == {"chat_archive"}
+
+
+def test_a_contract_of_an_earlier_answer_counts_for_the_next_one(
+    make_client: Any, owner: Owner
+) -> None:
+    # A result without any contract, but the text may repeat a name of the list before it.
+    nothing = [("count_contracts", {"filters": {"status": "any", "city": "أبها"}})]
+    listing = Answers([("list_contracts", {"limit": 50, **EVERY})], "العقود معروضة [1].")
+    with make_client(chat_model=listing) as client:
+        login(client, "city_a")
+        first = saved(client, "اعرض عقودي")
+        for question in ("وفي أبها؟", "متأكد؟"):
+            client.app.state.chat_model = Answers(nothing, "لا توجد عقود مطابقة [1].")
+            saved(client, question, first)
+        shown = answers(client, first)
+        assert [a["hidden"] for a in shown] == [False] * 3
+        assert shown[1]["citations"] == shown[2]["citations"] == []
+        # The contract goes; the caller's cities, and with them the scope, stay as they were.
+        owner.run(
+            ("app.contracts",),
+            "UPDATE app.contracts SET city_id = $2 WHERE id = $1 RETURNING 1",
+            contract_id("SYN-0003"),
+            city_id("DAMMAM"),
+        )
+        assert [a["hidden"] for a in answers(client, first)] == [True] * 3
+
+
+def test_earlier_answers_with_too_many_contracts_are_no_history(
+    make_client: Any, owner: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listing = Answers([("list_contracts", {"limit": 50, **EVERY})], "العقود معروضة [1].")
+    with make_client(chat_model=listing) as client:
+        login(client, "city_a")
+        first = saved(client, "اعرض عقودي")
+        monkeypatch.setattr(store, "MAX_CARRIED", 2)
+        model = Answers(COUNT, COUNTED)
+        client.app.state.chat_model = model
+        saved(client, "كم عقدا لدي؟", first)
+        assert not any("اعرض عقودي" in t.content for t in model.prompts[-1][1:])
+
+
+def test_continuing_a_conversation_audits_what_only_read_all_allowed(
+    make_client: Any, owner: Owner
+) -> None:
+    listing = Answers([("list_contracts", {"limit": 2, **EVERY})], "العقود معروضة [1].")
+    with make_client(chat_model=listing) as client:
+        login(client, "reader")
+        first = saved(client, "اعرض عقدين")
+        shown = {r["contract_id"] for r in answers(client, first)[0]["results"][0]["rows"]}
+        client.app.state.chat_model = Answers([], OUT_OF_SCOPE)
+        marker = owner.audit_marker()
+        # A courtesy gives the model nothing: no row.
+        saved(client, "شكرا", first)
+        assert not [r for r in owner.audit_since(marker) if r["action"] == "contract.read"]
+        saved(client, "ما عاصمة اليابان؟", first)
+    audited = [r for r in owner.audit_since(marker) if r["action"] == "contract.read"]
+    assert {r["target_id"] for r in audited} == shown and len(audited) == 2
     assert {r["detail"]["operation"] for r in audited} == {"chat_archive"}
 
 
@@ -701,6 +775,41 @@ def test_a_user_deactivated_while_the_answer_runs_keeps_nothing(
     model = GateAfterTools(COUNT, COUNTED)
     data = done(_while_the_answer_runs(make_client, "city_a", SAVE_COUNT, act, model))
     assert data["saved"] is False and "conversation_id" not in data
+    for table in CHAT_TABLES:
+        assert rows(owner, table) == 0
+
+
+def test_a_user_deactivated_between_the_check_and_the_storing_keeps_nothing(
+    make_client: Any, owner: Owner, app_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import time
+
+    from lease_rag.api import chat_archive as archive_api
+
+    def deactivate() -> None:
+        with app_sql.transaction(user_id("admin"), commit=True):
+            answer = app_sql.fetchval(
+                "SELECT authz.update_user($1, false, NULL::uuid[])", user_id("city_a")
+            )
+            assert answer == "ok"
+
+    started = threading.Thread(target=deactivate)
+    real = archive_api.load_principal
+
+    async def loaded_then_deactivated(tx: Any) -> Any:
+        principal = await real(tx)
+        started.start()
+        # Time enough to finish, were it not waiting for the turn that is being stored.
+        await asyncio.to_thread(time.sleep, 1)
+        return principal
+
+    monkeypatch.setattr(archive_api, "load_principal", loaded_then_deactivated)
+    with make_client(chat_model=Answers(COUNT, COUNTED)) as client:
+        login(client, "city_a")
+        done(ask(client, "كم عقدا لدي؟", save=True))
+        started.join(20)
+        assert not started.is_alive()
     for table in CHAT_TABLES:
         assert rows(owner, table) == 0
 
