@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect, test as base, type BrowserContext, type Page } from '@playwright/test'
 
 /** A user name from the environment, or a skip that names the missing variable. */
 export function userFrom(variable: string): string {
@@ -10,6 +10,22 @@ export function userFrom(variable: string): string {
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 /**
+ * Aborts every request of `context` that would leave localhost and adds it to `external`. The
+ * fixture below does it for the test's own context; a context a test opens itself needs it too.
+ */
+export async function guardContext(context: BrowserContext, external: string[]): Promise<void> {
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.protocol === 'data:' || url.protocol === 'blob:' || LOCAL_HOSTS.has(url.hostname)) {
+      await route.continue()
+    } else {
+      external.push(`${url.protocol}//${url.host}`)
+      await route.abort('blockedbyclient')
+    }
+  })
+}
+
+/**
  * Every test runs with a guard: a request to any host other than localhost is aborted and fails
  * the test (fonts, CDNs, analytics, or anything else leaving the machine).
  */
@@ -17,15 +33,7 @@ export const test = base.extend<{ externalRequests: string[] }>({
   externalRequests: [
     async ({ context }, use) => {
       const external: string[] = []
-      await context.route('**/*', async (route) => {
-        const url = new URL(route.request().url())
-        if (url.protocol === 'data:' || url.protocol === 'blob:' || LOCAL_HOSTS.has(url.hostname)) {
-          await route.continue()
-        } else {
-          external.push(`${url.protocol}//${url.host}`)
-          await route.abort('blockedbyclient')
-        }
-      })
+      await guardContext(context, external)
       await use(external)
       expect(external, 'requests that left localhost').toEqual([])
     },

@@ -1,20 +1,26 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import { Link } from 'react-router'
 
 import { ChatResultView, contractsLabel } from '../components/ChatResults'
-import { MockBadge } from '../components/MockBadge'
 import {
   CHAT_MAX_IN_FLIGHT,
   CHAT_MAX_TURN_CHARS,
-  loadChatPort,
   trimHistory,
   type ChatOutcome,
+  type ChatPort,
   type ChatResult,
   type ChatTurn,
   type Citation,
+  type StoredMessage,
 } from '../ports/chat'
-import { usePort } from '../ports/usePort'
-import { formatNumber } from '../utils/format'
+import { formatDay, formatNumber } from '../utils/format'
 import { useCoarsePointer } from '../utils/pointer'
 
 type AnswerState = 'streaming' | 'done' | 'stopped' | 'incomplete' | 'failed'
@@ -42,9 +48,21 @@ interface AssistantMessage {
   readonly question: string
   /** When the question was sent (Date.now()): for the elapsed indicator only. */
   readonly sentAt: number
+  /** Asked with saving on (P-24). */
+  readonly save: boolean
+  /** What the user must know about saving this answer; null when there is nothing to say. */
+  readonly saveNote: string | null
+  /** For an answer of a reopened conversation: when it was given. */
+  readonly answeredAt: string | null
 }
 
-type DisplayMessage = UserMessage | AssistantMessage
+/** A reopened answer that rests on contracts the user may no longer read: only that is shown. */
+interface HiddenMessage {
+  readonly id: string
+  readonly role: 'hidden'
+}
+
+type DisplayMessage = UserMessage | AssistantMessage | HiddenMessage
 
 const PROBLEM = {
   forbidden: 'لا يمكن استخدام المحادثة بهذا الحساب.',
@@ -54,14 +72,36 @@ const PROBLEM = {
   error: 'تعذّر إنشاء الإجابة. حاول مرة أخرى.',
   interrupted: 'انقطعت الإجابة؛ النص أعلاه غير مكتمل.',
   stopped: 'أُوقفت الإجابة؛ النص أعلاه غير مكتمل.',
+  conversationGone: 'هذه المحادثة لم تعد موجودة. أرسل سؤالك مرة أخرى لبدء محادثة جديدة.',
+  conversationLimit:
+    'بلغت الحد الأقصى للمحادثات المحفوظة. احذف محادثة أو لا تحفظ هذه المحادثة',
+  // Why it was not sent stands beside the field (CONVERSATION_FULL), with the way out.
+  conversationFull: 'لم يُرسل هذا السؤال.',
 } as const
 
 const RESULT_DROPPED = 'تعذّر عرض جزء من النتائج.'
+
+// P-24: what is saved, said plainly.
+export const DO_NOT_SAVE = 'لا تحفظ هذه المحادثة'
+export const WILL_SAVE = 'الحفظ مفعّل: تُحفظ المحادثة بعد أول إجابة، وتبقى ٩٠ يومًا من آخر رسالة.'
+export const IS_SAVED = 'هذه المحادثة محفوظة، وتبقى ٩٠ يومًا من آخر رسالة.'
+export const IS_NOT_SAVED = 'هذه المحادثة غير محفوظة، وتختفي عند مغادرة الصفحة.'
+export const STARTS_ANOTHER =
+  'سؤالك التالي يبدأ محادثة محفوظة جديدة لا يرى المساعد فيها ما سبق، وتبقى ٩٠ يومًا من آخر رسالة.'
+export const NOT_SAVED = 'لم تُحفظ هذه المحادثة'
+export const ANSWER_NOT_SAVED = 'هذا السؤال وإجابته غير محفوظين.'
+export const CONVERSATION_FULL = 'اكتملت هذه المحادثة. ابدأ محادثة جديدة'
+export const HIDDEN_ANSWER = 'هذا الرد يستند إلى عقود لم تعد ضمن صلاحياتك'
+export const VALUES_AS_OF = 'القيم كما كانت في تاريخ الرد'
+export const PRIVACY_HINT = 'يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة.'
 
 export const ENTER_HINT = 'Enter للإرسال، وShift + Enter لسطر جديد.'
 // While an answer is on its way Enter does not send, so the hint must not say it does.
 export const ENTER_WAITS_HINT =
   'Enter لا يرسل قبل اكتمال الإجابة؛ زر «إرسال» يرسل، وShift + Enter لسطر جديد.'
+
+// Two questions before the first answer would make two saved conversations: the second waits.
+export const FIRST_ANSWER_HINT = 'لا يُرسل سؤال ثانٍ قبل اكتمال الإجابة الأولى.'
 
 // The server reports no progress steps before the first event, so the waiting state claims none:
 // only that the question was received and how long the wait has been.
@@ -111,12 +151,48 @@ function historyOf(messages: readonly DisplayMessage[]): ChatTurn[] {
   return turns
 }
 
+/** A reopened conversation as the screen shows it. */
+function reopened(stored: readonly StoredMessage[]): DisplayMessage[] {
+  return stored.map((message, index): DisplayMessage => {
+    const id = `stored-${String(index)}`
+    if (message.role === 'user') {
+      return { id, role: 'user', text: message.text }
+    }
+    if (message.hidden) {
+      return { id, role: 'hidden' }
+    }
+    return {
+      id,
+      role: 'assistant',
+      text: message.text,
+      citations: message.citations,
+      // Where each result arrived is not stored: all are shown before the text.
+      results: message.results.flatMap((result) => (result === null ? [] : [{ at: 0, result }])),
+      resultDropped: message.results.includes(null),
+      state: 'done',
+      problem: null,
+      requestId: null,
+      question: '',
+      sentAt: 0,
+      save: true,
+      saveNote: null,
+      answeredAt: message.createdAt,
+    }
+  })
+}
+
 /** What a finished request leaves on its answer. */
 function settle(message: AssistantMessage, outcome: ChatOutcome): AssistantMessage {
-  const end = { ...message, requestId: null }
+  // Only a complete answer is stored: any other one, and its question, are not (P-24).
+  const end = { ...message, requestId: null, saveNote: message.save ? ANSWER_NOT_SAVED : null }
   switch (outcome.kind) {
     case 'done':
-      return { ...end, state: 'done', problem: null }
+      return {
+        ...end,
+        state: 'done',
+        problem: null,
+        saveNote: outcome.saved.kind === 'notSaved' ? NOT_SAVED : null,
+      }
     case 'aborted':
       return { ...end, state: 'stopped', problem: PROBLEM.stopped }
     case 'interrupted':
@@ -142,10 +218,21 @@ function settle(message: AssistantMessage, outcome: ChatOutcome): AssistantMessa
         ...end,
         ...CLEARED,
         state: 'failed',
+        saveNote: null,
         problem:
           outcome.retryAfterSeconds === undefined
             ? PROBLEM.limited
             : `وصلت للحد المسموح من الأسئلة، حاول مرة أخرى بعد ${formatNumber(outcome.retryAfterSeconds)} ثانية`,
+      }
+    case 'conversationGone':
+    case 'conversationLimit':
+    case 'conversationFull':
+      return {
+        ...end,
+        ...CLEARED,
+        state: 'failed',
+        saveNote: null,
+        problem: PROBLEM[outcome.kind],
       }
     case 'forbidden':
     case 'invalid':
@@ -154,13 +241,51 @@ function settle(message: AssistantMessage, outcome: ChatOutcome): AssistantMessa
   }
 }
 
+/** Refused before an answer: the question is given back to the input. No automatic retry. */
+const GIVEN_BACK: readonly ChatOutcome['kind'][] = [
+  'limited',
+  'conversationGone',
+  'conversationLimit',
+  'conversationFull',
+]
+
+interface ChatScreenProps {
+  /** Null while it loads. */
+  readonly port: ChatPort | null
+  /** The saved conversation the next question continues; null when there is none. */
+  readonly conversationId: string | null
+  /** The messages of a reopened conversation. */
+  readonly stored?: readonly StoredMessage[]
+  /** A reopened conversation with no room for another question. */
+  readonly storedFull?: boolean
+  /** A question carried over from a conversation that was full. */
+  readonly draft: string
+  readonly focusInput: boolean
+  /** An answer was saved in this conversation, or the conversation can no longer be continued. */
+  readonly onConversation: (id: string | null) => void
+  /** Leaves this conversation for a new one, taking the typed question along. */
+  readonly onNew: (draft: string) => void
+  readonly onSessionEnded: () => void
+}
+
 /**
- * The chat. Questions go in a POST body, never into the address; the conversation lives in this
- * component's state only (no storage), so it is gone when the user logs out or leaves the screen.
+ * One conversation. Questions go in a POST body, never into the address; what is shown lives in
+ * this component's state only (no storage), so it is gone when the user logs out or leaves it.
  * The answer is rendered as plain text nodes; citation chips open a panel with the cited passage.
  */
-export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
+export function ChatScreen({
+  port,
+  conversationId,
+  stored = [],
+  storedFull = false,
+  draft,
+  focusInput,
+  onConversation,
+  onNew,
+  onSessionEnded,
+}: ChatScreenProps) {
   const inputId = useId()
+  const saveStatusId = useId()
   const hintId = useId()
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const nextId = useRef(0)
@@ -168,15 +293,20 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   // Answers cancelled while waiting: their request ends as aborted and leaves nothing behind.
   const cancelled = useRef(new Set<string>())
   const panelTrigger = useRef<HTMLButtonElement | null>(null)
-  const [messages, setMessages] = useState<DisplayMessage[]>([])
-  const [question, setQuestion] = useState('')
+  const [messages, setMessages] = useState<DisplayMessage[]>(() => reopened(stored))
+  const [question, setQuestion] = useState(draft)
+  const [save, setSave] = useState(true)
+  const [conversationFull, setConversationFull] = useState(storedFull)
+  // The conversation shown was not saved to its end: the next question starts another one.
+  const [detached, setDetached] = useState(false)
+  // Raised when the page leaves a saved conversation: an answer asked before that, and still on
+  // its way, no longer decides which conversation the next question continues.
+  const generation = useRef(0)
   // One node per result (unique key), so the same text twice, or two results arriving in one
   // chunk, are each announced. Cleared when a new question is sent.
   const announced = useRef(0)
   const [announcements, setAnnouncements] = useState<readonly { key: number; text: string }[]>([])
   const [selected, setSelected] = useState<{ answerId: string; citation: Citation } | null>(null)
-  const chat = usePort(loadChatPort)
-  const port = chat.state === 'ready' ? chat.port : null
   const inFlight = messages.filter(
     (message) => message.role === 'assistant' && message.state === 'streaming',
   ).length
@@ -184,6 +314,15 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     (message) => message.role === 'assistant' && message.state === 'streaming' && !isWaiting(message),
   )
   const full = inFlight >= CHAT_MAX_IN_FLIGHT
+  // Until the first answer has brought the conversation's ID, a second question would start a
+  // second conversation.
+  const firstAnswer = save && conversationId === null && inFlight > 0
+  // Saving is chosen before the first question; a question that led to no answer, or a greeting,
+  // starts nothing, so the choice stays open after it.
+  const canChoose =
+    conversationId === null &&
+    !detached &&
+    !messages.some((message) => message.role === 'assistant' && !message.save && message.state === 'done')
   // On a touch device Enter keeps making a new line: the keyboard there has no Shift + Enter.
   const touch = useCoarsePointer()
   // A send that fills the limit disables the field, so the focus cannot stay there; it is given
@@ -200,6 +339,12 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
       inputRef.current?.focus()
     }
   }, [full])
+
+  useEffect(() => {
+    if (focusInput) {
+      inputRef.current?.focus()
+    }
+  }, [focusInput])
 
   useEffect(() => {
     const open = controllers.current
@@ -252,10 +397,9 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   async function send(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
     const text = question.trim()
-    if (text === '' || full || port === null) {
+    if (text === '' || full || firstAnswer || conversationFull || port === null) {
       return
     }
-    const turns = trimHistory(historyOf(messages), text)
     setQuestion('')
     if (inFlight + 1 < CHAT_MAX_IN_FLIGHT) {
       // The field stays usable after this question: keep the focus there for the next one, also
@@ -281,13 +425,19 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
         requestId: null,
         question: text,
         sentAt: Date.now(),
+        save,
+        saveNote: null,
+        answeredAt: null,
       },
     ])
 
     const controller = new AbortController()
     controllers.current.set(answerId, controller)
+    const askedIn = generation.current
     const outcome = await port.streamAnswer(
-      turns,
+      save
+        ? { save: true, question: text, conversationId }
+        : { save: false, turns: trimHistory(historyOf(messages), text) },
       {
         onDelta: (delta) => {
           if (!controller.signal.aborted) {
@@ -333,14 +483,35 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
     updateAnswer(answerId, (message) =>
       settle(message, controller.signal.aborted ? { kind: 'aborted' } : outcome),
     )
-    if (!controller.signal.aborted && outcome.kind === 'limited') {
-      // The question was not answered: give it back to the input (unless the user typed another).
-      // No automatic retry; the user sends it again when ready.
-      setQuestion((current) => (current === '' ? text : current))
+    if (!controller.signal.aborted) {
+      if (askedIn === generation.current) {
+        follow(outcome)
+      }
+      if (GIVEN_BACK.includes(outcome.kind)) {
+        // Unless the user typed another meanwhile.
+        setQuestion((current) => (current === '' ? text : current))
+      }
     }
     if (!controller.signal.aborted && outcome.kind !== 'done' && outcome.kind !== 'interrupted') {
       // The answer was rejected: a panel opened from it must not keep showing its passage.
       setSelected((current) => (current?.answerId === answerId ? null : current))
+    }
+  }
+
+  /** What an outcome means for the saved conversation (P-24). Nothing on the screen is lost. */
+  function follow(outcome: ChatOutcome) {
+    if (outcome.kind === 'done' && outcome.saved.kind === 'saved') {
+      setDetached(false)
+      onConversation(outcome.saved.conversationId)
+    } else if (
+      outcome.kind === 'conversationGone' ||
+      (outcome.kind === 'done' && outcome.saved.kind === 'notSaved')
+    ) {
+      generation.current += 1
+      setDetached(true)
+      onConversation(null)
+    } else if (outcome.kind === 'conversationFull') {
+      setConversationFull(true)
     }
   }
 
@@ -374,24 +545,22 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
   }
 
   return (
-    <section className="panel chat" aria-labelledby="chat-title">
-      <div className="panel__head">
-        <h2 id="chat-title" className="panel__title">
-          المحادثة
-        </h2>
-        {port?.mock === true && <MockBadge label="المحادثة والمراجع" />}
-      </div>
-
+    <>
       <div className="chat__messages" aria-live="polite" aria-busy={inFlight > 0}>
         {messages.length === 0 ? (
           <p className="chat__empty">اكتب سؤالًا عن العقود التي تستطيع رؤيتها.</p>
         ) : (
           <ol className="chat__list" aria-label="رسائل المحادثة">
             {messages.map((message) => (
-              <li key={message.id} className={`message message--${message.role}`}>
+              <li
+                key={message.id}
+                className={`message message--${message.role === 'user' ? 'user' : 'assistant'}`}
+              >
                 <p className="message__role">{message.role === 'user' ? 'أنت' : 'المساعد'}</p>
                 {message.role === 'user' ? (
                   <p className="message__text">{message.text}</p>
+                ) : message.role === 'hidden' ? (
+                  <p className="muted">{HIDDEN_ANSWER}</p>
                 ) : (
                   <Answer
                     message={message}
@@ -423,6 +592,47 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
       </p>
 
       <form className="chat__form" onSubmit={(event) => void send(event)}>
+        <div className="chat__saving">
+          {canChoose && (
+            <label className="chat__save-choice">
+              <input
+                type="checkbox"
+                checked={!save}
+                disabled={inFlight > 0}
+                aria-describedby={saveStatusId}
+                onChange={(event) => {
+                  setSave(!event.target.checked)
+                }}
+              />
+              {DO_NOT_SAVE}
+            </label>
+          )}
+          <p id={saveStatusId} className="muted form__hint" role="status" data-testid="chat-saving">
+            {!save
+              ? IS_NOT_SAVED
+              : conversationId !== null
+                ? IS_SAVED
+                : detached
+                  ? STARTS_ANOTHER
+                  : WILL_SAVE}
+          </p>
+        </div>
+        {conversationFull && (
+          <div className="chat__full">
+            <p className="problem" role="alert">
+              {CONVERSATION_FULL}
+            </p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                onNew(question)
+              }}
+            >
+              ابدأ محادثة جديدة
+            </button>
+          </div>
+        )}
         <label className="form__label" htmlFor={inputId}>
           سؤالك
         </label>
@@ -434,6 +644,7 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
           maxLength={CHAT_MAX_TURN_CHARS}
           value={question}
           disabled={full || port === null}
+          readOnly={conversationFull}
           aria-describedby={hintId}
           onChange={(event) => {
             setQuestion(event.target.value)
@@ -448,25 +659,28 @@ export function ChatScreen({ onSessionEnded }: { onSessionEnded: () => void }) {
               {!touch && (
                 <>
                   <span data-testid="chat-enter-hint">
-                    {inFlight > 0 ? ENTER_WAITS_HINT : ENTER_HINT}
+                    {firstAnswer ? FIRST_ANSWER_HINT : inFlight > 0 ? ENTER_WAITS_HINT : ENTER_HINT}
                   </span>{' '}
                 </>
               )}
-              يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.
+              {touch && firstAnswer && <>{FIRST_ANSWER_HINT} </>}
+              {PRIVACY_HINT}
             </>
           )}
         </p>
         <button
           type="submit"
           className="button button--primary"
-          disabled={full || port === null || question.trim() === ''}
+          disabled={
+            full || firstAnswer || conversationFull || port === null || question.trim() === ''
+          }
         >
           إرسال
         </button>
       </form>
 
       {selected !== null && <CitationPanel citation={selected.citation} onClose={closePanel} />}
-    </section>
+    </>
   )
 }
 
@@ -547,6 +761,11 @@ function Answer({ message, onStop, onCancel, onOpen }: AnswerProps) {
           إيقاف
         </button>
       )}
+      {message.answeredAt !== null && (
+        <p className="muted message__note">
+          {VALUES_AS_OF}: {formatDay(message.answeredAt)}
+        </p>
+      )}
       {message.problem !== null && (
         <p className="problem" role="alert">
           {message.problem}
@@ -558,6 +777,7 @@ function Answer({ message, onStop, onCancel, onOpen }: AnswerProps) {
           )}
         </p>
       )}
+      {message.saveNote !== null && <p className="muted message__note">{message.saveNote}</p>}
     </>
   )
 }
@@ -604,7 +824,7 @@ function CitationChip({
     >
       <span dir="ltr" className="citation__number">
         {citation.contractNumber}
-      </span>
+      </span>{' '}
       <span className="citation__page">صفحة {formatNumber(page)}</span>
     </button>
   )
@@ -646,7 +866,11 @@ function CitationPanel({ citation, onClose }: { citation: Citation; onClose: () 
         <span>{citation.cityName}</span>
         {citation.page !== null && <span>صفحة {formatNumber(citation.page)}</span>}
       </p>
-      <p className="contract-panel__text">{citation.snippet}</p>
+      {citation.snippet === null ? (
+        <p className="muted">نص المقطع لا يُحفظ مع المحادثة.</p>
+      ) : (
+        <p className="contract-panel__text">{citation.snippet}</p>
+      )}
       <Link to={`/contracts/${citation.contractId}`}>فتح العقد</Link>
     </aside>
   )

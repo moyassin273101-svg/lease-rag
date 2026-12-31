@@ -22,6 +22,16 @@ export const json =
   (): Response =>
     jsonResponse(body, status)
 
+/** The chat page's list of saved conversations, empty (P-24). */
+export const NO_CONVERSATIONS: Routes = {
+  'GET /api/chat/conversations?limit=20': json({
+    items: [],
+    next_cursor: null,
+    total: 0,
+    max_conversations: 200,
+  }),
+}
+
 export function urlOf(input: RequestInfo | URL): string {
   if (typeof input === 'string') {
     return input

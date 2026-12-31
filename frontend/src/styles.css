@@ -1491,3 +1491,131 @@ input:focus-visible,
   min-inline-size: 18rem;
   margin-block-start: 0.5rem;
 }
+
+/* P-24: the saved conversations beside the open one. */
+.chat-page {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 19rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.chat-page > .chat {
+  align-self: stretch;
+}
+
+.conversations,
+.conversations__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.conversations__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.conversations__toggle {
+  display: none;
+}
+
+.conversations__size {
+  font-size: 0.85rem;
+}
+
+.conversations__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conversations__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.conversations__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.conversations__link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.4rem;
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.conversations__link:hover,
+.conversations__link:focus-visible {
+  border-color: var(--color-accent);
+}
+
+.conversations__link[aria-current='page'] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.conversations__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversations__date {
+  color: var(--color-text);
+  font-size: 0.8rem;
+}
+
+.chat__saving,
+.chat__full {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.chat__save-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.message__note {
+  font-size: 0.85rem;
+}
+
+@media (width < 70rem) {
+  .chat-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .conversations__toggle {
+    display: inline-block;
+  }
+
+  .conversations__body {
+    display: none;
+  }
+
+  .conversations__body--open {
+    display: flex;
+  }
+}

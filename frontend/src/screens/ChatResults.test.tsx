@@ -7,7 +7,7 @@ import { App } from '../App'
 import { filterChips } from '../components/ChatResults'
 import { parseResults } from '../api/chat'
 import { formatRiyal } from '../utils/format'
-import { json, stubApi, type Handler } from '../test/stubApi'
+import { json, NO_CONVERSATIONS, stubApi, type Handler } from '../test/stubApi'
 
 const READER = {
   id: 'user-results-test',
@@ -56,6 +56,7 @@ function answer(...parts: string[]) {
   stubApi({
     'GET /api/health/live': json({ status: 'ok' }),
     'GET /api/me': json(READER),
+    ...NO_CONVERSATIONS,
     'POST /api/chat': stream(parts),
   })
   render(<App />)
