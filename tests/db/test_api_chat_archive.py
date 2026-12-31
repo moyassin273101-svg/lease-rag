@@ -330,6 +330,22 @@ def test_a_fixed_sentence_of_the_model_has_no_scope_and_stays_shown(
     assert answer["hidden"] is False and answer["content"] == OUT_OF_SCOPE
 
 
+def test_an_answer_from_the_history_alone_never_repeats_what_it_says(
+    make_client: Any, owner: Owner
+) -> None:
+    # Without a tool there is no source to cite, so the model's own text is dropped. Otherwise
+    # a name of an earlier answer could be stored again without a source and without a scope.
+    with make_client(chat_model=Answers(COUNT, COUNTED)) as client:
+        login(client, "city_a")
+        first = saved(client, "كم عقدا لدي؟")
+        client.app.state.chat_model = Answers([], "المستأجر هو شركة zzsecretmarker [1].")
+        data = done(ask(client, "من المستأجر؟", save=True, conversation_id=first))
+        assert "zzsecretmarker" not in json.dumps(conversation(client, first))
+    if data["saved"]:
+        scopes = owner.run(CHAT_TABLES, "SELECT content FROM app.chat_messages WHERE position = 4")
+        assert "zzsecretmarker" not in scopes[0]["content"]
+
+
 # ------------------------------------------------------------------ owner only
 def test_a_conversation_is_its_owners_alone(make_client: Any) -> None:
     with make_client(chat_model=Answers(COUNT, COUNTED)) as client:
