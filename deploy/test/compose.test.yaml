@@ -1,0 +1,16 @@
+# LOCAL TEST ONLY, on top of compose.prod.yaml (LEASE_TEST_OVERRIDE). The real scanner is not
+# run before the project lead's word (F-140): this stand-in speaks clamd's protocol, calls
+# every file clean except one that holds a marker, and proves nothing about a real scan.
+services:
+  clamd:
+    image: ${LEASE_IMAGE_INGEST}
+    entrypoint: ["python", "/fake/clamd.py"]
+    command: []
+    user: "10001:10001"
+    volumes: !override
+      - ./deploy/test/fake_clamd.py:/fake/clamd.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3310), 2)"]
+      interval: 3s
+      start_period: 5s
+    mem_limit: 128m

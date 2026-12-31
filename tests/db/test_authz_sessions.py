@@ -98,7 +98,8 @@ def test_t23_public_cannot_execute_any_function(app_sql: Sql) -> None:
     # ingest._enqueue are replaced, not added. 0038: authz._drop_chats_of_deactivated_user, the
     # trigger function that deletes a deactivated user's conversations (SECURITY DEFINER,
     # unlike the two trigger functions above); maint.purge_expired is replaced, not added.
-    assert len(functions) == 105
+    # 0039: maint.ingestion_counts.
+    assert len(functions) == 106
     superseded = {"complete_password_login", "change_own_password"}
     for row in functions:
         assert not row["public_execute"], row["name"]

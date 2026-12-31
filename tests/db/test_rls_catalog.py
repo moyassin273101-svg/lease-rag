@@ -423,6 +423,14 @@ POLICIES: Final = (
     ),
     (
         "app.contract_documents",
+        "contract_documents_maint_select",
+        "SELECT",
+        "lease_maint_definer",
+        "VIA_MAINT",
+        None,
+    ),
+    (
+        "app.contract_documents",
         "contract_documents_moverfn_insert",
         "INSERT",
         "lease_ingest_definer",
@@ -640,6 +648,14 @@ POLICIES: Final = (
     ),
     (
         "app.ingestion_jobs",
+        "ingestion_jobs_maint_select",
+        "SELECT",
+        "lease_maint_definer",
+        "VIA_MAINT",
+        None,
+    ),
+    (
+        "app.ingestion_jobs",
         "ingestion_jobs_moverfn_insert",
         "INSERT",
         "lease_ingest_definer",
@@ -693,6 +709,14 @@ POLICIES: Final = (
         "lease_ingest_rw",
         "JOB_SCOPED_PAGE_IMAGES",
         "JOB_SCOPED_PAGE_IMAGES",
+    ),
+    (
+        "app.page_images",
+        "page_images_maint_select",
+        "SELECT",
+        "lease_maint_definer",
+        "VIA_MAINT",
+        None,
     ),
     (
         "app.permissions",

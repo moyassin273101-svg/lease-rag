@@ -1,0 +1,28 @@
+# On top of compose.prod.yaml, for deploy/bin/restore-test.sh only: a database and an API in a
+# project of their own, with NO network at all. The API shares the database container's loopback.
+services:
+  db:
+    networks: !reset null
+    network_mode: none
+    extra_hosts: ["db:127.0.0.1"]
+    restart: "no"
+    mem_limit: 2g
+  api:
+    networks: !reset null
+    network_mode: service:db
+    restart: "no"
+  migrate:
+    networks: !reset null
+    network_mode: service:db
+  store-tool:
+    restart: "no"
+# Compose makes every network of the file. These are used by no container here, have no way out,
+# and must not take the names or the address range of the running application.
+networks:
+  edge: !override { internal: true, ipam: { config: [{ subnet: 10.213.78.0/28 }] } }
+  egress: !override { internal: true, ipam: { config: [{ subnet: 10.213.78.16/28 }] } }
+  app: !override { internal: true, ipam: { config: [{ subnet: 10.213.78.32/28 }] } }
+  ingest-db: !override { internal: true, ipam: { config: [{ subnet: 10.213.78.48/28 }] } }
+  embed: !override { internal: true, ipam: { config: [{ subnet: 10.213.78.64/28 }] } }
+  scan: !override { internal: true, ipam: { config: [{ subnet: 10.213.78.80/28 }] } }
+  llm: !override { internal: true, ipam: { config: [{ subnet: 10.213.78.96/28 }] } }

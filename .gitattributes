@@ -3,3 +3,5 @@
 *.sql text eol=lf
 # Mounted into Linux containers as they are.
 *.conf text eol=lf
+deploy/** text eol=lf
+compose.prod.yaml text eol=lf
