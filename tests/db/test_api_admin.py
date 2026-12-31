@@ -921,7 +921,11 @@ def test_the_status_is_derived_from_the_renewal_and_the_end_date(client: TestCli
     assert statuses(client) == {
         "SYN-0001": (
             "renewed",
-            {"contract_id": str(contract_id("SYN-0002")), "contract_number": "SYN-0002"},
+            {
+                "contract_id": str(contract_id("SYN-0002")),
+                "contract_number": "SYN-0002",
+                "starts_on": None,  # no person confirmed its terms
+            },
         ),
         "SYN-0002": ("active", None),
         "SYN-0003": ("expired", None),
@@ -953,7 +957,11 @@ def test_the_renewing_contract_is_named_only_to_a_caller_who_can_read_it(
     login(client, "admin")
     assert statuses(client)["SYN-0004"] == (
         "renewed",
-        {"contract_id": str(contract_id("SYN-0006")), "contract_number": "SYN-0006"},
+        {
+            "contract_id": str(contract_id("SYN-0006")),
+            "contract_number": "SYN-0006",
+            "starts_on": None,
+        },
     )
 
 

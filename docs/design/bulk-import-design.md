@@ -1,8 +1,10 @@
 # Bulk import, duplicates, expired contracts and chat on current contracts — design for review
 
 Status: **approved by the Architect with corrections, 2026-12-31; the corrections A to E are written
-in (4.3, 4.4, 5.0, 6.4, 3.2). Nothing here is built.** Synthetic data only; real contracts stay out until OPEN-7, and no upload of a real
-contract before the real virus scan has passed (F-140).
+in (4.3, 4.4, 5.0, 6.4, 3.2). Built: part 1 of 8.5 (branch `feat/chat-current-contracts`, migration
+0040; it waits for the lead's yes on OPEN-24). Parts 2 and 3 are not built.** Synthetic data only;
+real contracts stay out until OPEN-7, and no upload of a real contract before the real virus scan has
+passed (F-140).
 
 Builds on [p23-uploads-design.md](p23-uploads-design.md), migration 0037,
 [ADR-0006](../adr/0006-contract-lifecycle-renewals.md),
@@ -383,8 +385,10 @@ unconfirmed and the terms overlap, both can read as `active`, each marked. Confi
 ends it.
 
 **One definition.** `authz.renewal_states()`, a definer function like `renewed_contracts()` of 0037,
-returns for the contracts the caller can read one of `taken_over`, `starts_later`, `start_unknown`
-and `predecessor_running`. It never returns the other contract, its number or a date. So the status is
+returns for the contracts the caller can read two values: what is known of a confirmed renewal
+(`taken_over`, `starts_later`, `start_unknown` or none), and whether the contract it renews still
+runs (`predecessor_running`). Two, because the middle contract of a chain is on both sides. A
+predecessor that carries the archive flag does not count as running. It never returns the other contract, its number or a date. So the status is
 the same whether or not the caller can read the renewing contract, and an unreadable renewal shows
 no date. **It needs no new grant:** it reads `app.contracts` only, which its role already reads [C].
 One SQL expression in the application turns this and the contract's own dates into the status. The
@@ -565,10 +569,35 @@ All: session, trusted `Origin` on writes, unknown fields `422`, one `404`.
 | The existing confirmation routes | as today | One more field, `not_compared_code` (one of the three codes of 4.4, else `422`), accepted only when the other contract of an open flag is not readable (4.4) |
 | `POST /api/admin/contracts/{id}/archive` | `contract:archive` | 4.4: hides a confirmed duplicate; calls the existing function |
 | `GET /api/admin/pending?order=review` | the same | Section 7; the item gains `read_status` (`active`, `expired`, `unknown`) and `duplicate_open` |
-| `GET /api/contracts?view=current`, `upcoming` or `archive` | `contract:read` | 5.1; without `view` as today. `status` gains `not_started` in every answer that has a status |
+| `GET /api/contracts?view=current`, `upcoming` or `archive` | `contract:read` | 5.1; without `view` as today. `status` gains `not_started` in every answer that has a status. More under the table |
 | `GET /api/admin/followups`, `POST /api/admin/contracts/{id}/followup` | `contract:confirm_terms` | 5.2, with a `total` |
 | `PUT /api/admin/contracts/{id}/renewal-clause` | `contract:confirm_terms` | 5.3 |
-| `POST /api/chat`, `POST /api/search` | as today | Each source and result gains `status`; the search request gains `status` |
+| `POST /api/chat`, `POST /api/search` | as today | Each source and result gains `status`; the search request gains `status`. More under the table |
+
+**Added while part 1 was built** (the exact forms; the screens of part 1 need them):
+
+- Every contract (`GET /api/contracts`, `GET /api/contracts/{id}`, `GET /api/admin/contracts`) gains
+  `renewal_confirmed` (boolean): a confirmed renewal exists, also one the caller cannot read.
+  `renewed_by` gains `starts_on` (date or `null`): the confirmed start of the renewal, `null` while
+  no person confirmed its terms. The gap is `status: "expired"` with `renewal_confirmed: true`:
+  "renewal starts on \<date>" with `starts_on`, else "a renewal is confirmed". **`renewed_by` can now
+  be there while `status` is `active` or `expired`**: the renewal is linked and has not started.
+- `view` and `end_unknown=true` are on `GET /api/contracts` and on `GET /api/admin/contracts`. An
+  unknown `view` is `422`. A cursor belongs to its `view` and `end_unknown`: with others it is
+  refused like any foreign cursor. `end_unknown` leaves out a contract that a person confirmed as
+  "end not stated".
+- No new route says whether another view has a contract or whether there is an upcoming one: the
+  screen asks the same route with the other `view` and `limit=1`.
+- `POST /api/search`: `status` is `active`, `expired`, `renewed`, `not_started` or `any`. **The default
+  is `any`**, so a request without it answers as before; the screen sends `active`. A contract whose
+  whole number stands in the query is found whatever the status.
+- `POST /api/chat`: each entry of `citations` gains `status`, also in a reopened conversation (read
+  at reopening). `by_status` and `statuses` gain `not_started`. `list_contracts` may answer with
+  `statuses: ["expired", "renewed", "not_started"]` when no active contract of the named tenant, unit
+  or showroom exists.
+- **The parsers of the screens refuse keys and statuses they do not know**
+  (`frontend/src/api/chat.ts`, `search.ts`, `adminContracts.ts`). They must accept these before or
+  together with the API, or a cited answer and a search show an error.
 
 ### 8.3 Migrations
 

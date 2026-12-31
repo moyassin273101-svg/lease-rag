@@ -220,7 +220,7 @@ def test_dates_come_from_the_extracted_fields_when_the_contract_row_has_none(
         items = body["items"] if isinstance(body, dict) else body
         (item,) = [i for i in items if i["contract_number"] == number]
         assert (item["effective_from"], item["effective_to"]) == ("2031-02-01", "2032-01-31")
-        assert item["status"] == "active"
+        assert item["status"] == "not_started"  # it starts in 2031
         # Extracted and not verified by a person: marked (F-139).
         assert item["unconfirmed"] == ["effective_from", "effective_to"]
     window = {"filters": {"status": "any", "start_from": "2031-01-01", "start_to": "2031-12-31"}}
@@ -249,7 +249,7 @@ def test_search_with_a_city_reads_only_that_city_for_read_all(make_client: Any, 
     assert event == {
         "tool": "search_passages",
         "rows": [],
-        "filters": {"status": "any", "cities": ["الدمام"]},
+        "filters": {"status": "active", "cities": ["الدمام"]},
     }
 
 

@@ -337,6 +337,7 @@ def _message(message: store.MessageRow) -> dict[str, Any]:
                 "contract_number": citation.contract_number,
                 "city_name": citation.city_name,
                 "page": citation.page,
+                "status": citation.status,
             }
             for citation in message.citations
         ]

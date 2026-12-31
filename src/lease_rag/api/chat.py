@@ -17,7 +17,8 @@ retrieved passages are removed, and an answer with none becomes the "no informat
 Events (``text/event-stream``, ``Cache-Control: no-store``):
 
 - ``delta``      ``{"text": "..."}`` — a piece of the answer;
-- ``citations``  ``[{"contract_id", "contract_number", "city_name", "page", "snippet"}]``;
+- ``citations``  ``[{"contract_id", "contract_number", "city_name", "page", "snippet",
+  "status"}]``;
 - ``results``    (agentic path) the rows and summary of a list, count or aggregate tool;
 - ``done``       ``{"request_id": "..."}``, plus ``ungrounded_numbers`` on the agentic path;
 - ``error``      ``{"code", "message", "request_id"}`` — neutral; the stream ends.
@@ -59,11 +60,13 @@ from lease_rag.api.search import query_vector, tuning
 from lease_rag.chat.courtesy import courtesy_answer
 from lease_rag.chat.grounding import (
     NO_INFORMATION,
+    OLD_PASSAGES,
     SYSTEM_PROMPT,
     TOOLS_SYSTEM_PROMPT,
     CitationStream,
     Source,
     neutralize,
+    renewal_note,
     trim_passage,
     user_message,
 )
@@ -78,6 +81,7 @@ from lease_rag.infrastructure.repositories import (
     audit,
     chat_tokens_used,
     hit_chat_requests,
+    number_words,
     release_chat_slot,
     search_chunks,
 )
@@ -195,6 +199,8 @@ def _sources(hits: Sequence[ChunkHit], terms: list[str], words: list[str]) -> li
             city_name=hit.city_name_ar,
             page=hit.page,
             text=trim_passage(hit.text, [*words, *terms]),
+            status=hit.status,
+            renewal=renewal_note(hit.status, hit.renewal_confirmed, hit.renewal_starts_on),
         )
         for index, hit in enumerate(hits, start=1)
     ]
@@ -297,6 +303,7 @@ async def chat(
             embed,
             tuning(settings),
             settings.chat_passages,
+            question=messages[-1].content,
         )
         earlier = messages[:-1][-settings.chat_history_turns :]
         if not settings.chat_history_turns:
@@ -334,7 +341,15 @@ async def chat(
     )
     try:
         hits = await search_chunks(
-            tx, context.principal, terms, settings.chat_passages, tuning(settings), vector
+            tx,
+            context.principal,
+            terms,
+            settings.chat_passages,
+            tuning(settings),
+            vector,
+            statuses=("active",),
+            named=number_words(messages[-1].content, query),
+            old_passages=OLD_PASSAGES,
         )
     finally:
         if not vector.done():
@@ -348,6 +363,7 @@ async def chat(
             "city_name": s.city_name,
             "page": s.page,
             "snippet": snippet(hit.text, terms).text,
+            "status": s.status,
         }
         for s, hit in zip(sources, hits, strict=True)
     }
@@ -452,6 +468,7 @@ def _citation(source: Source, terms: list[str]) -> dict[str, Any]:
         "city_name": source.city_name,
         "page": source.page if source.page else None,
         "snippet": snippet(source.text, terms).text,
+        "status": source.status,
     }
 
 

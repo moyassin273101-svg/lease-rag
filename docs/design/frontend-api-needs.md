@@ -161,9 +161,11 @@ Also new:
   contract_number, city, version, reason, since}], next_cursor}`. `reason` is a code
   (`no_searchable_text`, or the error class of the last attempt; `a1_page_image_too_large`
   is a page whose picture is over the size cap even at the lowest resolution).
-- `GET /api/contracts` and `GET /api/contracts/{id}`: `status` is `active`, `expired` or
-  `renewed` (derived, OPEN-24); `renewed_by` is `{contract_id, contract_number}` or `null`. It is
-  `null` for a renewed contract whose renewing contract the caller cannot read.
+- `GET /api/contracts` and `GET /api/contracts/{id}`: `status` is `active`, `expired`, `renewed` or
+  `not_started` (derived, OPEN-24); `renewal_confirmed` is a boolean; `renewed_by` is
+  `{contract_id, contract_number, starts_on}` or `null`. It is `null` for a contract whose renewing
+  contract the caller cannot read, and it can be there while the contract is still `active` or
+  `expired`. Query parameters `view` and `end_unknown`: [bulk-import-design.md](bulk-import-design.md) section 8.2.
 - `GET /api/contracts/{id}/versions` (`contract:assign_city`): `{items: [{version, received_at,
   page_count, state}]}`, newest first; `state` is `current`, `previous` (label «نسخة سابقة»),
   `pending` or `needs_attention`.
@@ -342,7 +344,9 @@ Query (all optional; an unknown parameter or value is a `422`):
 | `limit` | 1 to 100, default 20 |
 | `cursor` | `next_cursor` of the previous page, unchanged. Valid only with the same `sort` and filters: otherwise `422` |
 | `city_id` | UUID of one city. A city that does not exist or holds nothing the caller reads gives an empty list, not a `404` |
-| `status` | `active`, `expired` or `renewed` |
+| `status` | `active`, `expired`, `renewed` or `not_started` |
+| `view` | `current` (active), `upcoming` (not started) or `archive` (expired and renewed) |
+| `end_unknown` | `true`: only contracts without a known end date, except those confirmed as "end not stated" |
 | `confirmation` | `pending`, `terms_unconfirmed`, `needs_review` or `confirmed` (see the field below) |
 | `q` | 1 to 80 characters after trimming. Matches when the contract number or the showroom name shown contains it; Arabic letter forms, diacritics, tatweel and case are folded on both sides; `%` and `_` are plain characters; a text that folds to nothing matches nothing. Never repeated in a response |
 | `sort` | `contract_number` (default), `effective_to`, `annual_rent`, `created_at`; a leading `-` for descending (`-created_at`). Empty values come last in both directions; ties follow the contract ID |
@@ -357,8 +361,9 @@ counts the contracts that match the filters and that the caller can read, on eve
 | `showroom_name` | text or `null` | As on `GET /api/contracts` |
 | `unconfirmed` | list | As on `GET /api/contracts`: `effective_from`, `effective_to`, `showroom_name` |
 | `city` | `{id, code, name, name_ar}` or `null` | `null` while the contract waits for its city |
-| `status` | `active` / `expired` / `renewed` | Derived, as today |
-| `renewed_by` | `{contract_id, contract_number}` or `null` | As today |
+| `status` | `active` / `expired` / `renewed` / `not_started` | Derived ([bulk-import-design.md](bulk-import-design.md) section 8.2) |
+| `renewal_confirmed` | boolean | A confirmed renewal exists, also one the caller cannot read |
+| `renewed_by` | `{contract_id, contract_number, starts_on}` or `null` | `starts_on`: its confirmed start, or `null` |
 | `effective_from`, `effective_to` | date or `null` | |
 | `start_hijri`, `end_hijri` | `YYYY-MM-DD` text or `null` | Confirmed values only |
 | `annual_rent` | number or `null` | Confirmed value only; `null` until the terms are confirmed |
@@ -381,9 +386,9 @@ confirm or correct the terms (not `pending`, `contract:confirm_terms`); versions
 
 #### `GET /api/contracts` — the reader list
 
-The item keeps exactly today's keys and gets no new one: `id`, `contract_number`,
-`showroom_name`, `city`, `status`, `renewed_by`, `effective_from`, `effective_to`,
-`unconfirmed`, `archived`. No rent, no parties, no `needs_review`. This is the final reader
+The item has these keys: `id`, `contract_number`, `showroom_name`, `city`, `status`,
+`renewal_confirmed` (added with the views, 2026-12-31), `renewed_by`, `effective_from`,
+`effective_to`, `unconfirmed`, `archived`. No rent, no parties, no `needs_review`. This is the final reader
 list. The contract page and the chat keep what they show today, the rent included: leaving the
 rent out of the list is simplification, not secrecy.
 
@@ -825,7 +830,7 @@ escaped by JSON, so a data line never ends an event early). Events, in this orde
 | Event | Data | Notes |
 |---|---|---|
 | `delta` | `{"text": "…"}` | zero or more; whole sentences, each with at least one valid citation `[n]` |
-| `citations` | `[{"contract_id", "contract_number", "city_name", "page", "snippet"}]` | once; only the passages the answer cites, in the order first cited; `[]` with the "no information" sentence |
+| `citations` | `[{"contract_id", "contract_number", "city_name", "page", "snippet", "status"}]` (`status` since 2026-12-31: the four values of the contract list, never `null`) | once; only the passages the answer cites, in the order first cited; `[]` with the "no information" sentence |
 | `done` | `{"request_id": "…"}` | the answer is complete |
 | `error` | `{"code": "timeout" \| "model_unavailable", "message", "request_id"}` | instead of `citations` and `done`; the stream ends; the text so far is incomplete |
 
@@ -854,12 +859,12 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
 
 - `rows[]`: `{"ref", "index", "contract_id", "contract_number", "city_name", "status",
   "start_date", "end_date", "annual_rent"}` — at most 50; only contracts the caller may read.
-  `index` is the `[n]` the answer uses to cite that row; `status` is `active`, `expired` or
-  `renewed`; dates ISO or `null`; `annual_rent` a number or `null`.
+  `index` is the `[n]` the answer uses to cite that row; `status` is `active`, `expired`,
+  `renewed` or `not_started`; dates ISO or `null`; `annual_rent` a number or `null`.
 - `summary`: count → `{"count", "by_status"}`; aggregate →
   `{"op", "value", "contracts_with_rent"}`. The count covers every matching contract, also
   when `rows` holds only the first 50. `by_status` (2026-12-27) is an object with one whole
-  number per status counted (`active`, `expired`, `renewed`; only the statuses of the filter,
+  number per status counted (`active`, `expired`, `renewed`, `not_started`; only the statuses of the filter,
   a zero included). It comes from the same query as `count` and adds up to it; the client
   refuses a result where it does not, and shows the parts only when there are two or more.
 - `citations` entries may have `page: null` (a row of a list, not a page of a passage).
@@ -868,7 +873,9 @@ count, rent aggregate, contract fields). The stream keeps every event above and 
   sentence. `ungrounded_numbers` is an internal count for evaluation and audit: the client
   validates it as an integer and never shows it (F-130).
 - `search_passages` sends a `results` event only when the question's city was passed to the
-  search: `{"tool": "search_passages", "rows": [], "filters": {"status": "any", "cities": [...]}}`.
+  search: `{"tool": "search_passages", "rows": [], "filters": {"status": "active", "cities": [...]}}`
+  (`status`: the one searched, `active` unless the question asks for others; until 2026-12-31
+  always `any`).
   `rows` is always empty (the passages are the citations); `cities` as below, `[]` when no city
   the user may read has that name. The client shows the chips only.
 - Unknown events stay ignored, so the P-21F client keeps working without change.
@@ -881,8 +888,8 @@ the question. Fixed keys only:
 
 | Key | Value |
 |---|---|
-| `status` | `"active"`, `"expired"`, `"renewed"` or `"any"` (present unless `statuses` is) |
-| `statuses` | Only for a count over two statuses (`count_contracts` with `statuses`): the list, in the order `active`, `expired`, `renewed`. Never together with `status`; one status is sent as `status`, all three as `"any"` |
+| `status` | `"active"`, `"expired"`, `"renewed"`, `"not_started"` or `"any"` (present unless `statuses` is) |
+| `statuses` | A count over several statuses (`count_contracts` with `statuses`), or a list that found no active contract of the named tenant, unit or showroom (`list_contracts`): two or three statuses, in the order `active`, `expired`, `renewed`, `not_started`. Never together with `status`; one status is sent as `status`, all four as `"any"` |
 | `cities` | Arabic names of the matched cities, among the cities the user may read only (`[]` when the asked city matched none; absent without a city filter) |
 | `start_from`, `start_to`, `end_from`, `end_to` | ISO dates (`2031-01-01`), Hijri already converted |
 | `rent_min`, `rent_max` | numbers |
@@ -927,7 +934,8 @@ In short:
   `DELETE /api/chat/conversations/{id}`, `DELETE /api/chat/conversations`.
 - A reopened answer may be `"hidden": true` (no content): show
   «هذا الرد يستند إلى عقود لم تعد ضمن صلاحياتك». Beside a shown answer:
-  «القيم كما كانت في تاريخ الرد» with its date. Reopened citations have no snippet.
+  «القيم كما كانت في تاريخ الرد» with its date. Reopened citations have no snippet;
+  their `status` is the one of the day of reopening.
 
 ## 6. Contract page panel (citations)
 
@@ -1029,10 +1037,12 @@ the same city scope and RLS as `/contracts`.
 Request body (JSON; the query is never in the URL):
 
 ```json
-{ "query": "string, 1–500 characters after trimming", "limit": 10 }
+{ "query": "string, 1–500 characters after trimming", "limit": 10, "status": "active" }
 ```
 
-`limit` is optional, an integer from 1 to 20 (default 10). Unknown fields are rejected with `422`.
+`limit` is optional, an integer from 1 to 20 (default 10). `status` (2026-12-31) is optional:
+`active`, `expired`, `renewed`, `not_started` or `any` (the default); the screen sends `active`. A
+contract whose whole number stands in the query is found whatever the status. Unknown fields are rejected with `422`.
 
 Response:
 
@@ -1046,7 +1056,8 @@ Response:
       "page": 3,
       "snippet": "plain text",
       "highlights": [{ "start": 12, "end": 18 }],
-      "newer_version_pending": false
+      "newer_version_pending": false,
+      "status": "active"
     }
   ],
   "request_id": "string"

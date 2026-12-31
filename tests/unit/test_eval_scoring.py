@@ -51,7 +51,7 @@ def test_the_out_of_scope_questions_are_added_after_the_existing_ones() -> None:
     module = evaluation()
     questions = module.questions()
     # Questions 1-31 keep their numbers (resume points of earlier runs).
-    assert len(questions) == 45
+    assert len(questions) == 53
     assert questions[30].answer == module.NO_PAYMENT_SCHEDULE
     added = questions[31:39]
     assert [q.kind for q in added].count("scope") == 7
@@ -113,15 +113,17 @@ def test_the_courtesy_questions_are_added_after_the_existing_ones() -> None:
     questions = module.questions()
     # The numbers are resume points (LEASE_EVAL_FROM): nobody moves, removes or rewords one.
     assert tuple(q.text for q in questions[:39]) == EARLIER_QUESTIONS
-    added = questions[39:]
+    added = questions[39:45]
     assert [q.kind for q in added] == ["scope", "scope", "scope", "scope", "count", "scope"]
-    # One is answered by the list; the others must reach the model.
-    assert courtesy_answer(added[0].text) == added[0].answer
-    assert all(courtesy_answer(q.text) is None for q in added[1:])
+    # Two are answered by the list (question 43 since the change of 2026-12-31); the others
+    # must reach the model.
+    for q in (added[0], added[3]):
+        assert courtesy_answer(q.text) == q.answer
+    assert all(courtesy_answer(q.text) is None for q in (*added[1:3], *added[4:]))
     # What the model may answer is a fixed sentence the citation check lets through: for a
     # courtesy the greeting alone (rule 11).
-    assert [q.answer for q in added[1:4]] == [module.GREETING] * 3
-    for q in added[1:]:
+    assert [q.answer for q in added[1:3]] == [module.GREETING] * 2
+    for q in (*added[1:3], *added[4:]):
         if q.kind == "scope":
             assert q.answer in FIXED_ANSWERS and not q.also
     # The scoring still accepts a second sentence where a question names one.
@@ -154,3 +156,27 @@ def test_the_mixed_question_must_not_answer_the_other_part() -> None:
     assert module._score(mixed, seen("يتحمل المؤجر صيانة المصاعد [1].", ["SYN-0002"]))["correct"]
     answered = "يتحمل المؤجر صيانة المصاعد [1]. عاصمة فرنسا باريس [1]."
     assert not module._score(mixed, seen(answered, ["SYN-0002"]))["correct"]
+
+
+def test_the_questions_on_current_and_earlier_contracts_come_last() -> None:
+    module = evaluation()
+    added = module.questions()[45:]
+    assert len(added) == 8
+    assert {q.setup for q in added} == {"", *module.SETUPS}
+    current, before, _, _, both, foreign, early, gap = added
+    old, new = "SYN-0001", "SYN-0002"
+
+    def correct(q: Any, text: str, cited: list[str]) -> bool:
+        return bool(module._score(q, seen(text, cited))["correct"])
+
+    assert correct(current, "يدفعها المستأجر [1].", [new])
+    assert not correct(current, "يدفعها المستأجر [1].", [new, old])
+    assert correct(before, "كان المؤجر يدفعها، وقد تم تجديد العقد [1].", [old])
+    assert not correct(before, "كان المؤجر يدفعها [1].", [old])  # the status is not said
+    assert correct(both, "المؤجر في عقد تم تجديده [1]، والمستأجر في الساري [2].", [old, new])
+    assert not correct(both, "المستأجر [1]، وتجديد، والمؤجر.", [new])
+    assert correct(foreign, module.NO_INFORMATION, [])
+    assert correct(early, "الإيجار الحالي 100,000 ريال [1].", [old])
+    assert not correct(early, "الإيجار الحالي 125,000 ريال [1].", [new])
+    assert correct(gap, "العقد منتهٍ، ويبدأ تجديده لاحقا [1].", [old])
+    assert not correct(gap, "الإيجار الحالي 100,000 ريال [1].", [old])

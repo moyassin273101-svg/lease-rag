@@ -4142,6 +4142,19 @@
    ]
   },
   {
+   "name": "authz.renewal_states()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.renewed_contracts()",
    "owner": "lease_authz_definer",
    "security_definer": true,

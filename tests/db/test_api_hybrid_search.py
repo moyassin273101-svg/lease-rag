@@ -134,6 +134,7 @@ def test_the_response_contract_is_unchanged(hybrid: TestClient) -> None:
         "contract_number",
         "city_name",
         "page",
+        "status",
         "snippet",
         "highlights",
         "newer_version_pending",

@@ -85,6 +85,7 @@ def test_result_fields_are_an_allow_list(client: TestClient) -> None:
         "contract_number": "SYN-0006",
         "city_name": result["city_name"],
         "page": 1,
+        "status": "active",
         "snippet": text,
         "highlights": [
             {"start": 10, "end": 15},

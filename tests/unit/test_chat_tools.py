@@ -61,15 +61,24 @@ def test_arguments_outside_the_schema_are_refused(raw: dict[str, object]) -> Non
         ListArgs.model_validate(raw)
 
 
-def test_search_takes_an_optional_city_and_nothing_else() -> None:
-    assert SearchArgs.model_validate({"query": "x"}).city is None
+def test_search_takes_an_optional_city_and_status_and_nothing_else() -> None:
+    plain = SearchArgs.model_validate({"query": "x"})
+    assert (plain.city, plain.status) == (None, "active")
+    for status in ("active", "expired", "renewed", "not_started", "any"):
+        assert SearchArgs.model_validate({"query": "x", "status": status}).status == status
     assert SearchArgs.model_validate({"query": "x", "city": " جدة "}).city == "جدة"
-    for bad in ({"city": ""}, {"city": "x" * 61}, {"city_id": "x"}, {"city": ["x"]}):
+    for bad in (
+        {"city": ""},
+        {"city": "x" * 61},
+        {"city_id": "x"},
+        {"city": ["x"]},
+        {"status": "archived"},
+    ):
         with pytest.raises(ValidationError):
             SearchArgs.model_validate({"query": "x", **bad})
     (spec,) = [s["function"] for s in TOOL_SPECS if s["function"]["name"] == "search_passages"]
     assert spec["parameters"]["required"] == ["query"]
-    assert set(spec["parameters"]["properties"]) == {"query", "city"}
+    assert set(spec["parameters"]["properties"]) == {"query", "city", "status"}
 
 
 def test_a_count_takes_a_closed_list_of_statuses() -> None:
@@ -78,7 +87,7 @@ def test_a_count_takes_a_closed_list_of_statuses() -> None:
         "active",
         "expired",
     ]
-    for bad in ([], ["any"], ["deleted"], "active", ["active"] * 4, [1]):
+    for bad in ([], ["any"], ["deleted"], "active", ["active"] * 5, [1]):
         with pytest.raises(ValidationError):
             CountArgs.model_validate({"statuses": bad})
     (spec,) = [s["function"] for s in TOOL_SPECS if s["function"]["name"] == "count_contracts"]
@@ -86,6 +95,7 @@ def test_a_count_takes_a_closed_list_of_statuses() -> None:
         "active",
         "expired",
         "renewed",
+        "not_started",
     ]
     # Only the count takes the list: the other tools keep one status.
     # Each with an input that is valid without the list, so the list alone is refused.

@@ -66,16 +66,25 @@ def search_text(q: str | None) -> str | None:
     return text
 
 
+ContractStatus = Literal["active", "expired", "renewed", "not_started"]
+ContractView = Literal["current", "upcoming", "archive"]
+
+
 class RenewedByOut(BaseModel):
     contract_id: UUID
     contract_number: str
+    # The confirmed start date of that contract; null while no person confirmed its terms.
+    starts_on: datetime.date | None
 
 
 class ContractOut(BaseModel):
     id: UUID
     contract_number: str
-    # Derived (OPEN-24): "active", "expired" or "renewed". Never set by hand.
-    status: Literal["active", "expired", "renewed"]
+    # Derived (OPEN-24), never set by hand. "renewed" only once the renewal has started;
+    # "expired" with renewal_confirmed is a gap: the renewal starts later.
+    status: ContractStatus
+    # A confirmed renewal exists, also one the caller cannot read (renewed_by is null then).
+    renewal_confirmed: bool
     # The contract that renews this one; null also when the caller cannot read that contract.
     renewed_by: RenewedByOut | None
     effective_from: datetime.date | None
@@ -148,7 +157,9 @@ def _contract(row: ContractRow) -> ContractOut:
         else RenewedByOut(
             contract_id=row.renewed_by.contract_id,
             contract_number=row.renewed_by.contract_number,
+            starts_on=row.renewed_by.starts_on,
         ),
+        renewal_confirmed=row.renewal_confirmed,
         effective_from=row.effective_from,
         effective_to=row.effective_to,
         showroom_name=row.showroom_name,
@@ -169,6 +180,8 @@ async def list_visible_contracts(
     ] = None,
     q: SearchText = None,
     scope: Literal["upload_target"] | None = None,
+    view: ContractView | None = None,
+    end_unknown: bool = False,
 ) -> ContractListOut | JSONResponse:
     """One page of the caller's contracts, ordered by contract number. No total is returned.
 
@@ -176,7 +189,10 @@ async def list_visible_contracts(
     ``scope=upload_target`` (P-23, OPEN-31) is the target list of a new version or a renewal:
     it needs ``contract:upload`` as well, and gives only contracts with a confirmed number
     that are not archived, in the caller's own cities unless the caller also holds
-    ``contract:assign_city``. ``contract:read_all`` widens nothing there."""
+    ``contract:assign_city``. ``contract:read_all`` widens nothing there.
+    ``view``: ``current`` (active), ``upcoming`` (not started yet) or ``archive`` (expired and
+    renewed); every contract is in exactly one. ``end_unknown=true``: only contracts without a
+    known end date, except those confirmed as "end not stated"."""
     text = search_text(q)
     if scope is not None and Permission.CONTRACT_UPLOAD not in context.principal.permissions:
         # Returned, not raised: the audit row is committed with the request's transaction.
@@ -190,6 +206,8 @@ async def list_visible_contracts(
         limit + 1,
         query=text,
         upload_target=scope is not None,
+        view=view,
+        end_unknown=end_unknown,
     )
     page = rows[:limit]
     # Only the returned page counts as read (OPEN-16); the look-ahead row is not returned.

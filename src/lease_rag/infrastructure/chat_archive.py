@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal
 from uuid import UUID
 
+from lease_rag.infrastructure.contract_status import fill
 from lease_rag.infrastructure.db import UserTransaction
 
 MAX_CONVERSATIONS: Final = 200
@@ -82,6 +83,8 @@ class CitationRow:
     contract_number: str
     city_name: str
     page: int | None
+    # Read now, not stored: the status can have changed since the answer.
+    status: str
 
 
 @dataclass(frozen=True)
@@ -170,14 +173,14 @@ _MESSAGES: Final = (
     "uc.user_id = $2 AND uc.city_id = sc.city_id) END)))) AS visible) v WHERE "
     "m.conversation_id = $1 AND m.owner_user_id = $2 ORDER BY m.position"
 )
-_CITATIONS: Final = (
+_CITATIONS: Final = fill(
     "SELECT s.position, s.contract_id, c.contract_number, ci.name_ar AS city_name, s.page_number, "
-    "       s.kind, "
+    "       s.kind, {status} AS status, "
     "       EXISTS (SELECT 1 FROM app.user_cities uc "
     "               WHERE uc.user_id = $2 AND uc.city_id = c.city_id) AS own_access "
     "FROM app.chat_message_sources s "
     "JOIN app.contracts c ON c.id = s.contract_id "
-    "JOIN app.cities ci ON ci.id = c.city_id "
+    "JOIN app.cities ci ON ci.id = c.city_id {status_joins}"
     "WHERE s.conversation_id = $1 AND s.owner_user_id = $2 AND s.position = ANY($3::integer[]) "
     "ORDER BY s.position, s.ordinal"
 )
@@ -363,6 +366,7 @@ async def get_conversation(
                         row["contract_number"],
                         row["city_name"],
                         row["page_number"],
+                        row["status"],
                     )
                 )
     complete = [

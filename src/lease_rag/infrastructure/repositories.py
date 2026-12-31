@@ -7,13 +7,15 @@ see is simply not there (so "missing" and "forbidden" cannot differ).
 
 import datetime
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 from uuid import UUID
 
 from lease_rag.domain.permissions import Permission
+from lease_rag.infrastructure import contract_status
 from lease_rag.infrastructure.db import Row, UserTransaction
 from lease_rag.search.fusion import Ranking, fuse
+from lease_rag.search.text import without_article
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,8 @@ class ContractRow:
     # Values that no person verified: extracted dates (F-139), a suggested showroom name (P-22).
     unconfirmed: tuple[str, ...] = ()
     showroom_name: str | None = None
+    # A confirmed renewal exists, also one the caller cannot read (then renewed_by is None).
+    renewal_confirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,8 @@ class RenewalRow:
     contract_number: str
     # False when the caller reads the renewing contract only through contract:read_all.
     own_access: bool
+    # Its confirmed start date; None while no person confirmed its terms.
+    starts_on: datetime.date | None = None
 
 
 async def load_principal(tx: UserTransaction) -> Principal | None:
@@ -237,18 +243,15 @@ async def audit(
 # (c.terms_confirmed_at), only the row's values count: the extracted dates are not read at all,
 # so an end date confirmed as "not stated" stays empty and nothing is marked unconfirmed.
 # Written out in each statement (c is the contract).
-# status is derived, never stored (OPEN-24): renewed when a contract with a confirmed number
-# renews this one (authz.is_renewed answers that also when the caller cannot read the renewing
-# contract), else expired when the end date has passed, else active. The stored column
-# contracts.status is not read. A list asks authz.renewed_contracts() once a statement (0037):
-# the same answer, with the caller's permissions read once and not once a row.
+# status is derived, never stored (OPEN-24): lease_rag.infrastructure.contract_status, with
+# the joins of the dates read (fs, fe), the renewal state (rs) and the renewing contract (r).
 # renewed_by_*: the renewing contract, read here under RLS, so it is NULL for a caller who
-# cannot read it. Written out in both statements (c is the contract).
+# cannot read it; renewal_confirmed is true for that caller too.
 # own_access: whether the caller could read the contract without contract:read_all, i.e. the
 # other branches of the ARCHIVE_AWARE_SELECT policy (0014) over the caller's own rows ($3: user,
 # $4: holds contract:assign_city, $5: holds contract:archive, from the loaded principal). RLS
 # already decided that the row is visible; this column only decides whether the read is audited.
-_LIST_CONTRACTS = (
+_LIST_CONTRACTS = contract_status.fill(
     "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
     # P-22: the showroom name. While the contract has none, the name the current version's
@@ -263,9 +266,10 @@ _LIST_CONTRACTS = (
     "    AND sd.showroom_suggested IS NOT NULL)) AS showroom_unconfirmed, "
     "(c.effective_from IS NULL AND fs.day IS NOT NULL AND NOT fs.verified) AS from_unconfirmed, "
     "(c.effective_to IS NULL AND fe.day IS NOT NULL AND NOT fe.verified) AS to_unconfirmed, "
-    "CASE WHEN c.id IN (SELECT authz.renewed_contracts()) THEN 'renewed' "
-    "     WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
-    "     ELSE 'active' END AS status, "
+    "{status}"
+    " AS status, "
+    "{renewal_confirmed}"
+    " AS renewal_confirmed, r.starts_on AS renewed_by_starts_on, "
     "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
     "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
@@ -275,31 +279,8 @@ _LIST_CONTRACTS = (
     "                          AND $4::boolean))) "
     " OR (c.archived AND $5::boolean)) AS own_access "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
-    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
-    "  FROM app.contract_fields ef "
-    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
-    "    AND ef.extraction_run_id = ed.current_run_id "
-    "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
-    "    AND c.terms_confirmed_at IS NULL "
-    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
-    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
-    "  FROM app.contract_fields ef "
-    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
-    "    AND ef.extraction_run_id = ed.current_run_id "
-    "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
-    "    AND c.terms_confirmed_at IS NULL "
-    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
-    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
-    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
-    "                                    WHERE uc.user_id = $3) "
-    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
-    "                          AND $4::boolean)) AS own_access "
-    "                   FROM app.contracts n "
-    "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
-    "                     AND NOT n.archived "
-    "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
+    "{status_joins}"
+    "{renewal_join}"
     "WHERE ($1::text IS NULL OR c.contract_number > $1) "
     # P-23 (0036). $6, the text looked for: the contract number or the showroom name shown
     # contains it, both sides folded by authz.fold_search; position() takes it as plain text
@@ -316,7 +297,16 @@ _LIST_CONTRACTS = (
     "AND (NOT $7::boolean OR (c.number_confirmed_at IS NOT NULL AND NOT c.archived "
     "     AND ($4::boolean OR c.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
     "                                       WHERE uc.user_id = $3)))) "
-    "ORDER BY c.contract_number LIMIT $2"
+    # $8, the statuses of a view (section 5.1; NULL: every one). $9: only contracts without a
+    # known end date, except those confirmed as "end not stated".
+    "AND ($8::text[] IS NULL OR "
+    "{status}"
+    " = ANY ($8)) AND (NOT $9::boolean OR ("
+    "{end}"
+    " IS NULL AND NOT c.end_not_stated)) "
+    "ORDER BY c.contract_number LIMIT $2",
+    "$3",
+    "$4",
 )
 # newer_version_pending: a version with a higher number than the contract's current one exists
 # (or any version, while none is current) and was not rejected by an administrator (P-23,
@@ -325,7 +315,7 @@ _LIST_CONTRACTS = (
 # four statements that derive it (here, _CHUNK_DETAILS, the admin table, the version list).
 # Same own_access rule ($2: user, $3: assign_city, $4: archive). Pages belong to a document
 # version; the count is the current version's (F-88), zero while no version is current.
-_GET_CONTRACT = (
+_GET_CONTRACT = contract_status.fill(
     "SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "COALESCE(c.effective_to, fe.day) AS effective_to, c.archived, "
     # P-22: the showroom name. While the contract has none, the name the current version's
@@ -340,9 +330,10 @@ _GET_CONTRACT = (
     "    AND sd.showroom_suggested IS NOT NULL)) AS showroom_unconfirmed, "
     "(c.effective_from IS NULL AND fs.day IS NOT NULL AND NOT fs.verified) AS from_unconfirmed, "
     "(c.effective_to IS NULL AND fe.day IS NOT NULL AND NOT fe.verified) AS to_unconfirmed, "
-    "CASE WHEN authz.is_renewed(c.id) THEN 'renewed' "
-    "     WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
-    "     ELSE 'active' END AS status, "
+    "{status}"
+    " AS status, "
+    "{renewal_confirmed}"
+    " AS renewal_confirmed, r.starts_on AS renewed_by_starts_on, "
     "r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
     "r.own_access AS renewed_by_own, "
     "ci.id AS city_id, ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
@@ -361,32 +352,11 @@ _GET_CONTRACT = (
     "                                  WHERE o.contract_id = c.id AND o.is_current), 0)) "
     "  AS newer_version_pending "
     "FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
-    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
-    "  FROM app.contract_fields ef "
-    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
-    "    AND ef.extraction_run_id = ed.current_run_id "
-    "  WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
-    "    AND c.terms_confirmed_at IS NULL "
-    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
-    "LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
-    "  FROM app.contract_fields ef "
-    "  JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
-    "    AND ef.extraction_run_id = ed.current_run_id "
-    "  WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
-    "    AND c.terms_confirmed_at IS NULL "
-    "    AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "  ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
-    "LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
-    "                     (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
-    "                                    WHERE uc.user_id = $2) "
-    "                      OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
-    "                          AND $3::boolean)) AS own_access "
-    "                   FROM app.contracts n "
-    "                   WHERE n.renews_contract_id = c.id AND n.number_confirmed_at IS NOT NULL "
-    "                     AND NOT n.archived "
-    "                   ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
-    "WHERE c.id = $1"
+    "{status_joins}"
+    "{renewal_join}"
+    "WHERE c.id = $1",
+    "$2",
+    "$3",
 )
 # One row per contract read only through contract:read_all: identifiers only, no content.
 _AUDIT_READ_ALL = (
@@ -423,8 +393,12 @@ def _contract(row: Row, page_count: int | None = None, newer: bool = False) -> C
         renewed_by=None
         if row["renewed_by_id"] is None
         else RenewalRow(
-            row["renewed_by_id"], row["renewed_by_number"], bool(row["renewed_by_own"])
+            row["renewed_by_id"],
+            row["renewed_by_number"],
+            bool(row["renewed_by_own"]),
+            row["renewed_by_starts_on"],
         ),
+        renewal_confirmed=bool(row["renewal_confirmed"]),
     )
 
 
@@ -505,11 +479,14 @@ async def list_contracts(
     *,
     query: str | None = None,
     upload_target: bool = False,
+    view: str | None = None,
+    end_unknown: bool = False,
 ) -> list[ContractRow]:
     """Contracts visible to the current user, by contract number, after the given one.
 
     ``query`` narrows them to a contract number or showroom name that contains it;
-    ``upload_target`` to the contracts the caller may add a version or a renewal to.
+    ``upload_target`` to the contracts the caller may add a version or a renewal to; ``view`` to
+    the statuses of that view; ``end_unknown`` to those without a known end date.
 
     Writes no audit row: the caller passes the page it actually returns to ``audit_listed``
     (a look-ahead row used for the cursor is not a read).
@@ -523,6 +500,8 @@ async def list_contracts(
         Permission.CONTRACT_ARCHIVE in principal.permissions,
         query,
         upload_target,
+        None if view is None else list(contract_status.VIEWS[view]),
+        end_unknown,
     )
     return [_contract(row) for row in rows]
 
@@ -559,6 +538,12 @@ class ChunkHit:
     text: str
     own_access: bool
     newer_version_pending: bool
+    status: str
+    renewal_confirmed: bool
+    # The confirmed start of the renewal, for a caller who can read the renewing contract.
+    renewal_starts_on: datetime.date | None
+    # Added by the rule of section 6.3: from an old contract, beside the statuses asked for.
+    from_old: bool = False
 
 
 @dataclass(frozen=True)
@@ -655,6 +640,8 @@ _KEYWORD_CANDIDATES = (
     "  WHERE ch.search_keys && (SELECT keys FROM query) AND NOT ch.archived "
     # Narrows what RLS already allows, never widens it; NULL means every readable city.
     "    AND ($4::uuid[] IS NULL OR ch.city_id = ANY ($4)) "
+    # The same for the contracts of the statuses asked for (_SEARCHED).
+    "    AND ($5::uuid[] IS NULL OR ch.contract_id = ANY ($5)) "
     "    AND ((ch.document_id, ch.extraction_run_id) IN ("
     "           SELECT d.id, d.current_run_id FROM app.contract_documents d "
     "           WHERE d.is_current)) IS TRUE), "
@@ -666,7 +653,9 @@ _KEYWORD_CANDIDATES = (
     "           FROM masks m JOIN weights w ON m.mask & w.bit <> 0 GROUP BY m.mask), "
     "candidates AS (SELECT k.id, s.score FROM marked k JOIN scores s ON s.mask = k.mask "
     "               ORDER BY s.score DESC, k.id LIMIT $3) "
-    "SELECT c.id "
+    # found: the terms that occur in the rows searched (for the rule of section 6.3).
+    "SELECT c.id, (SELECT array_agg(u.term) FROM usable u "
+    "              WHERE EXISTS (SELECT 1 FROM masks m WHERE m.mask & u.bit <> 0)) AS found "
     "FROM candidates c "
     "JOIN app.contract_chunks ch ON ch.id = c.id "
     "JOIN app.contracts co ON co.id = ch.contract_id "
@@ -686,6 +675,7 @@ _VECTOR_CANDIDATES = (
     "FROM app.chunk_embeddings e "
     "WHERE NOT e.archived "
     "  AND ($3::uuid[] IS NULL OR e.city_id = ANY ($3)) "
+    "  AND ($4::uuid[] IS NULL OR e.contract_id = ANY ($4)) "
     "  AND EXISTS (SELECT 1 FROM app.contract_documents d "
     "              WHERE d.id = e.document_id AND d.is_current "
     "                AND d.current_run_id = e.extraction_run_id) "
@@ -703,7 +693,7 @@ _VECTOR_SCAN_SETTINGS = (
 # _LIST_CONTRACTS ($2 user, $3 assign_city); archived rows never reach it.
 # newer_version_pending: a version with a higher number than the current one is registered
 # (queued, failed, without text, or waiting for a decision) and was not rejected.
-_CHUNK_DETAILS = (
+_CHUNK_DETAILS = contract_status.fill(
     "SELECT ch.id, ch.contract_id, c.contract_number, ci.name_ar AS city_name_ar, ch.page_from, "
     "       ch.text, "
     "(c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $2) "
@@ -713,16 +703,46 @@ _CHUNK_DETAILS = (
     "        AND n.rejected_at IS NULL "
     "        AND n.version > COALESCE((SELECT o.version FROM app.contract_documents o "
     "                                  WHERE o.contract_id = ch.contract_id AND o.is_current), 0)) "
-    "  AS newer_version_pending "
+    "  AS newer_version_pending, "
+    "{status} AS status, {renewal_confirmed} AS renewal_confirmed, "
+    "r.id AS renewal_id, r.starts_on AS renewal_starts_on, r.own_access AS renewal_own "
     "FROM app.contract_chunks ch "
     "JOIN app.contracts c ON c.id = ch.contract_id "
     "JOIN app.cities ci ON ci.id = c.city_id "
+    "{status_joins}{renewal_join}"
     "WHERE ch.id = ANY($1::uuid[]) AND NOT ch.archived "
     # Read again: a version promoted between the candidate statements and this one must not
     # bring back a chunk of the version it replaced (review of #25).
     "  AND EXISTS (SELECT 1 FROM app.contract_documents d WHERE d.id = ch.document_id "
-    "              AND d.is_current AND d.current_run_id = ch.extraction_run_id)"
+    "              AND d.is_current AND d.current_run_id = ch.extraction_run_id)",
+    "$2",
+    "$3",
 )
+
+# The contracts a search runs over (section 6.2), once a search, under RLS: those with one of
+# the statuses of $1, and those whose number is one of the words $2, whatever their status. A
+# number is compared whole, both sides folded. ``old``: ended, for the rule of section 6.3.
+_SEARCHED = contract_status.fill(
+    "WITH named AS MATERIALIZED (SELECT DISTINCT authz.fold_search(w) AS number "
+    "                            FROM unnest($2::text[]) AS w), "
+    "s AS (SELECT c.id, c.contract_number, {status} AS status "
+    "      FROM app.contracts c {status_joins} WHERE NOT c.archived) "
+    "SELECT s.id, "
+    "  (s.status = ANY ($1::text[]) "
+    "   OR authz.fold_search(s.contract_number) IN (SELECT number FROM named WHERE number <> '')) "
+    "    AS wanted, "
+    "  s.status IN ('expired', 'renewed') AS old "
+    "FROM s"
+)
+_MAX_NAMED_WORDS: Final = 100
+_WORD_EDGES: Final = ".,،؛;:!?؟()[]{}«»\"'\u201c\u201d\u2018\u2019"
+
+
+def number_words(*texts: str) -> list[str]:
+    """The words of the texts that could be a contract number: every word with a digit, without
+    the punctuation around it."""
+    words = dict.fromkeys(word.strip(_WORD_EDGES) for text in texts for word in text.split())
+    return [w for w in words if any(ch.isdigit() for ch in w)][:_MAX_NAMED_WORDS]
 
 
 async def keyword_candidates(
@@ -731,12 +751,16 @@ async def keyword_candidates(
     depth: int,
     candidates: int,
     city_ids: list[UUID] | None = None,
-) -> list[UUID]:
-    """The best keyword matches the current user may read, best first."""
+    contract_ids: list[UUID] | None = None,
+) -> tuple[list[UUID], frozenset[str]]:
+    """The best keyword matches the current user may read, best first, and the terms that occur
+    in what was searched."""
     if not terms:
-        return []
-    rows = await tx.fetch(_KEYWORD_CANDIDATES, terms, depth, max(depth, candidates), city_ids)
-    return [row["id"] for row in rows]
+        return [], frozenset()
+    rows = await tx.fetch(
+        _KEYWORD_CANDIDATES, terms, depth, max(depth, candidates), city_ids, contract_ids
+    )
+    return [row["id"] for row in rows], frozenset(rows[0]["found"] or ()) if rows else frozenset()
 
 
 async def vector_candidates(
@@ -745,10 +769,11 @@ async def vector_candidates(
     depth: int,
     ef_search: int,
     city_ids: list[UUID] | None = None,
+    contract_ids: list[UUID] | None = None,
 ) -> list[UUID]:
     """The nearest chunks the current user may read, nearest first."""
     await tx.execute(_VECTOR_SCAN_SETTINGS, str(max(ef_search, depth)))
-    rows = await tx.fetch(_VECTOR_CANDIDATES, vector_literal, depth, city_ids)
+    rows = await tx.fetch(_VECTOR_CANDIDATES, vector_literal, depth, city_ids, contract_ids)
     return [row["chunk_id"] for row in rows]
 
 
@@ -775,12 +800,20 @@ async def chunk_hits(
             row["text"],
             row["own_access"],
             row["newer_version_pending"],
+            row["status"],
+            bool(row["renewal_confirmed"]),
+            row["renewal_starts_on"],
         )
         for row in (by_id[chunk_id] for chunk_id in chunk_ids if chunk_id in by_id)
     ]
-    only_read_all = sorted({hit.contract_id for hit in hits if not hit.own_access})
+    # The renewing contract whose start date is shown is read too.
+    only_read_all = {hit.contract_id for hit in hits if not hit.own_access} | {
+        row["renewal_id"]
+        for row in rows
+        if row["renewal_starts_on"] is not None and not row["renewal_own"]
+    }
     if only_read_all:
-        await tx.execute(_AUDIT_READ_ALL, tx.user_id, only_read_all, "search")
+        await tx.execute(_AUDIT_READ_ALL, tx.user_id, sorted(only_read_all), "search")
     return hits
 
 
@@ -792,6 +825,10 @@ async def search_chunks(
     tuning: SearchTuning,
     vector_literal: str | Awaitable[str | None] | None = None,
     city_ids: list[UUID] | None = None,
+    *,
+    statuses: tuple[str, ...] | None = None,
+    named: list[str] | None = None,
+    old_passages: int = 0,
 ) -> list[ChunkHit]:
     """The best-matching chunks the current user may read: keyword candidates alone, or fused
     with vector candidates when a query vector is given (Reciprocal Rank Fusion).
@@ -799,23 +836,55 @@ async def search_chunks(
     ``vector_literal`` may be a pending task (F-118): the query embedding then runs while the
     keyword statement runs, and is awaited only after it.
 
-    ``city_ids`` narrows the search to those cities inside RLS (None: every readable city)."""
-    keyword = await keyword_candidates(
-        tx, terms, max(limit, tuning.depth), tuning.keyword_candidates, city_ids
+    ``city_ids`` narrows the search to those cities inside RLS (None: every readable city), and
+    ``statuses`` to the contracts with one of these derived statuses (None: every one); a
+    contract whose number is among the words ``named`` is searched whatever its status. Both
+    halves use one list of contracts, before their LIMIT.
+
+    ``old_passages`` (section 6.3): when a term occurs in ended contracts and in none of those
+    searched, up to so many passages of ended contracts come after the others, marked
+    ``from_old``."""
+    wanted: list[UUID] | None = None
+    old: list[UUID] = []
+    if statuses is not None:
+        rows = await tx.fetch(_SEARCHED, list(statuses), named or [])
+        wanted = [row["id"] for row in rows if row["wanted"]]
+        old = [row["id"] for row in rows if row["old"] and not row["wanted"]]
+    keyword, found = await keyword_candidates(
+        tx, terms, max(limit, tuning.depth), tuning.keyword_candidates, city_ids, wanted
     )
+    extra: list[UUID] = []
+    # Slots of the statement: at most 16 distinct terms count. A word whose form without the
+    # article was found is not missing.
+    missing = [
+        term
+        for term in list(dict.fromkeys(terms))[:16]
+        if term not in found and without_article(term) not in found
+    ]
+    if old_passages and old and missing:
+        extra, _ = await keyword_candidates(
+            tx, missing, old_passages, tuning.keyword_candidates, city_ids, old
+        )
     if vector_literal is not None and not isinstance(vector_literal, str):
         vector_literal = await vector_literal
     if vector_literal is None:
-        return await chunk_hits(tx, principal, keyword[:limit])
+        return await _with_old(tx, principal, keyword[:limit], extra)
     vector = await vector_candidates(
-        tx, vector_literal, max(limit, tuning.depth), tuning.ef_search, city_ids
+        tx, vector_literal, max(limit, tuning.depth), tuning.ef_search, city_ids, wanted
     )
     chosen = fuse(
         [Ranking(keyword, tuning.keyword_weight), Ranking(vector, tuning.vector_weight)],
         tuning.rrf_k,
         limit,
     )
-    return await chunk_hits(tx, principal, chosen)
+    return await _with_old(tx, principal, chosen, extra)
+
+
+async def _with_old(
+    tx: UserTransaction, principal: Principal, chosen: list[UUID], extra: list[UUID]
+) -> list[ChunkHit]:
+    hits = await chunk_hits(tx, principal, chosen)
+    return hits + [replace(hit, from_old=True) for hit in await chunk_hits(tx, principal, extra)]
 
 
 # ---------------------------------------------------------------- passwords (P-18)
@@ -863,14 +932,17 @@ async def set_password(
 # totals over EVERY matching row.
 # The rent is the confirmed one (c.annual_rent, empty when confirmed as "not stated") once the
 # terms are confirmed (P-21); before that, the rent extracted by the current run.
-_FACTS = (
+_FACTS = contract_status.fill(
     "WITH f AS ("
     " SELECT c.id, c.contract_number, COALESCE(c.effective_from, fs.day) AS effective_from, "
     "  COALESCE(c.effective_to, fe.day) AS effective_to, "
     "  ci.id AS city_id, ci.name_ar AS city_name_ar, "
-    "  CASE WHEN c.id IN (SELECT authz.renewed_contracts()) THEN 'renewed' "
-    "       WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
-    "       ELSE 'active' END AS status, "
+    "  "
+    "{status}"
+    " AS status, "
+    "{renewal_confirmed}"
+    " AS renewal_confirmed, r.id AS renewal_id, r.starts_on AS renewal_starts_on, "
+    "  r.own_access AS renewal_own, "
     "  (c.city_id IN (SELECT uc.city_id FROM app.user_cities uc WHERE uc.user_id = $11) "
     "   OR (c.city_id = '00000000-0000-0000-0000-000000000001'::uuid AND $12::boolean)) "
     "    AS own_access, "
@@ -896,21 +968,7 @@ _FACTS = (
     "    FROM app.contract_documents sd WHERE sd.contract_id = c.id AND sd.is_current)) "
     "    AS showroom_name "
     " FROM app.contracts c JOIN app.cities ci ON ci.id = c.city_id "
-    " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
-    "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
-    "     AND ef.extraction_run_id = ed.current_run_id "
-    "   WHERE ef.contract_id = c.id AND ef.field_name = 'start_date_gregorian' "
-    "     AND c.terms_confirmed_at IS NULL "
-    "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
-    " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day FROM app.contract_fields ef "
-    "   JOIN app.contract_documents ed ON ed.id = ef.document_id AND ed.is_current "
-    "     AND ef.extraction_run_id = ed.current_run_id "
-    "   WHERE ef.contract_id = c.id AND ef.field_name = 'end_date_gregorian' "
-    "     AND c.terms_confirmed_at IS NULL "
-    "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true "
-    " WHERE NOT c.archived"
+    " {status_joins}{renewal_join} WHERE NOT c.archived"
     "), m AS ("
     " SELECT * FROM f "
     # $1: the statuses asked for (a closed list, validated by the caller); NULL is every one.
@@ -945,6 +1003,7 @@ _FACTS = (
     "  count(*) FILTER (WHERE m.status = 'active') OVER () AS total_active, "
     "  count(*) FILTER (WHERE m.status = 'expired') OVER () AS total_expired, "
     "  count(*) FILTER (WHERE m.status = 'renewed') OVER () AS total_renewed, "
+    "  count(*) FILTER (WHERE m.status = 'not_started') OVER () AS total_not_started, "
     "  array_agg(m.id) FILTER (WHERE NOT m.own_access) OVER () AS read_all_ids "
     "FROM m ORDER BY "
     "  CASE WHEN $14 = 'end_date_asc' THEN m.effective_to END ASC NULLS LAST, "
@@ -955,11 +1014,13 @@ _FACTS = (
     "  CASE WHEN $14 = 'rent_desc' THEN m.annual_rent END DESC NULLS LAST, "
     "  CASE WHEN $14 = 'contract_number_desc' THEN m.contract_number END DESC, "
     "  m.contract_number ASC "
-    "LIMIT $13"
+    "LIMIT $13",
+    "$11",
+    "$12",
 )
 FACT_ROWS_CAP: Final = 50
 # The statuses the statement derives, in the order they are shown.
-FACT_STATUSES: Final = ("active", "expired", "renewed")
+FACT_STATUSES: Final = contract_status.STATUSES
 
 
 @dataclass(frozen=True)
@@ -993,6 +1054,8 @@ class FactRow:
     unit_number: str | None
     own_access: bool
     showroom_name: str | None = None
+    renewal_confirmed: bool = False
+    renewal_starts_on: datetime.date | None = None
 
 
 def _fact_arguments(
@@ -1061,12 +1124,21 @@ async def contract_facts(
             row["unit_number"],
             row["own_access"],
             row["showroom_name"],
+            bool(row["renewal_confirmed"]),
+            row["renewal_starts_on"],
         )
         for row in rows
     ]
     only_read_all = sorted({f.contract_id for f in facts if not f.own_access})
     if audit_totals and rows and rows[0]["read_all_ids"]:
         only_read_all = sorted(set(rows[0]["read_all_ids"]))
+    # The renewing contracts whose start date is shown are read too.
+    renewals = {
+        row["renewal_id"]
+        for row in rows
+        if row["renewal_starts_on"] is not None and not row["renewal_own"]
+    }
+    only_read_all = sorted(renewals.union(only_read_all))
     if only_read_all:
         await tx.execute(_AUDIT_READ_ALL, tx.user_id, only_read_all, "chat")
     if not rows:
