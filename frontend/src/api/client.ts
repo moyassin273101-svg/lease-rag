@@ -108,7 +108,7 @@ export function release(response: Response): void {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
   signal?: AbortSignal
   /** Called with the headers of a successful answer and of a 429 (for `Retry-After` on a polled list). */

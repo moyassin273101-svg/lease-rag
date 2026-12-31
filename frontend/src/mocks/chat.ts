@@ -4,7 +4,14 @@
 // All text and citations below are synthetic (CLAUDE.md rule 15): no real contract number and no
 // text from a real contract.
 
-import type { ChatOutcome, ChatPort, ChatStreamHandlers, ChatTurn, Citation } from '../ports/chat'
+import type {
+  ChatOutcome,
+  ChatPort,
+  ChatRequest,
+  ChatStreamHandlers,
+  Citation,
+  ConversationsPort,
+} from '../ports/chat'
 
 const MOCK_ANSWER =
   'بحسب البيانات التجريبية، تنص عقود الإيجار على تجديد تلقائي ما لم يخطر أحد الطرفين الآخر قبل ' +
@@ -28,12 +35,54 @@ const MOCK_CITATIONS: readonly Citation[] = [
   },
 ]
 
+// One fixed sample conversation. The mock keeps nothing the user types, not even in memory.
+const MOCK_CONVERSATION = '00000000-0000-4000-8000-00000000c001'
+const MOCK_DATE = '2026-12-30T09:00:00Z'
+
+const mockConversations: ConversationsPort = {
+  list: () =>
+    Promise.resolve({
+      kind: 'ok',
+      data: {
+        items: [{ id: MOCK_CONVERSATION, title: 'محادثة تجريبية', lastMessageAt: MOCK_DATE }],
+        nextCursor: null,
+        total: 1,
+        maxConversations: 200,
+      },
+    }),
+  open: (id) =>
+    Promise.resolve(
+      id === MOCK_CONVERSATION
+        ? {
+            kind: 'ok',
+            data: {
+              id,
+              full: false,
+              messages: [
+                { role: 'user', text: 'سؤال تجريبي' },
+                {
+                  role: 'assistant',
+                  hidden: false,
+                  text: MOCK_ANSWER,
+                  createdAt: MOCK_DATE,
+                  results: [],
+                  citations: MOCK_CITATIONS.map((citation) => ({ ...citation, snippet: null })),
+                },
+              ],
+            },
+          }
+        : { kind: 'notFound' },
+    ),
+  remove: () => Promise.resolve({ kind: 'ok', data: true }),
+  removeAll: () => Promise.resolve({ kind: 'ok', data: true }),
+}
+
 async function streamMockAnswer(
-  turns: readonly ChatTurn[],
+  request: ChatRequest,
   handlers: ChatStreamHandlers,
   signal: AbortSignal,
 ): Promise<ChatOutcome> {
-  if (turns.at(-1)?.role !== 'user') {
+  if (!request.save && request.turns.at(-1)?.role !== 'user') {
     return { kind: 'invalid' }
   }
   const words = MOCK_ANSWER.split(' ')
@@ -47,7 +96,16 @@ async function streamMockAnswer(
     handlers.onDelta(index + wordsPerChunk < words.length ? `${part} ` : part)
   }
   handlers.onCitations([...MOCK_CITATIONS])
-  return { kind: 'done' }
+  return {
+    kind: 'done',
+    saved: request.save
+      ? { kind: 'saved', conversationId: request.conversationId ?? MOCK_CONVERSATION }
+      : { kind: 'none' },
+  }
 }
 
-export const mockChatPort: ChatPort = { mock: true, streamAnswer: streamMockAnswer }
+export const mockChatPort: ChatPort = {
+  mock: true,
+  streamAnswer: streamMockAnswer,
+  conversations: mockConversations,
+}

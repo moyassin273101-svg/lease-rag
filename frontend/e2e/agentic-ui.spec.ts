@@ -55,6 +55,15 @@ test.describe('P-23F: agentic results on the chat screen', () => {
     const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(axe.violations.map((violation) => violation.id)).toEqual([])
 
+    // P-24: saved with its results. After a reload the table comes from the archive, unchanged.
+    await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/)
+    const rows = await table.locator('tbody tr').allInnerTexts()
+    await page.reload()
+    await expect(page.getByText(ANSWER)).toBeVisible()
+    await expect(page.getByText(/^القيم كما كانت في تاريخ الرد: /)).toBeVisible()
+    await expectChips(page)
+    expect(await table.locator('tbody tr').allInnerTexts()).toEqual(rows)
+
     await table.getByRole('link', { name: 'SYN-0001' }).click()
     await expect(page).toHaveURL(/\/contracts\/[0-9a-f-]{36}$/)
   })

@@ -73,6 +73,15 @@ Shift + Enter makes a new line, and on a touch device (`pointer: coarse`) Enter 
 and the button sends. They answer `POST /api/chat` themselves with a fixed stream, so they need
 no chat model; the sign-in and the rest are the real API. Both scan the screen with axe.
 
+## Saved conversations (P-24)
+
+Scenarios 32 and 33 (`e2e/chat-archive.spec.ts`) run against the real archive, with the `fake`
+chat model: save, reopen after a reload, continue, delete, a foreign conversation (`404`), and an
+answer hidden after user A loses the city of its contract. Scenario 33 takes that city away through
+the admin API and gives it back (also in `finally`), so run it on a disposable stack. The chat limit
+is 10 questions a minute for a user: scenarios 8, 17, 18, 32 and 33 ask 8 as user A. With
+`fake_tools`, `e2e/agentic-ui.spec.ts` also reads a saved table back after a reload.
+
 ## Limits
 
 - One worker, no retries. At most **one** failed login in the whole suite (the login rate limit is
@@ -93,12 +102,14 @@ shows them. CI runs both in the fake_tools step.
 
 ## Stubbed scenarios (no backend)
 
-`e2e/terms-axe.spec.ts`, `e2e/p23-stubbed.spec.ts` and `e2e/p23-decisions-stubbed.spec.ts` answer
-every `/api` request themselves (`page.route`) with the shapes documented in
-`docs/design/frontend-api-needs.md`. They need only the Vite dev server and no user variable:
+`e2e/terms-axe.spec.ts`, `e2e/p23-stubbed.spec.ts`, `e2e/p23-decisions-stubbed.spec.ts` and
+`e2e/chat-archive-stubbed.spec.ts` answer every `/api` request themselves (`page.route`) with the
+shapes documented in `docs/design/frontend-api-needs.md` (saved conversations, P-24: section 9 of
+`docs/design/p24-chat-archive-design.md`). They need only the Vite dev server and no user variable:
 
 ```sh
-npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts e2e/p23-decisions-stubbed.spec.ts
+npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts \
+  e2e/p23-decisions-stubbed.spec.ts e2e/chat-archive-stubbed.spec.ts
 ```
 
 `p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the

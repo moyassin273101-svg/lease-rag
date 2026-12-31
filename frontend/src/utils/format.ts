@@ -55,6 +55,21 @@ export function formatDate(iso: string | null): string {
 }
 
 /**
+ * The calendar day of an ISO timestamp as an Arabic date, in the reader's own time zone: an
+ * answer given after midnight carries the day the reader saw. An unreadable value → `—`.
+ */
+export function formatDay(timestamp: string): string {
+  const at = new Date(timestamp)
+  if (Number.isNaN(at.getTime())) {
+    return '—'
+  }
+  const two = (value: number) => String(value).padStart(2, '0')
+  return formatDate(
+    `${String(at.getFullYear()).padStart(4, '0')}-${two(at.getMonth() + 1)}-${two(at.getDate())}`,
+  )
+}
+
+/**
  * An amount in riyals, with Arabic-Indic digits, the Arabic thousands separator (٬) and at most
  * two decimals (٫), e.g. 48000 → `٤٨٬٠٠٠ ريال`, 1234.5 → `١٬٢٣٤٫٥ ريال`. Null → `—`.
  */

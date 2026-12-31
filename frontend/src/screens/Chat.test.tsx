@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
 import { splitEvents } from '../api/chat'
 import { CHAT_MAX_TOTAL_CHARS, CHAT_MAX_TURN_CHARS, CHAT_MAX_TURNS, trimHistory, type ChatTurn } from '../ports/chat'
-import { json, stubApi, urlOf, type Handler } from '../test/stubApi'
-import { ENTER_HINT, ENTER_WAITS_HINT, RECEIVED } from './ChatScreen'
+import { json, NO_CONVERSATIONS, stubApi, urlOf, type Handler } from '../test/stubApi'
+import { DO_NOT_SAVE, ENTER_HINT, ENTER_WAITS_HINT, FIRST_ANSWER_HINT, PRIVACY_HINT, RECEIVED } from './ChatScreen'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -84,6 +84,7 @@ function routesFor(me: unknown, chat?: Handler) {
   return {
     [LIVE]: json({ status: 'ok' }),
     [ME]: json(me),
+    ...NO_CONVERSATIONS,
     ...(chat === undefined ? {} : { [CHAT]: chat }),
   }
 }
@@ -99,6 +100,12 @@ async function readyInput(): Promise<HTMLElement> {
 async function ask(text: string) {
   fireEvent.change(await readyInput(), { target: { value: text } })
   fireEvent.click(screen.getByRole('button', { name: 'إرسال' }))
+}
+
+/** «لا تحفظ هذه المحادثة»: the chat of before P-24, history included. */
+async function doNotSave() {
+  await readyInput()
+  fireEvent.click(screen.getByRole('checkbox', { name: DO_NOT_SAVE }))
 }
 
 function chatBodies(fetchMock: ReturnType<typeof stubApi>): { messages: ChatTurn[] }[] {
@@ -129,7 +136,9 @@ describe('chat on POST /api/chat', () => {
 
     expect(await screen.findByText('مدة العقد سنتان [1].')).toBeInTheDocument()
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
-    expect(chatBodies(fetchMock)).toEqual([{ messages: [{ role: 'user', content: 'ما مدة العقد؟' }] }])
+    expect(chatBodies(fetchMock)).toEqual([
+      { messages: [{ role: 'user', content: 'ما مدة العقد؟' }], save: true },
+    ])
     for (const [request] of fetchMock.mock.calls) {
       expect(urlOf(request)).not.toContain(encodeURIComponent('ما مدة العقد؟'))
     }
@@ -422,7 +431,7 @@ describe('chat on POST /api/chat', () => {
     expect(await screen.findByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
   })
 
-  it('sends the earlier complete turns as history', async () => {
+  it('not saved: sends the earlier complete turns as history, and no save key', async () => {
     let call = 0
     const fetchMock = stubApi(
       routesFor(READER, (init) => {
@@ -431,6 +440,7 @@ describe('chat on POST /api/chat', () => {
       }),
     )
     render(<App />)
+    await doNotSave()
     await ask('الأول')
     expect(await screen.findByText('جواب 1')).toBeInTheDocument()
     await ask('الثاني')
@@ -445,7 +455,7 @@ describe('chat on POST /api/chat', () => {
     })
   })
 
-  it('disables the input while two answers are in flight', async () => {
+  it('not saved: disables the input while two answers are in flight', async () => {
     const first = openStream()
     const second = openStream()
     let call = 0
@@ -456,6 +466,7 @@ describe('chat on POST /api/chat', () => {
       }),
     )
     render(<App />)
+    await doNotSave()
     await ask('الأول')
     await ask('الثاني')
 
@@ -539,7 +550,9 @@ describe('Enter sends the question', () => {
 
     expect(await screen.findByText('جواب')).toBeInTheDocument()
     // The same checks as the button: the text is trimmed and the field cleared.
-    expect(chatBodies(fetchMock)).toEqual([{ messages: [{ role: 'user', content: 'ما مدة العقد؟' }] }])
+    expect(chatBodies(fetchMock)).toEqual([
+      { messages: [{ role: 'user', content: 'ما مدة العقد؟' }], save: true },
+    ])
     expect(input).toHaveValue('')
     expect(input).toHaveFocus()
   })
@@ -622,6 +635,7 @@ describe('Enter sends the question', () => {
     const first = openStream()
     const fetchMock = stubApi(routesFor(READER, first.handler))
     render(<App />)
+    await doNotSave()
     const input = await typed('الأول')
     press(input)
     await screen.findByText(RECEIVED)
@@ -649,6 +663,23 @@ describe('Enter sends the question', () => {
     })
   })
 
+  it('saved: before the first answer neither Enter nor the button sends a second question', async () => {
+    const first = openStream()
+    const fetchMock = stubApi(routesFor(READER, first.handler))
+    render(<App />)
+    const input = await typed('الأول')
+    press(input)
+    await screen.findByText(RECEIVED)
+
+    expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(FIRST_ANSWER_HINT)
+    fireEvent.change(input, { target: { value: 'الثاني' } })
+    expect(screen.getByRole('button', { name: 'إرسال' })).toBeDisabled()
+    press(input)
+    fireEvent.submit(input)
+    expect(chatBodies(fetchMock)).toHaveLength(1)
+    expect(input).toHaveValue('الثاني')
+  })
+
   async function fillTheLimit() {
     const first = openStream()
     const second = openStream()
@@ -660,6 +691,7 @@ describe('Enter sends the question', () => {
       }),
     )
     render(<App />)
+    await doNotSave()
     await ask('الأول')
     await ask('الثاني')
     const input = screen.getByLabelText('سؤالك')
@@ -710,7 +742,8 @@ describe('Enter sends the question', () => {
     const input = await typed('سؤال')
 
     expect(screen.queryByTestId('chat-enter-hint')).not.toBeInTheDocument()
-    expect(input).toHaveAccessibleDescription('يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.')
+    expect(PRIVACY_HINT).toBe('يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة.')
+    expect(input).toHaveAccessibleDescription(PRIVACY_HINT)
     expect(press(input)).toBe(false)
     expect(chatBodies(fetchMock)).toEqual([])
 
@@ -727,7 +760,7 @@ describe('Enter sends the question', () => {
 
     expect(screen.getByTestId('chat-enter-hint')).toHaveTextContent(ENTER_HINT)
     expect(ENTER_HINT).toBe('Enter للإرسال، وShift + Enter لسطر جديد.')
-    expect(input).toHaveAccessibleDescription(`${ENTER_HINT} يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة. لا تُحفظ المحادثة.`)
+    expect(input).toHaveAccessibleDescription(`${ENTER_HINT} ${PRIVACY_HINT}`)
     expect(screen.getByRole('button', { name: 'إرسال' })).toBeInTheDocument()
   })
 })

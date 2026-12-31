@@ -9,14 +9,16 @@ import {
   type ContractStatus,
   type ChatOutcome,
   type ChatPort,
+  type ChatRequest,
   type ChatResult,
   type ChatStreamHandlers,
-  type ChatTurn,
   type Citation,
   type RentOp,
   type ResultRow,
+  type SavedState,
 } from '../ports/chat'
 import { isRecord, isString } from './client'
+import { conversationsPort } from './conversations'
 import { isContractId } from './contracts'
 import { API_BASE } from './health'
 
@@ -349,21 +351,41 @@ export function parseResults(data: unknown): ChatResult | null {
   return null
 }
 
+/** The `saved` and `conversation_id` of a `done` event (P-24); null when they do not match. */
+function parseSaved(data: Record<string, unknown>): SavedState | null {
+  const saved = data['saved']
+  const id = data['conversation_id']
+  if (saved === true) {
+    return isString(id) && isContractId(id) ? { kind: 'saved', conversationId: id } : null
+  }
+  if (id !== undefined) {
+    return null
+  }
+  return saved === undefined ? { kind: 'none' } : saved === false ? { kind: 'notSaved' } : null
+}
+
 /** `done` and `error` carry a request ID; `error` also a code and a message, never shown. */
-export function parseEnd(event: 'done' | 'error', data: unknown): { requestId?: string } | null {
+export function parseEnd(
+  event: 'done' | 'error',
+  data: unknown,
+): { requestId?: string; saved: SavedState } | null {
   if (!isRecord(data)) {
     return null
   }
   // `done.ungrounded_numbers` (P-19, #41): an internal count, never shown or kept. Its value is
   // not checked: a count of any shape is ignored and never fails the answer.
-  const agentic = event === 'done' && Object.hasOwn(data, 'ungrounded_numbers')
   const keys = event === 'done' ? ['request_id'] : ['code', 'message', 'request_id']
-  const allowed = agentic ? [...keys, 'ungrounded_numbers'] : keys
+  const optional = event === 'done' ? ['ungrounded_numbers', 'saved', 'conversation_id'] : []
+  const allowed = [...keys, ...optional.filter((key) => Object.hasOwn(data, key))]
   if (!hasExactKeys(data, allowed) || !keys.every((key) => isString(data[key]))) {
     return null
   }
+  const saved = parseSaved(data)
+  if (saved === null) {
+    return null
+  }
   const requestId = safeId(data['request_id'])
-  return requestId === undefined ? {} : { requestId }
+  return requestId === undefined ? { saved } : { requestId, saved }
 }
 
 interface RawEvent {
@@ -450,7 +472,10 @@ function handle(raw: RawEvent, handlers: ChatStreamHandlers, cited: { value: boo
     }
     case 'done': {
       const end = parseEnd('done', data)
-      return { kind: 'end', outcome: end === null ? { kind: 'error' } : { kind: 'done' } }
+      return {
+        kind: 'end',
+        outcome: end === null ? { kind: 'error' } : { kind: 'done', saved: end.saved },
+      }
     }
     default: {
       const end = parseEnd('error', data)
@@ -492,6 +517,33 @@ function statusOutcome(
     default:
       return withId('error', requestId)
   }
+}
+
+/** Which of the two limits a 409 names (P-24); null for any other body. The text is not read. */
+async function conversationConflict(response: Response): Promise<ChatOutcome | null> {
+  try {
+    const body: unknown = await response.json()
+    const error = isRecord(body) ? body['error'] : undefined
+    const code = isRecord(error) ? error['code'] : undefined
+    return code === 'conversation_limit'
+      ? { kind: 'conversationLimit' }
+      : code === 'conversation_full'
+        ? { kind: 'conversationFull' }
+        : null
+  } catch {
+    return null
+  }
+}
+
+/** The JSON body. Without saving it has no `save` key: exactly the request of before P-24. */
+function bodyOf(request: ChatRequest): unknown {
+  if (!request.save) {
+    return { messages: request.turns.map((turn) => ({ role: turn.role, content: turn.content })) }
+  }
+  const messages = [{ role: 'user', content: request.question }]
+  return request.conversationId === null
+    ? { messages, save: true }
+    : { messages, save: true, conversation_id: request.conversationId }
 }
 
 async function readStream(
@@ -550,7 +602,7 @@ async function readStream(
 }
 
 async function streamAnswer(
-  turns: readonly ChatTurn[],
+  request: ChatRequest,
   handlers: ChatStreamHandlers,
   signal: AbortSignal,
 ): Promise<ChatOutcome> {
@@ -561,13 +613,21 @@ async function streamAnswer(
       cache: 'no-store',
       credentials: 'same-origin',
       headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: turns.map((turn) => ({ role: turn.role, content: turn.content })) }),
+      body: JSON.stringify(bodyOf(request)),
       signal,
     })
   } catch {
     return signal.aborted ? { kind: 'aborted' } : { kind: 'error' }
   }
   const requestId = safeId(response.headers.get('X-Request-ID'))
+  if (response.status === 409) {
+    const refused = await conversationConflict(response)
+    return refused ?? (signal.aborted ? { kind: 'aborted' } : withId('error', requestId))
+  }
+  if (response.status === 404 && request.save && request.conversationId !== null) {
+    void response.body?.cancel().catch(() => undefined)
+    return { kind: 'conversationGone' }
+  }
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined)
     return statusOutcome(response.status, requestId, response.headers.get('Retry-After'))
@@ -580,4 +640,8 @@ async function streamAnswer(
   return readStream(response, handlers, signal, requestId)
 }
 
-export const realChatPort: ChatPort = { mock: false, streamAnswer }
+export const realChatPort: ChatPort = {
+  mock: false,
+  streamAnswer,
+  conversations: conversationsPort(parseResults),
+}
