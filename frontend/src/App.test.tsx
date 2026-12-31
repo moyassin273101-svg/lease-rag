@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { App } from './App'
-import { calls, empty, json, jsonResponse, stubApi, urlOf, type Routes } from './test/stubApi'
+import { NO_UPCOMING, calls, empty, json, jsonResponse, stubApi, urlOf, type Routes } from './test/stubApi'
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
@@ -17,7 +17,8 @@ const ME = 'GET /api/me'
 const DEV_USERS = 'GET /api/auth/dev-users'
 const DEV_LOGIN = 'POST /api/auth/dev-login'
 const LOGOUT = 'POST /api/auth/logout'
-const CONTRACTS = 'GET /api/contracts?limit=20'
+const CONTRACTS = 'GET /api/contracts?limit=20&view=current'
+const UPCOMING = 'GET /api/contracts?limit=1&view=upcoming'
 
 const RIYADH = { id: 'c-1', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
 const JEDDAH = { id: 'c-2', code: 'JEDDAH', name: 'Jeddah', name_ar: 'جدة' }
@@ -47,6 +48,7 @@ function contract(number: string, city = RIYADH, status = 'active') {
 }
 
 const SIGNED_IN: Routes = {
+  ...NO_UPCOMING,
   [LIVE]: json({ status: 'ok' }),
   [ME]: json(ME_BODY),
   [CONTRACTS]: json({
@@ -387,7 +389,7 @@ describe('signed-in user', () => {
     expect(within(table).getByText('SYN-0001')).toHaveAttribute('dir', 'ltr')
     expect(screen.queryByRole('button', { name: 'عرض المزيد' })).not.toBeInTheDocument()
     // The client asks for "my contracts" and sends no user, role, or city of its own.
-    expect(calls(fetchMock).sort()).toEqual([CONTRACTS, LIVE, ME].sort())
+    expect(calls(fetchMock).sort()).toEqual([CONTRACTS, UPCOMING, LIVE, ME].sort())
   })
 
   it('shows the empty state for a user with no contract', async () => {
@@ -401,7 +403,7 @@ describe('signed-in user', () => {
       [CONTRACTS]: json({ items: [], next_cursor: null }),
     })
     render(<App />)
-    expect(await screen.findByText('لا توجد عقود متاحة لك.')).toBeInTheDocument()
+    expect(await screen.findByText('لا توجد عقود سارية متاحة لك.')).toBeInTheDocument()
     expect(screen.getByText('لا توجد مدن مسندة إليك.')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
@@ -462,7 +464,7 @@ describe('signed-in user', () => {
         items: [contract('SYN-0001')],
         next_cursor: 'U1lOLTAwMDE=',
       }),
-      'GET /api/contracts?limit=20&cursor=U1lOLTAwMDE%3D': json({
+      'GET /api/contracts?limit=20&cursor=U1lOLTAwMDE%3D&view=current': json({
         items: [contract('SYN-0002')],
         next_cursor: null,
       }),
@@ -473,14 +475,14 @@ describe('signed-in user', () => {
     expect(await screen.findByText('SYN-0002')).toBeInTheDocument()
     expect(screen.getByText('SYN-0001')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'عرض المزيد' })).not.toBeInTheDocument()
-    expect(calls(fetchMock).filter((call) => call.includes('/contracts'))).toHaveLength(2)
+    expect(calls(fetchMock).filter((call) => call.includes('/contracts?limit=20'))).toHaveLength(2)
   })
 
   it('shows an error, not an empty list, when the contracts cannot be loaded', async () => {
     stubApi({ ...SIGNED_IN, [CONTRACTS]: empty(500) })
     render(<App />)
     expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر تحميل العقود.')
-    expect(screen.queryByText('لا توجد عقود متاحة لك.')).not.toBeInTheDocument()
+    expect(screen.queryByText('لا توجد عقود سارية متاحة لك.')).not.toBeInTheDocument()
   })
 
   it('rejects a contract list of an unexpected shape', async () => {

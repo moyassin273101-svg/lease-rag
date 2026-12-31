@@ -148,14 +148,13 @@ describe('chat results (P-19 results event)', () => {
 
   it.each([
     ['counts that do not add up to the total', { count: 5, by_status: { active: 3, expired: 1 } }, undefined],
-    ['an unknown status', { count: 5, by_status: { active: 3, deleted: 2 } }, undefined],
     ['a count that is not a whole number', { count: 5, by_status: { active: '5' } }, undefined],
     ['no status at all', { count: 0, by_status: {} }, undefined],
     ['another key', { count: 5, by_status: { active: 5 }, total: 5 }, undefined],
     ['both status and statuses', { count: 1 }, { status: 'any', statuses: ['active', 'expired'] }],
     ['one status as a list', { count: 1 }, { statuses: ['active'] }],
     ['a repeated status', { count: 1 }, { statuses: ['active', 'active'] }],
-    ['an unknown status in the list', { count: 1 }, { statuses: ['active', 'any'] }],
+    ['«any» in the list', { count: 1 }, { statuses: ['active', 'any'] }],
   ])('drops a count with %s', async (_name, summary, filters) => {
     const body = filters === undefined ? {} : { filters }
     answer(
@@ -167,6 +166,26 @@ describe('chat results (P-19 results event)', () => {
     expect(await screen.findByText('نص الإجابة [1].')).toBeInTheDocument()
     expect(screen.getByText('تعذّر عرض جزء من النتائج.')).toBeInTheDocument()
     expect(document.querySelector('.chat-result__value')).toBeNull()
+  })
+
+  it('a status this build does not know is shown as unknown, in the rows, the parts and the filter', async () => {
+    const summary = { count: 5, by_status: { active: 3, suspended: 2 } }
+    const filters = { statuses: ['active', 'suspended'] }
+    const rows = [row(1, { status: 'suspended' }), row(2, { status: 'constructor' })]
+    answer(sse('results', { tool: 'count_contracts', rows, summary, filters }), DONE)
+    await ask()
+    expect(await screen.findByText('ساري: ٣ · حالة غير معروفة: ٢')).toBeInTheDocument()
+    expect(screen.getByText('الحالة: ساري أو حالة غير معروفة')).toBeInTheDocument()
+    expect(within(screen.getByRole('table')).getAllByText('حالة غير معروفة')).toHaveLength(2)
+    expect(screen.queryByText(/suspended/)).not.toBeInTheDocument()
+  })
+
+  it('a contract that has not started shows its start date', async () => {
+    const rows = [row(1, { status: 'not_started', start_date: '2027-03-01' })]
+    answer(sse('results', { tool: 'list_contracts', rows, filters: { status: 'not_started' } }), DONE)
+    await ask()
+    expect(await screen.findByText('يبدأ في ١ مارس ٢٠٢٧')).toBeInTheDocument()
+    expect(screen.getByText('الحالة: لم يبدأ بعد')).toBeInTheDocument()
   })
 
   it('an aggregate shows the value in riyals with its label', async () => {
@@ -200,7 +219,7 @@ describe('chat results (P-19 results event)', () => {
   })
 
   it.each([
-    ['a field of the wrong kind', sse('results', { tool: 'list_contracts', rows: [row(1, { status: 'unknown' })] })],
+    ['a field of the wrong kind', sse('results', { tool: 'list_contracts', rows: [row(1, { status: 7 })] })],
     ['data that is not JSON', 'event: results\ndata: {not json\n\n'],
     ['an impossible date', sse('results', { tool: 'list_contracts', rows: [row(1, { start_date: '2024-02-30' })] })],
   ])('drops a result with %s: neutral note, text answer kept', async (_name, bad) => {
@@ -429,7 +448,7 @@ describe('parseResults', () => {
     ).toEqual({ tool: 'aggregate_rent', rows: [], op: 'sum', value: null, contractsWithRent: 0, filters: null })
   })
 
-  it('accepts the server filters (F-135) and rejects unknown or free-text keys', () => {
+  it('accepts the server filters (F-135) and rejects unknown keys and wrong values', () => {
     const ok = { status: 'any', cities: ['الرياض'], end_from: '2031-01-01', rent_min: 1000 }
     expect(parseResults({ tool: 'list_contracts', rows: [row(1)], filters: ok })).toEqual({
       tool: 'list_contracts',
@@ -438,7 +457,7 @@ describe('parseResults', () => {
     })
     const bad = [
       { status: 'any', tenant: 'شركة' },
-      { status: 'all' },
+      { status: 7 },
       { status: 'any', end_from: '2031-13-01' },
       { status: 'any', cities: [1] },
       { status: 'any', rent_max: -1 },

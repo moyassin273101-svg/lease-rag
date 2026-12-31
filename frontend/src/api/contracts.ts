@@ -9,7 +9,10 @@ export interface RenewedBy {
 export interface Contract {
   id: string
   contractNumber: string
-  /** `active`, `expired` or `renewed` (derived on the server, OPEN-24); unknown codes pass through. */
+  /**
+   * `active`, `not_started`, `expired` or `renewed` (derived on the server, OPEN-24); unknown
+   * codes pass through.
+   */
   status: string
   /** The renewing contract, only when the caller can read it too; otherwise null. */
   renewedBy: RenewedBy | null
@@ -169,7 +172,13 @@ function parsePage(body: unknown): ContractPage | null {
 /** The server's limit for `q`, after trimming (P-23). */
 export const CONTRACTS_Q_MAX = 80
 
+/** The views of the list (docs/design/bulk-import-design.md, 5.1), in the order of the tabs. */
+export const CONTRACT_VIEWS = ['current', 'upcoming', 'archive'] as const
+export type ContractView = (typeof CONTRACT_VIEWS)[number]
+
 export interface ContractsFilter {
+  /** `active`; `not_started`; `expired` and `renewed`. Without it: every contract. */
+  readonly view?: ContractView
   /**
    * P-23: contract number or showroom name contains this text (trimmed, 1 to 80 characters).
    * The one piece of typed text the contract puts in an address (Architect, 2026-12-24); the
@@ -188,10 +197,14 @@ export function fetchContracts(
   cursor: string | null,
   signal?: AbortSignal,
   filter: ContractsFilter = {},
+  limit: number = PAGE_SIZE,
 ): Promise<ApiResult<ContractPage>> {
-  const query = new URLSearchParams({ limit: String(PAGE_SIZE) })
+  const query = new URLSearchParams({ limit: String(limit) })
   if (cursor !== null) {
     query.set('cursor', cursor)
+  }
+  if (filter.view !== undefined) {
+    query.set('view', filter.view)
   }
   if (filter.scope !== undefined) {
     query.set('scope', filter.scope)
@@ -200,6 +213,15 @@ export function fetchContracts(
     query.set('q', filter.q)
   }
   return request(`/contracts?${query.toString()}`, parsePage, signal ? { signal } : {})
+}
+
+/** Whether the server has a contract for this filter that the caller may read: one row is asked for. */
+export async function hasContracts(
+  filter: ContractsFilter,
+  signal: AbortSignal,
+): Promise<ApiResult<boolean>> {
+  const result = await fetchContracts(null, signal, filter, 1)
+  return result.kind === 'ok' ? { kind: 'ok', data: result.data.items.length > 0 } : result
 }
 
 /**

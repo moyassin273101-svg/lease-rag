@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
 import { isContractId } from '../api/contracts'
+import { CONTRACT_STATUSES, STATUS_LABELS } from '../components/contractStatus'
+import { StatusBadge } from '../components/ContractStatusBadge'
 import { MockBadge } from '../components/MockBadge'
 import { NewerVersionNotice } from '../components/NewerVersionNotice'
 import { NotAvailable } from '../components/NotAvailable'
@@ -10,15 +12,18 @@ import {
   SEARCH_DEFAULT_LIMIT,
   SEARCH_MAX_QUERY_LENGTH,
   type SearchResult,
+  type SearchStatus,
 } from '../ports/search'
 import { usePort } from '../ports/usePort'
 import { formatNumber } from '../utils/format'
 import { splitHighlights } from '../utils/highlight'
 
+const STATUS_CHOICES: readonly SearchStatus[] = [...CONTRACT_STATUSES, 'any']
+
 type SearchState =
   | { readonly state: 'idle' }
   | { readonly state: 'searching' }
-  | { readonly state: 'ready'; readonly results: readonly SearchResult[] }
+  | { readonly state: 'ready'; readonly results: readonly SearchResult[]; readonly status: SearchStatus }
   | { readonly state: 'limited' }
   | { readonly state: 'invalid' }
   | { readonly state: 'error'; readonly requestId: string | null }
@@ -35,6 +40,7 @@ interface SearchScreenProps {
 export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
   const inputId = useId()
   const counterId = useId()
+  const statusId = useId()
   const client = usePort(loadSearchClient)
   const inFlight = useRef(false)
   const pending = useRef<AbortController | null>(null)
@@ -45,6 +51,8 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
     [],
   )
   const [query, setQuery] = useState('')
+  // It opens on the current contracts (bulk-import-design.md, 6.2).
+  const [status, setStatus] = useState<SearchStatus>('active')
   const [search, setSearch] = useState<SearchState>({ state: 'idle' })
 
   const trimmed = query.trim()
@@ -62,7 +70,7 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
     setSearch({ state: 'searching' })
     try {
       const outcome = await client.port.search(
-        { query: trimmed.slice(0, SEARCH_MAX_QUERY_LENGTH), limit: SEARCH_DEFAULT_LIMIT },
+        { query: trimmed.slice(0, SEARCH_MAX_QUERY_LENGTH), limit: SEARCH_DEFAULT_LIMIT, status },
         controller.signal,
       )
       // The screen was left while the search ran: nothing to show, and no session change.
@@ -71,7 +79,7 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
       }
       switch (outcome.kind) {
         case 'ok':
-          setSearch({ state: 'ready', results: outcome.data.results })
+          setSearch({ state: 'ready', results: outcome.data.results, status })
           break
         case 'unauthorized':
           onSessionEnded()
@@ -127,6 +135,27 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
           {formatNumber(query.length)} / {formatNumber(SEARCH_MAX_QUERY_LENGTH)} حرفًا. تُرسل العبارة
           في متن الطلب فقط.
         </p>
+        <label className="field" htmlFor={statusId}>
+          <span>حالة العقد</span>
+          <select
+            id={statusId}
+            className="select"
+            value={status}
+            disabled={!ready}
+            onChange={(event) => {
+              const chosen = STATUS_CHOICES.find((choice) => choice === event.target.value)
+              if (chosen !== undefined) {
+                setStatus(chosen)
+              }
+            }}
+          >
+            {STATUS_CHOICES.map((choice) => (
+              <option key={choice} value={choice}>
+                {choice === 'any' ? 'كل الحالات' : STATUS_LABELS[choice]}
+              </option>
+            ))}
+          </select>
+        </label>
         <button
           type="submit"
           className="button button--primary"
@@ -163,6 +192,11 @@ export function SearchScreen({ onSessionEnded }: SearchScreenProps) {
       {search.state === 'ready' && search.results.length === 0 && (
         <p className="muted">لا توجد نتائج.</p>
       )}
+      {search.state === 'ready' && search.results.length === 0 && search.status !== 'any' && (
+        <p className="muted">
+          شمل البحث العقود بحالة «{STATUS_LABELS[search.status]}» فقط. اختر «كل الحالات» للبحث في غيرها.
+        </p>
+      )}
       {search.state === 'ready' && search.results.length > 0 && (
         <ol className="search__results" aria-label="نتائج البحث">
           {search.results.map((result) => (
@@ -190,6 +224,7 @@ function SearchResultItem({ result }: { readonly result: SearchResult }) {
             {result.contractNumber}
           </span>
         )}
+        {result.status !== null && <StatusBadge status={result.status} />}
         <span>{result.cityName}</span>
         <span>صفحة {formatNumber(result.page)}</span>
       </p>

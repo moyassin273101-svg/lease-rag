@@ -58,7 +58,7 @@ export function parseConversations(body: unknown): ConversationsPage | null {
   return { items, nextCursor: cursor, total, maxConversations: max }
 }
 
-/** A stored citation: the contract and the page. It has no snippet. */
+/** A stored citation: the contract, its status now and the page. It has no snippet. */
 function parseStoredCitation(value: unknown): Citation | null {
   if (!isRecord(value)) {
     return null
@@ -77,7 +77,8 @@ function parseStoredCitation(value: unknown): Citation | null {
   ) {
     return null
   }
-  return { contractId: id, contractNumber: number, cityName: city, page, snippet: null }
+  const status = isString(value['status']) ? value['status'] : null
+  return { contractId: id, contractNumber: number, cityName: city, status, page, snippet: null }
 }
 
 function parseMessage(value: unknown, parseResult: ParseResult): StoredMessage | null {

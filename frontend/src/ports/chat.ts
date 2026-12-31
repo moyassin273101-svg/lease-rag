@@ -24,6 +24,11 @@ export interface Citation {
   readonly contractId: string
   readonly contractNumber: string
   readonly cityName: string
+  /**
+   * The status when the answer, or the reopened conversation, was read: it is not stored
+   * (bulk-import-design.md, 6.2). Null when the server sends none; unknown codes pass through.
+   */
+  readonly status: string | null
   /** Null for a contract that a list, count or aggregate tool returned (no page, P-19). */
   readonly page: number | null
   /** Null in a reopened conversation: the passage is not stored with it (P-24). */
@@ -38,7 +43,7 @@ export interface ResultRow {
   readonly contractId: string
   readonly contractNumber: string
   readonly cityName: string
-  readonly status: 'active' | 'expired' | 'renewed'
+  readonly status: ContractStatus
   readonly startDate: string | null
   readonly endDate: string | null
   readonly annualRent: number | null
@@ -49,12 +54,13 @@ export type RentOp = 'min' | 'max' | 'avg' | 'sum'
 /** At most this many rows come in one result; a count covers every matching contract. */
 export const RESULT_MAX_ROWS = 50
 
-/** The filters a tool applied, as the server sent them (F-135); shown read-only, never sent. */
-export type ContractStatus = 'active' | 'expired' | 'renewed'
+/** A status code as sent: a code this build does not know is shown as unknown, not refused. */
+export type ContractStatus = string
 
+/** The filters a tool applied, as the server sent them (F-135); shown read-only, never sent. */
 export interface AppliedFilters {
-  /** One status or every one; absent when a count covered several (`statuses`). */
-  readonly status?: ContractStatus | 'any'
+  /** One status or `any`; absent when a count covered several (`statuses`). */
+  readonly status?: ContractStatus
   /** Two statuses counted together (count_contracts); never with `status`. */
   readonly statuses?: readonly ContractStatus[]
   /** Absent without a city filter; empty when the asked city matched none of the user's. */

@@ -48,9 +48,9 @@ const RESULT_KEYS = [
   'snippet',
   'highlights',
 ]
-// A notice flag, not data: when it is missing or not a boolean the result is still shown, without
-// the notice (F-113).
-const RESULT_OPTIONAL_KEYS = ['newer_version_pending']
+// Notices beside the passage: when one is missing or of another type the result is still shown,
+// without the notice (F-113) or the status.
+const RESULT_OPTIONAL_KEYS = ['newer_version_pending', 'status']
 
 function parseResult(value: unknown): SearchResult | null {
   if (!isRecord(value) || !hasExactKeys(value, RESULT_KEYS, RESULT_OPTIONAL_KEYS)) {
@@ -87,6 +87,7 @@ function parseResult(value: unknown): SearchResult | null {
   return {
     contractId: id,
     contractNumber: number,
+    status: isString(value['status']) ? value['status'] : null,
     cityName: city,
     page,
     snippet,
@@ -122,9 +123,12 @@ export class RealSearchClient implements SearchClient {
   readonly mock = false
 
   async search(body: SearchRequest, signal?: AbortSignal): Promise<SearchOutcome> {
-    const payload: { query: string; limit?: number } = { query: body.query }
+    const payload: { query: string; limit?: number; status?: string } = { query: body.query }
     if (body.limit !== undefined) {
       payload.limit = body.limit
+    }
+    if (body.status !== undefined) {
+      payload.status = body.status
     }
     const options =
       signal === undefined

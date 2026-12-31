@@ -16,6 +16,7 @@ import {
   IS_SAVED,
   NOT_SAVED,
   STARTS_ANOTHER,
+  STATUS_IS_CURRENT,
   VALUES_AS_OF,
   WILL_SAVE,
 } from './ChatScreen'
@@ -545,6 +546,27 @@ describe('the list of saved conversations', () => {
 })
 
 describe('reopening a conversation', () => {
+  it('shows the status of each source as it is now, and says so', async () => {
+    const [question, old] = DETAIL.messages
+    const source = { contract_id: CONTRACT, contract_number: 'SYN-2001', city_name: 'الرياض' }
+    const citations = [
+      { ...source, page: 3, status: 'expired' },
+      { ...source, page: null, status: 'suspended' },
+    ]
+    window.history.replaceState(null, '', `/chat/${A}`)
+    stubApi({
+      'GET /api/health/live': json({ status: 'ok' }),
+      'GET /api/me': json(READER),
+      [LIST]: json(list([row(A, 'سؤال قديم')])),
+      [`GET ${at(A)}`]: json({ ...DETAIL, message_count: 2, messages: [question, { ...old, citations }] }),
+    })
+    render(<App />)
+    const chip = await screen.findByRole('button', { name: 'عرض العقد SYN-2001، منتهي، صفحة ٣' })
+    expect(within(chip).getByText('منتهي')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'فتح العقد SYN-2001، حالة غير معروفة' })).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(STATUS_IS_CURRENT))).toBeInTheDocument()
+  })
+
   it('shows the date of the values, citations without a snippet, and only a sentence for a hidden answer', async () => {
     const fetchMock = start({
       [LIST]: json(list([row(A, 'سؤال قديم')])),

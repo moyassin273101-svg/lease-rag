@@ -102,15 +102,22 @@ shows them. CI runs both in the fake_tools step.
 
 ## Stubbed scenarios (no backend)
 
-`e2e/terms-axe.spec.ts`, `e2e/p23-stubbed.spec.ts`, `e2e/p23-decisions-stubbed.spec.ts` and
-`e2e/chat-archive-stubbed.spec.ts` answer every `/api` request themselves (`page.route`) with the
+`e2e/terms-axe.spec.ts`, `e2e/p23-stubbed.spec.ts`, `e2e/p23-decisions-stubbed.spec.ts`,
+`e2e/chat-archive-stubbed.spec.ts` and `e2e/current-contracts-stubbed.spec.ts` answer every `/api` request themselves (`page.route`) with the
 shapes documented in `docs/design/frontend-api-needs.md` (saved conversations, P-24: section 9 of
 `docs/design/p24-chat-archive-design.md`). They need only the Vite dev server and no user variable:
 
 ```sh
 npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts \
-  e2e/p23-decisions-stubbed.spec.ts e2e/chat-archive-stubbed.spec.ts
+  e2e/p23-decisions-stubbed.spec.ts e2e/chat-archive-stubbed.spec.ts \
+  e2e/current-contracts-stubbed.spec.ts
 ```
+
+`current-contracts-stubbed.spec.ts` covers the views of the contracts (current, upcoming, archive)
+on both lists, the status on search results and chat sources, and the search's status filter
+(docs/design/bulk-import-design.md, 5.0, 5.1 and 6.2). Until the backend of that design is merged,
+the real API refuses `view` and the search's `status`, so scenarios on the real lists and the
+search fail against `main`.
 
 `p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the
 upload grant, the search on the reader list): axe and keyboard-only use. It proves nothing about

@@ -54,7 +54,7 @@ describe('search screen', () => {
 
     expect(await screen.findByRole('list', { name: 'نتائج البحث' })).toBeInTheDocument()
     expect(spy).toHaveBeenCalledTimes(1)
-    expect(spy.mock.calls[0]?.[0]).toEqual({ query: 'تجديد العقد', limit: 10 })
+    expect(spy.mock.calls[0]?.[0]).toEqual({ query: 'تجديد العقد', limit: 10, status: 'active' })
     expect(window.location.href).toBe(before.href)
     expect(window.history.state).toEqual(before.state)
     expect(document.title).toBe('Lease-RAG')
@@ -116,6 +116,7 @@ describe('search screen', () => {
           {
             contractId: '00000000-0000-4000-8000-000000000201',
             contractNumber: 'SYN-4001',
+            status: 'active',
             cityName: 'جدة',
             page: 7,
             snippet: 'قبل <script>alert(1)</script> بعد',
@@ -188,5 +189,56 @@ describe('search screen', () => {
     expect(input).toBeEnabled()
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
     expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+describe('search screen: the status (bulk-import-design.md, 6.2)', () => {
+  const found = (status: string | null) => ({
+    contractId: '00000000-0000-4000-8000-000000000201',
+    contractNumber: 'SYN-4001',
+    status,
+    cityName: 'جدة',
+    page: 7,
+    snippet: 'نص',
+    highlights: [],
+    newerVersionPending: false,
+  })
+  const go = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'بحث' }))
+  }
+
+  it('opens on the current contracts and sends the chosen status', async () => {
+    stubApi(routesFor(READER))
+    const spy = vi
+      .spyOn(MockSearchClient.prototype, 'search')
+      .mockResolvedValue({ kind: 'ok', data: { results: [], requestId: null } })
+    fireEvent.change(await openSearch(), { target: { value: 'صيانة' } })
+    const filter = screen.getByLabelText('حالة العقد')
+    expect(filter).toHaveValue('active')
+    go()
+    expect(await screen.findByText(/شمل البحث العقود بحالة «ساري» فقط/)).toBeInTheDocument()
+    fireEvent.change(filter, { target: { value: 'any' } })
+    go()
+    await vi.waitFor(() => {
+      expect(spy.mock.calls.map(([body]) => body.status)).toEqual(['active', 'any'])
+    })
+    expect(await screen.findByText('لا توجد نتائج.')).toBeInTheDocument()
+    expect(screen.queryByText(/شمل البحث/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['expired', 'منتهي'],
+    ['not_started', 'لم يبدأ بعد'],
+    ['suspended', 'حالة غير معروفة'],
+  ])('shows the status %s on the result', async (status, label) => {
+    stubApi(routesFor(READER))
+    vi.spyOn(MockSearchClient.prototype, 'search').mockResolvedValue({
+      kind: 'ok',
+      data: { results: [found(status)], requestId: null },
+    })
+    fireEvent.change(await openSearch(), { target: { value: 'صيانة' } })
+    go()
+    const list = await screen.findByRole('list', { name: 'نتائج البحث' })
+    expect(within(list).getByText(label, { selector: '.badge' })).toBeInTheDocument()
   })
 })

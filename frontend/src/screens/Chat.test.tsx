@@ -797,7 +797,7 @@ describe('chat mock', () => {
     await ask('سؤال')
 
     expect(await screen.findByRole('note')).toHaveTextContent('mock')
-    expect(await screen.findByRole('button', { name: 'عرض العقد SYN-1001، صفحة ٤' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'عرض العقد SYN-1001، ساري، صفحة ٤' })).toBeInTheDocument()
     expect(chatBodies(fetchMock)).toHaveLength(0)
   })
 })

@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
-import { CONTRACTS_Q_MAX, fetchContracts, type Contract } from '../api/contracts'
+import { CONTRACTS_Q_MAX, fetchContracts, hasContracts, type Contract, type ContractView } from '../api/contracts'
 import { formatNumber } from '../utils/format'
-import { STATUS_LABELS } from './contractStatus'
+import { ContractStatus } from './ContractStatusBadge'
+import { FoundElsewhere, panelId, tabId, useHasUpcoming, ViewTabs, type ViewProbe } from './ContractViews'
 import { ContractDate, ShowroomName } from './UnconfirmedDate'
 
 type LoadState = 'loading' | 'ready' | 'error' | 'limited' | 'invalid'
@@ -23,29 +24,65 @@ function Period({ contract }: { readonly contract: Contract }) {
   )
 }
 
+const NOTHING: Readonly<Record<ContractView, string>> = {
+  current: 'لا توجد عقود سارية متاحة لك.',
+  upcoming: 'لا توجد عقود قادمة متاحة لك.',
+  archive: 'لا توجد عقود في الأرشيف متاحة لك.',
+}
+
+/** One listing: the open view and the applied search (trimmed text, or null for the whole view). */
+interface Listing {
+  readonly view: ContractView
+  readonly q: string | null
+}
+
+function filterOf({ view, q }: Listing) {
+  return q === null ? { view } : { view, q }
+}
+
 /**
  * The contracts the server returns for this user. The list is whatever the server sends: this
  * component filters nothing and shows no total (rbac-authorization.md, section 7). The search
- * (P-23) is the server's too: `q` is sent, and the rows that come back are shown.
+ * (P-23) and the views (current, upcoming, archive) are the server's too: `q` and `view` are sent,
+ * and the rows that come back are shown. It opens on the current contracts.
  */
 export function ContractsList({ onSessionEnded }: ContractsListProps) {
   const [contracts, setContracts] = useState<Contract[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [state, setState] = useState<LoadState>('loading')
   const searchId = useId()
+  const viewsId = useId()
   const [text, setText] = useState('')
-  // The applied search: trimmed text, or null for the whole list.
-  const [applied, setApplied] = useState<{ readonly q: string | null }>({ q: null })
-  const filter = applied.q === null ? {} : { q: applied.q }
+  const [applied, setApplied] = useState<Listing>({ view: 'current', q: null })
+
+  const probeView = useCallback<ViewProbe>((view, signal) => hasContracts({ view }, signal), [])
+  const hasUpcoming = useHasUpcoming(probeView, applied, onSessionEnded)
+
+  // A new object every time: the same listing asked for again is read again.
+  function show(view: ContractView, q: string | null) {
+    setContracts([])
+    setNextCursor(null)
+    setState('loading')
+    setApplied({ view, q })
+  }
 
   function search(event: SyntheticEvent) {
     event.preventDefault()
     const q = text.trim().slice(0, CONTRACTS_Q_MAX)
-    setContracts([])
-    setNextCursor(null)
-    setState('loading')
-    // A new object every time: the same text searched again reads the list again.
-    setApplied({ q: q === '' ? null : q })
+    show(applied.view, q === '' ? null : q)
+  }
+
+  /** Another view, with the search that is applied; text typed and not searched is not sent. */
+  function openView(view: ContractView) {
+    show(view, applied.q)
+  }
+
+  function openFound(view: ContractView) {
+    openView(view)
+    // The button that was pressed goes away with the message.
+    requestAnimationFrame(() => {
+      document.getElementById(tabId(viewsId, view))?.focus()
+    })
   }
 
   // Raised by every new listing and when the list is removed: the answer of an older listing,
@@ -56,7 +93,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
     const controller = new AbortController()
     let active = true
     round.current += 1
-    void fetchContracts(null, controller.signal, applied.q === null ? {} : { q: applied.q }).then((result) => {
+    void fetchContracts(null, controller.signal, filterOf(applied)).then((result) => {
       if (!active) {
         return
       }
@@ -83,7 +120,7 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
     }
     const mine = round.current
     setState('loading')
-    const result = await fetchContracts(nextCursor, undefined, filter)
+    const result = await fetchContracts(nextCursor, undefined, filterOf(applied))
     if (mine !== round.current) {
       return
     }
@@ -129,57 +166,74 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
           بحث في القائمة
         </button>
       </form>
-      {state === 'ready' && contracts.length === 0 && (
-        <p className="muted">{applied.q === null ? 'لا توجد عقود متاحة لك.' : 'لا توجد عقود مطابقة.'}</p>
-      )}
-      {contracts.length > 0 && (
-        <table className="table">
-          <thead>
-            <tr>
-              <th scope="col">رقم العقد</th>
-              <th scope="col">المدينة</th>
-              <th scope="col">المعرض</th>
-              <th scope="col">الحالة</th>
-              <th scope="col">المدة</th>
-            </tr>
-          </thead>
-          <tbody>
-            {contracts.map((contract) => (
-              <tr key={contract.id}>
-                <td dir="ltr" className="table__code">
-                  <Link to={`/contracts/${contract.id}`} dir="ltr">{contract.contractNumber}</Link>
-                </td>
-                <td>{contract.city.nameAr}</td>
-                <td><ShowroomName contract={contract} /></td>
-                <td>{STATUS_LABELS[contract.status] ?? contract.status}</td>
-                <td className="table__code"><Period contract={contract} /></td>
+      <ViewTabs
+        id={viewsId}
+        label="عرض العقود"
+        view={applied.view}
+        hasUpcoming={hasUpcoming}
+        onSelect={openView}
+      />
+      <div role="tabpanel" id={panelId(viewsId)} aria-labelledby={tabId(viewsId, applied.view)} className="view-panel">
+        {state === 'ready' && contracts.length === 0 && (
+          <p className="muted">{applied.q === null ? NOTHING[applied.view] : 'لا توجد عقود مطابقة.'}</p>
+        )}
+        {state === 'ready' && contracts.length === 0 && applied.q !== null && (
+          <FoundElsewhere
+            view={applied.view}
+            probe={(view, signal) => hasContracts(filterOf({ view, q: applied.q }), signal)}
+            onOpen={openFound}
+            onSessionEnded={onSessionEnded}
+          />
+        )}
+        {contracts.length > 0 && (
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">رقم العقد</th>
+                <th scope="col">المدينة</th>
+                <th scope="col">المعرض</th>
+                <th scope="col">الحالة</th>
+                <th scope="col">المدة</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
+            </thead>
+            <tbody>
+              {contracts.map((contract) => (
+                <tr key={contract.id}>
+                  <td dir="ltr" className="table__code">
+                    <Link to={`/contracts/${contract.id}`} dir="ltr">{contract.contractNumber}</Link>
+                  </td>
+                  <td>{contract.city.nameAr}</td>
+                  <td><ShowroomName contract={contract} /></td>
+                  <td><ContractStatus contract={contract} /></td>
+                  <td className="table__code"><Period contract={contract} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
 
-      {state === 'error' && (
-        <p className="problem" role="alert">
-          تعذّر تحميل العقود.
-        </p>
-      )}
-      {state === 'limited' && (
-        <p className="problem" role="alert">
-          طلبات كثيرة. حاول مرة أخرى بعد قليل.
-        </p>
-      )}
-      {state === 'invalid' && (
-        <p className="problem" role="alert">
-          عبارة البحث غير صالحة.
-        </p>
-      )}
-      {state === 'ready' && nextCursor !== null && (
-        <button type="button" className="button" onClick={() => void loadMore()}>
-          عرض المزيد
-        </button>
-      )}
+        {state === 'error' && (
+          <p className="problem" role="alert">
+            تعذّر تحميل العقود.
+          </p>
+        )}
+        {state === 'limited' && (
+          <p className="problem" role="alert">
+            طلبات كثيرة. حاول مرة أخرى بعد قليل.
+          </p>
+        )}
+        {state === 'invalid' && (
+          <p className="problem" role="alert">
+            عبارة البحث غير صالحة.
+          </p>
+        )}
+        {state === 'ready' && nextCursor !== null && (
+          <button type="button" className="button" onClick={() => void loadMore()}>
+            عرض المزيد
+          </button>
+        )}
+      </div>
     </section>
   )
 }

@@ -124,6 +124,7 @@ describe('parseSearchResponse', () => {
         {
           contractId: ID,
           contractNumber: 'SYN-5001',
+          status: null,
           cityName: 'الرياض',
           page: 3,
           snippet: '😀 تجديد العقد',
@@ -132,6 +133,16 @@ describe('parseSearchResponse', () => {
         },
       ],
     })
+  })
+
+  it.each([
+    ['a known code', { status: 'expired' }, 'expired'],
+    ['a code this build does not know', { status: 'suspended' }, 'suspended'],
+    ['missing', {}, null],
+    ['not text', { status: 3 }, null],
+  ])('keeps the result when its status is %s', (_name, change, expected) => {
+    const body = { ...OK, results: [result(change)] }
+    expect(parseSearchResponse(body)?.results[0]?.status).toBe(expected)
   })
 
   it.each([

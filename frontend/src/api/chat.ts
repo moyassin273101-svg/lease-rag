@@ -89,7 +89,12 @@ function isDateOrNull(value: unknown): value is string | null {
 const CITATION_KEYS = ['contract_id', 'contract_number', 'city_name', 'page', 'snippet']
 
 function parseCitation(value: unknown): Citation | null {
-  if (!isRecord(value) || !hasExactKeys(value, CITATION_KEYS)) {
+  if (!isRecord(value)) {
+    return null
+  }
+  // The status stands beside the source; a citation without one is still a citation.
+  const keys = Object.hasOwn(value, 'status') ? [...CITATION_KEYS, 'status'] : CITATION_KEYS
+  if (!hasExactKeys(value, keys)) {
     return null
   }
   const id = value['contract_id']
@@ -108,7 +113,8 @@ function parseCitation(value: unknown): Citation | null {
   ) {
     return null
   }
-  return { contractId: id, contractNumber: number, cityName: city, page, snippet }
+  const status = isString(value['status']) ? value['status'] : null
+  return { contractId: id, contractNumber: number, cityName: city, status, page, snippet }
 }
 
 export function parseCitations(data: unknown): Citation[] | null {
@@ -137,7 +143,6 @@ const ROW_KEYS = [
   'end_date',
   'annual_rent',
 ]
-const STATUSES: readonly string[] = ['active', 'expired', 'renewed']
 const OPS: readonly string[] = ['min', 'max', 'avg', 'sum']
 const SAFE_REF = /^c[1-9][0-9]{0,3}$/
 
@@ -164,7 +169,6 @@ function parseRow(value: unknown): ResultRow | null {
     number === '' ||
     !isString(city) ||
     !isString(status) ||
-    !STATUSES.includes(status) ||
     !isDateOrNull(start) ||
     !isDateOrNull(end) ||
     !(rent === null || isAmount(rent))
@@ -177,41 +181,32 @@ function parseRow(value: unknown): ResultRow | null {
     contractId: id,
     contractNumber: number,
     cityName: city,
-    status: status as ResultRow['status'],
+    status,
     startDate: start,
     endDate: end,
     annualRent: rent,
   }
 }
 
-/** The count per status: known statuses only, whole counts that add up to the total. */
+/** The count per status, unknown codes included: whole counts that add up to the total. */
 function parseByStatus(value: unknown, total: number): [ContractStatus, number][] | null {
   if (!isRecord(value)) {
     return null
   }
-  const keys = Object.keys(value)
-  if (keys.length === 0 || !keys.every((key) => STATUSES.includes(key))) {
-    return null
-  }
   const out: [ContractStatus, number][] = []
   let sum = 0
-  for (const status of STATUSES) {
-    const count = value[status]
-    if (count === undefined) {
-      continue
-    }
+  for (const [status, count] of Object.entries(value)) {
     if (!isCount(count)) {
       return null
     }
     sum += count
-    out.push([status as ContractStatus, count])
+    out.push([status, count])
   }
-  return sum === total ? out : null
+  return out.length > 0 && sum === total ? out : null
 }
 
 const FILTER_DATES = ['start_from', 'start_to', 'end_from', 'end_to'] as const
 const FILTER_RENTS = ['rent_min', 'rent_max'] as const
-const FILTER_STATUSES = ['active', 'expired', 'renewed', 'any']
 
 /** The applied filters of a `results` event (F-135): fixed keys only, checked; else null. */
 function parseFilters(value: unknown): AppliedFilters | null {
@@ -222,7 +217,7 @@ function parseFilters(value: unknown): AppliedFilters | null {
   if (Array.isArray(value['statuses'])) {
     out.statuses = value['statuses'] as ContractStatus[]
   } else {
-    out.status = value['status'] as NonNullable<AppliedFilters['status']>
+    out.status = value['status'] as ContractStatus
   }
   if (Array.isArray(value['cities'])) {
     out.cities = value['cities'].filter(isString)
@@ -253,7 +248,7 @@ function isFilters(value: Record<string, unknown>): boolean {
   const status = value['status']
   const statuses = value['statuses']
   if (statuses === undefined) {
-    if (!isString(status) || !FILTER_STATUSES.includes(status)) {
+    if (!isString(status)) {
       return false
     }
   } else if (
@@ -261,7 +256,7 @@ function isFilters(value: Record<string, unknown>): boolean {
     !Array.isArray(statuses) ||
     statuses.length < 2 ||
     new Set(statuses).size !== statuses.length ||
-    !statuses.every((item) => isString(item) && STATUSES.includes(item))
+    !statuses.every((item) => isString(item) && item !== 'any')
   ) {
     return false
   }

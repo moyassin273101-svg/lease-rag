@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { Link } from 'react-router'
 
 import {
@@ -6,19 +6,28 @@ import {
   DEFAULT_QUERY,
   Q_MAX,
   SORT_KEYS,
-  STATUSES,
   fetchAdminContracts,
+  hasAdminContracts,
   type AdminContract,
   type AdminContractsQuery,
   type Confirmation,
   type Confirmer,
-  type ContractStatusCode,
   type SortKey,
 } from '../api/adminContracts'
 import { fetchActiveCities } from '../api/cities'
+import type { ContractView } from '../api/contracts'
 import type { City, Me } from '../api/session'
 import { hasAnyPermission, PERMISSION } from '../auth/permissions'
-import { STATUS_BADGES, STATUS_LABELS } from '../components/contractStatus'
+import { CONTRACT_STATUSES, HIDDEN_CONTRACT, STATUS_LABELS, type KnownStatus } from '../components/contractStatus'
+import { ContractStatus } from '../components/ContractStatusBadge'
+import {
+  FoundElsewhere,
+  panelId,
+  tabId,
+  useHasUpcoming,
+  ViewTabs,
+  type ViewProbe,
+} from '../components/ContractViews'
 import { ContractDate, ShowroomName } from '../components/UnconfirmedDate'
 import { formatDate, formatNumber, formatRiyal } from '../utils/format'
 
@@ -109,7 +118,7 @@ function ContractRow({ contract, canConfirmFirst, canConfirmTerms }: RowProps) {
         {contract.archived && (
           <>
             {' '}
-            <span className="badge">{STATUS_LABELS['archived']}</span>
+            <span className="badge">{HIDDEN_CONTRACT}</span>
           </>
         )}
       </td>
@@ -118,15 +127,7 @@ function ContractRow({ contract, canConfirmFirst, canConfirmTerms }: RowProps) {
       </td>
       <td>{contract.city === null ? <span className="muted">بانتظار المدينة</span> : contract.city.nameAr}</td>
       <td>
-        <span className={STATUS_BADGES[contract.status] ?? 'badge'}>{STATUS_LABELS[contract.status]}</span>
-        {contract.renewedBy !== null && (
-          <>
-            {' '}
-            <Link to={`/contracts/${contract.renewedBy.contractId}`}>
-              <bdi dir="ltr">{contract.renewedBy.contractNumber}</bdi>
-            </Link>
-          </>
-        )}
+        <ContractStatus contract={contract} />
       </td>
       <td>
         <span className={CONFIRMATION_BADGES[contract.confirmation]}>
@@ -216,12 +217,23 @@ const EMPTY_DRAFT: Draft = {
   descending: false,
 }
 
-function queryOf(draft: Draft): AdminContractsQuery {
+/** The view that holds the contracts of a status. */
+const VIEW_OF: Readonly<Record<KnownStatus, ContractView>> = {
+  active: 'current',
+  not_started: 'upcoming',
+  expired: 'archive',
+  renewed: 'archive',
+}
+
+/** The filters as applied. A chosen status opens the view that holds it; else `view` stays. */
+function queryOf(draft: Draft, view: ContractView): AdminContractsQuery {
   const q = draft.q.trim().slice(0, Q_MAX)
+  const status = isOneOf<KnownStatus>(CONTRACT_STATUSES, draft.status) ? draft.status : null
   return {
+    view: status === null ? view : VIEW_OF[status],
     q: q === '' ? null : q,
     cityId: draft.cityId === '' ? null : draft.cityId,
-    status: isOneOf<ContractStatusCode>(STATUSES, draft.status) ? draft.status : null,
+    status,
     confirmation: isOneOf<Confirmation>(CONFIRMATIONS, draft.confirmation) ? draft.confirmation : null,
     sort: draft.sort,
     descending: draft.descending,
@@ -322,15 +334,39 @@ export function AdminContractsScreen({
     }
   }, [query, onSessionEnded])
 
-  function apply(event: SyntheticEvent) {
-    event.preventDefault()
+  const probeView = useCallback<ViewProbe>(
+    (view, signal) => hasAdminContracts({ ...DEFAULT_QUERY, view }, signal),
+    [],
+  )
+  const hasUpcoming = useHasUpcoming(probeView, query, onSessionEnded)
+
+  // A new object every time: the same filters applied again read the list again.
+  function show(next: AdminContractsQuery) {
     setRows([])
     setCursor(null)
     setTotal(null)
     setMoreProblem(null)
     setLoad({ state: 'loading' })
-    // A new object every time: the same filters applied again read the list again.
-    setQuery(queryOf(draft))
+    setQuery(next)
+  }
+
+  function apply(event: SyntheticEvent) {
+    event.preventDefault()
+    show(queryOf(draft, query.view))
+  }
+
+  /** Another view with the applied filters, except the status: that belongs to one view. */
+  function openView(view: ContractView) {
+    setDraft({ ...draft, status: '' })
+    show({ ...query, view, status: null })
+  }
+
+  function openFound(view: ContractView) {
+    openView(view)
+    // The button that was pressed goes away with the message.
+    requestAnimationFrame(() => {
+      document.getElementById(tabId(formId, view))?.focus()
+    })
   }
 
   async function loadMore() {
@@ -418,7 +454,7 @@ export function AdminContractsScreen({
             }}
           >
             <option value="">كل الحالات</option>
-            {STATUSES.map((status) => (
+            {CONTRACT_STATUSES.map((status) => (
               <option key={status} value={status}>
                 {STATUS_LABELS[status]}
               </option>
@@ -482,78 +518,95 @@ export function AdminContractsScreen({
         </button>
       </form>
 
-      <p role="status" className="muted">
-        {ready && total !== null
-          ? `عدد العقود المطابقة: ${formatNumber(total)}، المعروض منها: ${formatNumber(rows.length)}`
-          : ''}
-      </p>
-      {load.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
-      {load.state === 'denied' && (
-        <p className="problem" role="alert">
-          لا تملك صلاحية عرض جدول العقود.
+      <ViewTabs
+        id={formId}
+        label="عرض العقود"
+        view={query.view}
+        hasUpcoming={hasUpcoming}
+        onSelect={openView}
+      />
+      <div role="tabpanel" id={panelId(formId)} aria-labelledby={tabId(formId, query.view)} className="view-panel">
+        <p role="status" className="muted">
+          {ready && total !== null
+            ? `عدد العقود المطابقة: ${formatNumber(total)}، المعروض منها: ${formatNumber(rows.length)}`
+            : ''}
         </p>
-      )}
-      {load.state === 'limited' && (
-        <p className="problem" role="alert">
-          حاولت كثيرًا، انتظر قليلًا ثم أعد المحاولة.
-        </p>
-      )}
-      {load.state === 'invalid' && (
-        <p className="problem" role="alert">
-          رفض الخادم المرشحات. عدّلها ثم طبّقها من جديد.
-        </p>
-      )}
-      {load.state === 'error' && (
-        <div className="problem" role="alert">
-          <p>تعذّر تحميل جدول العقود.</p>
-          {load.requestId !== null && (
-            <p>
-              رقم الطلب: <code dir="ltr">{load.requestId}</code>
-            </p>
-          )}
-        </div>
-      )}
-      {ready && rows.length === 0 && <p className="muted">لا توجد عقود مطابقة.</p>}
-      {ready && rows.length > 0 && (
-        <div className="table-scroll">
-          <table className="table">
-            <caption className="visually-hidden">كل العقود بتفاصيلها</caption>
-            <thead>
-              <tr>
-                <th scope="col">رقم العقد</th>
-                <th scope="col">المعرض</th>
-                <th scope="col">المدينة</th>
-                <th scope="col">الحالة</th>
-                <th scope="col">التأكيد</th>
-                <th scope="col">المدة</th>
-                <th scope="col">الأجرة السنوية</th>
-                <th scope="col">تفاصيل</th>
-                <th scope="col">الإجراءات</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((contract) => (
-                <ContractRow
-                  key={contract.id}
-                  contract={contract}
-                  canConfirmFirst={canConfirmFirst}
-                  canConfirmTerms={canConfirmTerms}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {ready && cursor !== null && (
-        <button type="button" className="button" disabled={loadingMore} onClick={() => void loadMore()}>
-          عرض المزيد
-        </button>
-      )}
-      {moreProblem !== null && (
-        <p className="problem" role="alert">
-          {moreProblem}
-        </p>
-      )}
+        {load.state === 'loading' && <p className="muted">جارٍ التحميل…</p>}
+        {load.state === 'denied' && (
+          <p className="problem" role="alert">
+            لا تملك صلاحية عرض جدول العقود.
+          </p>
+        )}
+        {load.state === 'limited' && (
+          <p className="problem" role="alert">
+            حاولت كثيرًا، انتظر قليلًا ثم أعد المحاولة.
+          </p>
+        )}
+        {load.state === 'invalid' && (
+          <p className="problem" role="alert">
+            رفض الخادم المرشحات. عدّلها ثم طبّقها من جديد.
+          </p>
+        )}
+        {load.state === 'error' && (
+          <div className="problem" role="alert">
+            <p>تعذّر تحميل جدول العقود.</p>
+            {load.requestId !== null && (
+              <p>
+                رقم الطلب: <code dir="ltr">{load.requestId}</code>
+              </p>
+            )}
+          </div>
+        )}
+        {ready && rows.length === 0 && <p className="muted">لا توجد عقود مطابقة.</p>}
+        {ready && rows.length === 0 && query.q !== null && query.status === null && (
+          <FoundElsewhere
+            view={query.view}
+            probe={(view, signal) => hasAdminContracts({ ...query, view }, signal)}
+            onOpen={openFound}
+            onSessionEnded={onSessionEnded}
+          />
+        )}
+        {ready && rows.length > 0 && (
+          <div className="table-scroll">
+            <table className="table">
+              <caption className="visually-hidden">كل العقود بتفاصيلها</caption>
+              <thead>
+                <tr>
+                  <th scope="col">رقم العقد</th>
+                  <th scope="col">المعرض</th>
+                  <th scope="col">المدينة</th>
+                  <th scope="col">الحالة</th>
+                  <th scope="col">التأكيد</th>
+                  <th scope="col">المدة</th>
+                  <th scope="col">الأجرة السنوية</th>
+                  <th scope="col">تفاصيل</th>
+                  <th scope="col">الإجراءات</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((contract) => (
+                  <ContractRow
+                    key={contract.id}
+                    contract={contract}
+                    canConfirmFirst={canConfirmFirst}
+                    canConfirmTerms={canConfirmTerms}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {ready && cursor !== null && (
+          <button type="button" className="button" disabled={loadingMore} onClick={() => void loadMore()}>
+            عرض المزيد
+          </button>
+        )}
+        {moreProblem !== null && (
+          <p className="problem" role="alert">
+            {moreProblem}
+          </p>
+        )}
+      </div>
     </section>
   )
 }

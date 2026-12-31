@@ -8,6 +8,7 @@ import {
   type ContractDetail,
   type ContractVersion,
 } from '../api/contracts'
+import { HIDDEN_CONTRACT } from '../components/contractStatus'
 import { ContractStatus } from '../components/ContractStatusBadge'
 import { NewerVersionNotice } from '../components/NewerVersionNotice'
 import { ContractDate, ShowroomName } from '../components/UnconfirmedDate'
@@ -186,8 +187,8 @@ function ContractFields({ contract }: { readonly contract: ContractDetail }) {
       <dd>{formatNumber(contract.pageCount)}</dd>
       {contract.archived && (
         <>
-          <dt>الأرشفة</dt>
-          <dd>مؤرشف</dd>
+          <dt>{HIDDEN_CONTRACT}</dt>
+          <dd>نعم</dd>
         </>
       )}
     </dl>

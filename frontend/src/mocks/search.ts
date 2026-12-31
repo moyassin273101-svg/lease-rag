@@ -13,6 +13,7 @@ import type {
 interface MockEntry {
   readonly contractId: string
   readonly contractNumber: string
+  readonly status: string
   readonly cityName: string
   readonly page: number
   readonly snippet: string
@@ -22,6 +23,7 @@ const ENTRIES: readonly MockEntry[] = [
   {
     contractId: '00000000-0000-4000-8000-000000000101',
     contractNumber: 'SYN-2001',
+    status: 'active',
     cityName: 'الرياض',
     page: 3,
     snippet: 'نص تجريبي: يتجدد العقد تلقائيًا لمدة مماثلة ما لم يُخطر أحد الطرفين الآخر.',
@@ -29,6 +31,7 @@ const ENTRIES: readonly MockEntry[] = [
   {
     contractId: '00000000-0000-4000-8000-000000000102',
     contractNumber: 'SYN-2002',
+    status: 'active',
     cityName: 'جدة',
     page: 5,
     snippet: 'نص تجريبي: تزيد الأجرة السنوية بنسبة ثابتة عند كل تجديد للعقد.',
@@ -36,6 +39,7 @@ const ENTRIES: readonly MockEntry[] = [
   {
     contractId: '00000000-0000-4000-8000-000000000103',
     contractNumber: 'SYN-2003',
+    status: 'expired',
     cityName: 'الدمام',
     page: 1,
     snippet: 'نص تجريبي يحوي <script>alert(1)</script> ليظهر كنص عادي في العقد.',
@@ -70,7 +74,9 @@ export class MockSearchClient implements SearchClient {
     }
     const terms = body.query.split(/\s+/).filter((term) => term.length > 1)
     const limit = Math.min(Math.max(body.limit ?? 10, 1), 20)
-    const results: SearchResult[] = ENTRIES.map((entry) => ({
+    const status = body.status ?? 'active'
+    const readable = ENTRIES.filter((entry) => status === 'any' || entry.status === status)
+    const results: SearchResult[] = readable.map((entry) => ({
       ...entry,
       highlights: highlightsFor(entry.snippet, terms),
       newerVersionPending: false,
