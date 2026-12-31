@@ -33,8 +33,10 @@ The document itself is on this branch, with what was added to the API of section
 - Speed at 50,000 and 150,000 passages: section 6.2 of the design.
 - In one full run of the tests two hybrid-search tests got no result; they passed in the next full
   run and in 56 runs of that file alone, 16 of them with the vector index vacuumed all the time.
-  The cause is not known. Look here first when it comes back.
-- **The live evaluation (questions 1 to 53) has not run on this branch.** The Architect is told
-  before it uses the provider's quota.
+  The cause is not known: open finding F-152, which says what to keep when it comes back.
+- **The live evaluation (questions 1 to 53) has not run on this branch.** The Architect allowed it
+  once, after the review fixes, over two days if the quota is not enough for one.
 - **The screens cannot read the new fields yet:** their parsers refuse unknown keys and statuses
-  (section 8.2). They have to accept them before or together with this API.
+  (section 8.2). The API and the
+  screens (#98) therefore reach `main` directly after each other, and the development stack is not
+  updated in between. Migration 0040 and the additions to 8.2 are approved (2026-12-31).
