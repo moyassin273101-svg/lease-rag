@@ -47,6 +47,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from lease_rag.api.chat_archive import (
     Recorder,
     archived,
+    audit_given,
+    carried_contracts,
     conversation_refused,
     held_at_start,
     stored_turns,
@@ -232,10 +234,11 @@ async def chat(
         stored = await stored_turns(tx, context.principal, body.conversation_id)
         if stored is not None:
             earlier_turns = [
-                TurnIn.model_construct(speaker=cast("Any", speaker), content=content)
-                for speaker, content in stored.turns
+                TurnIn.model_construct(speaker=cast("Any", turn.speaker), content=turn.text)
+                for turn in stored.turns
             ]
             messages = [*earlier_turns, body.messages[-1]]
+    given = stored.given(settings.chat_history_turns) if stored is not None else []
     courtesy = courtesy_answer(messages[-1].content, _previous_assistant(messages))
     if model is None and courtesy is None:
         return error_response(HTTPStatus.SERVICE_UNAVAILABLE)
@@ -258,6 +261,7 @@ async def chat(
                 await held_at_start(tx, context.principal),
                 body.conversation_id,
                 body.messages[-1].content,
+                carried_contracts(given),
             )
     if courtesy is not None:
         # Answered here: no model, so no token budget, no answer slot and nothing to settle.
@@ -277,6 +281,7 @@ async def chat(
     if not await acquire_chat_slot(tx, settings.chat_max_in_flight):
         await audit(tx, "request.rate_limited", "denied", "chat_in_flight")
         return _too_many(5)
+    await audit_given(tx, given)
 
     if getattr(model, "supports_tools", False):
         # P-19: the model chooses the tools; each runs in its own transaction of the caller.

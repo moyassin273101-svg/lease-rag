@@ -57,6 +57,21 @@ stores courtesy turns; the PR is opened as a draft after #92 is merged.
   conversation could be created after the deactivation had deleted the others.
 - The query plans are in the design, section 2.2.
 
+## Review round of #96 (CodeRabbit, 2026-12-31): five minor findings
+
+Fixed, each with a test that fails on the old code:
+- A user deactivated between the check and the storing kept the new conversation: one lock for both.
+- Continuing a conversation wrote no audit row for contracts only `contract:read_all` shows.
+- An answer did not carry the contracts of the earlier answers given to the model (at most 150).
+
+Not changed:
+- A malformed `conversation_id` in the body stays `422` (design, section 9; the project's rule for
+  bodies). In the path it is `404`.
+- The archive is written directly by the runtime role under owner-only policies, as designed, not
+  through definer functions. **The Architect decides** whether the exception stays.
+
+2,388 passed, 1 skipped.
+
 ## Open
 
 - The frontend is not built: the page still sends earlier turns and no `save`.
