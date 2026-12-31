@@ -6,6 +6,10 @@
 #   restore-test.sh <directory with the downloaded sets> <set id> <private key file>
 . "$(dirname "$0")/lib.sh"
 sets="$(realpath "${1:?directory}")"; id="${2:?set id}"; identity="$(realpath "${3:?private key file}")"
+# The private key is on the server only while this runs (Architect, 2026-12-31): it must be in
+# memory, and it is deleted at the end, whether the test passed or not.
+[ "$(stat --file-system --format=%T "$identity")" = tmpfs ] || die "the private key must be in memory (/run), not on a disk"
+trap 'rm -f "$identity"' EXIT
 started="$(date +%s)"
 live="${LEASE_PROJECT:-lease-rag-prod}"
 export LEASE_PROJECT="$live-restore"
@@ -18,6 +22,7 @@ memory="$(dirname "$LEASE_SECRETS_DIR")/restore-test"
 install -d -m 0711 "$memory" "$memory/etc"
 [ "$(stat --file-system --format=%T "$memory")" = tmpfs ] || { rm -rf "$memory"; die "$memory is not in memory"; }
 cleanup() {
+  rm -f "$identity" && say "the private key was deleted from this machine"
   compose --profile tools down --volumes --timeout 5 > /dev/null 2>&1 || say "clean up by hand: project $LEASE_PROJECT"
   rm -rf "$memory"
 }

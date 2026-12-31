@@ -3,11 +3,13 @@
 #   restore.sh <directory with the downloaded sets> <set id> <private key file>
 # The directory holds <set id>/... as in the bucket: the set itself and every set its manifest
 # names under "restore". Refused when the database already holds a contract or a person.
-# The private key is on this machine only while this runs: put it in memory (/run), then delete it.
+# The private key must be in memory (/run). It is deleted from there at the end.
 . "$(dirname "$0")/lib.sh"
 sets="${1:?directory}"; id="${2:?set id}"; identity="${3:?private key file}"
 only_one 5
 [ "$(stat --file-system --format=%T "$identity")" = tmpfs ] || die "the private key must be in memory (/run), not on a disk"
+# On this machine only while this runs, whether it succeeds or not (Architect, 2026-12-31).
+trap 'rm -f "$identity"' EXIT
 open() { [ -s "$sets/$1" ] || die "$1 is missing"; age --decrypt --identity "$identity" "$sets/$1"; }
 
 manifest="$(open "$id/manifest.json.age")" || die "the set $id has no readable manifest: it is not complete"
@@ -31,4 +33,4 @@ for one in "${chain[@]}"; do
   open "$one/store-$kind.tar.age" | compose run --rm -T store-tool unpack
 done
 "$ROOT/deploy/bin/compare.sh" <(jq .database <<< "$manifest")
-say "restored. Delete the private key from this machine, then run start.sh"
+say "restored, and the private key is deleted from this machine. Next: start.sh"

@@ -1,21 +1,43 @@
 #!/usr/bin/env bash
-# Builds the four images of a release and writes its release file, every image by digest.
-#   build-images.sh <registry/prefix> <version> <release.env to write> [--push]
-# Without --push the images stay on this machine (the local test). Where this runs for a real
-# release, and how it signs in to the registry, is open (deployment-plan.md 9.1).
+# Builds the four images of a release on the lead's workstation and writes its release file,
+# every image by digest (runbook, "Images"). No GitHub job does this yet (Architect, 2026-12-31).
+#   build-images.sh <registry/prefix> <version> <release.env to write>           the local test
+#   build-images.sh <registry/prefix> <version> <release.env to write> --push    a real release
+#   build-images.sh --check <release.env>      asks the registry: does it hold these digests?
+# --push needs "docker login" before it; this script never sees the token.
 set -euo pipefail
-prefix="${1:?registry/prefix}"; version="${2:?version}"; out="${3:?file}"; push="${4:-}"
 cd "$(dirname "$0")/../.."
+
+# The digest the REGISTRY gives for each image of the file, not the one this machine remembers.
+check() {
+  local name wanted got failed=0
+  while IFS='=' read -r name wanted; do
+    got="$(docker buildx imagetools inspect "$wanted" --format '{{.Manifest.Digest}}' 2> /dev/null || true)"
+    if [ "$got" = "${wanted##*@}" ]; then echo "same      $name ${got:7:12}"
+    else echo "DIFFERENT $name (registry: ${got:-no answer})"; failed=1; fi
+  done < <(grep -E '^LEASE_IMAGE_(API|INGEST|EMBEDDER|PROXY)=' "$1")
+  return "$failed"
+}
+if [ "${1:-}" = "--check" ]; then check "${2:?release.env}"; exit; fi
+
+prefix="${1:?registry/prefix}"; version="${2:?version}"; out="${3:?file}"; push="${4:-}"
 [ -d frontend/dist ] || { echo "build the frontend first: (cd frontend && npm ci && npm run build)" >&2; exit 1; }
-build() { docker build --quiet --file "$2" --tag "$prefix-$1:$version" . > /dev/null; }
+if [ "$push" = "--push" ] && [ -n "$(git status --porcelain)" ]; then
+  echo "there are changes that are not committed: a release is built from a commit" >&2; exit 1
+fi
+build() { docker build --quiet --platform linux/amd64 --file "$2" --tag "$prefix-$1:$version" . > /dev/null; }
 build api Dockerfile & a=$!
 build ingest Dockerfile.ingest & b=$!
 build embedder Dockerfile.embedder & c=$!
 build proxy deploy/proxy/Dockerfile & d=$!
 for job in "$a" "$b" "$c" "$d"; do wait "$job"; done
+if [ "$push" = "--push" ]; then
+  for one in api ingest embedder proxy; do docker push --quiet "$prefix-$one:$version" > /dev/null; done
+fi
+# The entry of THIS repository: an image can carry digests of several.
 digest() {
-  [ "$push" != "--push" ] || docker push --quiet "$prefix-$1:$version" > /dev/null
-  docker image inspect --format '{{index .RepoDigests 0}}' "$prefix-$1:$version"
+  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$prefix-$1:$version" |
+    grep -F "$prefix-$1@" | head -n 1
 }
 pinned() { grep -oE "$1[^ ]*@sha256:[0-9a-f]{64}" compose.yaml | head -n 1; }
 {
@@ -28,3 +50,5 @@ pinned() { grep -oE "$1[^ ]*@sha256:[0-9a-f]{64}" compose.yaml | head -n 1; }
   echo "LEASE_IMAGE_CLAMAV=$(pinned clamav/clamav)"
 } > "$out"
 [ "$(grep -cE '@sha256:[0-9a-f]{64}$' "$out")" = 6 ] || { echo "an image has no digest" >&2; exit 1; }
+[ "$push" != "--push" ] || check "$out" || { echo "the registry does not hold what was built: do not release" >&2; exit 1; }
+echo "written: $out"

@@ -59,5 +59,6 @@ want yes gateway 169.254.169.254 53 "with Oracle's name server: 53"
 want no gateway 169.254.169.254 80 "with Oracle's name server: its identity service"
 "$bin/firewall.sh" --remove
 want yes gateway 192.0.2.2 8080 "after --remove, as before"
-jobs -p | xargs kill
+mapfile -t started < <(jobs -p)
+kill "${started[@]}" # the shell's own: the image has no kill program
 exit "$failed"

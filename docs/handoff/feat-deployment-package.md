@@ -21,20 +21,23 @@ ordered. Nothing was created in Oracle, no account was opened, no new image was 
 
 VPN or allow-list, the host name and the certificate are settings.
 
-## Needs a decision or a review
+## Decided by the Architect, 2026-12-31
 
-1. **Migration 0039 (Architect, security).** F-149. The plan's "count query with the maintenance
-   role" was not possible: that login reads no table. One function returns four numbers.
-2. **The real virus scan (lead).** `compose.prod.yaml` requires it and no setting turns it off.
-   The local test ran with a stand-in that speaks clamd's protocol. The image
-   `clamav/clamav:1.5.5_base@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a`
-   has not been pulled; F-140 stays open.
-3. **Memory (lead).** The limits add up to 15.7 GB with the scanner: 16 GB is not enough. 24 GB
-   is about 9 USD a month more (plan 3.2).
-4. **Where the restore test runs (lead).** It needs the private backup key in memory. On the VM
-   this means the VM can read the backups while it runs.
-5. **How images get to the registry (Architect).** `build-images.sh` builds and pins; the
-   release job in GitHub and its sign-in to Oracle's registry are not built (plan 9.1, [U]).
+1. Migration 0039 (F-149) is approved. F-148, F-150 and all differences below are accepted.
+2. The machine has 24 GB. The limits of the containers add up to 15.7 GB with the scanner.
+3. The restore test runs on the server. `restore.sh` and `restore-test.sh` refuse a private key
+   that is not in memory and delete it at the end, also after a failure. Two named people keep the
+   key offline; the runbook has the table the lead fills in, outside the repository.
+4. No GitHub release job now. `build-images.sh --push` builds on the lead's workstation, pushes to
+   Oracle's registry and compares the registry's digests with its own; `--check` does the
+   comparison alone; `fetch-images.sh` fetches by digest on the server. Steps: runbook, "Images".
+5. `docs/deployment/oracle-steps-ar.md`: one page in Arabic for the lead.
+
+## Still open
+
+**The real virus scan (lead).** `compose.prod.yaml` requires it and no setting turns it off. The
+local test runs with a stand-in that speaks clamd's protocol. The scanner's image has not been
+pulled; F-140 stays open, until the lead's separate word.
 
 ## Differences from the plan
 
@@ -48,6 +51,20 @@ VPN or allow-list, the host name and the certificate are settings.
 - Every script evaluates against the image's own migration list, not the directory's.
 - The application's network has a fixed range outside those Docker takes by itself
   (10.213.77.0/24); it collided here at first.
+
+## Checks, 2026-12-31
+
+- `deploy/test/all.sh`, with images built by the new `build-images.sh`: all passed, 49 checks of
+  `verify.sh`, the same two expected failures as below.
+- New in it: the private key is gone after a passed and after a failed restore test, a key on a
+  disk is refused and left alone, `fetch-images.sh` finds the images by digest.
+- `build-images.sh --check`: a right digest is accepted, a wrong one reported (against a public
+  registry). `--push` refuses a changed working copy. **A push to Oracle's registry is not tested.**
+- **A fault of the test script, fixed:** with `pipefail`, a failed step was printed nowhere and did
+  not count. The pass of 2026-12-30 was therefore weaker evidence than it said; the run of today
+  counts every step. The firewall test also ended with an error after its checks had passed.
+- **A mistake:** the first run of today pulled the scanner's image (never started), against the
+  order. It was removed, and `fetch-images.sh` skips it while the test override is set.
 
 ## Checks (development machine, 2026-12-30)
 

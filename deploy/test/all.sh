@@ -10,8 +10,14 @@ disk=/var/lib/docker/volumes/lease-prodhost-disk/_data
 memory=/var/lib/docker/volumes/lease-prodhost-memory/_data
 site="https://lease.synthetic.example:${LEASE_TEST_PORT:-18443}"
 failed=0
-step() { echo "== $1"; shift; "$@" < /dev/null 2>&1 | grep -E '^(pass|FAIL|by hand)|STOPPED|PASSED|ALARM| started$|complete' || true
-  [ "${PIPESTATUS[0]}" = 0 ] || { echo "== FAILED"; failed=1; }; }
+# The exit code of the step itself is kept: with pipefail, "|| true" after the pipe would hide it.
+step() {
+  echo "== $1"; shift
+  local code
+  "$@" < /dev/null 2>&1 | grep -E '^(pass|FAIL|by hand|present|skipped|MISSING|NO DIGEST)|STOPPED|PASSED|ALARM| started$|complete'
+  code="${PIPESTATUS[0]}"
+  [ "$code" = 0 ] || { echo "== FAILED (exit $code)"; failed=1; }
+}
 on() { "${local[@]}" run "$@"; }
 
 "${local[@]}" setup "$release" || exit 1
@@ -34,7 +40,15 @@ HOST
 step "a person's way through the application" on bash -c "python deploy/test/journey.py $site $disk/etc/tls.crt \"\$(cat /dev/shm/temporary)\" $disk/pdf; code=\$?; rm -f /dev/shm/temporary; exit \$code"
 step "backup, full" on deploy/bin/backup.sh
 step "backup, increment" on deploy/bin/backup.sh
-step "restore test" on bash -c "cp $disk/offline/backup.key $memory/lease-rag/backup.key; deploy/bin/restore-test.sh $disk/oracle/bucket/lease-rag-backup-ruh \$(ls $disk/oracle/bucket/lease-rag-backup-ruh | tail -n 1) $memory/lease-rag/backup.key; code=\$?; rm -f $memory/lease-rag/backup.key; exit \$code"
+step "images of the release file" on deploy/bin/fetch-images.sh "$disk/etc/release.env"
+sets="$disk/oracle/bucket/lease-rag-backup-ruh"; key="$memory/lease-rag/backup.key"
+step "restore test" on bash -c "cp $disk/offline/backup.key $key; deploy/bin/restore-test.sh $sets \$(ls $sets | tail -n 1) $key"
+step "the private key after it" on bash -c "[ ! -e $key ] && echo 'pass  deleted after a restore test' || { echo 'FAIL  the private key is still there'; exit 1; }"
+step "the private key after a failed one, and on a disk" on bash -c "cp $disk/offline/backup.key $key
+if deploy/bin/restore-test.sh $sets no-such-set $key 2> /dev/null; then echo 'FAIL  an unknown set was accepted'; exit 1; fi
+[ ! -e $key ] && echo 'pass  deleted after a failed restore test' || { echo 'FAIL  the private key is still there'; exit 1; }
+if deploy/bin/restore-test.sh $sets no-such-set $disk/offline/backup.key 2> /dev/null; then exit 1; fi
+[ -e $disk/offline/backup.key ] && echo 'pass  a key on a disk is refused and left alone'"
 step "monitoring, all well: no alarm" on python3 deploy/monitoring/monitor.py run
 # Three alarms for real: old backups, a stopped mover, an application that does not answer. The
 # history is written back in time, so that rules of 3 and 10 minutes need no waiting.
