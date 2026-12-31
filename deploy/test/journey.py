@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 origin, certificate, temporary, directory = sys.argv[1:5]
 where = urlsplit(origin)
 context = ssl.create_default_context(cafile=certificate)
+context.minimum_version = ssl.TLSVersion.TLSv1_2
 cookie = ""
 
 

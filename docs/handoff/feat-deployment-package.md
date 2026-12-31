@@ -68,6 +68,13 @@ pulled; F-140 stays open, until the lead's separate word.
   passed. An attempt before it stopped at the start, because Docker on the development machine had no
   free network range left (many old projects and a second test at the same time); not a fault of the
   package. Full suite on the same code: 2,459 passed, 1 skipped.
+- Repeated on the code merged with `main` after #94, with the frontend built again, and once more
+  after the fixes below: all passed, 49 checks, the same two expected failures.
+- The first CI run of the PR found four things the local checks do not look for. Each is changed in
+  the code, none is suppressed: the restore test's random password was written to a file in the
+  container's memory (now it is only in the script's memory); the stand-in host image had no
+  non-root user (the test now asks for root by name); `monitor.py` took the project name from the
+  environment (now a constant); the test client did not name TLS 1.2 as the lowest version.
 - New in it: the private key is gone after a passed and after a failed restore test, a key on a
   disk is refused and left alone, `fetch-images.sh` finds the images by digest.
 - `build-images.sh --check`: a right digest is accepted, a wrong one reported (against a public

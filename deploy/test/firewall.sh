@@ -2,7 +2,7 @@
 # LOCAL TEST of deploy/bin/firewall.sh in a network namespace of its own: bridges with the real
 # names, one "container" behind each, and an "internet" behind a third link. Needs a container
 # with NET_ADMIN and SYS_ADMIN; it changes nothing outside that container:
-#   docker run --rm --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --sysctl net.ipv4.ip_forward=1 \
+#   docker run --rm --user 0:0 --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --sysctl net.ipv4.ip_forward=1 \
 #     --security-opt apparmor=unconfined -v "$PWD:/w:ro" lease-rag-prodhost:local bash /w/deploy/test/firewall.sh
 set -euo pipefail
 bin="$(cd "$(dirname "$0")/../bin" && pwd)"

@@ -49,7 +49,7 @@ def settings(path: Path) -> dict[str, str]:
 def compose(*arguments: str) -> str:
     """Output of a docker compose command on the production file; raises when it fails."""
     command = [
-        "docker", "compose", "--project-name", os.environ.get("LEASE_PROJECT", "lease-rag-prod"),
+        "docker", "compose", "--project-name", "lease-rag-prod",
         "--project-directory", str(ROOT), "--env-file", str(ETC / "settings.env"),
         "--env-file", str(ETC / "release.env"), "-f", str(ROOT / "compose.prod.yaml"), *arguments,
     ]  # fmt: skip

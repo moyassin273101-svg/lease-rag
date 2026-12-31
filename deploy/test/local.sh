@@ -31,7 +31,7 @@ case "${1:-}" in
     docker volume create lease-prodhost-disk > /dev/null
     docker volume create --opt type=tmpfs --opt device=tmpfs --opt o=size=32m,mode=0711 lease-prodhost-memory > /dev/null
     # "--network host": the published port is on the loopback of the machine Docker runs on.
-    docker run --detach --name "$host" --restart no --network host \
+    docker run --detach --user 0:0 --name "$host" --restart no --network host \
       -v /var/run/docker.sock:/var/run/docker.sock \
       -v "lease-prodhost-disk:$disk" -v "lease-prodhost-memory:$memory" \
       -e LEASE_ETC="$disk/etc" -e FAKE_OCI="$disk/oracle" -e LEASE_TEST_OVERRIDE="$disk/app/deploy/test/compose.test.yaml" \

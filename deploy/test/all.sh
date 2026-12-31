@@ -68,7 +68,7 @@ for name in backup-old full-copy-old not-answering uploads-blocked; do grep -qx 
 compose start mover api' < /dev/null 2> /dev/null || failed=1
 (step "proxy with a stub API" on deploy/test/proxy.sh > /tmp/proxy.txt; ! grep -q FAIL /tmp/proxy.txt) & proxy=$!
 echo "== firewall"
-docker run --rm -i --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+docker run --rm -i --user 0:0 --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
   --sysctl net.ipv4.ip_forward=1 lease-rag-prodhost:local sh -c 'mkdir /w && tar -xf - -C /w && bash /w/deploy/test/firewall.sh' < <(tar -cf - deploy) | grep -v '^firewall' || failed=1
 wait "$proxy" || failed=1
 cat /tmp/proxy.txt

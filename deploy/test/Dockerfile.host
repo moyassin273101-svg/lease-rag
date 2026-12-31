@@ -7,3 +7,5 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY deploy/test/oci /usr/local/bin/oci
 RUN chmod 0755 /usr/local/bin/oci
+# The host scripts run as root on the VM. The test asks for that by name ("--user 0:0").
+USER 65534:65534
