@@ -119,6 +119,11 @@ must be `pass`, or done by hand and written down. The ones by hand:
 - **Limits.** Upload several synthetic contracts and ask questions meanwhile;
   `deploy/bin/compose.sh ps` shows no restart.
 - **Rollback.** Release and roll back once (section 6).
+- **A boot without the vault.** Before the first real contract: put a wrong `LEASE_OCI_VAULT_ID` into
+  `/etc/lease-rag/settings.env` and restart the machine. `systemctl status lease-rag` shows failed
+  attempts, one after the other. Put the right value back and **give no other command**: the
+  application must start by itself within a few minutes. The same restart shows that the firewall
+  rules are there before Docker: `journalctl -b -u docker` has the line of `firewall.sh` first.
 
 ## 4. Backups (plan, step 12)
 
@@ -203,7 +208,7 @@ group, then on the machine:
    manifest of the set names the release that was running. **Stop on a line `MISSING`.**
 4. `deploy/bin/start.sh --database`: the database only, empty.
 5. `deploy/bin/restore.sh /root/sets <folder> /run/lease-rag/backup.key`. It refuses a database
-   that already holds a contract or a person. If it is cut off, put the key into memory again and
+   that already holds a contract or a person, and stops the services before it begins. If it is cut off, put the key into memory again and
    run it again with the same folder: it starts from the beginning. The application does not
    start before the restore has finished.
 6. The script has deleted the private key; check it. `deploy/bin/start.sh`. Sign in with your usual password.

@@ -15,7 +15,7 @@ recreate=()
 say "starting the database"
 compose up --detach --wait "${recreate[@]}" db
 [ "${1:-}" != "--database" ] || { say "the database is ready; nothing else was started"; exit 0; }
-[ ! -e "$unfinished" ] || die "a restore of $(cat "$unfinished") has not finished: run restore.sh again"
+not_half_restored
 # A release file put in place by hand must not bring a destructive migration in unseen: only
 # release.sh passes an approval on. A new, empty database has nothing to lose.
 applied="$(compose exec -T db sh /lease/dump.sh migrations < /dev/null)" || die "the applied migrations could not be read"

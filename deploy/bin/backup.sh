@@ -8,6 +8,7 @@
 . "$(dirname "$0")/lib.sh"
 [ -s "$LEASE_BACKUP_RECIPIENTS" ] || die "the public key of the backups is missing"
 ! grep -q 'SECRET KEY' "$LEASE_BACKUP_RECIPIENTS" || die "that is the PRIVATE key: remove it from this machine"
+not_half_restored
 exec 8> "$LEASE_STATE_DIR/backup.lock"
 flock --nonblock 8 || die "a backup is running"
 

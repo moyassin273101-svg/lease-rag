@@ -51,7 +51,10 @@ starts the containers again before it reports that it is ready (a drop-in for `d
 **Backup and restore:**
 
 - `restore.sh` can be run again after it was cut off, with the same set; until it has finished,
-  `start.sh` refuses.
+  `start.sh`, `backup.sh`, `rotate.sh` and `release.sh` refuse.
+- `restore.sh` checks that nothing is here, stops the services, checks again, and only then marks the
+  restore as begun. Before, a run cut off between the mark and the stop could have made the next run
+  replace data written in between.
 - A store that cannot be read is an error and no longer an empty list. Before, such a backup would
   have been called complete.
 - A file registered twice no longer makes a good restore fail (`dump.sh hashes`).
@@ -60,14 +63,19 @@ starts the containers again before it reports that it is ready (a drop-in for `d
 - `restore-test.sh` checks for volumes of an earlier test before it registers its clean-up.
 - The synthetic password of the restore test is no longer written to a file (CodeQL).
 
-**Others:** `rotate.sh` can be run again after it was cut off; `release.sh` keeps the last release that
-passed its checks as the one to go back to; "ready" needs an answer; the application starts by
+**Others:** `rotate.sh` can be run again after it was cut off, and starts again a service that the
+failed attempt left stopped; "ready" means every expected service, not every one that is listed; the
+local test has a project of its own (`lease-rag-prodtest`), so its clean-up cannot reach the real one; `release.sh` keeps the last release that
+passed its checks as the one to go back to; the application starts by
 itself when the vault answers late at boot; the two absence alarms wait their minutes and stay on;
 the monitoring reads its settings from a fixed directory, and its parts run together so that one
 that hangs does not cost the others; `verify.sh` no longer passes a check whose evidence could not
 be read; `compose.sh` for a person. New test: `deploy/test/again.sh`.
 
 Migration 0039, the gateway and the proxy did not change.
+
+`deploy/test/all.sh` passed again on these changes, with the same two expected failures. How the
+units behave at boot is still untested; the runbook, section 3, has the test for the real machine.
 
 ## Still open
 
