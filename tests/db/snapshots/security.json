@@ -455,12 +455,54 @@
    "acl": []
   },
   {
+   "name": "app.chat_conversations",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=ard/lease_db_owner",
+    "lease_authz_definer=d/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner",
+    "lease_maint_definer=d/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.chat_limit_state",
    "owner": "lease_db_owner",
    "rls": true,
    "force_rls": true,
    "acl": [
     "lease_app_rw=arw/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.chat_message_scope_cities",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=ar/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.chat_message_sources",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=ar/lease_db_owner",
+    "lease_db_owner=arwdDxtm/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.chat_messages",
+   "owner": "lease_db_owner",
+   "rls": true,
+   "force_rls": true,
+   "acl": [
+    "lease_app_rw=ar/lease_db_owner",
     "lease_db_owner=arwdDxtm/lease_db_owner"
    ]
   },
@@ -712,6 +754,38 @@
   }
  ],
  "columns": [
+  {
+   "name": "app.chat_conversations.expires_at",
+   "acl": [
+    "lease_app_rw=w/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.chat_conversations.id",
+   "acl": [
+    "lease_authz_definer=r/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.chat_conversations.last_message_at",
+   "acl": [
+    "lease_app_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.chat_conversations.message_count",
+   "acl": [
+    "lease_app_rw=w/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.chat_conversations.owner_user_id",
+   "acl": [
+    "lease_authz_definer=r/lease_db_owner"
+   ]
+  },
   {
    "name": "app.cities.code",
    "acl": [
@@ -1618,6 +1692,94 @@
    "with_check": null
   },
   {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_authz_delete",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "DELETE",
+   "using": "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (EXISTS ( SELECT 1\n   FROM app.users u\n  WHERE ((u.id = chat_conversations.owner_user_id) AND (NOT u.is_active)))))",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_authz_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_authz_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (EXISTS ( SELECT 1\n   FROM app.users u\n  WHERE ((u.id = chat_conversations.owner_user_id) AND (NOT u.is_active)))))",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_maint_delete",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_maint_definer"
+   ],
+   "cmd": "DELETE",
+   "using": "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (expires_at <= now()))",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_maint_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_maint_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (expires_at <= now()))",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_owner_delete",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "DELETE",
+   "using": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_owner_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+  },
+  {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_owner_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_conversations",
+   "name": "chat_conversations_owner_update",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "UPDATE",
+   "using": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+  },
+  {
    "table": "app.chat_limit_state",
    "name": "chat_limit_state_app_insert",
    "permissive": "PERMISSIVE",
@@ -1649,6 +1811,72 @@
    "cmd": "UPDATE",
    "using": "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
    "with_check": "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+  },
+  {
+   "table": "app.chat_message_scope_cities",
+   "name": "chat_message_scope_cities_owner_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+  },
+  {
+   "table": "app.chat_message_scope_cities",
+   "name": "chat_message_scope_cities_owner_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_message_sources",
+   "name": "chat_message_sources_owner_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+  },
+  {
+   "table": "app.chat_message_sources",
+   "name": "chat_message_sources_owner_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": null
+  },
+  {
+   "table": "app.chat_messages",
+   "name": "chat_messages_owner_insert",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "INSERT",
+   "using": null,
+   "with_check": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+  },
+  {
+   "table": "app.chat_messages",
+   "name": "chat_messages_owner_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_app_rw"
+   ],
+   "cmd": "SELECT",
+   "using": "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)",
+   "with_check": null
   },
   {
    "table": "app.chunk_embeddings",
@@ -3085,6 +3313,19 @@
    ],
    "acl": [
     "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
+   "name": "authz._drop_chats_of_deactivated_user()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "v",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_authz_definer=X/lease_authz_definer",
+    "lease_db_owner=X/lease_authz_definer"
    ]
   },
   {

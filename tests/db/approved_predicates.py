@@ -114,8 +114,24 @@ VIA_MAINT_OLDER_THAN_24_HOURS: Final = (
     "(now() - '24:00:00'::interval)))"
 )
 VIA_AUTHZ: Final = "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
+# P-24, the chat archive: the owner and nobody else; the purge reaches expired conversations
+# only, the deactivation the conversations of an inactive user only.
+CHAT_OWNER: Final = (
+    "(owner_user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+)
+VIA_MAINT_EXPIRED_CHAT: Final = (
+    "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (expires_at <= now()))"
+)
+VIA_AUTHZ_INACTIVE_OWNER: Final = (
+    "(pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text) AND (EXISTS ( SELECT 1 "
+    "FROM app.users u WHERE ((u.id = chat_conversations.owner_user_id) AND "
+    "(NOT u.is_active)))))"
+)
 VIA_OWNER: Final = "pg_has_role(SESSION_USER, 'lease_db_owner'::name, 'MEMBER'::text)"
 APPROVED: Final = {
+    "CHAT_OWNER": CHAT_OWNER,
+    "VIA_MAINT_EXPIRED_CHAT": VIA_MAINT_EXPIRED_CHAT,
+    "VIA_AUTHZ_INACTIVE_OWNER": VIA_AUTHZ_INACTIVE_OWNER,
     "ARCHIVE_AWARE_SELECT": ARCHIVE_AWARE_SELECT,
     "JOB_SCOPED_CONTRACTS": JOB_SCOPED_CONTRACTS,
     "JOB_SCOPED_DOCUMENTS": JOB_SCOPED_DOCUMENTS,

@@ -22,6 +22,11 @@ Events (``text/event-stream``, ``Cache-Control: no-store``):
 - ``done``       ``{"request_id": "..."}``, plus ``ungrounded_numbers`` on the agentic path;
 - ``error``      ``{"code", "message", "request_id"}`` — neutral; the stream ends.
 
+Courtesy (``lease_rag.chat.courtesy``): when the last message as a whole is a known courtesy
+phrase («السلام عليكم», «شكرا», "hi"), the answer is that module's fixed sentence. The session, the
+permission check and the request limit apply as for every question; no model, tool or search is
+called, no token is counted, and it is answered also when no chat model is configured.
+
 No prompt, passage, answer or question is logged or audited (CLAUDE.md rule 11).
 """
 
@@ -29,18 +34,29 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterator, Sequence
 from http import HTTPStatus
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from lease_rag.api.chat_archive import (
+    Recorder,
+    archived,
+    audit_given,
+    carried_contracts,
+    conversation_refused,
+    held_at_start,
+    stored_turns,
+)
 from lease_rag.api.deps import RequestContext, require_any_permission
 from lease_rag.api.errors import error_response
 from lease_rag.api.search import query_vector, tuning
+from lease_rag.chat.courtesy import courtesy_answer
 from lease_rag.chat.grounding import (
     NO_INFORMATION,
     SYSTEM_PROMPT,
@@ -110,11 +126,23 @@ class ChatIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     messages: list[TurnIn] = Field(min_length=1, max_length=MAX_TURNS)
+    # P-24: true writes the turn to a saved conversation. Missing or false: nothing is written,
+    # the chat of before the archive. "On by default" is the frontend's default.
+    save: bool = False
+    # Continue this saved conversation; only with save true.
+    conversation_id: UUID | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "ChatIn":
         if self.messages[-1].speaker != "user":
             msg = "the last message must be the user's"
+            raise ValueError(msg)
+        if self.save and len(self.messages) != 1:
+            # The history of a saved conversation comes from the database, never the client.
+            msg = "a saved turn is one user message"
+            raise ValueError(msg)
+        if self.conversation_id is not None and not self.save:
+            msg = "conversation_id needs save"
             raise ValueError(msg)
         if sum(len(turn.content) for turn in self.messages) > MAX_TOTAL_CHARS:
             msg = "the messages are too long together"
@@ -172,6 +200,24 @@ def _sources(hits: Sequence[ChunkHit], terms: list[str], words: list[str]) -> li
     ]
 
 
+def _previous_assistant(messages: Sequence[TurnIn]) -> str | None:
+    """The assistant's turn right before the last user message, if that is what precedes it."""
+    if len(messages) > 1 and messages[-2].speaker == "assistant":
+        return messages[-2].content
+    return None
+
+
+async def _fixed(text: str, request_id: str, agentic: bool) -> AsyncIterator[bytes]:
+    """A fixed sentence as the events of an answer with no source, in the shape of the path the
+    configured model would have taken."""
+    yield sse("delta", {"text": text})
+    yield sse("citations", [])
+    done: dict[str, Any] = {"request_id": request_id}
+    if agentic:
+        done["ungrounded_numbers"] = 0
+    yield sse("done", done)
+
+
 @router.post("", response_model=None)
 async def chat(
     body: ChatIn, request: Request, context: Annotated[RequestContext, _ACCESS]
@@ -179,20 +225,63 @@ async def chat(
     """A grounded answer to the last user message, streamed as Server-Sent Events."""
     settings: Settings = request.app.state.settings
     model: ChatModel | None = request.app.state.chat_model
-    if model is None:
+    tx = context.tx
+    messages: Sequence[TurnIn] = body.messages
+    stored = None
+    if body.conversation_id is not None:
+        # P-24: the earlier turns of a saved conversation are the stored ones that the caller
+        # may still see (the access re-check), never turns sent by the client.
+        stored = await stored_turns(tx, context.principal, body.conversation_id)
+        if stored is not None:
+            earlier_turns = [
+                TurnIn.model_construct(speaker=cast("Any", turn.speaker), content=turn.text)
+                for turn in stored.turns
+            ]
+            messages = [*earlier_turns, body.messages[-1]]
+    given = stored.given(settings.chat_history_turns) if stored is not None else []
+    courtesy = courtesy_answer(messages[-1].content, _previous_assistant(messages))
+    if model is None and courtesy is None:
         return error_response(HTTPStatus.SERVICE_UNAVAILABLE)
 
-    tx = context.tx
     wait = await hit_chat_requests(tx, settings.rate_limit_chat_per_minute)
     if wait:
         await audit(tx, "request.rate_limited", "denied", "chat_rate_limit")
         return _too_many(wait)
+    recorder: Recorder | None = None
+    if body.save:
+        # A courtesy with no conversation yet starts none: nothing to record or to refuse.
+        starts_none = courtesy is not None and body.conversation_id is None
+        if not starts_none:
+            refused = await conversation_refused(tx, body.conversation_id, stored)
+            if refused is not None:
+                return refused
+            recorder = Recorder(
+                request.app.state.database,
+                context.principal.user_id,
+                await held_at_start(tx, context.principal),
+                body.conversation_id,
+                body.messages[-1].content,
+                carried_contracts(given),
+            )
+    if courtesy is not None:
+        # Answered here: no model, so no token budget, no answer slot and nothing to settle.
+        return StreamingResponse(
+            archived(
+                _fixed(courtesy, request_id_var.get(), getattr(model, "supports_tools", False)),
+                recorder,
+                lambda: False,
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+    assert model is not None  # noqa: S101 (refused above when there is no courtesy)
     if await chat_tokens_used(tx) >= settings.chat_daily_token_budget:
         await audit(tx, "request.rate_limited", "denied", "chat_token_budget")
         return _too_many(3600)
     if not await acquire_chat_slot(tx, settings.chat_max_in_flight):
         await audit(tx, "request.rate_limited", "denied", "chat_in_flight")
         return _too_many(5)
+    await audit_given(tx, given)
 
     if getattr(model, "supports_tools", False):
         # P-19: the model chooses the tools; each runs in its own transaction of the caller.
@@ -209,30 +298,36 @@ async def chat(
             tuning(settings),
             settings.chat_passages,
         )
-        earlier = body.messages[:-1][-settings.chat_history_turns :]
+        earlier = messages[:-1][-settings.chat_history_turns :]
         if not settings.chat_history_turns:
             earlier = []
-        question = body.messages[-1].content
+        question = messages[-1].content
         agent_turns = [ChatTurn("system", TOOLS_SYSTEM_PROMPT)]
         agent_turns += [ChatTurn(t.speaker, neutralize(t.content)) for t in earlier]
         agent_turns.append(ChatTurn("user", neutralize(question)))
         return StreamingResponse(
-            _agent_answer(
-                request.app.state.database,
-                context.principal.user_id,
-                model,
-                agent_turns,
-                session,
-                question,
-                settings.chat_answer_timeout_seconds,
-                request.app.state.chat_max_tokens,
-                request_id_var.get(),
+            archived(
+                _agent_answer(
+                    request.app.state.database,
+                    context.principal.user_id,
+                    model,
+                    agent_turns,
+                    session,
+                    question,
+                    settings.chat_answer_timeout_seconds,
+                    request.app.state.chat_max_tokens,
+                    request_id_var.get(),
+                ),
+                recorder,
+                # A scope is stored when a tool ran: its result was computed over what the
+                # caller could read.
+                lambda: bool(session.outputs),
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
-    query = search_query(body.messages)
+    query = search_query(messages)
     terms = query_terms(query)
     vector = asyncio.ensure_future(
         query_vector(request.app.state.embedder, query, settings.search_embed_timeout_seconds)
@@ -256,7 +351,7 @@ async def chat(
         }
         for s, hit in zip(sources, hits, strict=True)
     }
-    turns = build_turns(body.messages, sources, settings.chat_history_turns) if sources else []
+    turns = build_turns(messages, sources, settings.chat_history_turns) if sources else []
     stream = _answer(
         request.app.state.database,
         context.principal.user_id,
@@ -270,7 +365,8 @@ async def chat(
     )
     # The request transaction commits when this handler returns, before the first event.
     return StreamingResponse(
-        stream,
+        # The search ran over what the caller could read: the answer always has a scope.
+        archived(stream, recorder, lambda: True),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
@@ -316,8 +412,7 @@ async def _answer(
                 elif isinstance(event, Usage):
                     tokens = event.prompt_tokens + event.completion_tokens
         except (ChatModelUnavailable, TimeoutError) as error:
-            code = "timeout" if isinstance(error, TimeoutError) else "model_unavailable"
-            logger.warning("chat answer failed: %s", code)
+            code = _failure_code(error)
             yield sse(
                 "error",
                 {
@@ -360,9 +455,24 @@ def _citation(source: Source, terms: list[str]) -> dict[str, Any]:
     }
 
 
-def _failed(error: Exception, request_id: str) -> bytes:
+# What a provider may say about a failure, as it is logged: a status ("status 429"), the name
+# of an exception class, or a short fixed phrase. Anything else is logged as "other".
+_FAILURE_CLASS: Final = re.compile(r"[A-Za-z0-9_ ]{1,40}")
+
+
+def _failure_code(error: Exception) -> str:
+    """The code the client gets, logged with the class of the failure. The client's code stays
+    one word for every cause; the log tells a provider's limit (``status 429``) from a network
+    error or a broken stream. The class never holds text of a question or an answer."""
     code = "timeout" if isinstance(error, TimeoutError) else "model_unavailable"
-    logger.warning("chat answer failed: %s", code)
+    reason = str(error)
+    shown = reason if _FAILURE_CLASS.fullmatch(reason) else "other"
+    logger.warning("chat answer failed: %s (%s)", code, shown if code != "timeout" else "timeout")
+    return code
+
+
+def _failed(error: Exception, request_id: str) -> bytes:
+    code = _failure_code(error)
     return sse(
         "error",
         {"code": code, "message": "The answer could not be completed", "request_id": request_id},
