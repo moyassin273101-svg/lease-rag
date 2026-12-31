@@ -115,9 +115,9 @@ npx playwright test e2e/terms-axe.spec.ts e2e/p23-stubbed.spec.ts \
 
 `current-contracts-stubbed.spec.ts` covers the views of the contracts (current, upcoming, archive)
 on both lists, the status on search results and chat sources, and the search's status filter
-(docs/design/bulk-import-design.md, 5.0, 5.1 and 6.2). Until the backend of that design is merged,
-the real API refuses `view` and the search's `status`, so scenarios on the real lists and the
-search fail against `main`.
+(docs/design/bulk-import-design.md, 5.0, 5.1 and 6.2). `current-contracts.spec.ts`
+(scenario 34, needs `E2E_USER_A`, reads only) checks the views and the search's status against the
+real API.
 
 `p23-stubbed.spec.ts` covers the P-23 screens (the full contracts table, the upload screen, the
 upload grant, the search on the reader list): axe and keyboard-only use. It proves nothing about

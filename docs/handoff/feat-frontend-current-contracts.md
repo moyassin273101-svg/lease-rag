@@ -1,8 +1,9 @@
 # 2026-12-31 — frontend: current contracts, the archive tab and the status everywhere
 
 Branch `feat/frontend-current-contracts`, from `main` at `932ef26`. Contract:
-`docs/design/bulk-import-design.md` 5.0, 5.1, 6.2, 8.2, read on `origin/docs/bulk-import-design`
-at `57ab174` (not merged here). Built against a stubbed API; the backend is built in parallel.
+`docs/design/bulk-import-design.md` 5.0, 5.1, 6.2 and 8.2 ("Added while part 1 was built").
+`origin/feat/chat-current-contracts` (the backend, which brings `feat/deployment-package`, #97) is
+merged into this branch, so the diff shows both until they are on `main`.
 
 ## What changed
 
@@ -12,44 +13,34 @@ at `57ab174` (not merged here). Built against a stubbed API; the backend is buil
   administrators' table a chosen status opens the view that holds it.
 - **Status:** `not_started` is «يبدأ في <التاريخ>», or «لم يبدأ بعد» where the answer has no start date.
   A status this build does not know is «حالة غير معروفة» everywhere and breaks nothing.
-- **The gap:** an `expired` contract with `renewed_by` reads «منتهي», «يوجد تجديد مؤكد» and the number.
-- **End date unknown:** marked on both lists and on the contract page. A confirmed "not stated" keeps
+- **The gap:** `expired` with `renewal_confirmed` reads «منتهي» and «يبدأ التجديد في <التاريخ>» with
+  `renewed_by.starts_on`, else «يوجد تجديد مؤكد»; also when the caller cannot read the renewal.
+- **End date unknown:** marked on both lists and on the contract page, with the filter «تاريخ النهاية
+  غير معروف فقط» (`end_unknown=true`) on both lists. A confirmed "not stated" keeps
   its own text in the administrators' table.
 - **Search:** sends `status`, `active` at first; each result shows its status.
 - **Chat:** the status is beside the number in every source, also in saved conversations, with a
   sentence that it is the status now and not the one of the answer's date.
 - **Archive flag:** «عقد مخفي» on the contract page, in the table and in the upload message.
-- **Upload target:** a contract with `renewed_by` is not offered for another renewal, also while its
+- **Upload target:** a contract with `renewal_confirmed` is not offered for another renewal, also while its
   status is still `active`.
+- **Parsers:** an unknown extra key is ignored: not shown, its value not logged. A missing or wrongly
+  typed required field is still an error. Use `hasKeys` in `src/api/client.ts` for new answers.
 - **e2e guard:** every context that `app.spec.ts`, `p23.spec.ts` and `uploads.spec.ts` open
   themselves now aborts and reports requests that leave localhost.
 
-## Not built, because the contract names no field
+## Verified on the combined code (disposable local stack)
 
-1. **The filter for "end date unknown":** no query parameter is named. Filtering the loaded page in
-   the browser would hide matches on later pages, so nothing was built.
-2. **The start date of the renewal in a gap:** no field is named. The text with the date exists and is
-   tested (`ConfirmedRenewal`); no answer feeds it yet.
-3. **A confirmed renewal the caller cannot read:** `renewed_by` is `null` then, so nothing says that a
-   renewal is confirmed. The contract reads «منتهي» only.
-
-## Names taken from the contract's own words, to be confirmed by the backend
-
-4. `view` on `GET /api/admin/contracts` (8.2 names it for `GET /api/contracts` only), combined with
-   the existing filters.
-5. `status` in the body of `POST /api/search`, with the values of `search_passages`.
-6. `status` as the key on search results, `citations` and stored citations. It is optional here.
-7. `renewed_by` is filled as soon as the renewal is confirmed, also before it starts.
-8. Search results and citations have no start date, so `not_started` has no date there. Is one coming?
-
-## Verified
-
-Unit tests, type check and lint; the stubbed e2e with axe, keyboard, right-to-left order and a
-360-pixel screen. The guard changes in the three older specs are type-checked only: those specs need
-the full stack and were not run here.
+- Unit tests 596, type check and lint.
+- Real e2e: the main suite, scenario 34 (new, `e2e/current-contracts.spec.ts`: views and search
+  status), agentic results, uploads and the password login. The stubbed e2e with axe.
+- Two expectations were outdated and changed, both as the contract says: 32 (the added sentence about
+  the status beside a source) and the agentic count (`by_status` has `not_started`).
+- Only with a stubbed API, because the seed has no such contract: an upcoming contract, a renewal
+  with a confirmed start, a renewal the caller cannot read, a match for `end_unknown`.
 
 ## Open
 
-- The real e2e. Until the backend is merged the real API does not know `view` or the search's
-  `status`, so the scenarios on the real lists and the search are expected to fail in CI.
-- When it is merged, `p23.spec.ts` 19 and 21 should pick their contracts from `view=current`.
+- The readers' list does not say that a person confirmed "end not stated": such a contract still
+  reads «تاريخ النهاية غير معروف» there, while the filter leaves it out. It needs a field.
+- #98 stays a draft until the backend's PR is open and reviewed; it merges directly after it.

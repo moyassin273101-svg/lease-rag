@@ -12,7 +12,7 @@ const CONVERSATION = '00000000-0000-4000-8000-00000000c001'
 const WHEN = '2026-12-28T09:00:00Z'
 const idOf = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${String(n)}`
 
-interface Row {
+interface Row extends Record<string, unknown> {
   readonly status: string
   readonly contract_number: string
   readonly effective_to: string | null

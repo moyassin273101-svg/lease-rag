@@ -89,7 +89,7 @@ test.describe('P-19: agentic chat results', () => {
     const summary = count?.summary as { count: number; by_status: Record<string, number> }
     expect(summary.count).toBe(total)
     // The count per status comes from the same query and adds up to the total.
-    expect(Object.keys(summary.by_status).sort()).toEqual(['active', 'expired', 'renewed'])
+    expect(Object.keys(summary.by_status).sort()).toEqual(['active', 'expired', 'not_started', 'renewed'])
     expect(Object.values(summary.by_status).reduce((a, b) => a + b, 0)).toBe(total)
     expect(Object.keys(summary)).toHaveLength(2)
     expect(count?.filters).toEqual({ status: 'any' })
