@@ -33,6 +33,10 @@ VPN or allow-list, the host name and the certificate are settings.
    comparison alone; `fetch-images.sh` fetches by digest on the server. Steps: runbook, "Images".
 5. `docs/deployment/oracle-steps-ar.md`: one page in Arabic for the lead.
 
+Also on this branch, by the order of 2026-12-31 after #96: the direct writes of the chat archive are
+recorded as an accepted exception (F-151, `database-security.md`, `.coderabbit.yaml`), and the review
+rules say that a malformed ID in a body is `422`.
+
 ## Still open
 
 **The real virus scan (lead).** `compose.prod.yaml` requires it and no setting turns it off. The
@@ -56,6 +60,10 @@ pulled; F-140 stays open, until the lead's separate word.
 
 - `deploy/test/all.sh`, with images built by the new `build-images.sh`: all passed, 49 checks of
   `verify.sh`, the same two expected failures as below.
+- Repeated the same day on the code merged with `main` after #96, with images built from it: all
+  passed. An attempt before it stopped at the start, because Docker on the development machine had no
+  free network range left (many old projects and a second test at the same time); not a fault of the
+  package. Full suite on the same code: 2,459 passed, 1 skipped.
 - New in it: the private key is gone after a passed and after a failed restore test, a key on a
   disk is refused and left alone, `fetch-images.sh` finds the images by digest.
 - `build-images.sh --check`: a right digest is accepted, a wrong one reported (against a public

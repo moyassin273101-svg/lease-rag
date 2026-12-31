@@ -42,7 +42,11 @@ reviews:
           with contract-derived data or cross-user effects go through SECURITY DEFINER functions
           owned by a dedicated definer role. Per-user counter tables with own-rows RLS (ENABLE and
           FORCE), no contract-derived data and no DELETE for lease_app_rw (app.rate_limit_state,
-          app.chat_limit_state) may use direct grants (F-124, Architect decision).
+          app.chat_limit_state) may use direct grants (F-124, Architect decision). One more
+          exception, for these four tables only (F-151, Architect decision 2026-12-31): the chat
+          archive (app.chat_conversations, app.chat_messages, app.chat_message_sources,
+          app.chat_message_scope_cities) is written directly under owner-only policies with FORCE,
+          without UPDATE on messages, sources or scope. Do not report it again.
         - Every foreign key and every column used in an RLS predicate has an index.
         - Destructive statements (DROP, TRUNCATE, DELETE, a column or constraint removal) appear
           only in a file named *.destructive.sql; contract data is archived, never deleted.
@@ -65,7 +69,8 @@ reviews:
         FastAPI routes. Check:
         - IDOR / BOLA: an ID in the path or body is never proof of access. Every lookup runs in
           the caller's transaction under RLS, and a missing, malformed, or forbidden object gives
-          the same 404 with the same body.
+          the same 404 with the same body. A malformed ID in a request BODY is 422 like any other
+          invalid body (approved, 2026-12-31); in the path it is 404.
         - Identity, role, permission, organization, and city scope come only from the verified
           server-side session; nothing of that is read from the request. Request bodies forbid
           unknown fields.
