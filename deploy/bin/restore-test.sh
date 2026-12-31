@@ -50,14 +50,16 @@ compose up --detach --wait db
 say "starting the application against the restored database"
 compose run --rm -T --no-deps migrate
 compose up --detach --no-deps api
+# The check runs inside the API's container; its text is the argument, so standard input is free.
+check() { compose exec -T api python -c "$(cat "$ROOT/deploy/bin/login_check.py")" "$1"; }
 answers=no
 for _ in $(seq 20); do
-  if compose exec -T api python - ping < "$ROOT/deploy/bin/login_check.py" 2> /dev/null; then answers=yes; break; fi
+  if check ping < /dev/null 2> /dev/null; then answers=yes; break; fi
   sleep 2
 done
 [ "$answers" = yes ] || { compose logs --tail 5 api >&2; die "the application does not answer"; }
-# A synthetic person, in this throwaway copy only.
-compose exec -T api python - prepare < "$ROOT/deploy/bin/login_check.py" |
-  compose exec -T db sh /lease/dump.sh synthetic-user
-compose exec -T api python - login < "$ROOT/deploy/bin/login_check.py"
+# A synthetic person, in this throwaway copy only; the password stays in this shell's memory.
+password="$(openssl rand -hex 24)"
+printf '%s' "$password" | check prepare | compose exec -T db sh /lease/dump.sh synthetic-user
+printf '%s' "$password" | check login
 say "RESTORE TEST PASSED: set $id, $(($(date +%s) - started)) seconds"

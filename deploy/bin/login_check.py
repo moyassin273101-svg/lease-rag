@@ -1,19 +1,18 @@
 """Part of the restore test (restore-test.sh), run inside the API's container.
 
 ping     the API answers
-prepare  makes a random password, keeps it in the container's memory, prints its hash
-login    signs the synthetic person in through the API and reads the person's own profile
+prepare  reads the synthetic person's password from standard input and prints its hash
+login    reads it the same way, signs the person in and reads the person's own profile
+
+The password is made by restore-test.sh, only for the throwaway copy. It is written nowhere.
 """
 
 import json
 import os
-import secrets
 import sys
 import urllib.request
-from pathlib import Path
 
 API = "http://127.0.0.1:8000"
-KEPT = Path("/tmp/restore-test-password")  # noqa: S108 (a memory file system of the container)
 
 
 def call(path: str, body: dict[str, str] | None = None, cookie: str = "") -> tuple[int, str, str]:
@@ -34,11 +33,9 @@ def main(command: str) -> int:
     if command == "prepare":
         from lease_rag.services.passwords import hash_password
 
-        password = secrets.token_urlsafe(24)
-        KEPT.write_text(password)
-        print(hash_password(password))
+        print(hash_password(sys.stdin.read()))
         return 0
-    credentials = {"username": "restore-test", "password": KEPT.read_text()}
+    credentials = {"username": "restore-test", "password": sys.stdin.read()}
     _, _, cookie = call("/auth/login", credentials)
     _, profile, _ = call("/me", cookie=cookie.split(";")[0])
     if json.loads(profile).get("display_name") != "Restore test (synthetic)":

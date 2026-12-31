@@ -15,7 +15,6 @@ second look, not the alarm: a machine that is down says nothing, which is what "
 import argparse
 import datetime
 import json
-import os
 import re
 import shlex
 import shutil
@@ -29,7 +28,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 ALARMS = json.loads((Path(__file__).parent / "alarms.json").read_text(encoding="utf-8"))
-ETC = Path(os.environ.get("LEASE_ETC", "/etc/lease-rag"))
+ETC = Path("/etc/lease-rag")
 # A time stamp that is missing counts as very old, never as zero (section 8.2, step 8).
 NEVER = 9999.0
 KEEP_MINUTES = 30
@@ -49,7 +48,7 @@ def settings(path: Path) -> dict[str, str]:
 def compose(*arguments: str) -> str:
     """Output of a docker compose command on the production file; raises when it fails."""
     command = [
-        "docker", "compose", "--project-name", os.environ.get("LEASE_PROJECT", "lease-rag-prod"),
+        "docker", "compose", "--project-name", "lease-rag-prod",
         "--project-directory", str(ROOT), "--env-file", str(ETC / "settings.env"),
         "--env-file", str(ETC / "release.env"), "-f", str(ROOT / "compose.prod.yaml"), *arguments,
     ]  # fmt: skip
