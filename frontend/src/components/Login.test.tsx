@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../App'
-import { calls, json, jsonResponse, stubApi, urlOf } from '../test/stubApi'
+import { NO_UPCOMING, calls, json, jsonResponse, stubApi, urlOf } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -68,7 +68,8 @@ describe('login form', () => {
         signedIn = true
         return new Response(null, { status: 204 })
       },
-      'GET /api/contracts?limit=20': json({ items: [], next_cursor: null }),
+      ...NO_UPCOMING,
+      'GET /api/contracts?limit=20&view=current': json({ items: [], next_cursor: null }),
     })
     render(<App />)
     await fillAndSubmit('m.ahmed', 'secret-pass')
@@ -95,7 +96,8 @@ describe('login form', () => {
         signedIn = true
         return answer()
       },
-      'GET /api/contracts?limit=20': json({ items: [], next_cursor: null }),
+      ...NO_UPCOMING,
+      'GET /api/contracts?limit=20&view=current': json({ items: [], next_cursor: null }),
     })
     render(<App />)
     await fillAndSubmit('m.ahmed', 'secret-pass')

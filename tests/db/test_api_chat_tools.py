@@ -9,6 +9,7 @@ import datetime
 import json
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 import pytest
 from dbsupport import ORIGIN, Owner, contract_id, login, user_id
@@ -29,8 +30,8 @@ CITY_B: Final = {"SYN-0006", "SYN-0007"}
 def by_status(numbers: set[str], *statuses: str) -> dict[str, int]:
     """The count per status of the seeded contracts, worked out from the seed data alone."""
     renewed = {c.renews for c in CONTRACTS if c.renews}
-    today = datetime.datetime.now(tz=datetime.UTC).date().isoformat()
-    found = dict.fromkeys(statuses or ("active", "expired", "renewed"), 0)
+    today = datetime.datetime.now(tz=ZoneInfo("Asia/Riyadh")).date().isoformat()
+    found = dict.fromkeys(statuses or ("active", "expired", "renewed", "not_started"), 0)
     for c in CONTRACTS:
         if c.number not in numbers:
             continue
@@ -343,7 +344,7 @@ def test_a_count_over_several_statuses_is_one_call_with_one_total(make_client: A
     recorded = scripted(
         ("count_contracts", {"statuses": ["expired", "active", "expired"]}),
         ("count_contracts", {"statuses": ["renewed"], "filters": {"status": "active"}}),
-        ("count_contracts", {"statuses": ["active", "expired", "renewed"]}),
+        ("count_contracts", {"statuses": ["active", "expired", "renewed", "not_started"]}),
     )
     with make_client(chat_model=recorded) as client:
         login(client, "city_a")

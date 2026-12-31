@@ -17,19 +17,12 @@ import {
   type ResultRow,
   type SavedState,
 } from '../ports/chat'
-import { isRecord, isString } from './client'
+import { hasKeys, isRecord, isString } from './client'
 import { conversationsPort } from './conversations'
 import { isContractId } from './contracts'
 import { API_BASE } from './health'
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
-
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return (
-    keys.every((key) => Object.hasOwn(value, key)) &&
-    Object.keys(value).every((key) => keys.includes(key))
-  )
-}
 
 function safeId(value: unknown): string | undefined {
   return isString(value) && SAFE_REQUEST_ID.test(value) ? value : undefined
@@ -43,7 +36,7 @@ function withId<K extends 'error' | 'interrupted'>(
 }
 
 export function parseDelta(data: unknown): string | null {
-  if (!isRecord(data) || !hasExactKeys(data, ['text'])) {
+  if (!isRecord(data) || !hasKeys(data, ['text'])) {
     return null
   }
   const text = data['text']
@@ -86,10 +79,10 @@ function isDateOrNull(value: unknown): value is string | null {
   return value === null || (isString(value) && isCalendarDate(value))
 }
 
-const CITATION_KEYS = ['contract_id', 'contract_number', 'city_name', 'page', 'snippet']
+const CITATION_KEYS = ['contract_id', 'contract_number', 'city_name', 'page', 'snippet', 'status']
 
 function parseCitation(value: unknown): Citation | null {
-  if (!isRecord(value) || !hasExactKeys(value, CITATION_KEYS)) {
+  if (!isRecord(value) || !hasKeys(value, CITATION_KEYS)) {
     return null
   }
   const id = value['contract_id']
@@ -97,6 +90,7 @@ function parseCitation(value: unknown): Citation | null {
   const city = value['city_name']
   const page = value['page']
   const snippet = value['snippet']
+  const status = value['status']
   if (
     !isString(id) ||
     !isContractId(id) ||
@@ -104,11 +98,12 @@ function parseCitation(value: unknown): Citation | null {
     number === '' ||
     !isString(city) ||
     !(page === null || isPositiveInteger(page)) ||
-    !isString(snippet)
+    !isString(snippet) ||
+    !isString(status)
   ) {
     return null
   }
-  return { contractId: id, contractNumber: number, cityName: city, page, snippet }
+  return { contractId: id, contractNumber: number, cityName: city, status, page, snippet }
 }
 
 export function parseCitations(data: unknown): Citation[] | null {
@@ -137,12 +132,11 @@ const ROW_KEYS = [
   'end_date',
   'annual_rent',
 ]
-const STATUSES: readonly string[] = ['active', 'expired', 'renewed']
 const OPS: readonly string[] = ['min', 'max', 'avg', 'sum']
 const SAFE_REF = /^c[1-9][0-9]{0,3}$/
 
 function parseRow(value: unknown): ResultRow | null {
-  if (!isRecord(value) || !hasExactKeys(value, ROW_KEYS)) {
+  if (!isRecord(value) || !hasKeys(value, ROW_KEYS)) {
     return null
   }
   const ref = value['ref']
@@ -164,7 +158,6 @@ function parseRow(value: unknown): ResultRow | null {
     number === '' ||
     !isString(city) ||
     !isString(status) ||
-    !STATUSES.includes(status) ||
     !isDateOrNull(start) ||
     !isDateOrNull(end) ||
     !(rent === null || isAmount(rent))
@@ -177,43 +170,34 @@ function parseRow(value: unknown): ResultRow | null {
     contractId: id,
     contractNumber: number,
     cityName: city,
-    status: status as ResultRow['status'],
+    status,
     startDate: start,
     endDate: end,
     annualRent: rent,
   }
 }
 
-/** The count per status: known statuses only, whole counts that add up to the total. */
+/** The count per status, unknown codes included: whole counts that add up to the total. */
 function parseByStatus(value: unknown, total: number): [ContractStatus, number][] | null {
   if (!isRecord(value)) {
     return null
   }
-  const keys = Object.keys(value)
-  if (keys.length === 0 || !keys.every((key) => STATUSES.includes(key))) {
-    return null
-  }
   const out: [ContractStatus, number][] = []
   let sum = 0
-  for (const status of STATUSES) {
-    const count = value[status]
-    if (count === undefined) {
-      continue
-    }
+  for (const [status, count] of Object.entries(value)) {
     if (!isCount(count)) {
       return null
     }
     sum += count
-    out.push([status as ContractStatus, count])
+    out.push([status, count])
   }
-  return sum === total ? out : null
+  return out.length > 0 && sum === total ? out : null
 }
 
 const FILTER_DATES = ['start_from', 'start_to', 'end_from', 'end_to'] as const
 const FILTER_RENTS = ['rent_min', 'rent_max'] as const
-const FILTER_STATUSES = ['active', 'expired', 'renewed', 'any']
 
-/** The applied filters of a `results` event (F-135): fixed keys only, checked; else null. */
+/** The applied filters of a `results` event (F-135): the known keys, checked; else null. */
 function parseFilters(value: unknown): AppliedFilters | null {
   if (!isRecord(value) || !isFilters(value)) {
     return null
@@ -222,7 +206,7 @@ function parseFilters(value: unknown): AppliedFilters | null {
   if (Array.isArray(value['statuses'])) {
     out.statuses = value['statuses'] as ContractStatus[]
   } else {
-    out.status = value['status'] as NonNullable<AppliedFilters['status']>
+    out.status = value['status'] as ContractStatus
   }
   if (Array.isArray(value['cities'])) {
     out.cities = value['cities'].filter(isString)
@@ -245,15 +229,11 @@ function parseFilters(value: unknown): AppliedFilters | null {
 }
 
 function isFilters(value: Record<string, unknown>): boolean {
-  const allowed = ['status', 'statuses', 'cities', ...FILTER_DATES, ...FILTER_RENTS]
-  if (!Object.keys(value).every((key) => allowed.includes(key))) {
-    return false
-  }
   // Exactly one of the two: one status (or any), or the list of a count over several.
   const status = value['status']
   const statuses = value['statuses']
   if (statuses === undefined) {
-    if (!isString(status) || !FILTER_STATUSES.includes(status)) {
+    if (!isString(status)) {
       return false
     }
   } else if (
@@ -261,7 +241,7 @@ function isFilters(value: Record<string, unknown>): boolean {
     !Array.isArray(statuses) ||
     statuses.length < 2 ||
     new Set(statuses).size !== statuses.length ||
-    !statuses.every((item) => isString(item) && STATUSES.includes(item))
+    !statuses.every((item) => isString(item) && item !== 'any')
   ) {
     return false
   }
@@ -281,10 +261,6 @@ export function parseResults(data: unknown): ChatResult | null {
     return null
   }
   const tool = data['tool']
-  const keys =
-    tool === 'list_contracts' || tool === 'search_passages'
-      ? ['tool', 'rows']
-      : ['tool', 'rows', 'summary']
   // F-135: the server's applied filters, shown read-only above the result.
   let filters: AppliedFilters | null = null
   if (Object.hasOwn(data, 'filters')) {
@@ -292,9 +268,8 @@ export function parseResults(data: unknown): ChatResult | null {
     if (filters === null) {
       return null
     }
-    keys.push('filters')
   }
-  if (!hasExactKeys(data, keys) || !Array.isArray(data['rows'])) {
+  if (!Array.isArray(data['rows'])) {
     return null
   }
   const raw: unknown[] = data['rows']
@@ -323,8 +298,7 @@ export function parseResults(data: unknown): ChatResult | null {
   if (tool === 'count_contracts') {
     const count = summary['count']
     const withStatuses = Object.hasOwn(summary, 'by_status')
-    const keys = withStatuses ? ['count', 'by_status'] : ['count']
-    if (!hasExactKeys(summary, keys) || !isCount(count) || count < rows.length) {
+    if (!isCount(count) || count < rows.length) {
       return null
     }
     if (!withStatuses) {
@@ -338,7 +312,7 @@ export function parseResults(data: unknown): ChatResult | null {
     const value = summary['value']
     const withRent = summary['contracts_with_rent']
     if (
-      !hasExactKeys(summary, ['op', 'value', 'contracts_with_rent']) ||
+      !hasKeys(summary, ['op', 'value', 'contracts_with_rent']) ||
       !isString(op) ||
       !OPS.includes(op) ||
       !(value === null || isAmount(value)) ||
@@ -375,9 +349,7 @@ export function parseEnd(
   // `done.ungrounded_numbers` (P-19, #41): an internal count, never shown or kept. Its value is
   // not checked: a count of any shape is ignored and never fails the answer.
   const keys = event === 'done' ? ['request_id'] : ['code', 'message', 'request_id']
-  const optional = event === 'done' ? ['ungrounded_numbers', 'saved', 'conversation_id'] : []
-  const allowed = [...keys, ...optional.filter((key) => Object.hasOwn(data, key))]
-  if (!hasExactKeys(data, allowed) || !keys.every((key) => isString(data[key]))) {
+  if (!keys.every((key) => isString(data[key]))) {
     return null
   }
   const saved = parseSaved(data)

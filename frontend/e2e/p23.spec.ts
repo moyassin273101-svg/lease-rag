@@ -3,7 +3,7 @@
 // city user who must not see another city. Changes one seeded user (user A gets the right to
 // upload and loses it again); run it on a disposable stack. Synthetic data only.
 import type { Browser, Page, Response } from '@playwright/test'
-import { displayNameOf, expect, me, signIn, test, userFrom } from './support'
+import { displayNameOf, expect, guardContext, me, signIn, test, userFrom } from './support'
 
 const NAV = 'التنقل الرئيسي'
 const NO_ACCESS = 'لا تملك صلاحية عرض هذه الصفحة'
@@ -22,11 +22,12 @@ function expectCleanAddress(page: Page): void {
 }
 
 /** A contract only user B may read, read in B's own browser context. */
-async function contractOfB(browser: Browser): Promise<Listed> {
+async function contractOfB(browser: Browser, external: string[]): Promise<Listed> {
   const context = await browser.newContext()
+  await guardContext(context, external)
   const page = await context.newPage()
   await signIn(page, userFrom('E2E_USER_B'))
-  const response = await page.request.get('/api/contracts?limit=1')
+  const response = await page.request.get('/api/contracts?limit=1&view=current')
   expect(response.status()).toBe(200)
   const first = ((await response.json()) as { items: Listed[] }).items[0]
   await context.close()
@@ -82,8 +83,9 @@ async function bodyOf<T>(answer: Promise<Response>): Promise<T> {
   return (await response.json()) as T
 }
 
+/** The first contract of the view the lists open on: they search in it. */
 async function firstContract(page: Page): Promise<Listed> {
-  const response = await page.request.get('/api/contracts?limit=1')
+  const response = await page.request.get('/api/contracts?limit=1&view=current')
   expect(response.status()).toBe(200)
   const first = ((await response.json()) as { items: Listed[] }).items[0]
   if (first === undefined) {
@@ -95,8 +97,9 @@ async function firstContract(page: Page): Promise<Listed> {
 test('19. the full contracts table: every city for the administrator, filters sent as typed', async ({
   page,
   browser,
+  externalRequests,
 }) => {
-  const ofB = await contractOfB(browser)
+  const ofB = await contractOfB(browser, externalRequests)
   await signIn(page, userFrom('E2E_ADMIN'))
   test.skip(
     !(await me(page)).permissions.includes('contract:read_details'),
@@ -104,7 +107,11 @@ test('19. the full contracts table: every city for the administrator, filters se
   )
 
   await page.getByRole('navigation', { name: NAV }).getByRole('link', { name: 'الإدارة' }).click()
-  const first = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/admin/contracts')
+  // The page also asks whether there is an upcoming contract (`view=upcoming`); that is not the table.
+  const first = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return url.pathname === '/api/admin/contracts' && url.searchParams.get('view') === 'current'
+  })
   await page.getByRole('link', { name: 'كل العقود', exact: true }).click()
   const answer = await first
   expect(answer.status()).toBe(200)
@@ -166,8 +173,8 @@ test('20. a city user gets neither the contracts tab nor the table, from the pag
   expect((await page.request.get('/api/admin/contracts?limit=20')).status()).toBe(403)
 })
 
-test('21. the search on the reader list never finds a contract of another city', async ({ page, browser }) => {
-  const ofB = await contractOfB(browser)
+test('21. the search on the reader list never finds a contract of another city', async ({ page, browser, externalRequests }) => {
+  const ofB = await contractOfB(browser, externalRequests)
   await signIn(page, userFrom('E2E_USER_A'))
   const own = await firstContract(page)
   expect(own.contract_number).not.toBe(ofB.contract_number)
@@ -212,9 +219,10 @@ test('21. the search on the reader list never finds a contract of another city',
 test('22. the upload grant: given to a city user, used for a target in their cities only, taken away', async ({
   page,
   browser,
+  externalRequests,
 }) => {
   const userA = userFrom('E2E_USER_A')
-  const ofB = await contractOfB(browser)
+  const ofB = await contractOfB(browser, externalRequests)
   await signIn(page, userFrom('E2E_ADMIN'))
   const adminMe = await me(page)
   test.skip(
@@ -246,6 +254,7 @@ test('22. the upload grant: given to a city user, used for a target in their cit
 
     // User A, in a browser context of their own, now has the screen and the menu item.
     const contextA = await browser.newContext()
+    await guardContext(contextA, externalRequests)
     const pageA = await contextA.newPage()
     await signIn(pageA, userA)
     const meA = await me(pageA)
@@ -305,6 +314,7 @@ test('22. the upload grant: given to a city user, used for a target in their cit
 
     // A new session of user A has neither the permission nor the screen.
     const after = await browser.newContext()
+    await guardContext(after, externalRequests)
     const pageAfter = await after.newPage()
     await signIn(pageAfter, userA)
     expect((await me(pageAfter)).permissions).not.toContain('contract:upload')
@@ -341,8 +351,9 @@ test('23. an administrator is not shown as unable to upload', async ({ page }) =
 })
 
 /** The users as the administrator sees them, read in the administrator's own browser context. */
-async function usersAsAdmin(browser: Browser): Promise<{ id: string; can_upload: boolean; roles: string[] }[]> {
+async function usersAsAdmin(browser: Browser, external: string[]): Promise<{ id: string; can_upload: boolean; roles: string[] }[]> {
   const context = await browser.newContext()
+  await guardContext(context, external)
   const page = await context.newPage()
   await signIn(page, userFrom('E2E_ADMIN'))
   const response = await page.request.get('/api/admin/users')
@@ -352,10 +363,10 @@ async function usersAsAdmin(browser: Browser): Promise<{ id: string; can_upload:
   return listed.items
 }
 
-test('24. a city user cannot give the right to upload through the API', async ({ page, browser }) => {
+test('24. a city user cannot give the right to upload through the API', async ({ page, browser, externalRequests }) => {
   // The page offers that user no control; the server is the gate. The target is a user that
   // exists and cannot upload: a refusal for an unknown ID would say nothing about the permission.
-  const target = (await usersAsAdmin(browser)).find((item) => !item.can_upload && !item.roles.includes('administrator'))
+  const target = (await usersAsAdmin(browser, externalRequests)).find((item) => !item.can_upload && !item.roles.includes('administrator'))
   test.skip(target === undefined, 'no user without the right to upload on this stack')
   const id = target?.id ?? ''
 
@@ -368,6 +379,6 @@ test('24. a city user cannot give the right to upload through the API', async ({
   expect(asCityUser.status()).toBe(403)
   expect((await me(page)).permissions).not.toContain('contract:upload')
   // Nothing changed for the target either.
-  const after = (await usersAsAdmin(browser)).find((item) => item.id === id)
+  const after = (await usersAsAdmin(browser, externalRequests)).find((item) => item.id === id)
   expect(after?.can_upload).toBe(false)
 })

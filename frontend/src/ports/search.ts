@@ -3,13 +3,19 @@
 // (`src/api/search.ts`); a development server started with VITE_SEARCH_MOCK=1 uses the mock
 // instead. The mock is behind `import.meta.env.DEV`, so it never reaches the production bundle.
 
+import type { KnownStatus } from '../components/contractStatus'
+
 export const SEARCH_MAX_QUERY_LENGTH = 500
 export const SEARCH_DEFAULT_LIMIT = 10
+
+/** The status filter of `search_passages` (docs/design/bulk-import-design.md, 6.2). */
+export type SearchStatus = KnownStatus | 'any'
 
 export interface SearchRequest {
   readonly query: string
   /** 1 to 20. */
   readonly limit?: number
+  readonly status?: SearchStatus
 }
 
 /** A highlighted range in `snippet`, as UTF-16 offsets: `start` inclusive, `end` exclusive. */
@@ -21,6 +27,8 @@ export interface Highlight {
 export interface SearchResult {
   readonly contractId: string
   readonly contractNumber: string
+  /** Derived. An unknown code passes through. */
+  readonly status: string
   readonly cityName: string
   readonly page: number
   readonly snippet: string

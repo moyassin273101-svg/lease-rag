@@ -13,7 +13,7 @@ import { displayNameOf, expect, guardContext, signIn, test, userFrom } from './s
 const QUESTION = 'من يتحمل صيانة المصاعد في العقد؟'
 const FOLLOW_UP = 'وهل صيانة المصاعد طوال مدة الإيجار؟'
 const HIDDEN = 'هذا الرد يستند إلى عقود لم تعد ضمن صلاحياتك'
-const AS_OF = /^القيم كما كانت في تاريخ الرد: [٠-٩]+ \S+ [٠-٩]{4}$/
+const AS_OF = /^القيم كما كانت في تاريخ الرد: [٠-٩]+ \S+ [٠-٩]{4} — حالة العقد بجانب المرجع هي حالته عند فتح المحادثة$/
 const GONE = 'هذه المحادثة غير موجودة أو حُذفت.'
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const SAVED_ADDRESS = new RegExp(`/chat/${UUID}$`)

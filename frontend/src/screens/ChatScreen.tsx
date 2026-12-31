@@ -8,6 +8,8 @@ import {
 } from 'react'
 import { Link } from 'react-router'
 
+import { statusLabel } from '../components/contractStatus'
+import { StatusBadge } from '../components/ContractStatusBadge'
 import { ChatResultView, contractsLabel } from '../components/ChatResults'
 import {
   CHAT_MAX_IN_FLIGHT,
@@ -93,6 +95,8 @@ export const ANSWER_NOT_SAVED = 'هذا السؤال وإجابته غير مح�
 export const CONVERSATION_FULL = 'اكتملت هذه المحادثة. ابدأ محادثة جديدة'
 export const HIDDEN_ANSWER = 'هذا الرد يستند إلى عقود لم تعد ضمن صلاحياتك'
 export const VALUES_AS_OF = 'القيم كما كانت في تاريخ الرد'
+/** The sources of a reopened answer carry the status read now, not the one of its date. */
+export const STATUS_IS_CURRENT = 'حالة العقد بجانب المرجع هي حالته عند فتح المحادثة'
 export const PRIVACY_HINT = 'يُرسل نص السؤال في متن الطلب فقط، ولا يُوضع في عنوان الصفحة.'
 
 export const ENTER_HINT = 'Enter للإرسال، وShift + Enter لسطر جديد.'
@@ -743,11 +747,12 @@ function Answer({ message, onStop, onCancel, onOpen }: AnswerProps) {
                 <Link
                   className="citation"
                   to={`/contracts/${citation.contractId}`}
-                  aria-label={`فتح العقد ${citation.contractNumber}`}
+                  aria-label={`فتح العقد ${citation.contractNumber}${spokenStatus(citation)}`}
                 >
                   <span dir="ltr" className="citation__number">
                     {citation.contractNumber}
-                  </span>
+                  </span>{' '}
+                  <StatusBadge status={citation.status} />
                 </Link>
               ) : (
                 <CitationChip citation={citation} page={citation.page} onOpen={onOpen} />
@@ -764,6 +769,7 @@ function Answer({ message, onStop, onCancel, onOpen }: AnswerProps) {
       {message.answeredAt !== null && (
         <p className="muted message__note">
           {VALUES_AS_OF}: {formatDay(message.answeredAt)}
+          {message.citations.length > 0 && <> — {STATUS_IS_CURRENT}</>}
         </p>
       )}
       {message.problem !== null && (
@@ -804,6 +810,11 @@ function Waiting({ sentAt, onCancel }: { readonly sentAt: number; readonly onCan
   )
 }
 
+/** The status in the spoken name of a source, in the place where it is seen: after the number. */
+function spokenStatus(citation: Citation): string {
+  return `، ${statusLabel(citation.status)}`
+}
+
 function CitationChip({
   citation,
   page,
@@ -817,7 +828,7 @@ function CitationChip({
     <button
       type="button"
       className="citation"
-      aria-label={`عرض العقد ${citation.contractNumber}، صفحة ${formatNumber(page)}`}
+      aria-label={`عرض العقد ${citation.contractNumber}${spokenStatus(citation)}، صفحة ${formatNumber(page)}`}
       onClick={(event) => {
         onOpen(citation, event.currentTarget)
       }}
@@ -825,6 +836,7 @@ function CitationChip({
       <span dir="ltr" className="citation__number">
         {citation.contractNumber}
       </span>{' '}
+      <StatusBadge status={citation.status} />{' '}
       <span className="citation__page">صفحة {formatNumber(page)}</span>
     </button>
   )
@@ -863,6 +875,7 @@ function CitationPanel({ citation, onClose }: { citation: Citation; onClose: () 
         <span dir="ltr" className="table__code">
           {citation.contractNumber}
         </span>
+        <StatusBadge status={citation.status} />
         <span>{citation.cityName}</span>
         {citation.page !== null && <span>صفحة {formatNumber(citation.page)}</span>}
       </p>

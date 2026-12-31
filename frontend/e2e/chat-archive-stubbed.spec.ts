@@ -63,7 +63,7 @@ function detail(id: string) {
           },
         ],
         citations: [
-          { contract_id: CONTRACT, contract_number: 'SYN-2001', city_name: 'الرياض', page: 3 },
+          { contract_id: CONTRACT, contract_number: 'SYN-2001', city_name: 'الرياض', page: 3, status: 'active' },
         ],
       },
       { position: 3, role: 'user', content: 'سؤال آخر محفوظ', created_at: WHEN },
@@ -175,7 +175,7 @@ test('chat archive: saved by default, reopened, continued and deleted (mocked AP
   await expect(page.getByText('القيم كما كانت في تاريخ الرد: ٢٨ ديسمبر ٢٠٢٦')).toHaveCount(1)
   await expect(page.getByText('هذا الرد يستند إلى عقود لم تعد ضمن صلاحياتك')).toBeVisible()
   expect(await axe(page), 'a reopened conversation').toEqual([])
-  await page.getByRole('button', { name: 'عرض العقد SYN-2001، صفحة ٣' }).click()
+  await page.getByRole('button', { name: 'عرض العقد SYN-2001، ساري، صفحة ٣' }).click()
   await expect(page.getByRole('region', { name: 'صفحة العقد' })).toBeVisible()
   expect(await axe(page), 'the page panel without a snippet').toEqual([])
   await page.keyboard.press('Escape')

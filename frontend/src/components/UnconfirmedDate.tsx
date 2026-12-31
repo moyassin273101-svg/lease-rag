@@ -2,6 +2,9 @@ import type { Contract, UnconfirmedDate } from '../api/contracts'
 import { formatDate } from '../utils/format'
 
 export const UNCONFIRMED_LABEL = 'مستخرج آليًا — غير مؤكد'
+/** The filter for the contracts with that mark, on both lists. */
+export const ONLY_END_UNKNOWN = 'تاريخ النهاية غير معروف فقط'
+export const END_UNKNOWN = 'تاريخ النهاية غير معروف'
 
 /** A contract date, marked when it was extracted and no person has confirmed it (F-139). */
 function Mark() {
@@ -38,6 +41,10 @@ export function ContractDate({
   readonly field: UnconfirmedDate
 }) {
   const value = field === 'effective_from' ? contract.effectiveFrom : contract.effectiveTo
+  if (field === 'effective_to' && value === null) {
+    // Such a contract reads as current (bulk-import-design.md, 5.1): the mark says why to check it.
+    return <span className="badge badge--warn">{END_UNKNOWN}</span>
+  }
   return (
     <>
       {formatDate(value)}

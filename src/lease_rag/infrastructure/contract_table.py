@@ -17,6 +17,7 @@ from typing import Final
 from uuid import UUID
 
 from lease_rag.domain.permissions import Permission
+from lease_rag.infrastructure import contract_status as status_sql
 from lease_rag.infrastructure.db import Row, UserTransaction
 from lease_rag.infrastructure.repositories import (
     CityRow,
@@ -38,8 +39,9 @@ SORTS: Final[dict[str, tuple[str, str]]] = {
 # $1: user, $2: holds contract:assign_city, $3: holds contract:archive (own_access, as in
 # repositories). $4: city, $5: status, $6: confirmation, $7: text looked for (NULL: no filter).
 # $8: a cursor was given, $9: its sort value, $10: its contract ID, $11: rows to return.
+# $12: the statuses of a view (NULL: every one), $13: only those without a known end date.
 # cur: the contract's current document version, when it has one (at most one is current).
-_TEMPLATE: Final = (
+_TEMPLATE: Final = status_sql.fill(
     "WITH base AS ("
     " SELECT c.id, c.contract_number, c.city_id, c.archived, c.created_at, "
     "  COALESCE(c.effective_from, fs.day) AS effective_from, "
@@ -50,9 +52,11 @@ _TEMPLATE: Final = (
     "  COALESCE(c.showroom_name, cur.showroom_suggested) AS showroom_name, "
     "  (c.showroom_name IS NULL AND cur.showroom_suggested IS NOT NULL) "
     "    AS showroom_unconfirmed, "
-    "  CASE WHEN c.id IN (SELECT authz.renewed_contracts()) THEN 'renewed' "
-    "       WHEN COALESCE(c.effective_to, fe.day) < CURRENT_DATE THEN 'expired' "
-    "       ELSE 'active' END AS status, "
+    "  "
+    "{status}"
+    " AS status, "
+    "{renewal_confirmed}"
+    " AS renewal_confirmed, "
     # Confirmed values only: nothing of an extraction is shown as a term here.
     "  c.start_hijri, c.end_hijri, "
     "  CASE WHEN c.terms_confirmed_at IS NOT NULL THEN c.annual_rent END AS annual_rent, "
@@ -89,24 +93,14 @@ _TEMPLATE: Final = (
     "   OR (c.archived AND $3::boolean)) AS own_access "
     " FROM app.contracts c "
     " LEFT JOIN app.contract_documents cur ON cur.contract_id = c.id AND cur.is_current "
-    " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
-    "   FROM app.contract_fields ef "
-    "   WHERE ef.contract_id = c.id AND ef.document_id = cur.id "
-    "     AND ef.extraction_run_id = cur.current_run_id "
-    "     AND ef.field_name = 'start_date_gregorian' AND c.terms_confirmed_at IS NULL "
-    "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fs ON true "
-    " LEFT JOIN LATERAL (SELECT ef.value_text::date AS day, ef.verified "
-    "   FROM app.contract_fields ef "
-    "   WHERE ef.contract_id = c.id AND ef.document_id = cur.id "
-    "     AND ef.extraction_run_id = cur.current_run_id "
-    "     AND ef.field_name = 'end_date_gregorian' AND c.terms_confirmed_at IS NULL "
-    "     AND ef.value_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' "
-    "   ORDER BY ef.confidence DESC, ef.id LIMIT 1) fe ON true), "
+    " {status_joins}"
+    "), "
     "f AS ("
     " SELECT b.* FROM base b "
     " WHERE ($4::uuid IS NULL OR b.city_id = $4) "
     "   AND ($5::text IS NULL OR b.status = $5) "
+    "   AND ($12::text[] IS NULL OR b.status = ANY ($12)) "
+    "   AND (NOT $13::boolean OR (b.effective_to IS NULL AND NOT b.end_not_stated)) "
     "   AND ($6::text IS NULL OR b.confirmation = $6) "
     # Both sides folded by authz.fold_search; position() reads the text as plain characters;
     # a text that folds to nothing matches nothing.
@@ -118,7 +112,7 @@ _TEMPLATE: Final = (
     " SELECT f.*, {sort} AS sort_value, "
     "  ci.code AS city_code, ci.name AS city_name, ci.name_ar AS city_name_ar, "
     "  r.id AS renewed_by_id, r.contract_number AS renewed_by_number, "
-    "  r.own_access AS renewed_by_own, "
+    "  r.own_access AS renewed_by_own, r.starts_on AS renewed_by_starts_on, "
     # As read from the current version: the best reading, checked by no person.
     "  (SELECT x.value_text FROM app.contract_fields x "
     "   WHERE x.contract_id = f.id AND x.document_id = f.cur_id "
@@ -140,21 +134,17 @@ _TEMPLATE: Final = (
     # No city while the contract waits in the reserved one.
     " LEFT JOIN app.cities ci ON ci.id = f.city_id "
     "   AND f.city_id <> '00000000-0000-0000-0000-000000000001'::uuid "
-    " LEFT JOIN LATERAL (SELECT n.id, n.contract_number, "
-    "                      (n.city_id IN (SELECT uc.city_id FROM app.user_cities uc "
-    "                                     WHERE uc.user_id = $1) "
-    "                       OR (n.city_id = '00000000-0000-0000-0000-000000000001'::uuid "
-    "                           AND $2::boolean)) AS own_access "
-    "                    FROM app.contracts n "
-    "                    WHERE n.renews_contract_id = f.id "
-    "                      AND n.number_confirmed_at IS NOT NULL AND NOT n.archived "
-    "                    ORDER BY n.created_at DESC, n.id LIMIT 1) r ON true "
+    " "
+    "{renewal_join}"
     # After the cursor's row. Empty values come last in both directions; ties follow the ID.
     " WHERE (NOT $8::boolean OR CASE WHEN $9::{type} IS NULL "
     "          THEN ({sort} IS NULL AND f.id > $10::uuid) "
     "          ELSE ({sort} {after} $9::{type} "
     "                OR ({sort} = $9::{type} AND f.id > $10::uuid) OR {sort} IS NULL) END) "
-    " ORDER BY {sort} {direction} NULLS LAST, f.id LIMIT $11) p ON true"
+    " ORDER BY {sort} {direction} NULLS LAST, f.id LIMIT $11) p ON true",
+    "$1",
+    "$2",
+    contract="f.id",
 )
 
 
@@ -190,6 +180,7 @@ class TableRow:
     # None while the contract waits for its city.
     city: CityRow | None
     status: str
+    renewal_confirmed: bool
     renewed_by: RenewalRow | None
     effective_from: datetime.date | None
     effective_to: datetime.date | None
@@ -233,10 +224,14 @@ def _row(row: Row) -> TableRow:
         if row["city_code"] is None
         else CityRow(row["city_id"], row["city_code"], row["city_name"], row["city_name_ar"]),
         status=row["status"],
+        renewal_confirmed=bool(row["renewal_confirmed"]),
         renewed_by=None
         if row["renewed_by_id"] is None
         else RenewalRow(
-            row["renewed_by_id"], row["renewed_by_number"], bool(row["renewed_by_own"])
+            row["renewed_by_id"],
+            row["renewed_by_number"],
+            bool(row["renewed_by_own"]),
+            row["renewed_by_starts_on"],
         ),
         effective_from=row["effective_from"],
         effective_to=row["effective_to"],
@@ -273,6 +268,8 @@ async def contract_table(
     query: str | None,
     after: tuple[SortKey, UUID] | None,
     limit: int,
+    view: str | None = None,
+    end_unknown: bool = False,
 ) -> tuple[int, list[TableRow]]:
     """The number of contracts that match, and up to ``limit`` of them after ``after``.
 
@@ -290,6 +287,8 @@ async def contract_table(
         None if after is None else after[0],
         None if after is None else after[1],
         limit,
+        None if view is None else list(status_sql.VIEWS[view]),
+        end_unknown,
     )
     total = int(rows[0]["total"]) if rows else 0
     return total, [_row(row) for row in rows if row["id"] is not None]

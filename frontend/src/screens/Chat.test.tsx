@@ -23,6 +23,7 @@ const CITATION = {
   contract_id: '00000000-0000-4000-8000-000000002001',
   contract_number: 'SYN-2001',
   city_name: 'الرياض',
+  status: 'active',
   page: 4,
   snippet: 'مقتطف تجريبي من الصفحة الرابعة.',
 }
@@ -196,7 +197,7 @@ describe('chat on POST /api/chat', () => {
     render(<App />)
     await ask('سؤال')
 
-    const chip = await screen.findByRole('button', { name: 'عرض العقد SYN-2001، صفحة ٤' })
+    const chip = await screen.findByRole('button', { name: 'عرض العقد SYN-2001، ساري، صفحة ٤' })
     fireEvent.click(chip)
     const panel = screen.getByRole('region', { name: 'صفحة العقد' })
     expect(within(panel).getByText('SYN-2001')).toBeInTheDocument()
@@ -221,7 +222,7 @@ describe('chat on POST /api/chat', () => {
     act(() => {
       live.send(sse('delta', { text: 'نص [1]' }) + sse('citations', [CITATION]))
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'عرض العقد SYN-2001، صفحة ٤' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض العقد SYN-2001، ساري، صفحة ٤' }))
     expect(screen.getByRole('region', { name: 'صفحة العقد' })).toBeInTheDocument()
     act(() => {
       live.send(sse('done', { request_id: 1 }))
@@ -344,7 +345,8 @@ describe('chat on POST /api/chat', () => {
   })
 
   it.each([
-    ['a delta with an extra field', sse('delta', { text: 'x', html: '<b>' })],
+    ['a delta without its text', sse('delta', { html: '<b>' })],
+    ['a citation without its status', sse('citations', [{ ...CITATION, status: undefined }])],
     ['a delta that is not JSON', 'event: delta\ndata: {not json\n\n'],
     ['a citation with a bad id', sse('citations', [{ ...CITATION, contract_id: '../x' }])],
     ['a citation with a missing field', sse('citations', [{ ...CITATION, snippet: undefined }])],
@@ -797,7 +799,7 @@ describe('chat mock', () => {
     await ask('سؤال')
 
     expect(await screen.findByRole('note')).toHaveTextContent('mock')
-    expect(await screen.findByRole('button', { name: 'عرض العقد SYN-1001، صفحة ٤' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'عرض العقد SYN-1001، ساري، صفحة ٤' })).toBeInTheDocument()
     expect(chatBodies(fetchMock)).toHaveLength(0)
   })
 })

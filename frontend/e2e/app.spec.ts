@@ -4,7 +4,7 @@ import { createWaitingContract, dbSetupAllowed, deleteContract } from './dbSetup
 import {
   ARABIC_DIGIT,
   displayNameOf,
-  expect,
+  expect, guardContext,
   me,
   NOT_FOUND_TEXT,
   signIn,
@@ -58,12 +58,14 @@ test('3. contract detail opens from the list with Arabic-Indic digits', async ({
 test('4. IDOR: another city, unknown, and malformed IDs give one identical view', async ({
   page,
   browser,
+  externalRequests,
 }) => {
   const userA = userFrom('E2E_USER_A')
   const userB = userFrom('E2E_USER_B')
 
   // Read a contract ID visible to B, in B's own browser context.
   const contextB = await browser.newContext()
+  await guardContext(contextB, externalRequests)
   const pageB = await contextB.newPage()
   await signIn(pageB, userB)
   const listB = await pageB.request.get('/api/contracts?limit=1')
@@ -145,7 +147,7 @@ test('6. search, real endpoint: query only in the body; results only from A\'s c
   const request = await sent
   expect(new URL(request.url()).search).toBe('')
   expect(decodeURIComponent(request.url())).not.toContain('عقد')
-  expect(request.postDataJSON()).toEqual({ query, limit: 10 })
+  expect(request.postDataJSON()).toEqual({ query, limit: 10, status: 'active' })
   const response = await request.response()
   expect(response?.status()).toBe(200)
   const body = (await response?.json()) as { results: { city_name: string }[] }
@@ -203,6 +205,7 @@ test('6. search, real endpoint: query only in the body; results only from A\'s c
 test('7. menus follow permissions (presentation only; the server is the gate)', async ({
   page,
   browser,
+  externalRequests,
 }) => {
   await signIn(page, userFrom('E2E_USER_A'))
   const nav = page.getByRole('navigation', { name: NAV })
@@ -215,6 +218,7 @@ test('7. menus follow permissions (presentation only; the server is the gate)', 
   }
 
   const adminContext = await browser.newContext()
+  await guardContext(adminContext, externalRequests)
   const adminPage = await adminContext.newPage()
   await signIn(adminPage, userFrom('E2E_ADMIN'))
   const permissions = new Set((await me(adminPage)).permissions)
@@ -530,7 +534,7 @@ test('15. needs-attention renders a table or the empty state', async ({ page }) 
   }
 })
 
-test('16. previous versions are shown only with contract:assign_city', async ({ page, browser }) => {
+test('16. previous versions are shown only with contract:assign_city', async ({ page, browser, externalRequests }) => {
   await signIn(page, userFrom('E2E_USER_A'))
   expect((await me(page)).permissions).not.toContain('contract:assign_city')
   await page.goto('/contracts')
@@ -548,6 +552,7 @@ test('16. previous versions are shown only with contract:assign_city', async ({ 
   expect([403, 404]).toContain((await page.request.get(`/api${href}/versions`)).status())
 
   const adminContext = await browser.newContext()
+  await guardContext(adminContext, externalRequests)
   const admin = await adminContext.newPage()
   await signIn(admin, userFrom('E2E_ADMIN'))
   test.skip(!(await me(admin)).permissions.includes('contract:assign_city'), 'the admin lacks contract:assign_city')

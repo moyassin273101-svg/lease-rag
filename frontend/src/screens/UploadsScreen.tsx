@@ -79,7 +79,7 @@ function refusal(outcome: Exclude<UploadOutcome, { kind: 'accepted' | 'existing'
         text:
           kind === 'new'
             ? 'لا يمكن الرفع إلى هذه المدينة. لم يُحفظ شيء.'
-            : 'لا يمكن الرفع إلى هذا العقد: غير موجود، أو خارج المدن التي ترفع إليها، أو غير مؤكد، أو مؤرشف. لم يُحفظ شيء.',
+            : 'لا يمكن الرفع إلى هذا العقد: غير موجود، أو خارج المدن التي ترفع إليها، أو غير مؤكد، أو مخفي. لم يُحفظ شيء.',
       }
     case 'tooLarge':
       return { text: 'الملف أكبر من ٢٠ ميغابايت. لم يُحفظ شيء.' }
@@ -114,7 +114,8 @@ type TargetSearch =
  * cannot be chosen. A convenience of the display only; the server decides.
  */
 function renewedAlready(kind: UploadKind, contract: Contract): boolean {
-  return kind === 'renewal' && contract.status === 'renewed'
+  // A confirmed renewal that starts later leaves the status as it is (bulk-import-design.md, 5.0).
+  return kind === 'renewal' && (contract.status === 'renewed' || contract.renewalConfirmed)
 }
 
 interface TargetPickerProps {

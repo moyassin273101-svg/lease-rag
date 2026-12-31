@@ -210,7 +210,7 @@ def test_a_turn_is_stored_and_reopened_as_it_was_sent(make_client: Any, owner: O
     assert answer["results"] == [results]
     # A citation is the contract and the page, built now; the passage is not stored.
     assert answer["citations"] == [
-        {k: c[k] for k in ("contract_id", "contract_number", "city_name", "page")}
+        {k: c[k] for k in ("contract_id", "contract_number", "city_name", "page", "status")}
         for c in citations
     ]
     assert all("snippet" not in c for c in answer["citations"])

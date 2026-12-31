@@ -113,6 +113,8 @@ VIA_MAINT_OLDER_THAN_24_HOURS: Final = (
     "(pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text) AND (updated_at < "
     "(now() - '24:00:00'::interval)))"
 )
+# The counts of the monitoring (0039): any row, the granted columns only.
+VIA_MAINT: Final = "pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text)"
 VIA_AUTHZ: Final = "pg_has_role(SESSION_USER, 'lease_app_rw'::name, 'MEMBER'::text)"
 # P-24, the chat archive: the owner and nobody else; the purge reaches expired conversations
 # only, the deactivation the conversations of an inactive user only.
@@ -130,6 +132,7 @@ VIA_AUTHZ_INACTIVE_OWNER: Final = (
 VIA_OWNER: Final = "pg_has_role(SESSION_USER, 'lease_db_owner'::name, 'MEMBER'::text)"
 APPROVED: Final = {
     "CHAT_OWNER": CHAT_OWNER,
+    "VIA_MAINT": VIA_MAINT,
     "VIA_MAINT_EXPIRED_CHAT": VIA_MAINT_EXPIRED_CHAT,
     "VIA_AUTHZ_INACTIVE_OWNER": VIA_AUTHZ_INACTIVE_OWNER,
     "ARCHIVE_AWARE_SELECT": ARCHIVE_AWARE_SELECT,

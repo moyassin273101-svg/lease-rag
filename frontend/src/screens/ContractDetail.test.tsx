@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { App } from '../App'
-import { calls, json, stubApi, type Routes } from '../test/stubApi'
+import { NO_UPCOMING, calls, json, stubApi, type Routes } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
@@ -29,6 +29,8 @@ const CONTRACT = {
   unconfirmed: [],
   city: RIYADH,
   archived: false,
+  renewed_by: null,
+  renewal_confirmed: false,
   page_count: 14,
 }
 const NOT_FOUND_BODY = { error: { code: 'not_found', message: 'Not Found', request_id: 'r1' } }
@@ -87,8 +89,8 @@ describe('contract detail', () => {
     expect(fields.getByText('١ فبراير ٢٠٢٥')).toBeInTheDocument()
     expect(fields.getByText('٣١ يناير ٢٠٢٦')).toBeInTheDocument()
     expect(fields.getByText('١٤')).toBeInTheDocument()
-    // Not archived: no archive row is invented.
-    expect(fields.queryByText('مؤرشف')).not.toBeInTheDocument()
+    // Not hidden: no such row is invented.
+    expect(fields.queryByText('عقد مخفي')).not.toBeInTheDocument()
     expect(section).toHaveAttribute('aria-busy', 'false')
   })
 
@@ -236,7 +238,8 @@ describe('contract detail', () => {
   it('is reached from a contracts list row', async () => {
     stubApi(
       base({
-        'GET /api/contracts?limit=20': json({ items: [CONTRACT], next_cursor: null }),
+        ...NO_UPCOMING,
+        'GET /api/contracts?limit=20&view=current': json({ items: [CONTRACT], next_cursor: null }),
         [DETAIL]: json(CONTRACT),
       }),
     )
@@ -270,7 +273,8 @@ describe('contract status and versions', () => {
         [DETAIL]: json({
           ...CONTRACT,
           status: 'renewed',
-          renewed_by: { contract_id: OTHER_ID, contract_number: 'SYN-3002' },
+          renewed_by: { contract_id: OTHER_ID, contract_number: 'SYN-3002', starts_on: null },
+          renewal_confirmed: true,
         }),
       }),
     )

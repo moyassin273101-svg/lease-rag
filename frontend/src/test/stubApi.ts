@@ -32,6 +32,12 @@ export const NO_CONVERSATIONS: Routes = {
   }),
 }
 
+/** No contract that has not started: the question behind the upcoming tab, on both lists. */
+export const NO_UPCOMING: Routes = {
+  'GET /api/contracts?limit=1&view=upcoming': json({ items: [], next_cursor: null }),
+  'GET /api/admin/contracts?limit=1&view=upcoming': json({ items: [], next_cursor: null, total: 0 }),
+}
+
 export function urlOf(input: RequestInfo | URL): string {
   if (typeof input === 'string') {
     return input

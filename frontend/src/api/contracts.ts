@@ -4,14 +4,24 @@ import { parseCity, parseList, type City } from './session'
 export interface RenewedBy {
   contractId: string
   contractNumber: string
+  /** The confirmed start of the renewal; null while no person confirmed its terms. */
+  startsOn: string | null
 }
 
 export interface Contract {
   id: string
   contractNumber: string
-  /** `active`, `expired` or `renewed` (derived on the server, OPEN-24); unknown codes pass through. */
+  /**
+   * `active`, `not_started`, `expired` or `renewed` (derived on the server, OPEN-24); unknown
+   * codes pass through.
+   */
   status: string
-  /** The renewing contract, only when the caller can read it too; otherwise null. */
+  /**
+   * A confirmed renewal exists, also one the caller cannot read. With `expired` it starts later:
+   * the gap of docs/design/bulk-import-design.md, 5.0.
+   */
+  renewalConfirmed: boolean
+  /** The renewing contract, started or not, only when the caller can read it too; otherwise null. */
   renewedBy: RenewedBy | null
   effectiveFrom: string | null
   effectiveTo: string | null
@@ -79,6 +89,27 @@ function isOptionalString(value: unknown): value is string | null {
   return value === null || isString(value)
 }
 
+/** Null: none, or one the caller cannot read. Undefined: not the documented shape. */
+export function parseRenewedBy(value: unknown): RenewedBy | null | undefined {
+  if (value === null) {
+    return null
+  }
+  if (
+    !isRecord(value) ||
+    !isString(value['contract_id']) ||
+    !isContractId(value['contract_id']) ||
+    !isString(value['contract_number']) ||
+    !isOptionalString(value['starts_on'])
+  ) {
+    return undefined
+  }
+  return {
+    contractId: value['contract_id'],
+    contractNumber: value['contract_number'],
+    startsOn: value['starts_on'],
+  }
+}
+
 function parseContract(value: unknown): Contract | null {
   if (
     !isRecord(value) ||
@@ -104,19 +135,16 @@ function parseContract(value: unknown): Contract | null {
   if (city === null || unconfirmed === null) {
     return null
   }
-  // A missing or malformed renewed_by shows no link: the safe reading of "cannot be named".
-  const rawRenewed = value['renewed_by']
-  const renewedBy =
-    isRecord(rawRenewed) &&
-    isString(rawRenewed['contract_id']) &&
-    isContractId(rawRenewed['contract_id']) &&
-    isString(rawRenewed['contract_number'])
-      ? { contractId: rawRenewed['contract_id'], contractNumber: rawRenewed['contract_number'] }
-      : null
+  const renewedBy = parseRenewedBy(value['renewed_by'])
+  const renewalConfirmed = value['renewal_confirmed']
+  if (renewedBy === undefined || typeof renewalConfirmed !== 'boolean') {
+    return null
+  }
   return {
     id: value['id'],
     contractNumber: value['contract_number'],
     status: value['status'],
+    renewalConfirmed,
     renewedBy,
     effectiveFrom: value['effective_from'],
     effectiveTo: value['effective_to'],
@@ -169,7 +197,15 @@ function parsePage(body: unknown): ContractPage | null {
 /** The server's limit for `q`, after trimming (P-23). */
 export const CONTRACTS_Q_MAX = 80
 
+/** The views of the list (docs/design/bulk-import-design.md, 5.1), in the order of the tabs. */
+export const CONTRACT_VIEWS = ['current', 'upcoming', 'archive'] as const
+export type ContractView = (typeof CONTRACT_VIEWS)[number]
+
 export interface ContractsFilter {
+  /** `active`; `not_started`; `expired` and `renewed`. Without it: every contract. */
+  readonly view?: ContractView
+  /** Only contracts whose end date is not known; not those confirmed as «not stated». */
+  readonly endUnknown?: boolean
   /**
    * P-23: contract number or showroom name contains this text (trimmed, 1 to 80 characters).
    * The one piece of typed text the contract puts in an address (Architect, 2026-12-24); the
@@ -188,10 +224,17 @@ export function fetchContracts(
   cursor: string | null,
   signal?: AbortSignal,
   filter: ContractsFilter = {},
+  limit: number = PAGE_SIZE,
 ): Promise<ApiResult<ContractPage>> {
-  const query = new URLSearchParams({ limit: String(PAGE_SIZE) })
+  const query = new URLSearchParams({ limit: String(limit) })
   if (cursor !== null) {
     query.set('cursor', cursor)
+  }
+  if (filter.view !== undefined) {
+    query.set('view', filter.view)
+  }
+  if (filter.endUnknown === true) {
+    query.set('end_unknown', 'true')
   }
   if (filter.scope !== undefined) {
     query.set('scope', filter.scope)
@@ -200,6 +243,15 @@ export function fetchContracts(
     query.set('q', filter.q)
   }
   return request(`/contracts?${query.toString()}`, parsePage, signal ? { signal } : {})
+}
+
+/** Whether the server has a contract for this filter that the caller may read: one row is asked for. */
+export async function hasContracts(
+  filter: ContractsFilter,
+  signal: AbortSignal,
+): Promise<ApiResult<boolean>> {
+  const result = await fetchContracts(null, signal, filter, 1)
+  return result.kind === 'ok' ? { kind: 'ok', data: result.data.items.length > 0 } : result
 }
 
 /**

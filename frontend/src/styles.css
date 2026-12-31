@@ -1210,6 +1210,52 @@ input:focus-visible,
   white-space: nowrap;
 }
 
+.badge--warn {
+  color: var(--color-warning-text);
+  border-color: var(--color-warning-text);
+  background: var(--color-warning-bg);
+}
+
+/* Beside a status: the confirmed renewal of an expired contract. */
+.status-note {
+  display: inline-block;
+  font-size: 0.85rem;
+}
+
+.filters .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-block-size: 2.5rem;
+}
+
+.status-note a {
+  white-space: nowrap;
+}
+
+/* The views of the contracts: the links of .tabs__list, as buttons. */
+button.tabs__link {
+  background: var(--white);
+  font: inherit;
+  cursor: pointer;
+}
+
+button.tabs__link--active {
+  background: var(--brand);
+  font-weight: 600;
+}
+
+.view-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-block-start: 0.75rem;
+}
+
+.view-panel > .button {
+  align-self: flex-start;
+}
+
 .badge--renewed {
   color: var(--brand-dark);
   border-color: var(--brand);

@@ -1,0 +1,10 @@
+[Unit]
+Description=Lease-RAG: backup of the database and the original PDFs
+After=lease-rag.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/lease-rag/deploy/bin/backup.sh
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle

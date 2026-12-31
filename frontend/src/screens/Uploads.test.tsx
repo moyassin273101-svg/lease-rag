@@ -48,6 +48,7 @@ const TARGET = {
   city: RIYADH,
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_from: '2025-01-01',
   effective_to: '2025-12-31',
   unconfirmed: [],

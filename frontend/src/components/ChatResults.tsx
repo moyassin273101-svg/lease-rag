@@ -4,7 +4,8 @@ import { Link } from 'react-router'
 
 import type { AppliedFilters, ChatResult, RentOp, ResultRow } from '../ports/chat'
 import { formatDate, formatNumber, formatRiyal } from '../utils/format'
-import { STATUS_BADGES, STATUS_LABELS } from './contractStatus'
+import { statusLabel } from './contractStatus'
+import { StatusBadge } from './ContractStatusBadge'
 
 const OP_LABELS: Readonly<Record<RentOp, string>> = {
   min: 'أدنى إيجار سنوي',
@@ -19,11 +20,8 @@ export function contractsLabel(count: number): string {
 }
 
 // The same words as the status badges of the table (one wording for contract status).
-const FILTER_STATUS: Readonly<Record<NonNullable<AppliedFilters['status']>, string>> = {
-  active: STATUS_LABELS['active'] ?? 'ساري',
-  expired: STATUS_LABELS['expired'] ?? 'منتهي',
-  renewed: STATUS_LABELS['renewed'] ?? 'منتهي — تم تجديده',
-  any: 'الكل',
+function filterStatus(status: string): string {
+  return status === 'any' ? 'الكل' : statusLabel(status)
 }
 
 function hasText(value: string | undefined): value is string {
@@ -33,7 +31,7 @@ function hasText(value: string | undefined): value is string {
 /** The chips' text, exactly from the server's filters; dates as sent (ISO), rents in riyals. */
 export function filterChips(filters: AppliedFilters): string[] {
   const statuses = filters.statuses ?? [filters.status ?? 'any']
-  const chips = [`الحالة: ${statuses.map((status) => FILTER_STATUS[status]).join(' أو ')}`]
+  const chips = [`الحالة: ${statuses.map(filterStatus).join(' أو ')}`]
   for (const city of (filters.cities ?? []).filter(hasText)) {
     chips.push(`المدينة: ${city}`)
   }
@@ -84,7 +82,7 @@ export function ChatResultView({ result }: { readonly result: ChatResult }) {
       {result.tool === 'count_contracts' && (result.byStatus?.length ?? 0) > 1 && (
         <p className="chat-result__parts">
           {(result.byStatus ?? [])
-            .map(([status, count]) => `${FILTER_STATUS[status]}: ${formatNumber(count)}`)
+            .map(([status, count]) => `${statusLabel(status)}: ${formatNumber(count)}`)
             .join(' · ')}
         </p>
       )}
@@ -138,7 +136,7 @@ function ResultTable({ rows, total }: { readonly rows: readonly ResultRow[]; rea
               </th>
               <td>{row.cityName}</td>
               <td>
-                <span className={STATUS_BADGES[row.status]}>{STATUS_LABELS[row.status]}</span>
+                <StatusBadge status={row.status} startsOn={row.startDate} />
               </td>
               <td>{formatDate(row.startDate)}</td>
               <td>{formatDate(row.endDate)}</td>

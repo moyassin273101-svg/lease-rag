@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { App } from '../App'
 import { parseAdminUser, userChangeBody } from '../api/admin'
-import { calls, json, stubApi, urlOf, type Routes } from '../test/stubApi'
+import { NO_UPCOMING, calls, json, stubApi, urlOf, type Routes } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
-const CONTRACTS = 'GET /api/contracts?limit=20'
+const CONTRACTS = 'GET /api/contracts?limit=20&view=current'
 const USERS = 'GET /api/admin/users'
 
 const RIYADH = { id: '11111111-1111-4111-8111-111111111111', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
@@ -25,6 +25,7 @@ const contract = (id: string, number: string, showroom: string | null = null) =>
   city: RIYADH,
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_from: '2025-01-01',
   effective_to: '2025-12-31',
   unconfirmed: [],
@@ -35,7 +36,7 @@ const FIRST = contract('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', 'SYN-9001', 'مع
 const SECOND = contract('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2', 'SYN-9002')
 
 function routes(me: unknown, extra: Routes = {}): Routes {
-  return { [LIVE]: json({ status: 'ok' }), [ME]: json(me), ...extra }
+  return { [LIVE]: json({ status: 'ok' }), [ME]: json(me), ...NO_UPCOMING, ...extra }
 }
 
 function open(path: string) {
@@ -50,7 +51,7 @@ afterEach(() => {
 describe('reader contracts list: search (P-23)', () => {
   const READER = { display_name: 'قارئ تجريبي', cities: [RIYADH], permissions: ['contract:read'] }
   const query = (q: string, cursor?: string) =>
-    `GET /api/contracts?${new URLSearchParams({ limit: '20', ...(cursor === undefined ? {} : { cursor }), q }).toString()}`
+    `GET /api/contracts?${new URLSearchParams({ limit: '20', ...(cursor === undefined ? {} : { cursor }), view: 'current', q }).toString()}`
 
   it('sends the trimmed text as q, shows what the server returns, and pages with the same q', async () => {
     const fetchMock = stubApi(
@@ -79,7 +80,7 @@ describe('reader contracts list: search (P-23)', () => {
     stubApi(
       routes(READER, {
         [CONTRACTS]: json({ items: [FIRST], next_cursor: 'c2' }),
-        'GET /api/contracts?limit=20&cursor=c2': () => new Promise<Response>((resolve) => { late = resolve }),
+        'GET /api/contracts?limit=20&cursor=c2&view=current': () => new Promise<Response>((resolve) => { late = resolve }),
         [query('النخيل')]: json({ items: [SECOND], next_cursor: null }),
       }),
     )
@@ -100,6 +101,8 @@ describe('reader contracts list: search (P-23)', () => {
       routes(READER, {
         [CONTRACTS]: json({ items: [FIRST], next_cursor: null }),
         [query('zzz')]: json({ items: [], next_cursor: null }),
+        'GET /api/contracts?limit=1&view=upcoming&q=zzz': json({ items: [], next_cursor: null }),
+        'GET /api/contracts?limit=1&view=archive&q=zzz': json({ items: [], next_cursor: null }),
       }),
     )
     open('/contracts')

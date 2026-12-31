@@ -1,0 +1,41 @@
+# The model gateway (docs/design/deployment-plan.md section 6.3). Rendered by start.sh.
+# It reads the server name of the TLS greeting and passes the connection on, unopened, to that
+# host on port 443 only when the name is exactly the model host. Everything else is closed.
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /tmp/error.fifo warn;
+
+events {
+    worker_connections 128;
+}
+
+stream {
+    # Asked directly: inside this container Docker's resolver answers the model host's name with
+    # the gateway itself (its alias on the network "llm").
+    resolver ${LEASE_GATEWAY_RESOLVER} valid=60s ipv6=off;
+
+    map $ssl_preread_server_name $model {
+        default "";
+        "${LEASE_MODEL_HOST}" "${LEASE_MODEL_HOST}:443";
+    }
+    # The name is shown only when it was allowed: another one could carry data into the log.
+    map $model $verdict {
+        default passed;
+        "" refused;
+    }
+    log_format access escape=json
+        '{"ts":"$time_iso8601","client":"$remote_addr","verdict":"$verdict",'
+        '"status":"$status","sent":"$bytes_sent","received":"$bytes_received",'
+        '"seconds":"$session_time"}';
+    access_log /dev/stdout access;
+
+    server {
+        listen 443;
+        ssl_preread on;
+        preread_timeout 5s;
+        proxy_connect_timeout 5s;
+        # One answer takes at most 60 s; nothing keeps a silent connection open longer.
+        proxy_timeout 75s;
+        proxy_pass $model;
+    }
+}

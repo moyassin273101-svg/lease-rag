@@ -3,8 +3,9 @@
 // server returns under the caller's access; nothing here widens or narrows them. Every value is
 // checked: a row that breaks the documented shape makes the whole answer an error.
 import { isRecord, isString, request, type ApiResult } from './client'
-import { isContractId, type RenewedBy, type UnconfirmedField } from './contracts'
+import { isContractId, parseRenewedBy, type ContractView, type RenewedBy, type UnconfirmedField } from './contracts'
 import { parseCity, parseList, type City } from './session'
+import type { KnownStatus } from '../components/contractStatus'
 
 export type Confirmation = 'pending' | 'terms_unconfirmed' | 'needs_review' | 'confirmed'
 
@@ -14,10 +15,6 @@ export const CONFIRMATIONS: readonly Confirmation[] = [
   'needs_review',
   'confirmed',
 ]
-
-export type ContractStatusCode = 'active' | 'expired' | 'renewed'
-
-export const STATUSES: readonly ContractStatusCode[] = ['active', 'expired', 'renewed']
 
 export type SortKey = 'contract_number' | 'effective_to' | 'annual_rent' | 'created_at'
 
@@ -41,7 +38,9 @@ export interface AdminContract {
   readonly unconfirmed: readonly UnconfirmedField[]
   /** Null while the contract waits for its city. */
   readonly city: City | null
-  readonly status: ContractStatusCode
+  /** Derived; a code this build does not know passes through and is shown as unknown. */
+  readonly status: string
+  readonly renewalConfirmed: boolean
   readonly renewedBy: RenewedBy | null
   readonly effectiveFrom: string | null
   readonly effectiveTo: string | null
@@ -77,16 +76,22 @@ export interface AdminContractsPage {
 
 /** The filters and the order of one listing. A cursor is valid only with the same ones. */
 export interface AdminContractsQuery {
+  /** The open tab, as on the readers' list. */
+  readonly view: ContractView
+  /** Only contracts whose end date is not known; not those confirmed as «not stated». */
+  readonly endUnknown: boolean
   /** Trimmed text, 1 to 80 characters, or null. */
   readonly q: string | null
   readonly cityId: string | null
-  readonly status: ContractStatusCode | null
+  readonly status: KnownStatus | null
   readonly confirmation: Confirmation | null
   readonly sort: SortKey
   readonly descending: boolean
 }
 
 export const DEFAULT_QUERY: AdminContractsQuery = {
+  view: 'current',
+  endUnknown: false,
   q: null,
   cityId: null,
   status: null,
@@ -116,21 +121,6 @@ function parseConfirmer(value: unknown): Confirmer | null | undefined {
     return undefined
   }
   return { id: value['id'], displayName: value['display_name'] }
-}
-
-function parseRenewedBy(value: unknown): RenewedBy | null | undefined {
-  if (value === null) {
-    return null
-  }
-  if (
-    !isRecord(value) ||
-    !isString(value['contract_id']) ||
-    !isContractId(value['contract_id']) ||
-    !isString(value['contract_number'])
-  ) {
-    return undefined
-  }
-  return { contractId: value['contract_id'], contractNumber: value['contract_number'] }
 }
 
 const UNCONFIRMED: readonly string[] = ['effective_from', 'effective_to', 'showroom_name']
@@ -174,7 +164,6 @@ export function parseAdminContract(value: unknown): AdminContract | null {
     !isString(value['contract_number']) ||
     !isText(showroomName) ||
     !isString(status) ||
-    !(STATUSES as readonly string[]).includes(status) ||
     !isString(confirmation) ||
     !(CONFIRMATIONS as readonly string[]).includes(confirmation) ||
     !isText(effectiveFrom) ||
@@ -182,6 +171,7 @@ export function parseAdminContract(value: unknown): AdminContract | null {
     !isText(value['start_hijri']) ||
     !isText(value['end_hijri']) ||
     !(annualRent === null || (typeof annualRent === 'number' && Number.isFinite(annualRent) && annualRent >= 0)) ||
+    typeof value['renewal_confirmed'] !== 'boolean' ||
     typeof value['end_not_stated'] !== 'boolean' ||
     typeof value['rent_not_stated'] !== 'boolean' ||
     !isText(value['lessee_name']) ||
@@ -221,7 +211,8 @@ export function parseAdminContract(value: unknown): AdminContract | null {
     showroomName,
     unconfirmed,
     city,
-    status: status as ContractStatusCode,
+    status,
+    renewalConfirmed: value['renewal_confirmed'],
     renewedBy,
     effectiveFrom,
     effectiveTo,
@@ -259,10 +250,18 @@ export function parseAdminContractsPage(body: unknown): AdminContractsPage | nul
  * left out. `q` is the one piece of typed text the contract puts in an address (decided by the
  * Architect, 2026-12-24): the API's request log records the path without the query.
  */
-export function adminContractsQuery(query: AdminContractsQuery, cursor: string | null): string {
-  const params = new URLSearchParams({ limit: String(PAGE_SIZE) })
+export function adminContractsQuery(
+  query: AdminContractsQuery,
+  cursor: string | null,
+  limit: number = PAGE_SIZE,
+): string {
+  const params = new URLSearchParams({ limit: String(limit) })
   if (cursor !== null) {
     params.set('cursor', cursor)
+  }
+  params.set('view', query.view)
+  if (query.endUnknown) {
+    params.set('end_unknown', 'true')
   }
   if (query.cityId !== null) {
     params.set('city_id', query.cityId)
@@ -286,6 +285,7 @@ export function fetchAdminContracts(
   query: AdminContractsQuery,
   cursor: string | null,
   signal?: AbortSignal,
+  limit?: number,
 ): Promise<ApiResult<AdminContractsPage>> {
   // A city ID that is not a UUID is never sent: the server would answer 422, and the value can
   // only come from the list of cities it returned.
@@ -293,8 +293,17 @@ export function fetchAdminContracts(
     return Promise.resolve({ kind: 'invalid' })
   }
   return request(
-    `/admin/contracts?${adminContractsQuery(query, cursor)}`,
+    `/admin/contracts?${adminContractsQuery(query, cursor, limit)}`,
     parseAdminContractsPage,
     signal === undefined ? {} : { signal },
   )
+}
+
+/** Whether the table has a row for these filters: one row is asked for. */
+export async function hasAdminContracts(
+  query: AdminContractsQuery,
+  signal: AbortSignal,
+): Promise<ApiResult<boolean>> {
+  const result = await fetchAdminContracts(query, null, signal, 1)
+  return result.kind === 'ok' ? { kind: 'ok', data: result.data.total > 0 } : result
 }

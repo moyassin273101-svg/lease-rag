@@ -37,7 +37,13 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from lease_rag.api.contracts import RenewedByOut, SearchText, search_text
+from lease_rag.api.contracts import (
+    ContractStatus,
+    ContractView,
+    RenewedByOut,
+    SearchText,
+    search_text,
+)
 from lease_rag.api.deps import RequestContext, require_any_permission, require_permission
 from lease_rag.api.errors import error_body, error_response, field_coded
 from lease_rag.api.me import CityOut
@@ -742,7 +748,8 @@ class AdminContractOut(BaseModel):
     unconfirmed: list[Literal["effective_from", "effective_to", "showroom_name"]]
     # Null while the contract waits for its city.
     city: CityOut | None
-    status: Literal["active", "expired", "renewed"]
+    status: ContractStatus
+    renewal_confirmed: bool
     renewed_by: RenewedByOut | None
     effective_from: datetime.date | None
     effective_to: datetime.date | None
@@ -777,7 +784,7 @@ class AdminContractListOut(BaseModel):
 
 
 _TABLE_PARAMETERS: Final = frozenset(
-    {"limit", "cursor", "city_id", "status", "confirmation", "q", "sort"}
+    {"limit", "cursor", "city_id", "status", "confirmation", "q", "sort", "view", "end_unknown"}
 )
 _MAX_TABLE_CURSOR_LENGTH: Final = 512
 _TableCursor = Annotated[
@@ -854,11 +861,13 @@ async def list_contract_table(
     limit: _Limit = DEFAULT_PAGE_SIZE,
     cursor: _TableCursor = None,
     city_id: UUID | None = None,
-    status: Literal["active", "expired", "renewed"] | None = None,
+    status: ContractStatus | None = None,
     confirmation: Literal["pending", "terms_unconfirmed", "needs_review", "confirmed"]
     | None = None,
     q: SearchText = None,
     sort: _TableSort = "contract_number",
+    view: ContractView | None = None,
+    end_unknown: bool = False,
 ) -> AdminContractListOut:
     """The full contracts table: the contracts the caller can read (RLS decides), the waiting
     ones included, filtered, ordered and counted. The permission opens the table, not a row."""
@@ -867,7 +876,13 @@ async def list_contract_table(
     text = search_text(q)
     name = sort.removeprefix("-")
     fingerprint = _table_fingerprint(
-        sort, None if city_id is None else str(city_id), status, confirmation, text
+        sort,
+        None if city_id is None else str(city_id),
+        status,
+        confirmation,
+        text,
+        view,
+        "end_unknown" if end_unknown else None,
     )
     after = (
         None if cursor is None else _decode_table_cursor(cursor, fingerprint, table.SORTS[name][1])
@@ -883,6 +898,8 @@ async def list_contract_table(
         query=text,
         after=after,
         limit=limit + 1,
+        view=view,
+        end_unknown=end_unknown,
     )
     page = rows[:limit]
     # Only the returned page counts as read (OPEN-16); the look-ahead row is not returned.
@@ -899,11 +916,13 @@ async def list_contract_table(
                 unconfirmed=list(row.unconfirmed),
                 city=None if row.city is None else _city(row.city),
                 status=row.status,
+                renewal_confirmed=row.renewal_confirmed,
                 renewed_by=None
                 if row.renewed_by is None
                 else RenewedByOut(
                     contract_id=row.renewed_by.contract_id,
                     contract_number=row.renewed_by.contract_number,
+                    starts_on=row.renewed_by.starts_on,
                 ),
                 effective_from=row.effective_from,
                 effective_to=row.effective_to,

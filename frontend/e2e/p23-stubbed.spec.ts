@@ -71,6 +71,7 @@ const reader = (id: string, number: string, showroom: string | null) => ({
   city: RIYADH,
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_from: '2025-01-01',
   effective_to: '2025-12-31',
   unconfirmed: [],
@@ -146,8 +147,11 @@ test('the full contracts table: axe, and filters and details by keyboard (stubbe
     {
       'GET /api/cities': () => ({ json: { items: [RIYADH, JEDDAH] } }),
       'GET /api/admin/contracts': (_request, url) => {
-        asked.push(url)
         const q = url.searchParams.get('q')
+        if (url.searchParams.get('view') !== 'current') {
+          return { json: { items: [], next_cursor: null, total: 0 } }
+        }
+        asked.push(url)
         const items = q === null ? [CONFIRMED, WAITING, REVIEW] : q === 'SYN-7003' ? [REVIEW] : []
         return { json: { items, next_cursor: null, total: items.length } }
       },
@@ -179,6 +183,8 @@ test('the full contracts table: axe, and filters and details by keyboard (stubbe
     await page.keyboard.press('Tab')
     await expect(selects.nth(index)).toBeFocused()
   }
+  await page.keyboard.press('Tab')
+  await expect(form.getByRole('checkbox', { name: 'تاريخ النهاية غير معروف فقط' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(form.getByRole('button', { name: 'تطبيق' })).toBeFocused()
   await page.keyboard.press('Enter')
@@ -405,8 +411,11 @@ test('the search on the reader list: axe and keyboard, and the address stays cle
     { display_name: 'قارئ تجريبي', cities: [RIYADH], permissions: ['contract:read'] },
     {
       'GET /api/contracts': (_request, url) => {
-        asked.push(url)
         const q = url.searchParams.get('q')
+        if (url.searchParams.get('view') !== 'current') {
+          return { json: { items: [], next_cursor: null, total: 0 } }
+        }
+        asked.push(url)
         const items = q === null ? [FIRST, SECOND] : q === 'النخيل' ? [FIRST] : []
         return { json: { items, next_cursor: null } }
       },

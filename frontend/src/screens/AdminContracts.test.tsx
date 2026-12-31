@@ -5,12 +5,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { App } from '../App'
 import { adminContractsQuery, DEFAULT_QUERY, parseAdminContract } from '../api/adminContracts'
-import { calls, json, jsonResponse, stubApi, type Routes } from '../test/stubApi'
+import { NO_UPCOMING, calls, json, jsonResponse, stubApi, type Routes } from '../test/stubApi'
 
 const LIVE = 'GET /api/health/live'
 const ME = 'GET /api/me'
 const CITIES = 'GET /api/cities'
-const LIST = 'GET /api/admin/contracts?limit=20'
+const LIST = 'GET /api/admin/contracts?limit=20&view=current'
 
 const RIYADH_ID = '11111111-1111-4111-8111-111111111111'
 const RIYADH = { id: RIYADH_ID, code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
@@ -28,7 +28,8 @@ const CONFIRMED = {
   unconfirmed: [],
   city: RIYADH,
   status: 'renewed',
-  renewed_by: { contract_id: RENEWING_ID, contract_number: 'SYN-7004' },
+  renewed_by: { contract_id: RENEWING_ID, contract_number: 'SYN-7004', starts_on: '2025-01-01' },
+  renewal_confirmed: true,
   effective_from: '2024-01-01',
   effective_to: '2024-12-31',
   start_hijri: '1445-06-19',
@@ -59,6 +60,7 @@ const PENDING = {
   city: null,
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_from: '2025-01-01',
   effective_to: null,
   unconfirmed: ['effective_from'],
@@ -83,6 +85,7 @@ const REVIEW = {
   contract_number: 'SYN-7003',
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_to: null,
   end_not_stated: true,
   annual_rent: null,
@@ -102,7 +105,7 @@ function meWith(permissions: string[]) {
 const FULL = meWith(['contract:read_details', 'contract:assign_city', 'contract:confirm_terms'])
 
 function routes(me: unknown, extra: Routes = {}): Routes {
-  return { [LIVE]: json({ status: 'ok' }), [ME]: json(me), ...extra }
+  return { [LIVE]: json({ status: 'ok' }), [ME]: json(me), ...NO_UPCOMING, ...extra }
 }
 
 function open(path = '/admin/contracts') {
@@ -188,12 +191,12 @@ describe('admin contracts table: rows', () => {
     expect(within(row).queryByRole('link', { name: /تأكيد أو تصحيح الشروط/ })).not.toBeInTheDocument()
   })
 
-  it('shows «غير مذكور في العقد» for the marks of P-21, and the archived badge', async () => {
+  it('shows «غير مذكور في العقد» for the marks of P-21, and the mark of a hidden contract', async () => {
     stubApi(routes(FULL, { [LIST]: page([REVIEW]), [CITIES]: json({ items: [] }) }))
     open()
     const row = rowOf(await screen.findByText('SYN-7003'))
     expect(row).toHaveTextContent('يحتاج مراجعة')
-    expect(row).toHaveTextContent('مؤرشف')
+    expect(row).toHaveTextContent('عقد مخفي')
     expect(within(row).getAllByText('غير مذكور في العقد')).toHaveLength(2)
     expect(within(row).getByRole('link', { name: 'تأكيد أو تصحيح الشروط للعقد SYN-7003' })).toHaveAttribute(
       'href',
@@ -228,6 +231,7 @@ describe('admin contracts table: rows', () => {
 describe('admin contracts table: filters, order and pages', () => {
   const FILTERED = `GET /api/admin/contracts?${new URLSearchParams({
     limit: '20',
+    view: 'current',
     city_id: RIYADH_ID,
     status: 'active',
     confirmation: 'needs_review',
@@ -262,12 +266,12 @@ describe('admin contracts table: filters, order and pages', () => {
   })
 
   it('the next page carries the cursor with the same filters, and rows are appended', async () => {
-    const NEXT = 'GET /api/admin/contracts?limit=20&cursor=c2&status=expired'
+    const NEXT = 'GET /api/admin/contracts?limit=20&cursor=c2&view=archive&status=expired'
     const fetchMock = stubApi(
       routes(FULL, {
         [LIST]: page([CONFIRMED]),
         [CITIES]: json({ items: [] }),
-        'GET /api/admin/contracts?limit=20&status=expired': page([CONFIRMED], 'c2', 2),
+        'GET /api/admin/contracts?limit=20&view=archive&status=expired': page([CONFIRMED], 'c2', 2),
         [NEXT]: page([REVIEW], null, 2),
       }),
     )
@@ -288,23 +292,23 @@ describe('admin contracts table: filters, order and pages', () => {
     const fetchMock = stubApi(
       routes(meWith(['contract:read', 'contract:read_details']), {
         [LIST]: page([CONFIRMED], 'c2', 2),
-        'GET /api/admin/contracts?limit=20&cursor=c2': () => new Promise<Response>((resolve) => { late = resolve }),
-        'GET /api/contracts?limit=20': json({ items: [], next_cursor: null }),
+        'GET /api/admin/contracts?limit=20&cursor=c2&view=current': () => new Promise<Response>((resolve) => { late = resolve }),
+        'GET /api/contracts?limit=20&view=current': json({ items: [], next_cursor: null }),
       }),
     )
     open()
     fireEvent.click(await screen.findByRole('button', { name: 'عرض المزيد' }))
     fireEvent.click(within(screen.getByRole('navigation', { name: 'التنقل الرئيسي' })).getByRole('link', { name: 'العقود' }))
-    await screen.findByText('لا توجد عقود متاحة لك.')
+    await screen.findByText('لا توجد عقود سارية متاحة لك.')
     late(new Response(null, { status: 401 }))
     await new Promise((resolve) => setTimeout(resolve, 20))
     // Still signed in: the login screen would have asked for the development users.
-    expect(screen.getByText('لا توجد عقود متاحة لك.')).toBeInTheDocument()
+    expect(screen.getByText('لا توجد عقود سارية متاحة لك.')).toBeInTheDocument()
     expect(calls(fetchMock).some((call) => call.includes('/auth/'))).toBe(false)
   })
 
   it('a 422 says the filters were refused and repeats nothing typed', async () => {
-    const Q = `GET /api/admin/contracts?${new URLSearchParams({ limit: '20', q: 'نص مرفوض' }).toString()}`
+    const Q = `GET /api/admin/contracts?${new URLSearchParams({ limit: '20', view: 'current', q: 'نص مرفوض' }).toString()}`
     stubApi(
       routes(FULL, {
         [LIST]: page([CONFIRMED]),
@@ -355,15 +359,15 @@ describe('admin contracts table: filters, order and pages', () => {
 
 describe('admin contracts: query string and parser', () => {
   it('leaves out the default order and every filter that is not set', () => {
-    expect(adminContractsQuery(DEFAULT_QUERY, null)).toBe('limit=20')
+    expect(adminContractsQuery(DEFAULT_QUERY, null)).toBe('limit=20&view=current')
     expect(adminContractsQuery({ ...DEFAULT_QUERY, descending: true }, 'abc')).toBe(
-      'limit=20&cursor=abc&sort=-contract_number',
+      'limit=20&cursor=abc&view=current&sort=-contract_number',
     )
-    expect(adminContractsQuery({ ...DEFAULT_QUERY, sort: 'created_at' }, null)).toBe('limit=20&sort=created_at')
+    expect(adminContractsQuery({ ...DEFAULT_QUERY, sort: 'created_at' }, null)).toBe('limit=20&view=current&sort=created_at')
   })
 
   it.each([
-    ['an unknown status', { status: 'archived' }],
+    ['a status that is not text', { status: 7 }],
     ['an unknown confirmation', { confirmation: 'done' }],
     ['a rent that is not a number', { annual_rent: '48000' }],
     ['a negative rent', { annual_rent: -1 }],
@@ -373,11 +377,17 @@ describe('admin contracts: query string and parser', () => {
     ['an unknown unconfirmed name', { unconfirmed: ['annual_rent'] }],
     ['a confirmer without a name', { terms_confirmed_by: { id: 'x' } }],
     ['a renewed_by that is not a contract', { renewed_by: { contract_id: 'nope', contract_number: 'SYN-1' } }],
+    ['a renewed_by without its start', { renewed_by: { contract_id: RENEWING_ID, contract_number: 'SYN-1' } }],
+    ['a missing renewal_confirmed', { renewal_confirmed: undefined }],
     ['a negative version', { version: -1 }],
     ['an ID that is not a UUID', { id: '7' }],
     ['a missing created_at', { created_at: null }],
   ])('refuses %s', (_name, change) => {
     expect(parseAdminContract({ ...CONFIRMED, ...change })).toBeNull()
+  })
+
+  it('ignores a key it does not know', () => {
+    expect(parseAdminContract({ ...CONFIRMED, later: { x: 1 } })).toEqual(parseAdminContract(CONFIRMED))
   })
 
   it('accepts the documented item', () => {

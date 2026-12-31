@@ -1,0 +1,11 @@
+# A stand-in for the VM, for the local test of the deployment package only: the tools the host
+# scripts need, and an "oci" that is a directory (deploy/test/oci). Never used in production.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+       age ca-certificates curl docker-cli docker-compose iproute2 iptables jq openssl shellcheck \
+    && rm -rf /var/lib/apt/lists/*
+COPY deploy/test/oci /usr/local/bin/oci
+RUN chmod 0755 /usr/local/bin/oci
+# The host scripts run as root on the VM. The test asks for that by name ("--user 0:0").
+USER 65534:65534

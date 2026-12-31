@@ -849,7 +849,8 @@
    "name": "app.contract_documents.attention",
    "acl": [
     "lease_ingest_definer=rw/lease_db_owner",
-    "lease_ingest_rw=w/lease_db_owner"
+    "lease_ingest_rw=w/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
    ]
   },
   {
@@ -881,7 +882,8 @@
   {
    "name": "app.contract_documents.contract_id",
    "acl": [
-    "lease_ingest_definer=ar/lease_db_owner"
+    "lease_ingest_definer=ar/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
    ]
   },
   {
@@ -902,7 +904,8 @@
    "acl": [
     "lease_authz_definer=w/lease_db_owner",
     "lease_ingest_definer=r/lease_db_owner",
-    "lease_ingest_rw=w/lease_db_owner"
+    "lease_ingest_rw=w/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
    ]
   },
   {
@@ -963,7 +966,8 @@
   {
    "name": "app.contract_documents.version",
    "acl": [
-    "lease_ingest_definer=ar/lease_db_owner"
+    "lease_ingest_definer=ar/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
    ]
   },
   {
@@ -1261,9 +1265,22 @@
    ]
   },
   {
+   "name": "app.ingestion_jobs.created_at",
+   "acl": [
+    "lease_maint_definer=r/lease_db_owner"
+   ]
+  },
+  {
    "name": "app.ingestion_jobs.document_id",
    "acl": [
-    "lease_ingest_definer=a/lease_db_owner"
+    "lease_ingest_definer=a/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
+   ]
+  },
+  {
+   "name": "app.ingestion_jobs.id",
+   "acl": [
+    "lease_maint_definer=r/lease_db_owner"
    ]
   },
   {
@@ -1287,7 +1304,8 @@
   {
    "name": "app.ingestion_jobs.status",
    "acl": [
-    "lease_ingest_definer=w/lease_db_owner"
+    "lease_ingest_definer=w/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
    ]
   },
   {
@@ -1305,7 +1323,8 @@
   {
    "name": "app.page_images.byte_size",
    "acl": [
-    "lease_ingest_rw=w/lease_db_owner"
+    "lease_ingest_rw=w/lease_db_owner",
+    "lease_maint_definer=r/lease_db_owner"
    ]
   },
   {
@@ -2177,6 +2196,17 @@
   },
   {
    "table": "app.contract_documents",
+   "name": "contract_documents_maint_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_maint_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.contract_documents",
    "name": "contract_documents_moverfn_insert",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -2485,6 +2515,17 @@
   },
   {
    "table": "app.ingestion_jobs",
+   "name": "ingestion_jobs_maint_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_maint_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text)",
+   "with_check": null
+  },
+  {
+   "table": "app.ingestion_jobs",
    "name": "ingestion_jobs_moverfn_insert",
    "permissive": "PERMISSIVE",
    "roles": [
@@ -2559,6 +2600,17 @@
    "cmd": "UPDATE",
    "using": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = page_images.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))",
    "with_check": "((EXISTS ( SELECT 1\n   FROM (((app.users u\n     JOIN app.user_roles ur ON ((ur.user_id = u.id)))\n     JOIN app.role_permissions rp ON ((rp.role_id = ur.role_id)))\n     JOIN app.permissions p ON ((p.id = rp.permission_id)))\n  WHERE ((u.id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid) AND u.is_active AND (p.code = 'contract:ingest'::text)))) AND (EXISTS ( SELECT 1\n   FROM app.ingestion_jobs j\n  WHERE ((j.contract_id = page_images.contract_id) AND (j.status = 'running'::text) AND (j.lease_expires_at > now())))))"
+  },
+  {
+   "table": "app.page_images",
+   "name": "page_images_maint_select",
+   "permissive": "PERMISSIVE",
+   "roles": [
+    "lease_maint_definer"
+   ],
+   "cmd": "SELECT",
+   "using": "pg_has_role(SESSION_USER, 'lease_maint_x'::name, 'MEMBER'::text)",
+   "with_check": null
   },
   {
    "table": "app.permissions",
@@ -4090,6 +4142,19 @@
    ]
   },
   {
+   "name": "authz.renewal_states()",
+   "owner": "lease_authz_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_app_rw=X/lease_authz_definer",
+    "lease_authz_definer=X/lease_authz_definer"
+   ]
+  },
+  {
    "name": "authz.renewed_contracts()",
    "owner": "lease_authz_definer",
    "security_definer": true,
@@ -4522,6 +4587,19 @@
    "acl": [
     "lease_ingest_definer=X/lease_ingest_definer",
     "lease_mover_x=X/lease_ingest_definer"
+   ]
+  },
+  {
+   "name": "maint.ingestion_counts()",
+   "owner": "lease_maint_definer",
+   "security_definer": true,
+   "volatility": "s",
+   "settings": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "acl": [
+    "lease_maint_definer=X/lease_maint_definer",
+    "lease_maint_x=X/lease_maint_definer"
    ]
   },
   {

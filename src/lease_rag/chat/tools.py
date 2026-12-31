@@ -17,7 +17,7 @@ import json
 import logging
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Final, Literal
@@ -25,7 +25,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from lease_rag.chat.grounding import Source, passages_block, trim_passage
+from lease_rag.chat.grounding import (
+    OLD_PASSAGES,
+    Source,
+    passages_block,
+    renewal_note,
+    trim_passage,
+)
 from lease_rag.domain.hijri import from_hijri
 from lease_rag.domain.permissions import Permission
 from lease_rag.infrastructure.admin_repository import city_catalogue
@@ -40,6 +46,7 @@ from lease_rag.infrastructure.repositories import (
     contract_facts,
     contract_field_values,
     list_user_cities,
+    number_words,
     search_chunks,
 )
 from lease_rag.ingestion.normalize import normalize_search
@@ -58,12 +65,15 @@ Text80 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, m
 DateText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=10)]
 
 
+StatusFilter = Literal["active", "expired", "renewed", "not_started", "any"]
+
+
 class Filters(BaseModel):
     # strict: "100" is not a number and 1.5 is not a limit (CodeRabbit #41).
     model_config = ConfigDict(extra="forbid", strict=True)
 
     # ADR-0006: tools assume active contracts; "any" asks for every status explicitly.
-    status: Literal["active", "expired", "renewed", "any"] = "active"
+    status: StatusFilter = "active"
     city: Text60 | None = None
     start_from: DateText | None = None
     start_to: DateText | None = None
@@ -92,6 +102,7 @@ class SearchArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
     city: Text60 | None = None
+    status: StatusFilter = "active"
 
 
 class ListArgs(BaseModel):
@@ -106,8 +117,8 @@ class CountArgs(BaseModel):
     filters: Filters = Filters()
     # A count over several statuses in one call (Architect, 2026-12-27): a closed list. When
     # given it replaces ``filters.status``; the result holds the total and a count per status.
-    statuses: list[Literal["active", "expired", "renewed"]] | None = Field(
-        default=None, min_length=1, max_length=3
+    statuses: list[Literal["active", "expired", "renewed", "not_started"]] | None = Field(
+        default=None, min_length=1, max_length=4
     )
 
 
@@ -129,9 +140,9 @@ _FILTERS_SCHEMA: Final = {
     "properties": {
         "status": {
             "type": "string",
-            "enum": ["active", "expired", "renewed", "any"],
-            "description": "Default active. Use any for every status (past, expired, renewed "
-            "and active together), e.g. for past dates or 'all my contracts'.",
+            "enum": [*FACT_STATUSES, "any"],
+            "description": "Default active. Use any for every status (past, expired, renewed, "
+            "not started and active together), e.g. for past dates or 'all my contracts'.",
         },
         "city": {"type": "string", "description": "City name in Arabic or English"},
         "start_from": {"type": "string", "description": f"Start date on/after, {_DATE_HELP}"},
@@ -177,6 +188,13 @@ TOOL_SPECS: Final = (
                 "description": "Optional. City name in Arabic or English, when the question "
                 "names a city: only that city's contracts are searched.",
             },
+            "status": {
+                "type": "string",
+                "enum": [*FACT_STATUSES, "any"],
+                "description": "Default active: current contracts only. renewed or expired for a "
+                "past contract, any for old and new together. A contract whose number is in the "
+                "query is found whatever its status.",
+            },
         },
         ["query"],
     ),
@@ -201,7 +219,7 @@ TOOL_SPECS: Final = (
                 "type": "array",
                 "items": {"type": "string", "enum": list(FACT_STATUSES)},
                 "minItems": 1,
-                "maxItems": 3,
+                "maxItems": 4,
                 "description": "Optional. The statuses to count together; replaces "
                 "filters.status. Omit it for one status (filters.status) or for all (any).",
             },
@@ -297,6 +315,8 @@ class ToolSession:
     tuning: SearchTuning
     passages: int
     max_calls: int = MAX_TOOL_CALLS
+    # The user's message: a contract number in it is found whatever the contract's status.
+    question: str = ""
     calls: int = 0
     sources: list[Source] = field(default_factory=list)
     refs: dict[str, UUID] = field(default_factory=dict)
@@ -309,7 +329,14 @@ class ToolSession:
         return self.calls >= self.max_calls
 
     def _source(
-        self, contract_id: UUID | None, number: str, city: str, page: int | None, text: str
+        self,
+        contract_id: UUID | None,
+        number: str,
+        city: str,
+        page: int | None,
+        text: str,
+        status: str | None = None,
+        renewal: str = "",
     ) -> Source:
         """A new numbered source (a contract row reuses its earlier number and ref)."""
         if contract_id is not None and page is None and contract_id in self._by_contract:
@@ -318,7 +345,9 @@ class ToolSession:
                 return earlier
             # The row changed between calls (a new document version): a new source, so the
             # model and the results event describe what this call read (CodeRabbit #41).
-        source = Source(len(self.sources) + 1, contract_id, number, city, page, text)
+        source = Source(
+            len(self.sources) + 1, contract_id, number, city, page, text, status, renewal
+        )
         self.sources.append(source)
         if contract_id is not None:
             self.refs[f"c{source.index}"] = contract_id
@@ -433,6 +462,17 @@ class ToolSession:
             rows, _ = await contract_facts(
                 tx, self.principal, filters, args.sort, args.limit, audit_totals=False
             )
+            if not rows and filters.statuses == ("active",) and _names_a_contract(filters):
+                # No current contract of this tenant, unit or showroom: the others are shown,
+                # called what they are (section 6.2).
+                other = replace(filters, statuses=("expired", "renewed", "not_started"))
+                rows, _ = await contract_facts(
+                    tx, self.principal, other, args.sort, args.limit, audit_totals=False
+                )
+                if rows:
+                    shown = {**shown, "statuses": list(other.statuses or ())}
+                    del shown["status"]
+                    return _NOT_CURRENT + self._rows_result("list_contracts", rows, None, shown)
             return self._rows_result("list_contracts", rows, None, shown)
         rows, facts = await contract_facts(tx, self.principal, filters, "contract_number_asc", 50)
         totals: dict[str, float | None] = {
@@ -465,8 +505,9 @@ class ToolSession:
         return self._rows_result(name, rows, (line, summary, facts.count), shown)
 
     def _row_text(self, row: FactRow) -> str:
+        note = renewal_note(row.status, row.renewal_confirmed, row.renewal_starts_on)
         parts = [
-            f"الحالة: {row.status}",
+            f"الحالة: {row.status}" + (f" ({note})" if note else ""),
             f"البداية: {row.effective_from or 'غير متوفر'}",
             f"النهاية: {row.effective_to or 'غير متوفر'}",
             f"الإيجار السنوي: {_number(row.annual_rent)}",
@@ -498,7 +539,12 @@ class ToolSession:
                 header = f"(تُعرض أول {len(rows)} عقود من {matched})\n"
         for row in rows:
             source = self._source(
-                row.contract_id, row.contract_number, row.city_name_ar, None, self._row_text(row)
+                row.contract_id,
+                row.contract_number,
+                row.city_name_ar,
+                None,
+                self._row_text(row),
+                row.status,
             )
             blocks.append(source)
             result["rows"].append(
@@ -522,11 +568,12 @@ class ToolSession:
     async def _search(self, tx: UserTransaction, args: SearchArgs) -> str:
         query = args.query
         city_ids, city_names = await self._cities(tx, args.city)
+        statuses = None if args.status == "any" else (args.status,)
         applied = ""
         if city_names is not None:
             # The applied city is shown to the user as for the other tools (F-135): matched
             # names only, so a city outside the user's reach is not named, here or to the model.
-            shown = applied_filters(FactFilters(city_ids=city_ids), city_names)
+            shown = applied_filters(FactFilters(statuses=statuses, city_ids=city_ids), city_names)
             self.results.append({"tool": "search_passages", "rows": [], "filters": shown})
             named = "، ".join(sorted(city_names)) or "لا توجد مدينة مطابقة"
             applied = f"المرشحات المطبقة: المدينة: {named}\n"
@@ -541,21 +588,35 @@ class ToolSession:
             self.tuning,
             await self.embedder_query(query),
             city_ids,
+            statuses=statuses,
+            named=number_words(self.question, query),
+            old_passages=OLD_PASSAGES if args.status == "active" else 0,
         )
         words = query.replace("؟", " ").split()
-        blocks = [
-            self._source(
-                hit.contract_id,
-                hit.contract_number,
-                hit.city_name_ar,
-                hit.page,
-                trim_passage(hit.text, [*words, *terms]),
-            )
-            for hit in hits
-        ]
-        if not blocks:
+        blocks, old = (
+            [
+                self._source(
+                    hit.contract_id,
+                    hit.contract_number,
+                    hit.city_name_ar,
+                    hit.page,
+                    trim_passage(hit.text, [*words, *terms]),
+                    hit.status,
+                    renewal_note(hit.status, hit.renewal_confirmed, hit.renewal_starts_on),
+                )
+                for hit in hits
+                if hit.from_old is from_old
+            ]
+            for from_old in (False, True)
+        )
+        if not blocks and not old:
             return applied + _NO_PASSAGES
-        return applied + _data(blocks)
+        return (
+            applied
+            + (_data(blocks) if blocks else "")
+            + ("\n\n" if blocks and old else "")
+            + (_FROM_OLD + _data(old) if old else "")
+        )
 
     async def _get(self, tx: UserTransaction, ref: str) -> str:
         contract_id = self.refs.get(ref)
@@ -572,11 +633,31 @@ class ToolSession:
             f"{name}: {value} (صفحة {page})" if page else f"{name}: {value}"
             for name, value, page in fields
         )
-        detail = self._source(contract_id, source.contract_number, source.city_name, 0, text)
+        detail = self._source(
+            contract_id,
+            source.contract_number,
+            source.city_name,
+            0,
+            text,
+            source.status,
+            source.renewal,
+        )
         return _data([detail])
 
 
 _NO_PASSAGES: Final = "لا توجد مقاطع مطابقة ضمن العقود المتاحة للمستخدم."
+_NOT_CURRENT: Final = (
+    "لا يوجد عقد سار مطابق. العقود التالية مطابقة لكنها ليست سارية، فاذكر حالتها:\n"
+)
+_FROM_OLD: Final = (
+    "كلمة من البحث لا ترد في أي عقد سار. المقاطع التالية من عقود منتهية أو تم تجديدها، فاذكر ذلك:\n"
+)
+
+
+def _names_a_contract(filters: FactFilters) -> bool:
+    return bool(filters.tenant or filters.property or filters.showroom)
+
+
 _FILTER_NAMES: Final = (
     ("start_from", "البداية من"),
     ("start_to", "البداية حتى"),

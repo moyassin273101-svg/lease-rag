@@ -1,0 +1,9 @@
+[Unit]
+Description=Lease-RAG: backup every night (22:30 UTC, 01:30 in Riyadh)
+
+[Timer]
+OnCalendar=*-*-* 22:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

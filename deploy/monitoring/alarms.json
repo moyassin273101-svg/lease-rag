@@ -1,0 +1,18 @@
+{
+  "note": "The alarms of docs/design/deployment-plan.md section 11. monitor.py reads this file: it sends the metrics, evaluates the same rules on the machine, and prints the commands that create the alarms in Oracle's Monitoring. 'absent' fires when no value arrives.",
+  "namespace": "lease_rag",
+  "alarms": [
+    {"name": "cpu-high", "metric": "cpu_busy_percent", "above": 85, "minutes": 15, "severity": "WARNING", "text": "CPU over 85 % for 15 minutes"},
+    {"name": "memory-high", "metric": "memory_used_percent", "above": 90, "minutes": 5, "severity": "CRITICAL", "text": "Memory over 90 %"},
+    {"name": "disk-high", "metric": "disk_used_percent", "above": 80, "minutes": 1, "severity": "CRITICAL", "text": "A disk is more than 80 % full"},
+    {"name": "not-answering", "metric": "application_ready", "below": 1, "minutes": 3, "severity": "CRITICAL", "text": "The application has not answered for 3 minutes"},
+    {"name": "backup-old", "metric": "backup_age_hours", "above": 26, "minutes": 1, "severity": "CRITICAL", "text": "The newest backup is older than 26 hours"},
+    {"name": "full-copy-old", "metric": "store_full_age_days", "above": 8, "minutes": 1, "severity": "CRITICAL", "text": "The newest full copy of the original PDFs is older than 8 days"},
+    {"name": "certificate-ends", "metric": "certificate_days_left", "below": 21, "minutes": 1, "severity": "WARNING", "text": "The certificate ends in less than 21 days"},
+    {"name": "ingestion-dead", "metric": "ingestion_jobs_dead", "above": 0, "minutes": 1, "severity": "WARNING", "text": "An ingestion job is dead"},
+    {"name": "uploads-blocked", "metric": "mover_blocked", "above": 0, "minutes": 10, "severity": "CRITICAL", "text": "Uploads have not moved for 10 minutes: scanner, signatures, disk, store, database or quarantine"},
+    {"name": "page-pictures-large", "metric": "page_image_gb", "above": 15, "minutes": 1, "severity": "WARNING", "text": "The page pictures take more than 15 GB"},
+    {"name": "counts-missing", "metric": "ingestion_jobs_dead", "absent": true, "minutes": 10, "severity": "WARNING", "text": "The ingestion numbers have not been read for 10 minutes"},
+    {"name": "no-data", "metric": "application_ready", "absent": true, "minutes": 5, "severity": "CRITICAL", "text": "The machine has sent no numbers for 5 minutes"}
+  ]
+}
