@@ -786,9 +786,11 @@ line has passed and been recorded.** One observation is not part of a line and d
 block: that an object is really gone from the bucket after 30 days can only be seen on day
 31. What the Backups line requires before real data is that the 30-day deletion rule is on
 the bucket; the day-31 observation is recorded later, when it can be made (Architect,
-2026-12-27). The checks are one of three conditions for real
-contracts: the others are the answer to OPEN-7 and the CEO's written risk acceptance for
-the interim password login (ADR-0015; without it ADR-0012 requires Microsoft Entra ID).
+2026-12-27). Real contracts need four things in writing
+(Architect, 2026-12-31): the CEO's approval to use real contracts on this system, which
+includes but is more than the risk acceptance for the interim password login (ADR-0015;
+without it ADR-0012 requires Microsoft Entra ID); the answer to OPEN-7; the real virus scan
+passed (F-140); and every line below passed.
 
 | Control | Check |
 |---|---|
@@ -871,6 +873,8 @@ payment card; a phone for the second sign-in factor; the answers to questions 1 
 section 16; the public address of the place you will administer from.
 
 ### Step 1. Create the Oracle account
+
+**Not before the Architect says so.** The region is permanent and the trial credit starts at sign-up.
 
 1. Sign up for Oracle Cloud with the company e-mail. When asked for the **home region**,
    choose **Saudi Arabia Central (Riyadh)**. The home region cannot be changed later.
@@ -1018,11 +1022,12 @@ contract.** The remaining three lines are step 14.
    deleted is seen on day 31 at the earliest: write the date of that observation down when
    it is made. It is not a line of section 15 and does not block (Architect, 2026-12-27).
 3. **No real contract is loaded before that.** Passing the checks is not enough by itself.
-   Two more conditions, both in writing, both outside this runbook:
+   Three more conditions, all in writing (Architect, 2026-12-31):
+   - the CEO approves the use of real contracts on this system, not only the interim password
+     login (ADR-0015). Without the acceptance of that login the condition of ADR-0012 stands:
+     real contracts need sign-in through Microsoft Entra ID;
    - OPEN-7 is answered;
-   - the CEO's written risk acceptance for the interim password login exists (ADR-0015).
-     Without it the condition of ADR-0012 stands: real contracts need sign-in through
-     Microsoft Entra ID.
+   - the real virus scan has passed on the machine (F-140).
 4. If a line fails, stop and report it; do not go on with the others as if it had passed.
 
 ### When something goes wrong

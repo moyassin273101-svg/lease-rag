@@ -1,8 +1,8 @@
 # feat/deployment-package
 
 Session note, 2026-12-30. Order: Architect's message of 2026-12-30, item 3. Branched from
-`feat/chat-archive`, because migration numbers have no gaps (0038 is there). **No PR yet**, as
-ordered. Nothing was created in Oracle, no account was opened, no new image was pulled.
+`feat/chat-archive`, because migration numbers have no gaps (0038 is there). The PR was opened on
+2026-12-31, after #94 was merged, by the Architect's order. Nothing was created in Oracle, no account was opened, no new image was pulled.
 
 ## What is built
 
@@ -32,6 +32,10 @@ VPN or allow-list, the host name and the certificate are settings.
    Oracle's registry and compares the registry's digests with its own; `--check` does the
    comparison alone; `fetch-images.sh` fetches by digest on the server. Steps: runbook, "Images".
 5. `docs/deployment/oracle-steps-ar.md`: one page in Arabic for the lead.
+
+Corrected by the order of 2026-12-31 after #94: the Arabic page says that the account is opened only
+on the Architect's word, and it, the plan and its step 14 list the four things needed in writing
+before the first real contract.
 
 Also on this branch, by the order of 2026-12-31 after #96: the direct writes of the chat archive are
 recorded as an accepted exception (F-151, `database-security.md`, `.coderabbit.yaml`), and the review
