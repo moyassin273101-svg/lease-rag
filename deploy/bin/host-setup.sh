@@ -43,6 +43,7 @@ printf 'kernel.core_pattern=|/bin/false\nfs.suid_dumpable=0\n' > /etc/sysctl.d/6
 sysctl --system > /dev/null
 
 install -m 0644 "$ROOT"/deploy/systemd/*.service "$ROOT"/deploy/systemd/*.timer /etc/systemd/system/
+install -D -m 0644 "$ROOT/deploy/systemd/docker.service.d-lease-rag.conf" /etc/systemd/system/docker.service.d/lease-rag.conf
 systemctl daemon-reload
 systemctl enable --now clamav-freshclam docker
 systemctl enable lease-rag-secrets.service lease-rag-firewall.service lease-rag.service

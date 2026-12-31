@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LOCAL TEST of the whole package, from nothing to nothing (about 5 minutes): see local.sh.
+# LOCAL TEST of the whole package, from nothing to nothing (about 7 minutes): see local.sh.
 #   deploy/test/all.sh <release.env> <directory with synthetic PDFs>
 set -uo pipefail
 export MSYS_NO_PATHCONV=1
@@ -20,12 +20,18 @@ step() {
 }
 on() { "${local[@]}" run "$@"; }
 
-"${local[@]}" setup "$release" || exit 1
+# 3: something was there before, and it is not this test's to remove.
+"${local[@]}" setup "$release"; code=$?
+[ "$code" != 3 ] || exit 1
+trap '"${local[@]}" down' EXIT
+[ "$code" = 0 ] || exit 1
 step "start" on deploy/bin/start.sh
 # The one failure allowed is the line that says a stand-in replaces the scanner; Docker Desktop
 # has swap on, a server has not.
 echo "== verify"; on deploy/bin/verify.sh < /dev/null > /tmp/verify.txt 2>&1
 grep -E '^(FAIL|by hand)' /tmp/verify.txt; echo "$(grep -c '^pass' /tmp/verify.txt) checks passed"
+# It came to its end: a run that broke off has no last line.
+tail -n 1 /tmp/verify.txt | grep -q 'check(s) FAILED$' || { echo "FAIL  verify.sh did not finish"; failed=1; }
 ! grep '^FAIL' /tmp/verify.txt | grep -qv 'TEST override\|no swap' || failed=1
 
 tar -C "$pdfs" -cf - . | docker exec -i lease-prodhost sh -c "mkdir -p $disk/pdf && tar -xf - -C $disk/pdf"
@@ -73,6 +79,6 @@ docker run --rm -i --user 0:0 --network none --cap-add NET_ADMIN --cap-add SYS_A
 wait "$proxy" || failed=1
 cat /tmp/proxy.txt
 step "rotation of two passwords" on deploy/test/rotate.sh
-"${local[@]}" down
+step "cut off and run again" on deploy/test/again.sh "$sets" "$disk/offline/backup.key" "$key"
 [ "$failed" = 0 ] || { echo "SOMETHING FAILED"; exit 1; }
 echo "ALL PASSED (but for the scanner, which is a stand-in)"

@@ -27,8 +27,11 @@ ok "a forged client address is replaced ($own)" "$(yes_if test "$own" = 10.213.7
 ok "no other forged header arrives" "$(if grep -q '203.0.113.9\|chosen' <<< "$echoed"; then echo no; else echo yes; fi)"
 ok "the /api prefix is taken off, the query is passed on" "$(yes_if test "$(jq -r .path <<< "$echoed")" = '/echo?q=kept')"
 
-first="$(web -N -w '%{time_starttransfer} %{time_total}' "$site/api/chat?gap=3" | tail -n 1)"
-ok "an answer arrives piece by piece ($first s: first byte, whole)" "$(awk '{ print ($1 < 1 && $2 > 3.5) ? "yes" : "no" }' <<< "$first")"
+# When each piece ARRIVES (sent at 0, 1 and 4 s): a proxy that collects the answer sends the
+# headers at once and all pieces together at the end.
+between="$(web -N "$site/api/chat?gap=3" | while IFS= read -r line; do case "$line" in *piece*) date +%s.%N ;; esac; done |
+  awk 'NR == 1 { first = $1 } { last = $1 } END { printf "%d %.1f", NR, last - first }')"
+ok "an answer arrives piece by piece (pieces, seconds from first to last: $between)" "$(awk '{ print ($1 == 3 && $2 > 3) ? "yes" : "no" }' <<< "$between")"
 
 broken="$(web -w ' %{http_code}' "$site/api/broken?q=marker-in-query")"
 ok "an API that fails: 503 as JSON" "$(yes_if grep -q '"service_unavailable".* 503$' <<< "$broken")"

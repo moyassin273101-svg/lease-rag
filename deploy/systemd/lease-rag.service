@@ -1,6 +1,9 @@
 [Unit]
 Description=Lease-RAG
-Requires=docker.service lease-rag-secrets.service lease-rag-firewall.service
+Requires=docker.service lease-rag-firewall.service
+# Not Requires=: when the vault does not answer at boot, a start that depends on the secrets would be
+# given up for good. start.sh reads them itself when they are missing, and is tried again below.
+Wants=lease-rag-secrets.service
 After=docker.service lease-rag-secrets.service lease-rag-firewall.service
 
 [Service]
@@ -8,6 +11,8 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/opt/lease-rag/deploy/bin/start.sh
 TimeoutStartSec=900
+Restart=on-failure
+RestartSec=30
 
 [Install]
 WantedBy=multi-user.target

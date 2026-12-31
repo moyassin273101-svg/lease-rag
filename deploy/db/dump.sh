@@ -10,7 +10,8 @@
 #   people          how many contracts and people the database holds
 #   restore         reads a dump on standard input into a new database that takes the old one's
 #                   place, then ANALYZE (F-142)
-#   hashes          "<sha256>  <sha256>.pdf" of every registered document
+#   hashes          "<sha256>  <sha256>.pdf" of every registered document, each once (a rejected
+#                   file can be registered a second time)
 #   synthetic-user  a person for the restore test; the password's hash on standard input
 #   set-password R  sets a role's password; two lines on standard input (see rotate.sh)
 set -eu
@@ -70,9 +71,9 @@ SQL
       echo "0 0"
     fi ;;
   hashes)
-    query -d "$db" -c "SELECT encode(content_sha256, 'hex') || '  ' || encode(content_sha256, 'hex') || '.pdf' FROM app.contract_documents ORDER BY 1" ;;
+    query -d "$db" -c "SELECT DISTINCT encode(content_sha256, 'hex') || '  ' || encode(content_sha256, 'hex') || '.pdf' FROM app.contract_documents ORDER BY 1" ;;
   restore)
-    query -d postgres -c "DROP DATABASE \"$db\" WITH (FORCE)"
+    query -d postgres -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"
     pg_restore --create --exit-on-error --dbname=postgres
     query -d "$db" -c "ANALYZE" ;;
   synthetic-user)

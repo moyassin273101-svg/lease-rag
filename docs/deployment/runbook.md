@@ -117,7 +117,7 @@ must be `pass`, or done by hand and written down. The ones by hand:
 - **Not public.** From a phone on mobile data the address does not answer.
 - **Client address.** Enter a wrong password 5 times: that login name is locked, others are not.
 - **Limits.** Upload several synthetic contracts and ask questions meanwhile;
-  `docker compose ps` shows no restart.
+  `deploy/bin/compose.sh ps` shows no restart.
 - **Rollback.** Release and roll back once (section 6).
 
 ## 4. Backups (plan, step 12)
@@ -163,11 +163,15 @@ must be `pass`, or done by hand and written down. The ones by hand:
    Read them, set `TOPIC_ID` to your topic, run them.
 4. Make each alarm fire once. `systemctl stop lease-rag-backup.timer` and an old time stamp in
    `/var/lib/lease-rag/last-success` and `last-full` for the two backup alarms (keep the old
-   values and put them back); stop `api` for four minutes; stop `mover` for eleven.
+   values and put them back); stop `api` for four minutes; stop `mover` for eleven
+   (`deploy/bin/compose.sh stop mover`).
+5. **Switch everything on again:** `systemctl start lease-rag-backup.timer`, then
+   `deploy/bin/start.sh`. Check: `systemctl list-timers 'lease-rag-*'` shows both timers with a next
+   run, `deploy/bin/compose.sh ps` shows every service running, and the alarms are back to OK.
 
 | Alarm | What to do first |
 |---|---|
-| `not-answering` | `docker compose ps`; the log of the service that is not healthy |
+| `not-answering` | `deploy/bin/compose.sh ps`; the log (`deploy/bin/compose.sh logs <service>`) of the service that is not healthy |
 | `backup-old`, `full-copy-old` | `journalctl -u lease-rag-backup`; run `backup.sh` by hand. After 30 days without a full copy, files are lost |
 | `uploads-blocked` | the mover's log says the reason after `blocked=` (scanner, signatures, disk, store) |
 | `disk-high` | `docker system df`; delete nothing from a volume |
@@ -182,7 +186,7 @@ must be `pass`, or done by hand and written down. The ones by hand:
 | A new release | images as in "Images" above, copy its files to `/opt/lease-rag`, then `deploy/bin/release.sh <new release.env>`. It makes a backup first and stops at a destructive migration |
 | A release with a destructive migration | the same, with `--destructive-approved "<who, date>"`: the approval for this deployment is written to `/var/lib/lease-rag/approvals.log` |
 | Back to the release before | `deploy/bin/release.sh --rollback` (the program only; the database keeps its migrations) |
-| A new password or key | a new version of the secret in the vault, then `deploy/bin/rotate.sh <name>` |
+| A new password or key | a new version of the secret in the vault, then `deploy/bin/rotate.sh <name>`. If it is cut off, run it again |
 | Restart | `deploy/bin/start.sh` |
 
 Do not use `docker compose` with `compose.yaml` here: that is the development file.
@@ -194,11 +198,16 @@ group, then on the machine:
 
 1. Section 1 of this document. **Do not turn the backup timer on.**
 2. Download the newest complete folder and what it needs (section 4). Write its name down.
-3. `deploy/bin/start.sh --database`: the database only, empty.
-4. `deploy/bin/restore.sh /root/sets <folder> /run/lease-rag/backup.key`. It refuses a database
-   that already holds a contract or a person.
-5. The script has deleted the private key; check it. `deploy/bin/start.sh`. Sign in with your usual password.
-6. Turn the backup timer on (section 4), then sections 3 and 5.
+3. Sign in to the registry and fetch the images of the release file by digest, as in "Images",
+   steps 2, 3 and 5 on: the new machine has none, and the four repositories are private. The
+   manifest of the set names the release that was running. **Stop on a line `MISSING`.**
+4. `deploy/bin/start.sh --database`: the database only, empty.
+5. `deploy/bin/restore.sh /root/sets <folder> /run/lease-rag/backup.key`. It refuses a database
+   that already holds a contract or a person. If it is cut off, put the key into memory again and
+   run it again with the same folder: it starts from the beginning. The application does not
+   start before the restore has finished.
+6. The script has deleted the private key; check it. `deploy/bin/start.sh`. Sign in with your usual password.
+7. Turn the backup timer on (section 4), then sections 3 and 5.
 
 ## What was tested, and what was not
 

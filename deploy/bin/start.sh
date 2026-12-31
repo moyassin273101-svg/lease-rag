@@ -15,9 +15,11 @@ recreate=()
 say "starting the database"
 compose up --detach --wait "${recreate[@]}" db
 [ "${1:-}" != "--database" ] || { say "the database is ready; nothing else was started"; exit 0; }
+[ ! -e "$unfinished" ] || die "a restore of $(cat "$unfinished") has not finished: run restore.sh again"
 # A release file put in place by hand must not bring a destructive migration in unseen: only
 # release.sh passes an approval on. A new, empty database has nothing to lose.
-if [ -n "$(compose exec -T db sh /lease/dump.sh migrations < /dev/null)" ] && [ -z "${LEASE_DESTRUCTIVE_APPROVED:-}" ]; then
+applied="$(compose exec -T db sh /lease/dump.sh migrations < /dev/null)" || die "the applied migrations could not be read"
+if [ -n "$applied" ] && [ -z "${LEASE_DESTRUCTIVE_APPROVED:-}" ]; then
   pending="$(pending_migrations "$(sed -n 's/^LEASE_IMAGE_API=//p' "$RELEASE")")" || die "the migrations could not be compared"
   ! grep '\.destructive\.sql$' <<< "$pending" >&2 || die "a destructive migration goes through release.sh, with an approval"
 fi
@@ -25,6 +27,6 @@ say "applying the migrations of this release"
 compose run --rm -T migrate
 say "starting the services"
 compose up --detach --remove-orphans "${recreate[@]}"
-wait_ready 420 || die "a service is not healthy (docker compose logs <service>)"
+wait_ready 420 || die "a service is not healthy (deploy/bin/compose.sh logs <service>)"
 rm -f "$LEASE_DB_TLS_DIR/changed"
 say "started"

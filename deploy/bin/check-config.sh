@@ -34,6 +34,8 @@ for name in API INGEST EMBEDDER PROXY DB CLAMAV; do
   variable="LEASE_IMAGE_$name"
   value="$(sed -n "s/^$variable=//p" "$RELEASE" | tail -n 1)"
   [[ "$value" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] || bad "$variable is not name@sha256:<digest>"
+  # Docker Compose prefers a variable of the environment to the release file.
+  [ -z "${!variable+x}" ] || [ "${!variable}" = "$value" ] || bad "$variable in the environment is not the one of the release file"
 done
 if [ -n "${LEASE_TEST_OVERRIDE:-}" ]; then
   say "WARNING: a TEST override is in use; this is not a production start"

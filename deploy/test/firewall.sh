@@ -54,6 +54,11 @@ want no proxy 192.0.2.2 443 "proxy to the internet, 443"
 want no proxy 10.1.2.1 443 "proxy to the host itself"
 want yes world 10.1.2.2 443 "the outside to the proxy, 443"
 [ "$(iptables -S DOCKER-USER | grep -c LEASE-FORWARD)" = 1 ] && echo "pass  applied twice, there once" || failed=1
+# A change that fails (the address passes the script's own check, not iptables) changes nothing.
+if LEASE_GATEWAY_RESOLVER=999.9.9.9 "$bin/firewall.sh" > /dev/null 2>&1; then echo "FAIL  a wrong address was accepted"; failed=1; fi
+want no gateway 192.0.2.2 80 "after a change that failed, 80"
+want yes gateway 9.9.9.9 53 "after a change that failed, the name server"
+want no proxy 192.0.2.2 443 "after a change that failed, the proxy to the internet"
 LEASE_GATEWAY_RESOLVER=169.254.169.254 "$bin/firewall.sh" > /dev/null
 want yes gateway 169.254.169.254 53 "with Oracle's name server: 53"
 want no gateway 169.254.169.254 80 "with Oracle's name server: its identity service"

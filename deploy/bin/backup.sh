@@ -56,9 +56,10 @@ jq -n --arg set "$set_id" --arg kind "$kind" --argjson files "$(wc -l < "$work/s
     restore: ($chain | split("\n") | map(select(. != ""))), database: $counts[0],
     release: ($release | split("\n") | map(select(startswith("LEASE_IMAGE_"))))}' | put manifest.json.age
 
-# Only now is the set complete: the next run builds on it.
-mv "$work/now" "$LEASE_STATE_DIR/store.saved"
+# Only now is the set complete: the next run builds on it. The chain first: stopped in between,
+# the next run sends some files again. The other way round it would leave them out of its chain.
 mv "$work/chain" "$LEASE_STATE_DIR/chain"
+mv "$work/now" "$LEASE_STATE_DIR/store.saved"
 stamp last-success
 [ "$kind" != full ] || stamp last-full
 say "backup $set_id is complete ($(($(date -u +%s) - started)) s)"

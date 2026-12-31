@@ -28,6 +28,14 @@ run() {
 case "${1:-}" in
   setup)
     release="${2:?release.env}"
+    # The project has the name of the real one: never start over something that is there.
+    for kind in "ps --all" "volume ls" "network ls"; do
+      # shellcheck disable=SC2086  # two words
+      [ -z "$(docker $kind --quiet --filter label=com.docker.compose.project=lease-rag-prod)" ] ||
+        { echo "a project lease-rag-prod exists on this machine: nothing was changed" >&2; exit 3; }
+    done
+    [ -z "$(docker volume ls --quiet --filter name=lease-prodhost)$(docker ps --all --quiet --filter "name=$host")" ] ||
+      { echo "a stand-in exists already (local.sh down removes it): nothing was changed" >&2; exit 3; }
     docker volume create lease-prodhost-disk > /dev/null
     docker volume create --opt type=tmpfs --opt device=tmpfs --opt o=size=32m,mode=0711 lease-prodhost-memory > /dev/null
     # "--network host": the published port is on the loopback of the machine Docker runs on.
@@ -43,12 +51,15 @@ case "${1:-}" in
   sync) sync ;;
   run) shift; run "$@" ;;
   down)
-    # Only what "setup" and the package made, by their names.
+    # Only what "setup" and the package made. Without the volume that "setup" makes first, the
+    # project is not the test's.
+    docker volume inspect lease-prodhost-disk > /dev/null 2>&1 ||
+      { echo "no local test exists here: nothing was removed" >&2; exit 3; }
     docker ps --all --quiet --filter label=com.docker.compose.project=lease-rag-prod | xargs -r docker rm --force > /dev/null
     docker network ls --quiet --filter label=com.docker.compose.project=lease-rag-prod | xargs -r docker network rm > /dev/null
     docker volume ls --quiet --filter label=com.docker.compose.project=lease-rag-prod | xargs -r docker volume rm > /dev/null
-    docker rm --force "$host" > /dev/null
-    docker volume rm lease-prodhost-disk lease-prodhost-memory > /dev/null
+    docker rm --force "$host" > /dev/null 2>&1 || true
+    docker volume rm --force lease-prodhost-disk lease-prodhost-memory > /dev/null
     ;;
   *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

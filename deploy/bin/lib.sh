@@ -20,8 +20,9 @@ set -a
 set +a
 : "${LEASE_STATE_DIR:?}" "${LEASE_SECRETS_DIR:?}" "${LEASE_DB_TLS_DIR:?}"
 
-# Docker Compose on the production file (LEASE_PROJECT: the restore test uses a project of its own). LEASE_TEST_OVERRIDE is for the local test of this
-# package only (deploy/test): it may replace the scanner, so verify.sh fails while it is set.
+# Docker Compose on the production file (by hand: compose.sh). LEASE_PROJECT: the restore test uses
+# a project of its own. LEASE_TEST_OVERRIDE is for the local test of this package only
+# (deploy/test): it may replace the scanner, so verify.sh fails while it is set.
 compose() {
   local files=(-f "$ROOT/compose.prod.yaml")
   [ -z "${LEASE_TEST_OVERRIDE:-}" ] || files+=(-f "$LEASE_TEST_OVERRIDE")
@@ -35,13 +36,30 @@ only_one() {
   flock --wait "${1:-5}" 9 || die "another script of this package is running"
 }
 
+# The private key of the backups is used by one run at a time, and that run deletes it. Descriptor
+# 7 stays open in the scripts this one starts, so restore-test.sh passes the claim to restore.sh.
+claim_key() { # file
+  [ "$(stat --file-system --format=%T "$1")" = tmpfs ] || die "the private key must be in memory (/run), not on a disk"
+  [ "${LEASE_KEY_CLAIMED:-}" != "$1" ] || return 0
+  exec 7< "$1"
+  flock --nonblock 7 || die "another run uses this private key and will delete it"
+  export LEASE_KEY_CLAIMED="$1"
+}
+
+# There while a restore has begun and has not passed its comparison (restore.sh).
+# shellcheck disable=SC2034  # used by the scripts that source this
+unfinished="$LEASE_STATE_DIR/restore.unfinished"
+
 # Waits until every started service runs and is healthy, twice in a row 5 seconds apart (a
 # container that starts and stops again is caught). Not compose's own --wait: some versions
 # refuse services without a health check.
 wait_ready() {
-  local limit=$((SECONDS + ${1:-420})) good=0 waiting
+  local limit=$((SECONDS + ${1:-420})) good=0 waiting services
   while [ "$SECONDS" -lt "$limit" ]; do
-    waiting="$(compose ps --all --format '{{.Service}} {{.State}} {{.Health}}' | grep -Ev ' running (healthy)?$' || true)"
+    # No answer and an empty list are not "ready".
+    if ! services="$(compose ps --all --format '{{.Service}} {{.State}} {{.Health}}')"; then waiting="the state could not be read"
+    elif [ -z "$services" ]; then waiting="no service exists"
+    else waiting="$(grep -Ev ' running (healthy)?$' <<< "$services" || true)"; fi
     if [ -z "$waiting" ]; then good=$((good + 1)); else good=0; fi
     [ "$good" -lt 2 ] || return 0
     sleep 5
