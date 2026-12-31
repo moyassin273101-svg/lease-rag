@@ -282,6 +282,34 @@ Built for the **local development database** and **synthetic contracts** only. D
 Not verified, because no such environment exists: anything outside the local development
 database.
 
+## Implementation status (P-24 chat archive)
+
+Built on `feat/chat-archive` (migration 0038; design and API contract:
+[p24-chat-archive-design.md](../design/p24-chat-archive-design.md)). Not merged yet.
+
+- **What is stored.** A user's saved conversations: the question, the answer as it was sent
+  after grounding, its `results` events, one row per contract the answer shows, and the cities
+  the answer was computed over. Never the prompt, the passages, a snippet or raw model output.
+  Nothing is stored unless the request says `"save": true`.
+- **Owner only.** Four tables with `ENABLE` and `FORCE`; every policy of the runtime role is
+  `owner_user_id = the context user`. There is no administrator, read-all or operator branch,
+  and no endpoint that reads another user's conversation.
+- **Contract-derived data (rule 8).** On every read, and before a stored turn is given to the
+  model as history, an answer is shown only while the owner can still read every contract it
+  shows (under the contracts' own RLS) and still holds the whole scope it was computed over
+  (every city of then, or `contract:read_all` for a read-all answer). Otherwise the whole
+  answer is hidden. Hiding deletes nothing: the answer returns when the access returns.
+- **Retention.** 90 days from the last message, held by a check constraint and deleted by
+  `maint.purge_expired`; deleted by a trigger when the owner is deactivated; deleted by the
+  owner at any time. The purge role sees `id` and `expires_at` of expired conversations only,
+  the authorization role `id` and `owner_user_id` of an inactive user's conversations only.
+- **DELETE for the runtime role.** `lease_app_rw` may delete rows of `app.chat_conversations`
+  (the caller's own, by RLS). It is the only table the runtime login can delete from.
+- **Not controlled by RLS:** the database owner, a superuser and backups read these tables like
+  every other table. Backups keep a deleted conversation for up to 30 days. No column
+  encryption (OPEN-29 decision).
+- **Logs and audit** hold IDs and counts only: no title, question or answer.
+
 ## 1. Data classification
 
 Everything derived from a contract carries the classification of the contract.
