@@ -44,6 +44,7 @@ stores courtesy turns; the PR is opened as a draft after #92 is merged.
 
 2026-12-30, in a Linux container with Tesseract and PostgreSQL 17 (as CI): 2,381 passed, 1 skipped
 (the live eval). ruff, format and mypy clean.
+2026-12-31, after `main` with #92 was merged in: 2,383 passed, 1 skipped, same environment.
 
 ## After the Architect's review (2026-12-30)
 
