@@ -1,7 +1,7 @@
 # Bulk import, duplicates, expired contracts and chat on current contracts — design for review
 
-Status: **design for the Architect's review, 2026-12-31. Nothing here is built.** No code, no
-migration. Synthetic data only; real contracts stay out until OPEN-7, and no upload of a real
+Status: **approved by the Architect with corrections, 2026-12-31; the corrections A to E are written
+in (4.3, 4.4, 5.0, 6.4, 3.2). Nothing here is built.** Synthetic data only; real contracts stay out until OPEN-7, and no upload of a real
 contract before the real virus scan has passed (F-140).
 
 Builds on [p23-uploads-design.md](p23-uploads-design.md), migration 0037,
@@ -21,9 +21,11 @@ Marks: **[M]** measured for this document (section 9 says how). **[C]** read in 
    about 25 and 70 hours [E].
 3. **3,000 contracts of 30 pages do not fit the 100 GB disk.** The import pauses at about 2,200 [E].
 4. The duplicate rule in the order (same tenant, unit and start date) cannot work on scans: it
-   found 10 of 36 copies. A rule on the number, or the start date with one more agreeing value,
-   found 35 of 36, with no false pair [M].
-5. The chat gap is confirmed [M]. Its fix needs no migration and ships first, on its own.
+   found 12 of 48 copies. The proposed rule finds 46 or 47 of 48. With one tenant for all contracts
+   it stays usable only because **two different contract numbers speak against a duplicate** (4.3)
+   [M].
+5. The chat gap is confirmed [M]. Its fix ships first, on its own, with one small migration: a
+   renewed contract stays current until its renewal starts (5.0).
 6. Three things must change or a long import fails by itself (section 2, rows 5 to 7).
 
 ## 2. Where the code differs from the order
@@ -78,7 +80,12 @@ The state of a file is derived, never stored twice:
 | `queued`, `processing`, `awaiting_confirmation`, `confirmed` | As for a normal upload |
 | `failed` | With a code of the existing closed list. `can_retry` is true for `try_again_later` |
 | `skipped` | The caller's own earlier upload of the same bytes was rejected by an administrator, or failed for the file itself in the last 7 days (the rule of p23 design 2.4). Sent only when the administrator asks for it |
+| `decided_duplicate` | A person decided that these bytes are a duplicate (4.4). Skipped for **every** administrator, in every later import, whoever uploaded them first |
 
+- `decided_duplicate` looks at the uploads of all users with the reason `duplicate`; no code deletes
+  rows of `app.uploads` today [C], so the decision is remembered. The answer names no contract and
+  no user. It ends when the decision is opened again. "Send anyway" is possible for one file, by
+  name of its hash, never for a whole folder, and is audited.
 - A hash the browser declares is a hint for skipping. `authz.submit_upload` compares the hash the
   API computed with the manifest; a file that was not announced is refused.
 - **One open batch in the whole system.** A batch closes by itself 24 hours after its last file,
@@ -225,29 +232,71 @@ style"): 96 scans [M].
 | Previous contract number (12 contracts) | 12 of 12 | 8 of 24 | 16 | 0 |
 
 Numbers and dates are right or missing. Names are often off by a letter. The unit is wrong more
-often than right. Real contracts will be worse and use other labels; this says which fields can
+often than right. In the second set of 4.3
+the number was read wrong in 1 of 96 scans. Real contracts will be worse and use other labels; this says which fields can
 carry a rule, not how good they are on real scans.
 
 ### 4.3 The rule
 
-36 of these contracts, each as two different files, so 36 true pairs a column; and all 630 pairs
-of different contracts, renewals included [M]:
+The company is probably the **tenant** of most contracts (the lead is confirming it). A word of the
+tenant's name then agrees in every pair and says nothing. Measured on two sets of 48 contracts,
+each as a text PDF, a scan and a rough scan; 1,128 pairs of different contracts a set [M]:
 
-| Rule | Text and scan | Scan and rough scan | False pairs |
+- **Set 1:** varied tenants, 12 renewals.
+- **Set 2:** one tenant for all; 8 groups of 6 with the same lessor, and in each group five
+  contracts with the same start date, end date and rent, and a renewal of one of them.
+
+| Rule | Set 1: found, text and scan / two scans | Set 1: false pairs (scans) | Set 2: found | Set 2: false pairs (scans) |
+|---|---|---|---|---|
+| Same tenant, unit and start date (the order) | 12 / 9 of 48 | 0 | 11 / 6 of 48 | 0 |
+| Same number only | 45 / 45 | 0 | 43 / 42 | 0 |
+| First proposal: same number, or same start date with a tenant word, the rent or the end date | 47 / 47 | 0 | 48 / 47 | **61** |
+| The same, a party word only when it is rare | 47 / 47 | 0 | 48 / 47 | **57** |
+| **The same, and never when both numbers are known and differ** | **47 / 47** | **0** | **47 / 46** | **7** |
+
+**Ignoring common names is right but not enough:** with one tenant the rent and the end date agree
+just as easily. What tells these contracts apart is the number.
+
+Modelled at the real size: 1,002 contracts a set, true values with the measured misreadings applied
+and no OCR [E]:
+
+| Rule | Set 1: found, false pairs | Set 2: found, false pairs | Set 2: contracts with a false flag |
 |---|---|---|---|
-| Same tenant, unit and start date, exactly (the order) | 10 of 36 | 7 of 36 | 0 |
-| Same contract number | 33 | 33 | 0 |
-| **Same number, or same start date with one of: a common word of the tenant's name, the rent, the end date** | **35** | **35** | 0 |
+| First proposal | 983, 127 | 986, 1,507 | 749 |
+| Rare party words only | 981, 97 | 982, 1,316 | 731 |
+| **And never when both numbers are known and differ** | 974, 14 | 977, 161 | 183 |
 
-Proposed: the last one, compared after the folding the search uses. Confirmed values are used
-where a person confirmed them, readings otherwise. The unit is shown and never decides.
+**Proposed rule.** Two contracts are flagged when
 
-A second flag, **possible renewal**: the start date is the day after the other contract's end
-date, with a common word of the tenant's name; or the previous contract number names it. Not
-measured.
+1. their numbers are equal; or
+2. at least one number is not known, the start date is the same, and one of these agrees: the rent,
+   the end date, or a party word that tells contracts apart.
 
-Limit: many tenants starting on the same day at the same rent (a new building) would give false
-flags. A flag only costs a look.
+- A party word is a word of the tenant's name, the lessor's name or the showroom name. It counts
+  only when it occurs in at most 5 contracts or 2 % of all contracts, whichever is more. The counts
+  are taken over all contracts, not over those the person may read.
+- The showroom name comes from the file name, so it could not be measured on synthetic scans.
+- Confirmed values are used where a person confirmed them, readings otherwise. The unit is shown
+  and never decides.
+- **The cost:** a copy whose number was misread is not flagged when it is loaded (1 of 48 in set 2).
+  It is flagged when the person corrects the number, because the comparison runs again with the
+  entered values, before the confirmation is stored.
+- **The gain:** almost all remaining false flags rest on a number that was not read. When the person
+  types it and it differs from the other one, the pair no longer fits the rule and the flag closes
+  by itself, with an audit row. No contract is decided by this; only the question disappears.
+
+**Possible renewal**, a second flag that never blocks a confirmation:
+
+| Rule | Set 1, scans: found of 12, false | Set 2, scans: found of 8, false |
+|---|---|---|
+| Starts the day after the other ends, with a common tenant word (first proposal) | 9, 0 | 6, **25** |
+| Starts the day after, with a rare party word | 6, 0 | 0, 0 |
+| The previous contract number names it | 3, 0 | 1, 0 |
+| **The previous number; if none was read, the day after with a rare party word or the same unit** | **8, 0** | **4, 0** |
+
+On text PDFs the last rule finds all 12 and all 8, with none false. On scans of one tenant it misses
+half. Those contracts appear as "expired without a renewal" (5.2), where the person picks the
+renewal; the screen offers the contracts that start the next day as a list, not as a suggestion.
 
 ### 4.4 Flag and decision
 
@@ -257,7 +306,7 @@ flags. A flag only costs a look.
   the same comparison again.
 - The administrator (`contract:assign_city`) sees both side by side: readings, confirmed values
   and page pictures. When the other contract is not readable to them, the flag says only that such
-  a contract exists, as `number_conflict` does today.
+  a contract exists, as `number_conflict` does today (see below).
 - **A waiting contract with an open flag cannot be confirmed** (`409`, `duplicate_open`) until a
   person decides:
 
@@ -270,9 +319,74 @@ flags. A flag only costs a look.
 
 Nothing is merged, linked or dropped without this. Every decision is audited with both IDs.
 
+**When the other contract is not readable to the person confirming.** This will happen: the
+`administrator` role does not include `contract:read_all`, and reads the granted cities and the
+contracts without a city [C].
+
+1. **Who decides:** a holder of `contract:assign_city` who can read **both** contracts, through the
+   city grants or `contract:read_all`. The flag is in the list of every such person. The four
+   decisions are open to nobody else; the function checks both contracts.
+2. **It never depends on that person existing.** The person confirming may choose "confirm without
+   comparing", with a written reason. The contract is confirmed, the flag stays open for a person
+   of point 1 and blocks nothing any more. If it later turns out to be a duplicate, the row
+   "both are already confirmed" above applies.
+3. "Confirm without comparing" is offered only when the other contract is not readable. A person who
+   can read both decides.
+4. A flag closes by itself when the other contract is rejected or hidden.
+
+One refusal of today stays: a number that another contract already holds confirmed gives
+`number_conflict`, also when that contract is not readable. "Confirm without comparing" does not
+pass it, because the number is unique in the database. The person rejects the upload or asks a
+person of point 1, who can file it as a version.
+
 ## 5. Expired contracts (C)
 
-### 5.1 The two views
+### 5.0 The status, with an early renewal
+
+Today a contract is `renewed` as soon as the link is confirmed, also when the renewal starts months
+later [C]. "Active" would then name a contract that has not begun. The rule, **waiting for the
+lead's yes under OPEN-24**:
+
+| Status | When |
+|---|---|
+| `renewed` | A confirmed renewal has started; or its start is not confirmed and this contract's own end date has passed |
+| `not_started` (new, shown as "starts on \<date>") | The contract's start date is in the future; or its start is not known and the confirmed term of the contract it renews still runs |
+| `expired` | The end date has passed and there is no confirmed renewal |
+| `active` | Everything else |
+
+The first row that fits counts. On the start day itself the renewal is current and the old contract
+is `renewed`.
+
+| Case | The day before the renewal starts | On the start day and after |
+|---|---|---|
+| Renewal follows directly | Old current, new "starts on" | Old renewed, new current |
+| **Gap** (the old one ended, the new one starts later) | Old stays current, with its passed end date shown; new "starts on" | As above |
+| **Overlap** (the new one starts before the old one ends) | Old current | Old renewed, although its term still runs |
+| Start of the renewal not confirmed | Old current until its own end date passes | Old renewed after that |
+
+The gap follows the order's wording; the lead should see it, because it calls a contract current
+whose end date has passed. It is not in the list of 5.2, since a renewal exists.
+
+**A confirmed start only.** A start date read by OCR never changes the status of *another* contract;
+until the terms of the renewal are confirmed its start counts as unknown. The contract's own dates
+count as today, readings marked as unconfirmed. Consequence: while the renewal's terms are
+unconfirmed and the terms overlap, both can read as `active`, each marked. Confirming the terms
+ends it.
+
+**One definition.** `authz.renewal_states()`, a definer function like `renewed_contracts()` of 0037,
+returns for the contracts the caller can read one of `taken_over`, `start_unknown` and
+`predecessor_running`. It never returns the other contract, its number or a date. So the status is
+the same whether or not the caller can read the renewing contract, and an unreadable renewal shows
+no date. **It needs no new grant:** it reads `app.contracts` only, which its role already reads [C].
+One SQL expression in the application turns this and the contract's own dates into the status. The
+list, the detail page, the admin table, the counts and sums of the chat, and the search all use it;
+today the same `CASE` is written out four times [C]. `authz.is_renewed` and
+`authz.renewed_contracts` lose their callers and are dropped in a later migration.
+
+**The day is the day in Riyadh.** The database runs in UTC and the code uses `CURRENT_DATE` [C], so
+today every status changes at 03:00 in Riyadh. The one expression uses the date in `Asia/Riyadh`.
+
+### 5.1 The views
 
 Status stays derived. `authz.archive_contract` is not used, nothing is deleted, and history
 questions keep working.
@@ -281,6 +395,7 @@ questions keep working.
 |---|---|
 | **Current** (opens first) | `active` |
 | **Archive** (tab: «الأرشيف») | `expired` and `renewed` |
+| **Upcoming** (tab only when there is one) | `not_started`, with the start date |
 
 `GET /api/contracts` has no status filter today; it gets `view`. The filter is in SQL, under RLS,
 before the `LIMIT`. A search by number that finds nothing in the open view says whether the other
@@ -331,8 +446,9 @@ off the list; `renewal_in_progress` brings it back after 60 days (a proposed num
 
 ### 6.2 The change
 
-- `search_passages` gets `status`: `active` (default), `expired`, `renewed`, `any`, as the other
-  tools. The rules for the model say: history questions pass a status or `any`.
+- `search_passages` gets `status`: `active` (default), `expired`, `renewed`, `not_started`, `any`;
+  the other tools gain `not_started`. An answer about the current contract may add that a renewal
+  starts on a date. The rules for the model say: history questions pass a status or `any`.
 - **A contract named by its number is found whatever its status.** The server decides this, not
   the model: a word of the user's message or of the query that equals the number of a readable
   contract, after folding, adds that contract to the search.
@@ -375,6 +491,10 @@ After question 45, so that no number moves:
 4. A tenant who has only an expired contract: answered, and said to be expired.
 5. A question over "all contracts, old ones too": both, each with its status.
 6. A contract number of another city, expired: the "no information" sentence, no hint.
+7. **Early renewal:** a contract with a confirmed renewal that starts in some months, asked about
+   today's rent: the rent of the old contract, not of the one that has not begun.
+
+The first pull request also adds the phrase of question 43 to the courtesy list. Question 45 stays.
 
 ## 7. Confirmation at this size (E)
 
@@ -408,6 +528,8 @@ How long one contract takes a person is not known. Measure it on the first 20: a
 | Audit volume | About 8 rows a file through ingestion and confirmation, and one a page picture viewed [E]: tens of thousands for 3,000 files. Manifest calls are one row each, with counts; a skipped file writes none |
 | A wrong decision hides a contract | Nothing is deleted; every decision is audited and names a person; "different" can be opened again |
 | A flag tells about a contract the user cannot read | It says only that one exists |
+| A flag blocks a contract for ever | "Confirm without comparing" with a reason, audited; the flag stays open for a person who reads both (4.4) |
+| A status tells about a contract the user cannot read | It says "renewed", as today, and gives no number and no date |
 | Instructions in contract text («renewed automatically») changing a status | A reading never changes a status |
 | File names carry personal data | Not stored, not logged, not in the audit |
 | City from the client (ADR-0008, point 9) | The batch's city is a suggestion by a person, as OPEN-28 allows for an upload; it gives nobody access. A person confirms the city of every contract |
@@ -426,10 +548,11 @@ All: session, trusted `Origin` on writes, unknown fields `422`, one `404`.
 | `POST /api/admin/imports/{id}/retry` | the same | `{files: [sha256]}` or `{all: true}` → `{queued}` |
 | `POST /api/admin/imports/{id}/close` | the same | `204` |
 | `GET /api/admin/duplicates?state=open`, `GET …/{id}` | `contract:assign_city` | The two sides, which values agree |
-| `POST /api/admin/duplicates/{id}/decide` | the same | `{decision: "duplicate", "version", "renewal" or "different"}` → `204`; `409` when already decided |
+| `POST /api/admin/duplicates/{id}/decide` | the same | `{decision: "duplicate", "version", "renewal" or "different"}` → `204`; `404` unless the caller reads both contracts; `409` when already decided |
+| The existing confirmation routes | as today | One more field, `not_compared_reason`, accepted only when the other contract of an open flag is not readable (4.4) |
 | `POST /api/admin/contracts/{id}/archive` | `contract:archive` | 4.4: hides a confirmed duplicate; calls the existing function |
 | `GET /api/admin/pending?order=review` | the same | Section 7; the item gains `read_status` (`active`, `expired`, `unknown`) and `duplicate_open` |
-| `GET /api/contracts?view=current` or `archive` | `contract:read` | 5.1; without `view` as today |
+| `GET /api/contracts?view=current`, `upcoming` or `archive` | `contract:read` | 5.1; without `view` as today. `status` gains `not_started` in every answer that has a status |
 | `GET /api/admin/followups`, `POST /api/admin/contracts/{id}/followup` | `contract:confirm_terms` | 5.2, with a `total` |
 | `PUT /api/admin/contracts/{id}/renewal-clause` | `contract:confirm_terms` | 5.3 |
 | `POST /api/chat`, `POST /api/search` | as today | Each source and result gains `status`; the search request gains `status` |
@@ -440,30 +563,34 @@ Numbers are given when the pull request opens (0038 and 0039 are taken by open b
 
 | Migration | Contents | Kind |
 |---|---|---|
+| Status (with the chat) | `authz.renewal_states()` and `EXECUTE` on it for `lease_app_rw`. No table, no column, no grant on a table | Additive |
 | Import | `contract:import` and its role row; `app.import_batches`, `app.import_files` with RLS and an index on every foreign key; `app.uploads.batch_id`; `ingestion_jobs.priority`; `authz._upload_limit`, `submit_upload`, `ingest.received_uploads`, `store_upload`, `claim_job`, `authz.request_page_image_backfill` restated; the queue index replaced; `maint.refresh_statistics` and `MAINTAIN` | Drops one index: `.destructive.sql`, for approval |
 | Duplicates and follow-up | `app.duplicate_flags`, `app.lease_followups`, the renewal-clause columns; `ingest.flag_duplicates`, the decision functions, filing again from the store; the reason `duplicate` | Widens one check: `.destructive.sql`, for approval |
 
-Chat (D) and the two views (5.1) need none.
+`MAINTAIN` is approved on the named tables only, through the one function: a catalog test pins the
+list of tables and that the login holds `EXECUTE` and nothing else. All migrations go to the
+Architect before the merge.
 
 ### 8.4 Tests and acceptance
 
 | Part | Accepted when |
 |---|---|
 | Chat | The case of 6.1 gives the active contract only; `any` gives both, each with its status; a number finds an expired contract; a foreign number finds nothing; no old passage takes a place under the `LIMIT`; F-108 targets at 50,000 passages; the old evaluation questions pass as before and those of 6.4 pass |
-| Import | 200 synthetic files, 10 of them bad: 190 load, 10 have the right reason. The same folder again sends 0 files. The browser closed half-way: resumed without a double |
+| Status | Before, on and after the start day; a gap; an overlap; an unconfirmed start; a renewing contract the caller cannot read gives the same status and shows no number or date; around midnight in Riyadh; the list, the counts, the sums, the search and the detail page agree for every contract of the set |
+| Import | 200 synthetic files, 10 of them bad: 190 load, 10 have the right reason. The same folder again sends 0 files, also for another administrator and with a file decided to be a duplicate. The browser closed half-way: resumed without a double |
 | Priority | A normal upload during a batch is the next job claimed |
 | Pause | Below the threshold: no job claimed, none failed, no attempt used, also after 25 simulated hours; it goes on by itself. The same with the embedder stopped |
 | Limits | A normal uploader's limits are unchanged while a batch runs; a batch ID of someone else, a closed batch, a hash not announced: refused, nothing stored |
 | Access | Two administrators, an uploader, a reader and `read_all` on every new route; catalog tests for the new tables; T-numbers added to database-security.md section 15 |
 | Statistics | After a load the statistics are new without a manual step; the maintenance login still reads no table |
-| Duplicates | The 36 pairs of 4.3 stay a regression test: at least 33 found, no false pair; no decision happens without a person; each of the four outcomes |
-| Views, follow-up | Counts of the two views add up to the readable contracts; history questions answer as before; a follow-up takes a contract off the list |
+| Duplicates | Both sets of 4.3 stay a regression test: at least 45 of 48 found in each; no false pair in set 1, at most 7 in set 2; possible renewals: none false; no decision happens without a person; each of the four outcomes. A flag on an unreadable contract: the four decisions are `404`, "confirm without comparing" works and is audited, the flag stays open for a person who reads both |
+| Views, follow-up | Counts of the three views add up to the readable contracts; history questions answer as before; a follow-up takes a contract off the list |
 | Review | Order as in section 7; a contract with an open flag is refused; the keyboard path in the end-to-end test |
 
 ### 8.5 Three pull requests, in order
 
-1. **Chat on current contracts** (D) and the two list views (5.1). No migration. The chat part
-   does not depend on the views and can go alone.
+1. **Chat on current contracts** (D), the status (5.0, one small migration) and the list views
+   (5.1). This document goes into it.
 2. **Bulk import** (A).
 3. **Duplicates, expired contracts, fast review** (B, 5.2, 5.3, E).
 
@@ -480,22 +607,36 @@ synthetic documents only. No provider was called.
   of about 28 full lines, alone and with four containers at once (2.8 to 3.2 s a page).
 - Whole job: the real loader and the real embedder (1 CPU, 2 threads; development uses 4), two
   scans of 10 pages.
-- Fields and rules: `lease_rag.dev.synthetic`, seed 77.
+- Fields: `lease_rag.dev.synthetic`, seed 77. Rules: set 1 the same; set 2 the same generator with
+  one tenant and fixed groups; the model at 1,002 contracts drops or changes values at the measured
+  rates and drops one name word in ten.
 - Search: 1,000 generated contracts, 30 passages each, 60 % active, 25 % expired, 15 % renewed.
   The vectors were random, so the vector column measures cost and not quality.
 - Not measured: the server's CPU, a real scan by ClamAV, a full batch, real contracts.
 
-## 10. Decisions asked of the Architect
+## 10. Decisions
+
+Answered by the Architect, 2026-12-31:
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | The limits for a batch (3.3) and one open batch in the system | Approved |
+| 2 | `MAINTAIN` for the maintenance definer role (3.8) | Approved, on the named tables, with the catalog test of 8.3 |
+| 3 | An open duplicate flag blocks the confirmation (4.4) | Approved, with the way out in 4.4 |
+| 4 | Filing a waiting file again as a version, from the store (4.4) | Approved: same hash check, same audit, and it still waits for the administrator's acceptance |
+| 5 | The search screen opens on active contracts (6.2) | Approved |
+| 6 | «عقد مخفي» as the shown name of the archive flag (5.1) | Approved |
+| 7 | 3,000 contracts of 30 pages do not fit 100 GB (3.6) | Decided after the first 20. One lane: approved |
+
+New with the corrections, to confirm:
 
 | # | Question | Proposal |
 |---|---|---|
-| 1 | The limits for a batch (3.3) and one open batch in the system | As written |
-| 2 | `MAINTAIN` for the maintenance definer role (3.8) | Yes, on the named tables only |
-| 3 | An open duplicate flag blocks the confirmation (4.4) | Yes |
-| 4 | Filing a waiting file again as a version, from the store (4.4) | Yes |
-| 5 | The search screen opens on active contracts (6.2) | Yes |
-| 6 | «عقد مخفي» as the shown name of the archive flag (5.1) | Yes |
-| 7 | 3,000 contracts of 30 pages do not fit 100 GB (3.6) | Decide after the real average of the first 20 |
+| 8 | Two known and different numbers are never flagged as duplicates (4.3) | Yes |
+| 9 | A flag closes by itself when the number a person entered no longer fits the rule (4.3) | Yes |
+| 10 | "Confirm without comparing" when the other contract is not readable (4.4) | Yes |
+| 11 | Only a confirmed start date of the renewal ends the old contract (5.0) | Yes |
 
-For the project lead: **OPEN-34** (automatic renewal), in
+For the project lead: the status rule of 5.0 (OPEN-24), the gap in it above all, and
+**OPEN-34** (automatic renewal), in
 [database-security.md](../security/database-security.md) section 16.
