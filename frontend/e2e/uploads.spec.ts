@@ -11,7 +11,7 @@
 // while it runs): a disposable stack only. Synthetic data only; no file is committed.
 // Named to run last: it changes seeded contracts that other specs read as the seed left them.
 import type { APIResponse, Browser, BrowserContext, Page } from '@playwright/test'
-import { displayNameOf, expect, me, signIn, test, userFrom } from './support'
+import { displayNameOf, expect, guardContext, me, signIn, test, userFrom } from './support'
 
 const NAV = 'التنقل الرئيسي'
 const NO_ACCESS = 'لا تملك صلاحية عرض هذه الصفحة'
@@ -47,8 +47,16 @@ interface Session {
   readonly origin: string
 }
 
+// The sessions below live longer than one test, so what they send outside is collected here and
+// checked after each test: the setup's own requests count for the first one.
+const external: string[] = []
+test.afterEach(() => {
+  expect(external, 'requests that left localhost').toEqual([])
+})
+
 async function session(browser: Browser, username: string): Promise<Session> {
   const context = await browser.newContext({ locale: 'ar' })
+  await guardContext(context, external)
   const page = await context.newPage()
   await signIn(page, username)
   return { context, page, origin: new URL(page.url()).origin }
