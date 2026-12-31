@@ -9,9 +9,14 @@ ok() { local name="$1"; shift; if "$@" > /tmp/again.log 2>&1; then echo "pass  $
 not() { ! "$@"; }
 
 # --- what cannot be read is not "ready", "empty" or "the same"
-blind() { (code="$1"; compose() { return "$code"; }; wait_ready 7); }
-ok "a state that cannot be read is not ready" not blind 1
-ok "no service at all is not ready" not blind 0
+# The answers of "compose ps" are given here; the list of the expected services is the real one.
+eval "real_$(declare -f compose)"
+all_run() { real_compose config --services | sed 's/$/ running /'; }
+answers() { (state="$1"; compose() { [ "$1" = ps ] && { eval "$state"; return; }; real_compose "$@"; }; wait_ready 12); }
+ok "control: every service runs: ready" answers all_run
+ok "a state that cannot be read is not ready" not answers false
+ok "no service at all is not ready" not answers true
+ok "one service that is missing is not ready" not answers "all_run | grep -v '^worker '"
 mkdir -p /tmp/closed && chmod 0311 /tmp/closed
 sed 's|^cd /store|cd /tmp/closed|' "$ROOT/deploy/store.sh" > /tmp/store.sh; chmod 0644 /tmp/store.sh
 as_nobody() { setpriv --reuid 65534 --regid 65534 --clear-groups sh /tmp/store.sh "$1"; }
@@ -46,10 +51,51 @@ works() { printf '%s\n' "$(cat "$LEASE_SECRETS_DIR/LEASE_DB_SUPERUSER_PASSWORD")
 ok "the superuser's new password works" works
 ok "the key of the certificate, unchanged: only the services" "$bin/rotate.sh" LEASE_TLS_KEY
 
-# --- a restore that was cut off
+# --- a rotation that breaks while a service is made again: this "docker" removes the API and fails
+real_docker="$(command -v docker)"; mkdir -p /tmp/shim
+api_runs() { compose ps --services --status running | grep -qx api; }
+cat > /tmp/shim/docker <<SHIM
+#!/bin/sh
+case "\$*" in *"--force-recreate api") "$real_docker" ps -q --filter label=com.docker.compose.project=$LEASE_PROJECT --filter label=com.docker.compose.service=api | xargs "$real_docker" rm --force; exit 1 ;; esac
+exec "$real_docker" "\$@"
+SHIM
+chmod 0755 /tmp/shim/docker
+broken() { PATH="/tmp/shim:$PATH" "$@"; }
+openssl rand -hex 24 | tr -d '\n' > "$FAKE_OCI/vault/LEASE_DB_APP_PASSWORD"
+ok "a rotation that breaks at the API fails" not broken "$bin/rotate.sh" LEASE_DB_APP_PASSWORD
+ok "(the API is gone)" not api_runs
+ok "run again, it finishes" "$bin/rotate.sh" LEASE_DB_APP_PASSWORD
+ok "and the API runs again" api_runs
+
+# --- a restore that breaks before it began. This "docker" answers for an empty machine whose
+# services cannot be stopped, or on which somebody writes until they are.
 id="$(ls "$sets" | tail -n 1)"
+cat > /tmp/shim/docker <<'SHIM'
+#!/bin/sh
+echo "$*" >> /tmp/shim/calls
+case "$*" in
+  *"ps --all --services") printf 'db\napi\n' ;;
+  *" stop api") [ "$(cat /tmp/shim/case)" = late ] || exit 1; touch /tmp/shim/stopped ;;
+  *"dump.sh people") if [ -e /tmp/shim/stopped ]; then echo "1 0"; else echo "0 0"; fi ;;
+  *"store-tool list") ;;
+  *) exit 1 ;;
+esac
+SHIM
+for case in unstoppable late; do
+  echo "$case" > /tmp/shim/case; rm -f /tmp/shim/calls /tmp/shim/stopped; cp "$offline" "$key"
+  ok "restore, $case: refused" not broken "$bin/restore.sh" "$sets" "$id" "$key"
+  ok "restore, $case: it came to the stop" grep -q ' stop api$' /tmp/shim/calls
+  ok "restore, $case: no mark, so the next run checks again" test ! -e "$unfinished"
+  ok "restore, $case: nothing was written" not grep -Eq 'dump.sh restore|unpack' /tmp/shim/calls
+done
+rm -rf /tmp/shim
+
+# --- a restore that was cut off
 printf '%s\n' "$id" > "$unfinished"
 ok "the application does not start on half a restore" not "$bin/start.sh"
+ok "nor is it backed up" not "$bin/backup.sh"
+ok "nor is a secret rotated" not "$bin/rotate.sh" LEASE_TLS_KEY
+ok "nor is a release rolled back" not "$bin/release.sh" --rollback
 half() { compose run --rm -T --entrypoint sh store-tool -c 'cd /store && one="$(ls | head -n 1)" && chmod u+w "$one" && : > "$one"' < /dev/null; }
 ok "(half a file in the store)" half
 cp "$offline" "$key"

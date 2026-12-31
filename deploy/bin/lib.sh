@@ -49,22 +49,32 @@ claim_key() { # file
 # There while a restore has begun and has not passed its comparison (restore.sh).
 # shellcheck disable=SC2034  # used by the scripts that source this
 unfinished="$LEASE_STATE_DIR/restore.unfinished"
+not_half_restored() { [ ! -e "$unfinished" ] || die "a restore of $(cat "$unfinished") has not finished: run restore.sh again"; }
 
-# Waits until every started service runs and is healthy, twice in a row 5 seconds apart (a
+# Waits until every expected service runs and is healthy, twice in a row 5 seconds apart (a
 # container that starts and stops again is caught). Not compose's own --wait: some versions
 # refuse services without a health check.
+#   wait_ready <seconds> [service...]     without names: every service of the compose file
 wait_ready() {
-  local limit=$((SECONDS + ${1:-420})) good=0 waiting services
+  local limit=$((SECONDS + $1)) good=0 waiting="" services expected one
+  shift
+  expected="$*"
+  [ -n "$expected" ] || expected="$(compose config --services)" || expected=""
+  [ -n "$expected" ] || { say "not ready: the list of services could not be read"; return 1; }
   while [ "$SECONDS" -lt "$limit" ]; do
-    # No answer and an empty list are not "ready".
+    # No answer is not "ready", and neither is a list in which a service is missing.
     if ! services="$(compose ps --all --format '{{.Service}} {{.State}} {{.Health}}')"; then waiting="the state could not be read"
-    elif [ -z "$services" ]; then waiting="no service exists"
-    else waiting="$(grep -Ev ' running (healthy)?$' <<< "$services" || true)"; fi
+    else
+      waiting=""
+      for one in $expected; do
+        grep -Eq "^$one running (healthy)?\$" <<< "$services" || waiting+="$one "
+      done
+    fi
     if [ -z "$waiting" ]; then good=$((good + 1)); else good=0; fi
     [ "$good" -lt 2 ] || return 0
     sleep 5
   done
-  say "not ready: $(tr '\n' ';' <<< "$waiting")"
+  say "not ready: $waiting"
   return 1
 }
 

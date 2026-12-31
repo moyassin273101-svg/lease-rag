@@ -12,6 +12,8 @@ bin="$ROOT/deploy/bin"
 exec 6> "$LEASE_STATE_DIR/release.lock"
 flock --nonblock 6 || die "another release is running"
 
+not_half_restored
+
 # Every image of a release file is on this machine, or can be fetched now: nothing is changed
 # before that is known.
 images_present() {

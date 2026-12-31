@@ -49,10 +49,11 @@ def settings(path: Path) -> dict[str, str]:
 def compose(*arguments: str, errors: bool = False) -> str:
     """Output of a docker compose command on the production file; raises when it fails.
     ``errors``: with its error output (some services log there)."""
+    # The project's name is the one in the compose file.
     command = [
-        "docker", "compose", "--project-name", "lease-rag-prod",
-        "--project-directory", str(ROOT), "--env-file", str(ETC / "settings.env"),
-        "--env-file", str(ETC / "release.env"), "-f", str(ROOT / "compose.prod.yaml"), *arguments,
+        "docker", "compose", "--project-directory", str(ROOT),
+        "--env-file", str(ETC / "settings.env"), "--env-file", str(ETC / "release.env"),
+        "-f", str(ROOT / "compose.prod.yaml"), *arguments,
     ]  # fmt: skip
     done = subprocess.run(command, capture_output=True, text=True, timeout=14, check=True)
     return done.stdout + (done.stderr if errors else "")

@@ -20,23 +20,38 @@ mapfile -t chain < <(jq -r '.restore[]' <<< "$manifest")
 [ -s "$sets/${chain[0]}/store-full.tar.age" ] || die "the full copy ${chain[0]} is missing"
 for one in "${chain[@]:1}"; do [ -s "$sets/$one/store-increment.tar.age" ] || die "the increment $one is missing"; done
 
+nothing_here() {
+  local people stored
+  people="$(compose exec -T db sh /lease/dump.sh people < /dev/null)" || die "the database could not be read: nothing was changed$1"
+  [ "$people" = "0 0" ] || die "this database already holds contracts or people: nothing was changed$1"
+  stored="$(compose run --rm -T store-tool list < /dev/null)" || die "the store could not be read: nothing was changed$1"
+  [ -z "$stored" ] || die "the store is not empty: nothing was changed$1"
+}
+stop_services() {
+  local services
+  services="$(compose ps --all --services)" || die "the services could not be listed: nothing was changed"
+  services="$(grep -vx db <<< "$services" || true)"
+  # shellcheck disable=SC2086  # a list of service names
+  [ -z "$services" ] || compose stop $services || die "the services could not be stopped: nothing was restored"
+}
+
 unpack=unpack
 if [ -e "$unfinished" ]; then
   # Only what that restore itself wrote is here: the checks below passed before it began.
   [ "$(cat "$unfinished")" = "$id" ] || die "a restore of $(cat "$unfinished") was cut off: finish it with that set"
   unpack="unpack-again"
   say "the restore of $id was cut off: it starts again"
+  stop_services
 else
-  people="$(compose exec -T db sh /lease/dump.sh people < /dev/null)" || die "the database could not be read: nothing was changed"
-  [ "$people" = "0 0" ] || die "this database already holds contracts or people: nothing was changed"
-  stored="$(compose run --rm -T store-tool list < /dev/null)" || die "the store could not be read: nothing was changed"
-  [ -z "$stored" ] || die "the store is not empty: nothing was changed"
+  # Before the stop: a restore started by mistake must not take a running application down. After
+  # it once more: only now can nothing be written any more, and only then is the mark set that lets
+  # a second run replace what is here.
+  nothing_here ""
+  stop_services
+  nothing_here " (the services are stopped: start.sh starts them)"
   printf '%s\n' "$id" > "$unfinished"
 fi
 
-running="$(compose ps --services --status running | grep -vx db || true)"
-# shellcheck disable=SC2086  # a list of service names
-[ -z "$running" ] || compose stop $running
 say "restoring the database"
 open "$id/db.dump.age" | compose exec -T db sh /lease/dump.sh restore
 for one in "${chain[@]}"; do
