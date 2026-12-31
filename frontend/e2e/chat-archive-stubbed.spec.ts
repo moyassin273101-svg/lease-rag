@@ -1,7 +1,7 @@
 // Saved conversations (P-24), every API answer given by the test in the shapes of section 9 of
 // docs/design/p24-chat-archive-design.md: saving, reopening, deleting, the narrow screen, the
-// keyboard and axe. Needs only the Vite dev server. The end-to-end flow against the real API
-// follows once the backend is merged. Synthetic values only.
+// keyboard and axe. Needs only the Vite dev server. The flow against the real API is
+// chat-archive.spec.ts. Synthetic values only.
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 

@@ -2,8 +2,7 @@
 - Branch `feat/frontend-chat-archive` from `main` (3a4e8b0, with #93). Built against section 9 of
   `docs/design/p24-chat-archive-design.md` on `origin/feat/chat-archive`, which is not merged into
   this branch. Changed only `frontend/` and this note. No new dependency.
-- **Merge after the backend.** The page sends `"save": true` by default; the API of today's `main`
-  refuses the unknown key with `422`, and has no `/api/chat/conversations`.
+- The backend (#96) is merged and `main` with it is merged into this branch (2026-12-31).
 - `screens/ChatPage.tsx` (new) holds the list and the open conversation; `screens/ChatScreen.tsx`
   stays the conversation itself. Route `/chat/:conversationId?`: the ID is the only part of a
   conversation in the address, so reload and the back button read it again from the server.
@@ -27,5 +26,10 @@
 - Checks: Vitest 565 passed; tsc (app and e2e) and ESLint clean; stubbed Playwright 13 passed,
   3 of them new (`e2e/chat-archive-stubbed.spec.ts`: axe, keyboard, narrow screen). Scenarios 30
   and 31 (`chat-enter.spec.ts`) passed with the sign-in stubbed, not against the real API.
-- Open: the end-to-end test against the real API, after the backend's PR is merged and the lead
-  says so. Until then the chat scenarios of the `e2e` job (not required) fail on this branch.
+- Real end-to-end test (2026-12-31), new `e2e/chat-archive.spec.ts`: scenario 32 (save, reopen
+  after a reload, continue, delete, `404` for user B) and 33 (an answer hidden after user A loses
+  the city of its contract, back with the city). `agentic-ui.spec.ts` reads a saved table back after
+  a reload. No difference between the API and the stub was found in what these scenarios cover.
+  Only in the stubbed tests: `409 conversation_limit` and `conversation_full`, `saved: false`,
+  «عرض المزيد» and deleting all.
+- Whole CI sequence run locally on a disposable stack (`lease-rag-e2e`): see the PR.
