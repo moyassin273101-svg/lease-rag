@@ -127,3 +127,16 @@
   - 45 («مرحبا، احك لي نكتة»): the model chose the greeting, not the out-of-scope sentence: it
     answered the greeting in the message and passed over the request.
 - Possible follow-up, not done: add the phrase of 43 to the closed list.
+
+## Review round (CodeRabbit, 2026-12-31): three minor findings, all fixed
+
+- «good bye» after a question of the assistant went to the model, because its «good» was read as
+  an answer. The first word of a goodbye phrase is not an answer any more; «good», «good thanks»
+  and «نعم شكرا» still reach the model.
+- The tolerance of two letters for a copied fixed sentence counted some copies with two letters
+  removed as four. It is a real edit distance now, still at most two.
+- The test that questions 1 to 39 of the evaluation keep their numbers compared the list with
+  itself. It compares with the texts written out now.
+
+The live evaluation was not run again: no prompt, tool or phrase changed. Unit and chat tests in
+the Linux container: 1,123 passed. The full suite runs in CI.

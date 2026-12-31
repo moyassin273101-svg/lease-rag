@@ -12,7 +12,6 @@ what it returns; it never calls the model and never touches the database.
   citation is dropped; an answer with no cited sentence is replaced by ``NO_INFORMATION``.
 """
 
-import difflib
 import re
 import unicodedata
 from collections.abc import Sequence
@@ -415,13 +414,31 @@ def fixed_answer(raw: str) -> str | None:
     if exact is not None:
         return exact
     for known, sentence in _FIXED_BY_PLAIN.items():
-        if abs(len(known) - len(plain)) > _NEAR_LETTERS:
-            continue
-        matcher = difflib.SequenceMatcher(None, known, plain, autojunk=False)
-        same = sum(block.size for block in matcher.get_matching_blocks())
-        if max(len(known), len(plain)) - same <= _NEAR_LETTERS:
+        if _within_edits(known, plain, _NEAR_LETTERS):
             return sentence
     return None
+
+
+def _within_edits(one: str, other: str, limit: int) -> bool:
+    """Whether at most ``limit`` letters added, removed or changed turn ``one`` into ``other``
+    (the edit distance; it stops at the first row that is over the limit everywhere)."""
+    if abs(len(one) - len(other)) > limit:
+        return False
+    above = list(range(len(other) + 1))
+    for row, letter in enumerate(one, start=1):
+        current = [row]
+        for column, wanted in enumerate(other, start=1):
+            current.append(
+                min(
+                    above[column] + 1,
+                    current[column - 1] + 1,
+                    above[column - 1] + (letter != wanted),
+                )
+            )
+        if min(current) > limit:
+            return False
+        above = current
+    return above[-1] <= limit
 
 
 # How many letters a copy of a fixed sentence may differ by. The fixed sentences differ from

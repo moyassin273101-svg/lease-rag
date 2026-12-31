@@ -155,3 +155,14 @@ def test_full_width_brackets_around_a_year_are_not_a_citation_in_a_fixed_sentenc
     written = f"{OUT_OF_SCOPE} 【2026】"
     assert fixed_answer(written) is None
     assert _streamed(written, []) == (NO_INFORMATION, ())
+
+
+def test_the_tolerance_counts_edits() -> None:
+    # Two letters removed inside one word are two edits, whatever is around them; a matcher of
+    # common blocks counted four (CodeRabbit #92).
+    assert fixed_answer(OUT_OF_SCOPE.replace("السؤال", "لسال")) == OUT_OF_SCOPE
+    assert fixed_answer(OUT_OF_SCOPE.replace("السؤال", "لسا")) is None  # three
+    # Added and changed letters count the same way.
+    assert fixed_answer(OUT_OF_SCOPE.replace("السؤال", "السسؤاال")) == OUT_OF_SCOPE
+    assert fixed_answer(OUT_OF_SCOPE.replace("السؤال", "السوار")) == OUT_OF_SCOPE
+    assert fixed_answer(OUT_OF_SCOPE.replace("السؤال", "الجوار")) is None
