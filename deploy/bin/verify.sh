@@ -103,6 +103,8 @@ for service in api worker loader embedder mover; do
   check "$service resolves no outside name" refuse resolves "$service" example.com
 done
 check "the API reaches the gateway on 443 only" refuse connects api "$LEASE_MODEL_HOST" 80
+export SETTINGS RELEASE # for the shell that "timeout" starts
+check "control: that shell reaches the database's container" timeout 20 bash -c "$(declare -f inside compose); inside db true"
 db_out() { inside db bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'; }
 check "the database opens no connection to the internet" refuse timeout 8 bash -c "$(declare -f db_out inside compose); db_out"
 hand "DNS: capture port 53 on the host during a lookup in each container (runbook, step 11)"
@@ -112,7 +114,9 @@ marker="probe$(date +%s)"
 web --output /dev/null "$base/api/contracts?q=$marker" || true
 web --output /dev/null "$base/?q=$marker" || true
 sleep 1
-check "no query string in any log" refuse grep -q "$marker" <(compose logs --no-color --since 2m 2>&1)
+# What is searched must have been read: no answer and an empty one are not a pass.
+no_marker() { local text; text="$(compose logs --no-color --since 2m 2>&1)" && [ -n "$text" ] && ! grep -q "$marker" <<< "$text"; }
+check "no query string in any log" no_marker
 secret_values() { # is any secret's value in the text on standard input?
   local text name; text="$(cat)"
   while read -r name; do
@@ -121,8 +125,11 @@ secret_values() { # is any secret's value in the text on standard input?
   done < <(secret_names)
   return 1
 }
-check "no secret in docker inspect" refuse secret_values < <(compose ps --all --quiet | xargs docker inspect)
-check "no secret in any log" refuse secret_values < <(compose logs --no-color 2>&1)
+inspected() { local ids; ids="$(compose ps --all --quiet)" && [ -n "$ids" ] && xargs docker inspect <<< "$ids"; }
+every_log() { compose logs --no-color 2>&1; }
+no_secret_in() { local text; text="$("$1")" && [ -n "$text" ] && [ -n "$(secret_names)" ] && ! secret_values <<< "$text"; }
+check "no secret in docker inspect" no_secret_in inspected
+check "no secret in any log" no_secret_in every_log
 in_memory() { [ "$(stat --file-system --format=%T "$LEASE_SECRETS_DIR")" = tmpfs ]; }
 check "the secrets are in memory" in_memory
 check "no swap (memory is not written to the disk)" test -z "$(tail -n +2 /proc/swaps)"

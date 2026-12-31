@@ -8,7 +8,7 @@
 sets="$(realpath "${1:?directory}")"; id="${2:?set id}"; identity="$(realpath "${3:?private key file}")"
 # The private key is on the server only while this runs (Architect, 2026-12-31): it must be in
 # memory, and it is deleted at the end, whether the test passed or not.
-[ "$(stat --file-system --format=%T "$identity")" = tmpfs ] || die "the private key must be in memory (/run), not on a disk"
+claim_key "$identity"
 trap 'rm -f "$identity"' EXIT
 started="$(date +%s)"
 live="${LEASE_PROJECT:-lease-rag-prod}"
@@ -18,6 +18,8 @@ export LEASE_DB_SHARED_BUFFERS=256MB
 
 # Its own state, passwords and certificate, all in memory and thrown away.
 memory="$(dirname "$LEASE_SECRETS_DIR")/restore-test"
+[ -z "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$LEASE_PROJECT")" ] ||
+  die "volumes of an earlier restore test exist: look at them first"
 [ ! -e "$memory" ] || die "$memory exists: another restore test is running, or remove it"
 install -d -m 0711 "$memory" "$memory/etc"
 [ "$(stat --file-system --format=%T "$memory")" = tmpfs ] || { rm -rf "$memory"; die "$memory is not in memory"; }
@@ -27,8 +29,6 @@ cleanup() {
   rm -rf "$memory"
 }
 trap cleanup EXIT
-[ -z "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$LEASE_PROJECT")" ] ||
-  die "volumes of an earlier restore test exist: look at them first"
 
 export LEASE_SECRETS_DIR="$memory/secrets" LEASE_DB_TLS_DIR="$memory/db-tls" LEASE_STATE_DIR="$memory/state"
 install -d -m 0711 "$LEASE_SECRETS_DIR"; install -d "$LEASE_STATE_DIR"

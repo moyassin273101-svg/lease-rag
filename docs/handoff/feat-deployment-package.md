@@ -17,7 +17,7 @@ Session note, 2026-12-30. Order: Architect's message of 2026-12-30, item 3. Bran
 | Monitoring and 12 alarms | `deploy/monitoring/`, migration `0039`, `infrastructure/counts.py` |
 | Host: setup, firewall, checks, systemd | `deploy/bin/host-setup.sh`, `firewall.sh`, `verify.sh`, `deploy/systemd/` |
 | Runbook | `docs/deployment/runbook.md` |
-| Local test, from nothing to nothing | `deploy/test/all.sh` (6 minutes) |
+| Local test, from nothing to nothing | `deploy/test/all.sh` (8 minutes) |
 
 VPN or allow-list, the host name and the certificate are settings.
 
@@ -40,6 +40,34 @@ before the first real contract.
 Also on this branch, by the order of 2026-12-31 after #96: the direct writes of the chat archive are
 recorded as an accepted exception (F-151, `database-security.md`, `.coderabbit.yaml`), and the review
 rules say that a malformed ID in a body is `422`.
+
+## Changed by the checks and the review of #97 (2026-12-31)
+
+**Firewall:** `firewall.sh` replaces its rules in one step (`iptables-restore`); a change that fails
+leaves the old rules in force. The rules are also applied before Docker starts, because Docker
+starts the containers again before it reports that it is ready (a drop-in for `docker.service`).
+**The drop-in has not run on a real machine.**
+
+**Backup and restore:**
+
+- `restore.sh` can be run again after it was cut off, with the same set; until it has finished,
+  `start.sh` refuses.
+- A store that cannot be read is an error and no longer an empty list. Before, such a backup would
+  have been called complete.
+- A file registered twice no longer makes a good restore fail (`dump.sh hashes`).
+- `backup.sh` saves the chain before the list of saved files.
+- The private key is claimed by one run at a time, and deleted also when that run stops at the lock.
+- `restore-test.sh` checks for volumes of an earlier test before it registers its clean-up.
+- The synthetic password of the restore test is no longer written to a file (CodeQL).
+
+**Others:** `rotate.sh` can be run again after it was cut off; `release.sh` keeps the last release that
+passed its checks as the one to go back to; "ready" needs an answer; the application starts by
+itself when the vault answers late at boot; the two absence alarms wait their minutes and stay on;
+the monitoring reads its settings from a fixed directory, and its parts run together so that one
+that hangs does not cost the others; `verify.sh` no longer passes a check whose evidence could not
+be read; `compose.sh` for a person. New test: `deploy/test/again.sh`.
+
+Migration 0039, the gateway and the proxy did not change.
 
 ## Still open
 

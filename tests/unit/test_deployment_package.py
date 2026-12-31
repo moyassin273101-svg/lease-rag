@@ -5,6 +5,7 @@ stack can show is tested by deploy/test and deploy/bin/verify.sh."""
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Final
@@ -280,3 +281,21 @@ def test_what_is_sent_is_numbers_under_fixed_names() -> None:
         assert set(item) == {"namespace", "compartmentId", "name", "dimensions", "datapoints"}
         assert item["dimensions"] == {"deployment": "lease-rag"}
         assert all(isinstance(point["value"], float) for point in item["datapoints"])
+
+
+def test_an_absence_alarm_waits_its_minutes_and_does_not_end_by_itself() -> None:
+    """absent(x) says how long Oracle follows an absence; the wait is the pending duration."""
+    config = {"LEASE_OCI_REGION": "r", "LEASE_OCI_COMPARTMENT_ID": "c"}
+    commands = {a["name"]: c for a, c in zip(ALARMS, monitor.alarm_commands(config), strict=True)}
+    for name, minutes in (("no-data", 5), ("counts-missing", 10)):
+        assert ".absent(3d)" in commands[name]
+        assert f"--pending-duration PT{minutes}M" in commands[name]
+
+
+def test_the_counts_are_read_without_the_warnings_of_docker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    done = subprocess.CompletedProcess([], 0, stdout="numbers\n", stderr="a warning\n")
+    monkeypatch.setattr(monitor.subprocess, "run", lambda *_, **__: done)
+    assert monitor.compose("exec") == "numbers\n"
+    assert monitor.compose("logs", errors=True) == "numbers\na warning\n"

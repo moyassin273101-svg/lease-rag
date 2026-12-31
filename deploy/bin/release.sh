@@ -5,7 +5,12 @@
 # This directory must already hold the files of that release (compose.prod.yaml, deploy/).
 . "$(dirname "$0")/lib.sh"
 previous="$LEASE_ETC/release.previous.env"
+unproven="$LEASE_STATE_DIR/release.unproven" # there from a release's start until its checks passed
 bin="$ROOT/deploy/bin"
+# One release or rollback at a time, from the first line to the last. A lock of its own: backup.sh
+# and start.sh, which this script runs, take theirs.
+exec 6> "$LEASE_STATE_DIR/release.lock"
+flock --nonblock 6 || die "another release is running"
 
 # Every image of a release file is on this machine, or can be fetched now: nothing is changed
 # before that is known.
@@ -25,6 +30,7 @@ if [ "${1:-}" = "--rollback" ]; then
   "$bin/check-config.sh"
   compose up --detach
   wait_ready 420 || die "a service is not healthy"
+  rm -f "$unproven"
   say "rolled back. The database keeps its new migrations; a destructive one needs the backup"
   exit 0
 fi
@@ -53,9 +59,14 @@ cp "$new" "$candidate"; chmod 0644 "$candidate"
 mv "$candidate" "$RELEASE"
 back() { cp "$previous.new" "$RELEASE"; die "$*; the old release file is in place again"; }
 "$bin/check-config.sh" || back "the new release file is not accepted"
-mv "$previous.new" "$previous"
+# Only a release that passed its checks is one to go back to: after one that failed, the file
+# from before it stays, also when the same or another release is tried next.
+if [ -s "$previous" ] && [ -e "$unproven" ]; then rm -f "$previous.new"
+else mv "$previous.new" "$previous"; fi
+touch "$unproven"
 say "stopping ingestion"
 compose stop mover loader stage-a0 stage-a1 stage-a2
 LEASE_DESTRUCTIVE_APPROVED="$approval" "$bin/start.sh"
 "$bin/verify.sh" --quick
+rm -f "$unproven"
 say "released. By hand now: a login, one synthetic question, one page picture"

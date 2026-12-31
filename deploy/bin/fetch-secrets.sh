@@ -13,8 +13,8 @@ read_secret() {
 acceptable() { # kind, file
   [ -s "$2" ] || return 1
   case "$1" in
-    password) [ "$(wc -l < "$2")" -le 1 ] && LC_ALL=C grep -Eqx '[]!#-&(-[^-~]{32,128}' "$2" ;;
-    key) [ "$(wc -l < "$2")" -le 1 ] && LC_ALL=C grep -Eqx '[!-~]{8,}' "$2" ;;
+    password) [ "$(grep -c '' "$2")" -eq 1 ] && LC_ALL=C grep -Eqx '[]!#-&(-[^-~]{32,128}' "$2" ;;
+    key) [ "$(grep -c '' "$2")" -eq 1 ] && LC_ALL=C grep -Eqx '[!-~]{8,}' "$2" ;;
     pem) openssl pkey -in "$2" -noout 2> /dev/null ;;
     *) return 1 ;;
   esac

@@ -129,15 +129,14 @@ expect("the refused file is rejected", states[bad] == "rejected", states[bad])
 expect("the others were read", all(states[key] != "rejected" for key in uploads), states)
 
 status, _, body = call("GET", "/contracts?limit=10")
-contracts = json.loads(body)["items"]
-print("      contracts listed:", len(contracts))
-if contracts:
-    status, headers, picture = call("GET", f"/contracts/{contracts[0]['id']}/pages/1/image")
-    expect(
-        "a page picture, never stored",
-        status == 200 and picture[:4] == b"\x89PNG" and "no-store" in headers["Cache-Control"],
-        status,
-    )
-    print("      picture:", hashlib.sha256(picture).hexdigest()[:12], len(picture), "bytes")
+contracts = json.loads(body)["items"] if status == 200 else []
+expect("the uploaded contracts are listed", len(contracts) > 0, (status, len(contracts)))
+status, headers, picture = call("GET", f"/contracts/{contracts[0]['id']}/pages/1/image")
+expect(
+    "a page picture, never stored",
+    status == 200 and picture[:4] == b"\x89PNG" and "no-store" in headers["Cache-Control"],
+    status,
+)
+print("      picture:", hashlib.sha256(picture).hexdigest()[:12], len(picture), "bytes")
 status, _, _ = call("POST", "/auth/logout")
 expect("sign out", status == 204, status)

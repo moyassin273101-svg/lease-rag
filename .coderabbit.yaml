@@ -70,7 +70,9 @@ reviews:
         - IDOR / BOLA: an ID in the path or body is never proof of access. Every lookup runs in
           the caller's transaction under RLS, and a missing, malformed, or forbidden object gives
           the same 404 with the same body. A malformed ID in a request BODY is 422 like any other
-          invalid body (approved, 2026-12-31); in the path it is 404.
+          invalid body (approved, 2026-12-31); in the path it is 404. One older exception stays:
+          a malformed renews_contract_id in the body of the confirmation is 404 (review of #26,
+          tests/db/test_renewal_links.py).
         - Identity, role, permission, organization, and city scope come only from the verified
           server-side session; nothing of that is read from the request. Request bodies forbid
           unknown fields.

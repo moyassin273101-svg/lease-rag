@@ -2,6 +2,7 @@
 # Builds the four images of a release on the lead's workstation and writes its release file,
 # every image by digest (runbook, "Images"). No GitHub job does this yet (Architect, 2026-12-31).
 #   build-images.sh <registry/prefix> <version> <release.env to write>           the local test
+#       (only where Docker gives a built image a digest without a push: its containerd image store)
 #   build-images.sh <registry/prefix> <version> <release.env to write> --push    a real release
 #   build-images.sh --check <release.env>      asks the registry: does it hold these digests?
 # --push needs "docker login" before it; this script never sees the token.
@@ -11,6 +12,8 @@ cd "$(dirname "$0")/../.."
 # The digest the REGISTRY gives for each image of the file, not the one this machine remembers.
 check() {
   local name wanted got failed=0
+  [ "$(grep -cE '^LEASE_IMAGE_(API|INGEST|EMBEDDER|PROXY)=[^ ]+@sha256:[0-9a-f]{64}$' "$1")" = 4 ] ||
+    { echo "$1 does not name the four images by digest" >&2; return 1; }
   while IFS='=' read -r name wanted; do
     got="$(docker buildx imagetools inspect "$wanted" --format '{{.Manifest.Digest}}' 2> /dev/null || true)"
     if [ "$got" = "${wanted##*@}" ]; then echo "same      $name ${got:7:12}"
@@ -48,7 +51,9 @@ pinned() { grep -oE "$1[^ ]*@sha256:[0-9a-f]{64}" compose.yaml | head -n 1; }
   echo "LEASE_IMAGE_PROXY=$(digest proxy)"
   echo "LEASE_IMAGE_DB=$(pinned pgvector/pgvector)"
   echo "LEASE_IMAGE_CLAMAV=$(pinned clamav/clamav)"
-} > "$out"
-[ "$(grep -cE '@sha256:[0-9a-f]{64}$' "$out")" = 6 ] || { echo "an image has no digest" >&2; exit 1; }
+} > "$out.new" || true
+[ "$(grep -cE '@sha256:[0-9a-f]{64}$' "$out.new")" = 6 ] ||
+  { rm -f "$out.new"; echo "an image has no digest (without --push Docker needs its containerd image store): $out was not written" >&2; exit 1; }
+mv "$out.new" "$out"
 [ "$push" != "--push" ] || check "$out" || { echo "the registry does not hold what was built: do not release" >&2; exit 1; }
 echo "written: $out"

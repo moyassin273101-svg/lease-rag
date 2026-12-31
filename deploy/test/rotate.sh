@@ -14,6 +14,7 @@ for pair in "LEASE_DB_APP_PASSWORD lease_app" "LEASE_DB_SUPERUSER_PASSWORD postg
   works "$role" <<< "$old" || { echo "FAIL  control: $name works before"; failed=1; }
   openssl rand -hex 24 | tr -d '\n' > "$FAKE_OCI/vault/$name"
   "$ROOT/deploy/bin/rotate.sh" "$name" < /dev/null 2>&1 | grep -E '^[0-9]{2}:'
+  [ "${PIPESTATUS[0]}" = 0 ] || { echo "FAIL  rotate.sh $name"; failed=1; }
   if works "$role" <<< "$old"; then echo "FAIL  the old $name still works"; failed=1; else echo "pass  the old $name is refused"; fi
   if works "$role" < <(cat "$LEASE_SECRETS_DIR/$name"; echo); then echo "pass  the new $name works"; else echo "FAIL  the new $name"; failed=1; fi
   # The statement with the new value must not be in the server's log.
@@ -21,4 +22,5 @@ for pair in "LEASE_DB_APP_PASSWORD lease_app" "LEASE_DB_SUPERUSER_PASSWORD postg
 done
 "$ROOT/deploy/bin/verify.sh" --quick < /dev/null | grep -v 'TEST override' | tee /tmp/quick
 ! grep -q FAIL /tmp/quick || failed=1
+[ "$(grep -c '^pass' /tmp/quick)" = 4 ] || { echo "FAIL  verify.sh --quick did not finish"; failed=1; }
 exit "$failed"

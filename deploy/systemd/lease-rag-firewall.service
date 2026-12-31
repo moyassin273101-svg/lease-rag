@@ -1,6 +1,7 @@
 [Unit]
 Description=Lease-RAG: firewall rules for the containers
-# Docker makes its own chains when it starts; the rules go in again whenever it does.
+# The rules are there before Docker starts (docker.service.d-lease-rag.conf). They go in again after
+# it, in case it changed its chains.
 After=docker.service
 Before=lease-rag.service
 PartOf=docker.service

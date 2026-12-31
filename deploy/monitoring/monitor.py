@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -45,15 +46,16 @@ def settings(path: Path) -> dict[str, str]:
     return values
 
 
-def compose(*arguments: str) -> str:
-    """Output of a docker compose command on the production file; raises when it fails."""
+def compose(*arguments: str, errors: bool = False) -> str:
+    """Output of a docker compose command on the production file; raises when it fails.
+    ``errors``: with its error output (some services log there)."""
     command = [
         "docker", "compose", "--project-name", "lease-rag-prod",
         "--project-directory", str(ROOT), "--env-file", str(ETC / "settings.env"),
         "--env-file", str(ETC / "release.env"), "-f", str(ROOT / "compose.prod.yaml"), *arguments,
     ]  # fmt: skip
-    done = subprocess.run(command, capture_output=True, text=True, timeout=25, check=True)
-    return done.stdout + done.stderr
+    done = subprocess.run(command, capture_output=True, text=True, timeout=14, check=True)
+    return done.stdout + (done.stderr if errors else "")
 
 
 # ------------------------------------------------------------------ measurements
@@ -85,14 +87,14 @@ def application_ready(config: dict[str, str]) -> float:
     done = subprocess.run(
         [
             "curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
-            "--max-time", "10", "--cacert", config["LEASE_TLS_CERT_FILE"],
+            "--max-time", "8", "--cacert", config["LEASE_TLS_CERT_FILE"],
             "--capath", "/etc/ssl/certs",
             "--resolve", "{}:{}:{}".format(
                 config["LEASE_HOST_NAME"], config.get("LEASE_HTTPS_PORT", "443"),
                 "127.0.0.1" if address == "0.0.0.0" else address),
             config["LEASE_ORIGIN"] + "/api/health/ready",
         ],
-        capture_output=True, text=True, timeout=15, check=False,
+        capture_output=True, text=True, timeout=10, check=False,
     )  # fmt: skip
     return 1.0 if done.stdout == "200" else 0.0
 
@@ -139,14 +141,21 @@ def measure(config: dict[str, str], since: float, now: float) -> dict[str, float
     window = datetime.datetime.fromtimestamp(since, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def logs(service: str) -> str:
-        return compose("logs", "--no-color", "--no-log-prefix", "--since", window, service)
+        return compose(
+            "logs", "--no-color", "--no-log-prefix", "--since", window, service, errors=True
+        )
 
     def uploads() -> dict[str, float]:
         running = "mover" in compose("ps", "--services", "--status", "running").split()
         return {"mover_blocked": mover_blocked(logs("mover") if running else "", running)}
 
-    parts: dict[str, Callable[[], dict[str, float]]] = {
+    # The CPU first and alone: the other parts would raise what it measures. They run together, so
+    # one that hangs costs at most its own time limit (two calls of compose, 28 s): with the 2 s
+    # before and the 15 s of send() that is less than the 55 s of the unit.
+    first: dict[str, Callable[[], dict[str, float]]] = {
         "cpu": lambda: {"cpu_busy_percent": cpu_busy_percent()},
+    }
+    parts: dict[str, Callable[[], dict[str, float]]] = {
         "memory": lambda: {"memory_used_percent": memory_used_percent()},
         "disk": lambda: {"disk_used_percent": disk_used_percent()},
         "application": lambda: {"application_ready": application_ready(config)},
@@ -162,11 +171,14 @@ def measure(config: dict[str, str], since: float, now: float) -> dict[str, float
         "uploads": uploads,
     }
     values: dict[str, float] = {}
-    for name, part in parts.items():
-        try:
-            values.update(part())
-        except Exception as error:  # one failing part must not stop the others
-            print(f"not measured: {name} ({type(error).__name__})", file=sys.stderr)
+    for group in (first, parts):
+        with ThreadPoolExecutor(len(group)) as pool:
+            running = {name: pool.submit(part) for name, part in group.items()}
+        for name, result in running.items():
+            try:
+                values.update(result.result())
+            except Exception as error:  # one failing part must not stop the others
+                print(f"not measured: {name} ({type(error).__name__})", file=sys.stderr)
     return values
 
 
@@ -219,13 +231,16 @@ def send(values: dict[str, float], config: dict[str, str], now: float) -> None:
             "--region", region, "--endpoint", f"https://telemetry-ingestion.{region}.oraclecloud.com",
             "--metric-data", json.dumps(metric_data(values, config, now)),
         ],
-        capture_output=True, timeout=30, check=True,
+        capture_output=True, timeout=15, check=True,
     )  # fmt: skip
 
 
 def query(alarm: dict[str, Any]) -> str:
     if alarm.get("absent"):
-        return f"{alarm['metric']}[1m].absent({alarm['minutes']}m)"
+        # The argument is how long an absence is followed at all (3 days at most), not how long to
+        # wait: after it the alarm would go back to OK while nothing arrives. The wait is
+        # --pending-duration below.
+        return f"{alarm['metric']}[1m].absent(3d)"
     if "above" in alarm:
         return f"{alarm['metric']}[1m].max() > {alarm['above']}"
     return f"{alarm['metric']}[1m].max() < {alarm['below']}"
@@ -235,7 +250,6 @@ def alarm_commands(config: dict[str, str]) -> list[str]:
     """For the project lead to read and run once (runbook step 13). TOPIC_ID stays to be filled."""
     commands = []
     for alarm in ALARMS["alarms"]:
-        minutes = 1 if alarm.get("absent") else alarm["minutes"]
         commands.append(
             shlex.join([
                 "oci", "monitoring", "alarm", "create",
@@ -245,7 +259,7 @@ def alarm_commands(config: dict[str, str]) -> list[str]:
                 "--namespace", ALARMS["namespace"],
                 "--display-name", f"lease-rag {alarm['name']}",
                 "--query-text", query(alarm),
-                "--pending-duration", f"PT{minutes}M",
+                "--pending-duration", f"PT{alarm['minutes']}M",
                 "--severity", alarm["severity"],
                 "--body", alarm["text"],
                 "--is-enabled", "true",
