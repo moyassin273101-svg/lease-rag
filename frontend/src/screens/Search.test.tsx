@@ -193,7 +193,7 @@ describe('search screen', () => {
 })
 
 describe('search screen: the status (bulk-import-design.md, 6.2)', () => {
-  const found = (status: string | null) => ({
+  const found = (status: string) => ({
     contractId: '00000000-0000-4000-8000-000000000201',
     contractNumber: 'SYN-4001',
     status,

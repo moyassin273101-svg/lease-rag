@@ -1222,6 +1222,13 @@ input:focus-visible,
   font-size: 0.85rem;
 }
 
+.filters .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-block-size: 2.5rem;
+}
+
 .status-note a {
   white-space: nowrap;
 }

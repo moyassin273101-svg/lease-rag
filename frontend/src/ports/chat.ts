@@ -26,9 +26,9 @@ export interface Citation {
   readonly cityName: string
   /**
    * The status when the answer, or the reopened conversation, was read: it is not stored
-   * (bulk-import-design.md, 6.2). Null when the server sends none; unknown codes pass through.
+   * (bulk-import-design.md, 6.2). Unknown codes pass through.
    */
-  readonly status: string | null
+  readonly status: string
   /** Null for a contract that a list, count or aggregate tool returned (no page, P-19). */
   readonly page: number | null
   /** Null in a reopened conversation: the passage is not stored with it (P-24). */

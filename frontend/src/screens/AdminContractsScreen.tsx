@@ -28,7 +28,7 @@ import {
   ViewTabs,
   type ViewProbe,
 } from '../components/ContractViews'
-import { ContractDate, ShowroomName } from '../components/UnconfirmedDate'
+import { ContractDate, ONLY_END_UNKNOWN, ShowroomName } from '../components/UnconfirmedDate'
 import { formatDate, formatNumber, formatRiyal } from '../utils/format'
 
 const CONFIRMATION_LABELS: Readonly<Record<Confirmation, string>> = {
@@ -203,6 +203,7 @@ interface Draft {
   readonly q: string
   readonly cityId: string
   readonly status: string
+  readonly endUnknown: boolean
   readonly confirmation: string
   readonly sort: SortKey
   readonly descending: boolean
@@ -212,6 +213,7 @@ const EMPTY_DRAFT: Draft = {
   q: '',
   cityId: '',
   status: '',
+  endUnknown: false,
   confirmation: '',
   sort: DEFAULT_QUERY.sort,
   descending: false,
@@ -231,6 +233,7 @@ function queryOf(draft: Draft, view: ContractView): AdminContractsQuery {
   const status = isOneOf<KnownStatus>(CONTRACT_STATUSES, draft.status) ? draft.status : null
   return {
     view: status === null ? view : VIEW_OF[status],
+    endUnknown: draft.endUnknown,
     q: q === '' ? null : q,
     cityId: draft.cityId === '' ? null : draft.cityId,
     status,
@@ -513,6 +516,16 @@ export function AdminContractsScreen({
             <option value="desc">تنازلي</option>
           </select>
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.endUnknown}
+            onChange={(event) => {
+              setDraft({ ...draft, endUnknown: event.target.checked })
+            }}
+          />
+          <span>{ONLY_END_UNKNOWN}</span>
+        </label>
         <button type="submit" className="button button--primary">
           تطبيق
         </button>
@@ -558,7 +571,7 @@ export function AdminContractsScreen({
           </div>
         )}
         {ready && rows.length === 0 && <p className="muted">لا توجد عقود مطابقة.</p>}
-        {ready && rows.length === 0 && query.q !== null && query.status === null && (
+        {ready && rows.length === 0 && (query.q !== null || query.endUnknown) && query.status === null && (
           <FoundElsewhere
             view={query.view}
             probe={(view, signal) => hasAdminContracts({ ...query, view }, signal)}

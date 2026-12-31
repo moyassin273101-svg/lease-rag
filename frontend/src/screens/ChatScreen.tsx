@@ -752,7 +752,7 @@ function Answer({ message, onStop, onCancel, onOpen }: AnswerProps) {
                   <span dir="ltr" className="citation__number">
                     {citation.contractNumber}
                   </span>{' '}
-                  {citation.status !== null && <StatusBadge status={citation.status} />}
+                  <StatusBadge status={citation.status} />
                 </Link>
               ) : (
                 <CitationChip citation={citation} page={citation.page} onOpen={onOpen} />
@@ -769,7 +769,7 @@ function Answer({ message, onStop, onCancel, onOpen }: AnswerProps) {
       {message.answeredAt !== null && (
         <p className="muted message__note">
           {VALUES_AS_OF}: {formatDay(message.answeredAt)}
-          {message.citations.some((citation) => citation.status !== null) && <> — {STATUS_IS_CURRENT}</>}
+          {message.citations.length > 0 && <> — {STATUS_IS_CURRENT}</>}
         </p>
       )}
       {message.problem !== null && (
@@ -812,7 +812,7 @@ function Waiting({ sentAt, onCancel }: { readonly sentAt: number; readonly onCan
 
 /** The status in the spoken name of a source, in the place where it is seen: after the number. */
 function spokenStatus(citation: Citation): string {
-  return citation.status === null ? '' : `، ${statusLabel(citation.status)}`
+  return `، ${statusLabel(citation.status)}`
 }
 
 function CitationChip({
@@ -836,7 +836,7 @@ function CitationChip({
       <span dir="ltr" className="citation__number">
         {citation.contractNumber}
       </span>{' '}
-      {citation.status !== null && <StatusBadge status={citation.status} />}{' '}
+      <StatusBadge status={citation.status} />{' '}
       <span className="citation__page">صفحة {formatNumber(page)}</span>
     </button>
   )
@@ -875,7 +875,7 @@ function CitationPanel({ citation, onClose }: { citation: Citation; onClose: () 
         <span dir="ltr" className="table__code">
           {citation.contractNumber}
         </span>
-        {citation.status !== null && <StatusBadge status={citation.status} />}
+        <StatusBadge status={citation.status} />
         <span>{citation.cityName}</span>
         {citation.page !== null && <span>صفحة {formatNumber(citation.page)}</span>}
       </p>

@@ -11,7 +11,7 @@ import { calls, empty, json, NO_UPCOMING, stubApi, type Routes } from '../test/s
 
 const RIYADH = { id: '11111111-1111-4111-8111-111111111111', code: 'RIYADH', name: 'Riyadh', name_ar: 'الرياض' }
 const RENEWING_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9'
-const RENEWED_BY = { contract_id: RENEWING_ID, contract_number: 'SYN-6009' }
+const RENEWED_BY = { contract_id: RENEWING_ID, contract_number: 'SYN-6009', starts_on: '2027-03-01' }
 
 const contract = (n: number, change: Record<string, unknown> = {}) => ({
   id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${String(n)}`,
@@ -20,6 +20,7 @@ const contract = (n: number, change: Record<string, unknown> = {}) => ({
   city: RIYADH,
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_from: '2026-01-01',
   effective_to: '2027-12-31',
   unconfirmed: [],
@@ -154,6 +155,44 @@ describe('readers’ list: the views', () => {
     })
   })
 
+  it('the end-date filter is the server’s: applied at once, with the search, the view and the pages', async () => {
+    const F = '&end_unknown=true'
+    const open_ = contract(1, { effective_to: null })
+    const fetchMock = reader({
+      [list('current')]: page(contract(2)),
+      [list('current', F)]: json({ items: [open_], next_cursor: 'c2' }),
+      [`GET /api/contracts?limit=20&cursor=c2&view=current${F}`]: page(contract(3, { effective_to: null })),
+      [list('archive', F)]: page(),
+      [ask('current', F)]: page(open_),
+      [ask('upcoming', F)]: page(),
+    })
+    await screen.findByText('SYN-6002')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'تاريخ النهاية غير معروف فقط' }))
+    await screen.findByText('SYN-6001')
+    expect(screen.queryByText('SYN-6002')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'عرض المزيد' }))
+    await screen.findByText('SYN-6003')
+    fireEvent.click(tab('الأرشيف'))
+    expect(await screen.findByText('لا توجد عقود مطابقة.')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'عرضها في «العقود السارية»' })).toBeInTheDocument()
+    expect(calls(fetchMock)).toContain(list('archive', F))
+  })
+
+  it('a missing or mistyped renewal field is an error; a key it does not know is not', async () => {
+    reader({ [list('current')]: page(contract(1, { later: 'نص لا يُعرض' })) })
+    await screen.findByText('SYN-6001')
+    expect(document.body).not.toHaveTextContent('نص لا يُعرض')
+    for (const change of [
+      { renewal_confirmed: 'yes' },
+      { renewal_confirmed: undefined },
+      { renewed_by: { contract_id: RENEWING_ID, contract_number: 'SYN-6009' } },
+    ]) {
+      cleanup()
+      reader({ [list('current')]: page(contract(1, change)) })
+      expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر تحميل العقود.')
+    }
+  })
+
   it('the arrow keys move the focus right to left and open nothing', async () => {
     const fetchMock = reader({ [list('current')]: page(contract(1)) })
     await screen.findByText('SYN-6001')
@@ -205,6 +244,20 @@ describe('administrators’ table: the views', () => {
     expect(screen.getByLabelText('الحالة')).toHaveValue('')
   })
 
+  it('sends the end-date filter with the others when they are applied', async () => {
+    const wanted = adminList('current', '&end_unknown=true&confirmation=confirmed')
+    const fetchMock = admin({
+      [adminList('current')]: page(adminContract(1)),
+      [wanted]: page(adminContract(2, { effective_to: null })),
+    })
+    await screen.findByText('SYN-6001')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'تاريخ النهاية غير معروف فقط' }))
+    fireEvent.change(screen.getByLabelText('حالة التأكيد'), { target: { value: 'confirmed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'تطبيق' }))
+    expect(await screen.findByText('SYN-6002')).toBeInTheDocument()
+    expect(calls(fetchMock)).toContain(wanted)
+  })
+
   it('shows the upcoming tab by the server’s total and says where a search has a match', async () => {
     const coming = adminContract(4, { status: 'not_started', effective_from: '2027-03-01' })
     const q = '&q=SYN-6004'
@@ -241,22 +294,24 @@ describe('administrators’ table: the views', () => {
 })
 
 describe('the status of a contract', () => {
-  const show = (change: { status: string; renewedBy?: { contractId: string; contractNumber: string } | null }) =>
+  const renewal = (startsOn: string | null) => ({ contractId: RENEWING_ID, contractNumber: 'SYN-6009', startsOn })
+  const show = (status: string, renewalConfirmed = false, renewedBy: ReturnType<typeof renewal> | null = null) =>
     render(
       <MemoryRouter>
-        <ContractStatus contract={{ renewedBy: null, effectiveFrom: '2027-03-01', ...change }} />
+        <ContractStatus contract={{ status, renewalConfirmed, renewedBy, effectiveFrom: '2024-03-01' }} />
       </MemoryRouter>,
-    ).container
+    ).container.textContent
 
-  it('in the gap: expired, and a confirmed renewal is named', () => {
-    const renewedBy = { contractId: RENEWING_ID, contractNumber: 'SYN-6009' }
-    expect(show({ status: 'expired', renewedBy })).toHaveTextContent('منتهي يوجد تجديد مؤكد: SYN-6009')
+  it('in the gap: expired, with the start of the renewal, or only that it is confirmed', () => {
+    expect(show('expired', true, renewal('2027-03-01'))).toBe('منتهي يبدأ التجديد في ١ مارس ٢٠٢٧: SYN-6009')
+    expect(show('expired', true, renewal(null))).toBe('منتهي يوجد تجديد مؤكد: SYN-6009')
+    // One the caller cannot read.
+    expect(show('expired', true)).toBe('منتهي يوجد تجديد مؤكد')
   })
 
   it('expired alone, and an early renewal of a current contract, say nothing of a renewal', () => {
-    expect(show({ status: 'expired' }).textContent).toBe('منتهي')
-    const renewedBy = { contractId: RENEWING_ID, contractNumber: 'SYN-6009' }
-    expect(show({ status: 'active', renewedBy }).textContent).toBe('ساري')
+    expect(show('expired')).toBe('منتهي')
+    expect(show('active', true, renewal('2027-03-01'))).toBe('ساري')
   })
 
   it('the renewal text has the date when there is one', () => {
@@ -267,7 +322,7 @@ describe('the status of a contract', () => {
   })
 
   it('the contract page shows the gap, the unknown end and the hidden flag', async () => {
-    const shown = contract(1, { status: 'expired', renewed_by: RENEWED_BY, effective_to: null, archived: true })
+    const shown = contract(1, { status: 'expired', renewed_by: RENEWED_BY, renewal_confirmed: true, effective_to: null, archived: true })
     reader({ [`GET /api/contracts/${shown.id}`]: json({ ...shown, page_count: 2 }) }, `/contracts/${shown.id}`)
     const heading = await screen.findByRole('heading', { name: /SYN-6001/ })
     const section = heading.closest('section')
@@ -275,7 +330,7 @@ describe('the status of a contract', () => {
       throw new Error('no section')
     }
     expect(within(section).getByRole('link', { name: 'SYN-6009' })).toBeInTheDocument()
-    expect(section).toHaveTextContent('يوجد تجديد مؤكد')
+    expect(section).toHaveTextContent('يبدأ التجديد في ١ مارس ٢٠٢٧')
     expect(section).toHaveTextContent('تاريخ النهاية غير معروف')
     expect(within(section).getByText('عقد مخفي')).toBeInTheDocument()
     expect(section).not.toHaveTextContent(/أرشي?ف/)

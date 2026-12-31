@@ -27,7 +27,7 @@ async function contractOfB(browser: Browser, external: string[]): Promise<Listed
   await guardContext(context, external)
   const page = await context.newPage()
   await signIn(page, userFrom('E2E_USER_B'))
-  const response = await page.request.get('/api/contracts?limit=1')
+  const response = await page.request.get('/api/contracts?limit=1&view=current')
   expect(response.status()).toBe(200)
   const first = ((await response.json()) as { items: Listed[] }).items[0]
   await context.close()
@@ -83,8 +83,9 @@ async function bodyOf<T>(answer: Promise<Response>): Promise<T> {
   return (await response.json()) as T
 }
 
+/** The first contract of the view the lists open on: they search in it. */
 async function firstContract(page: Page): Promise<Listed> {
-  const response = await page.request.get('/api/contracts?limit=1')
+  const response = await page.request.get('/api/contracts?limit=1&view=current')
   expect(response.status()).toBe(200)
   const first = ((await response.json()) as { items: Listed[] }).items[0]
   if (first === undefined) {

@@ -224,7 +224,7 @@ function SearchResultItem({ result }: { readonly result: SearchResult }) {
             {result.contractNumber}
           </span>
         )}
-        {result.status !== null && <StatusBadge status={result.status} />}
+        <StatusBadge status={result.status} />
         <span>{result.cityName}</span>
         <span>صفحة {formatNumber(result.page)}</span>
       </p>

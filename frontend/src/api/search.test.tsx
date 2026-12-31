@@ -26,6 +26,7 @@ function result(overrides: Record<string, unknown> = {}) {
     page: 3,
     snippet: '😀 تجديد العقد',
     highlights: [{ start: 3, end: 8 }],
+    status: 'active',
     newer_version_pending: false,
     ...overrides,
   }
@@ -124,7 +125,7 @@ describe('parseSearchResponse', () => {
         {
           contractId: ID,
           contractNumber: 'SYN-5001',
-          status: null,
+          status: 'active',
           cityName: 'الرياض',
           page: 3,
           snippet: '😀 تجديد العقد',
@@ -138,8 +139,6 @@ describe('parseSearchResponse', () => {
   it.each([
     ['a known code', { status: 'expired' }, 'expired'],
     ['a code this build does not know', { status: 'suspended' }, 'suspended'],
-    ['missing', {}, null],
-    ['not text', { status: 3 }, null],
   ])('keeps the result when its status is %s', (_name, change, expected) => {
     const body = { ...OK, results: [result(change)] }
     expect(parseSearchResponse(body)?.results[0]?.status).toBe(expected)
@@ -167,22 +166,26 @@ describe('parseSearchResponse', () => {
   it.each([
     ['not an object', 'x'],
     ['missing results', { request_id: 'r' }],
-    ['unknown top-level field', { ...OK, total: 1 }],
-    ['unknown result field', { ...OK, results: [{ ...result(), score: 0.9 }] }],
+    ['missing status', { ...OK, results: [result({ status: undefined })] }],
+    ['status not a string', { ...OK, results: [result({ status: 3 })] }],
     ['missing result field', { ...OK, results: [{ ...result(), page: undefined }] }],
     ['bad contract id', { ...OK, results: [result({ contract_id: '../admin' })] }],
     ['page not an integer', { ...OK, results: [result({ page: '3' })] }],
     ['snippet not a string', { ...OK, results: [result({ snippet: { html: '<b>' } })] }],
     ['bad highlight', { ...OK, results: [result({ highlights: [{ start: 0.5, end: 2 }] })] }],
-    [
-      'highlight with extra field',
-      {
-        ...OK,
-        results: [result({ highlights: [{ start: 0, end: 1, x: 1 }] })],
-      },
-    ],
   ])('rejects %s', (_name, body) => {
     expect(parseSearchResponse(body)).toBeNull()
+  })
+})
+
+describe('search answers with keys this build does not know', () => {
+  it('are read as if the keys were not there, at every level', () => {
+    const body = {
+      ...OK,
+      total: 1,
+      results: [{ ...result({ highlights: [{ start: 3, end: 8, x: 1 }] }), score: 0.9 }],
+    }
+    expect(parseSearchResponse(body)).toEqual(parseSearchResponse(OK))
   })
 })
 
@@ -224,7 +227,7 @@ describe('search screen over the real client', () => {
   it('shows an error, not the data, for a malformed response', async () => {
     stubApi({
       ...BASE,
-      [SEARCH]: json({ ...OK, results: [{ ...result(), score: 1 }] }),
+      [SEARCH]: json({ ...OK, results: [{ ...result(), page: 'x' }] }),
     })
     await searchFor('تجديد')
 

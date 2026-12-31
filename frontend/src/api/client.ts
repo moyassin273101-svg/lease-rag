@@ -70,6 +70,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** Every key is there. Other keys are ignored: not read, not shown, not logged (Architect, 2026-12-31). */
+export function hasKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.every((key) => Object.hasOwn(value, key))
+}
+
 export function isString(value: unknown): value is string {
   return typeof value === 'string'
 }

@@ -1457,7 +1457,7 @@ describe('users', () => {
   })
 
   it('an answer of the wrong shape shows no password', async () => {
-    stubApi(userRoutes(ADMIN, { [SET_PASSWORD]: json({ login_name: 'reader.one', temporary_password: SECRET, extra: 1 }) }))
+    stubApi(userRoutes(ADMIN, { [SET_PASSWORD]: json({ login_name: 7, temporary_password: SECRET }) }))
     open('/admin/users')
     await openPasswordForm()
     fireEvent.change(screen.getByLabelText('اسم الدخول'), { target: { value: 'reader.one' } })

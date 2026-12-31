@@ -67,17 +67,18 @@ function parseStoredCitation(value: unknown): Citation | null {
   const number = value['contract_number']
   const city = value['city_name']
   const page = value['page']
+  const status = value['status']
   if (
     !isString(id) ||
     !isContractId(id) ||
     !isString(number) ||
     number === '' ||
     !isString(city) ||
+    !isString(status) ||
     !(page === null || (isCount(page) && page >= 1))
   ) {
     return null
   }
-  const status = isString(value['status']) ? value['status'] : null
   return { contractId: id, contractNumber: number, cityName: city, status, page, snippet: null }
 }
 

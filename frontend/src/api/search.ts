@@ -1,7 +1,7 @@
 // The real search client: POST /api/search (docs/design/frontend-api-needs.md §9, PR #17). The
 // query travels only in the JSON body, same origin, with the session cookie like every other call.
-// The answer is checked field by field: a missing, mistyped, or unknown field makes the whole
-// answer an error, so nothing unexpected is ever rendered.
+// The answer is checked field by field: a missing or mistyped field makes the whole answer an
+// error and an unknown one is ignored, so nothing unexpected is ever rendered.
 import type {
   Highlight,
   SearchClient,
@@ -10,21 +10,10 @@ import type {
   SearchResponse,
   SearchResult,
 } from '../ports/search'
-import { isRecord, isString, request } from './client'
+import { hasKeys, isRecord, isString, request } from './client'
 import { isContractId } from './contracts'
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
-
-function hasExactKeys(
-  value: Record<string, unknown>,
-  keys: readonly string[],
-  optional: readonly string[] = [],
-): boolean {
-  return (
-    keys.every((key) => Object.hasOwn(value, key)) &&
-    Object.keys(value).every((key) => keys.includes(key) || optional.includes(key))
-  )
-}
 
 // Any integer is accepted here: a range outside the snippet (negative, inverted, too long) is
 // dropped or clamped by splitHighlights, so one bad range never hides a whole valid answer.
@@ -33,7 +22,7 @@ function isOffset(value: unknown): value is number {
 }
 
 function parseHighlight(value: unknown): Highlight | null {
-  if (!isRecord(value) || !hasExactKeys(value, ['start', 'end'])) {
+  if (!isRecord(value) || !hasKeys(value, ['start', 'end'])) {
     return null
   }
   const { start, end } = value
@@ -47,13 +36,10 @@ const RESULT_KEYS = [
   'page',
   'snippet',
   'highlights',
+  'status',
 ]
-// Notices beside the passage: when one is missing or of another type the result is still shown,
-// without the notice (F-113) or the status.
-const RESULT_OPTIONAL_KEYS = ['newer_version_pending', 'status']
-
 function parseResult(value: unknown): SearchResult | null {
-  if (!isRecord(value) || !hasExactKeys(value, RESULT_KEYS, RESULT_OPTIONAL_KEYS)) {
+  if (!isRecord(value) || !hasKeys(value, RESULT_KEYS)) {
     return null
   }
   const id = value['contract_id']
@@ -62,6 +48,8 @@ function parseResult(value: unknown): SearchResult | null {
   const page = value['page']
   const snippet = value['snippet']
   const rawHighlights = value['highlights']
+  const status = value['status']
+  // A notice, not data: missing or not a boolean, the result is shown without it (F-113).
   const pending = value['newer_version_pending'] === true
   if (
     !isString(id) ||
@@ -72,6 +60,7 @@ function parseResult(value: unknown): SearchResult | null {
     !Number.isInteger(page) ||
     page < 1 ||
     !isString(snippet) ||
+    !isString(status) ||
     !Array.isArray(rawHighlights)
   ) {
     return null
@@ -87,7 +76,7 @@ function parseResult(value: unknown): SearchResult | null {
   return {
     contractId: id,
     contractNumber: number,
-    status: isString(value['status']) ? value['status'] : null,
+    status,
     cityName: city,
     page,
     snippet,
@@ -97,7 +86,7 @@ function parseResult(value: unknown): SearchResult | null {
 }
 
 export function parseSearchResponse(body: unknown): SearchResponse | null {
-  if (!isRecord(body) || !hasExactKeys(body, ['results', 'request_id'])) {
+  if (!isRecord(body) || !hasKeys(body, ['results', 'request_id'])) {
     return null
   }
   const rawResults = body['results']

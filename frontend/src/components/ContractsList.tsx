@@ -5,7 +5,7 @@ import { CONTRACTS_Q_MAX, fetchContracts, hasContracts, type Contract, type Cont
 import { formatNumber } from '../utils/format'
 import { ContractStatus } from './ContractStatusBadge'
 import { FoundElsewhere, panelId, tabId, useHasUpcoming, ViewTabs, type ViewProbe } from './ContractViews'
-import { ContractDate, ShowroomName } from './UnconfirmedDate'
+import { ContractDate, ONLY_END_UNKNOWN, ShowroomName } from './UnconfirmedDate'
 
 type LoadState = 'loading' | 'ready' | 'error' | 'limited' | 'invalid'
 
@@ -30,14 +30,15 @@ const NOTHING: Readonly<Record<ContractView, string>> = {
   archive: 'لا توجد عقود في الأرشيف متاحة لك.',
 }
 
-/** One listing: the open view and the applied search (trimmed text, or null for the whole view). */
+/** One listing: the open view, the applied search (trimmed text, or null) and the end-date filter. */
 interface Listing {
   readonly view: ContractView
   readonly q: string | null
+  readonly endUnknown: boolean
 }
 
-function filterOf({ view, q }: Listing) {
-  return q === null ? { view } : { view, q }
+function filterOf({ view, q, endUnknown }: Listing) {
+  return { view, endUnknown, ...(q === null ? {} : { q }) }
 }
 
 /**
@@ -53,28 +54,29 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
   const searchId = useId()
   const viewsId = useId()
   const [text, setText] = useState('')
-  const [applied, setApplied] = useState<Listing>({ view: 'current', q: null })
+  const [applied, setApplied] = useState<Listing>({ view: 'current', q: null, endUnknown: false })
+  const filtered = applied.q !== null || applied.endUnknown
 
   const probeView = useCallback<ViewProbe>((view, signal) => hasContracts({ view }, signal), [])
   const hasUpcoming = useHasUpcoming(probeView, applied, onSessionEnded)
 
   // A new object every time: the same listing asked for again is read again.
-  function show(view: ContractView, q: string | null) {
+  function show(change: Partial<Listing>) {
     setContracts([])
     setNextCursor(null)
     setState('loading')
-    setApplied({ view, q })
+    setApplied({ ...applied, ...change })
   }
 
   function search(event: SyntheticEvent) {
     event.preventDefault()
     const q = text.trim().slice(0, CONTRACTS_Q_MAX)
-    show(applied.view, q === '' ? null : q)
+    show({ q: q === '' ? null : q })
   }
 
-  /** Another view, with the search that is applied; text typed and not searched is not sent. */
+  /** Another view, with the search and the filter that are applied; text typed and not searched is not sent. */
   function openView(view: ContractView) {
-    show(view, applied.q)
+    show({ view })
   }
 
   function openFound(view: ContractView) {
@@ -165,6 +167,16 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
         <button type="submit" className="button">
           بحث في القائمة
         </button>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={applied.endUnknown}
+            onChange={(event) => {
+              show({ endUnknown: event.target.checked })
+            }}
+          />
+          <span>{ONLY_END_UNKNOWN}</span>
+        </label>
       </form>
       <ViewTabs
         id={viewsId}
@@ -175,12 +187,12 @@ export function ContractsList({ onSessionEnded }: ContractsListProps) {
       />
       <div role="tabpanel" id={panelId(viewsId)} aria-labelledby={tabId(viewsId, applied.view)} className="view-panel">
         {state === 'ready' && contracts.length === 0 && (
-          <p className="muted">{applied.q === null ? NOTHING[applied.view] : 'لا توجد عقود مطابقة.'}</p>
+          <p className="muted">{filtered ? 'لا توجد عقود مطابقة.' : NOTHING[applied.view]}</p>
         )}
-        {state === 'ready' && contracts.length === 0 && applied.q !== null && (
+        {state === 'ready' && contracts.length === 0 && filtered && (
           <FoundElsewhere
             view={applied.view}
-            probe={(view, signal) => hasContracts(filterOf({ view, q: applied.q }), signal)}
+            probe={(view, signal) => hasContracts(filterOf({ ...applied, view }), signal)}
             onOpen={openFound}
             onSessionEnded={onSessionEnded}
           />

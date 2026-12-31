@@ -3,7 +3,7 @@
 // server returns under the caller's access; nothing here widens or narrows them. Every value is
 // checked: a row that breaks the documented shape makes the whole answer an error.
 import { isRecord, isString, request, type ApiResult } from './client'
-import { isContractId, type ContractView, type RenewedBy, type UnconfirmedField } from './contracts'
+import { isContractId, parseRenewedBy, type ContractView, type RenewedBy, type UnconfirmedField } from './contracts'
 import { parseCity, parseList, type City } from './session'
 import type { KnownStatus } from '../components/contractStatus'
 
@@ -40,6 +40,7 @@ export interface AdminContract {
   readonly city: City | null
   /** Derived; a code this build does not know passes through and is shown as unknown. */
   readonly status: string
+  readonly renewalConfirmed: boolean
   readonly renewedBy: RenewedBy | null
   readonly effectiveFrom: string | null
   readonly effectiveTo: string | null
@@ -77,6 +78,8 @@ export interface AdminContractsPage {
 export interface AdminContractsQuery {
   /** The open tab, as on the readers' list. */
   readonly view: ContractView
+  /** Only contracts whose end date is not known; not those confirmed as «not stated». */
+  readonly endUnknown: boolean
   /** Trimmed text, 1 to 80 characters, or null. */
   readonly q: string | null
   readonly cityId: string | null
@@ -88,6 +91,7 @@ export interface AdminContractsQuery {
 
 export const DEFAULT_QUERY: AdminContractsQuery = {
   view: 'current',
+  endUnknown: false,
   q: null,
   cityId: null,
   status: null,
@@ -117,21 +121,6 @@ function parseConfirmer(value: unknown): Confirmer | null | undefined {
     return undefined
   }
   return { id: value['id'], displayName: value['display_name'] }
-}
-
-function parseRenewedBy(value: unknown): RenewedBy | null | undefined {
-  if (value === null) {
-    return null
-  }
-  if (
-    !isRecord(value) ||
-    !isString(value['contract_id']) ||
-    !isContractId(value['contract_id']) ||
-    !isString(value['contract_number'])
-  ) {
-    return undefined
-  }
-  return { contractId: value['contract_id'], contractNumber: value['contract_number'] }
 }
 
 const UNCONFIRMED: readonly string[] = ['effective_from', 'effective_to', 'showroom_name']
@@ -182,6 +171,7 @@ export function parseAdminContract(value: unknown): AdminContract | null {
     !isText(value['start_hijri']) ||
     !isText(value['end_hijri']) ||
     !(annualRent === null || (typeof annualRent === 'number' && Number.isFinite(annualRent) && annualRent >= 0)) ||
+    typeof value['renewal_confirmed'] !== 'boolean' ||
     typeof value['end_not_stated'] !== 'boolean' ||
     typeof value['rent_not_stated'] !== 'boolean' ||
     !isText(value['lessee_name']) ||
@@ -222,6 +212,7 @@ export function parseAdminContract(value: unknown): AdminContract | null {
     unconfirmed,
     city,
     status,
+    renewalConfirmed: value['renewal_confirmed'],
     renewedBy,
     effectiveFrom,
     effectiveTo,
@@ -269,6 +260,9 @@ export function adminContractsQuery(
     params.set('cursor', cursor)
   }
   params.set('view', query.view)
+  if (query.endUnknown) {
+    params.set('end_unknown', 'true')
+  }
   if (query.cityId !== null) {
     params.set('city_id', query.cityId)
   }

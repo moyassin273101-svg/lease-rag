@@ -29,6 +29,8 @@ const CONTRACT = {
   unconfirmed: [],
   city: RIYADH,
   archived: false,
+  renewed_by: null,
+  renewal_confirmed: false,
   page_count: 14,
 }
 const NOT_FOUND_BODY = { error: { code: 'not_found', message: 'Not Found', request_id: 'r1' } }
@@ -271,7 +273,8 @@ describe('contract status and versions', () => {
         [DETAIL]: json({
           ...CONTRACT,
           status: 'renewed',
-          renewed_by: { contract_id: OTHER_ID, contract_number: 'SYN-3002' },
+          renewed_by: { contract_id: OTHER_ID, contract_number: 'SYN-3002', starts_on: null },
+          renewal_confirmed: true,
         }),
       }),
     )

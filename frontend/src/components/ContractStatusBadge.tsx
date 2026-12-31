@@ -34,12 +34,13 @@ export function ConfirmedRenewal({ startsOn }: { readonly startsOn: string | nul
 /**
  * The derived status of a contract (OPEN-24). The renewing contract is named, with a link, only
  * when the API returns `renewed_by` (it is null when the caller cannot read that contract). An
- * expired contract that has one is in the gap: by the rule of 5.0 its renewal starts later.
+ * expired contract with a confirmed renewal is in the gap; a current one with a renewal that has
+ * not started reads as current.
  */
 export function ContractStatus({
   contract,
 }: {
-  readonly contract: Pick<Contract, 'status' | 'renewedBy' | 'effectiveFrom'>
+  readonly contract: Pick<Contract, 'status' | 'renewalConfirmed' | 'renewedBy' | 'effectiveFrom'>
 }) {
   const { status, renewedBy } = contract
   if (status === 'renewed' && renewedBy !== null) {
@@ -50,13 +51,17 @@ export function ContractStatus({
     )
   }
   const badge = <StatusBadge status={status} startsOn={contract.effectiveFrom} />
-  if (status === 'expired' && renewedBy !== null) {
+  if (status === 'expired' && contract.renewalConfirmed) {
     return (
       <>
         {badge}{' '}
         <span className="status-note">
-          {/* The API contract names no field for the start date of the renewal yet. */}
-          <ConfirmedRenewal startsOn={null} />: <RenewingLink renewedBy={renewedBy} />
+          <ConfirmedRenewal startsOn={renewedBy === null ? null : renewedBy.startsOn} />
+          {renewedBy !== null && (
+            <>
+              : <RenewingLink renewedBy={renewedBy} />
+            </>
+          )}
         </span>
       </>
     )

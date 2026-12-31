@@ -27,8 +27,8 @@ export interface Highlight {
 export interface SearchResult {
   readonly contractId: string
   readonly contractNumber: string
-  /** Derived; null when the server sends none. An unknown code passes through. */
-  readonly status: string | null
+  /** Derived. An unknown code passes through. */
+  readonly status: string
   readonly cityName: string
   readonly page: number
   readonly snippet: string

@@ -150,7 +150,6 @@ describe('chat results (P-19 results event)', () => {
     ['counts that do not add up to the total', { count: 5, by_status: { active: 3, expired: 1 } }, undefined],
     ['a count that is not a whole number', { count: 5, by_status: { active: '5' } }, undefined],
     ['no status at all', { count: 0, by_status: {} }, undefined],
-    ['another key', { count: 5, by_status: { active: 5 }, total: 5 }, undefined],
     ['both status and statuses', { count: 1 }, { status: 'any', statuses: ['active', 'expired'] }],
     ['one status as a list', { count: 1 }, { statuses: ['active'] }],
     ['a repeated status', { count: 1 }, { statuses: ['active', 'active'] }],
@@ -314,6 +313,7 @@ describe('chat results (P-19 results event)', () => {
           contract_id: '00000000-0000-4000-8000-000000000001',
           contract_number: 'SYN-0001',
           city_name: 'الرياض',
+          status: 'active',
           page: null,
           snippet: '',
         },
@@ -321,7 +321,7 @@ describe('chat results (P-19 results event)', () => {
       DONE,
     )
     await ask()
-    const link = await screen.findByRole('link', { name: 'فتح العقد SYN-0001' })
+    const link = await screen.findByRole('link', { name: 'فتح العقد SYN-0001، ساري' })
     expect(link).toHaveAttribute('href', '/contracts/00000000-0000-4000-8000-000000000001')
     expect(screen.queryByRole('button', { name: /عرض العقد/ })).not.toBeInTheDocument()
   })
@@ -414,13 +414,23 @@ describe('parseResults', () => {
       filters: { status: 'any', cities: ['الرياض'] },
     })
     expect(parseResults({ tool: 'search_passages', rows: [] })).toBeNull()
-    expect(parseResults({ ...event, summary: { count: 1 } })).toBeNull()
-    expect(parseResults({ ...event, filters: { ...event.filters, tenant: 'x' } })).toBeNull()
+    expect(parseResults({ ...event, summary: { count: 1 } })).toEqual(parseResults(event))
   })
 
-  it('rejects extra keys, too many rows, a count below the rows, unknown tools and ops', () => {
-    expect(parseResults({ tool: 'list_contracts', rows: [], extra: 1 })).toBeNull()
-    expect(parseResults({ tool: 'list_contracts', rows: [{ ...row(1), x: 1 }] })).toBeNull()
+  it('ignores keys it does not know, in the event, a row, the summary and the filters', () => {
+    const event = (more: Record<string, unknown>) => ({
+      tool: 'count_contracts',
+      rows: [{ ...row(1), ...more }],
+      summary: { count: 1, ...more },
+      filters: { status: 'any', ...more },
+      ...more,
+    })
+    const read = parseResults(event({ later: 'نص لا يُعرض' }))
+    expect(read).not.toBeNull()
+    expect(read).toEqual(parseResults(event({})))
+  })
+
+  it('rejects too many rows, a count below the rows, unknown tools and ops', () => {
     expect(
       parseResults({ tool: 'list_contracts', rows: Array.from({ length: 51 }, (_, i) => row(i + 1)) }),
     ).toBeNull()
@@ -448,7 +458,7 @@ describe('parseResults', () => {
     ).toEqual({ tool: 'aggregate_rent', rows: [], op: 'sum', value: null, contractsWithRent: 0, filters: null })
   })
 
-  it('accepts the server filters (F-135) and rejects unknown keys and wrong values', () => {
+  it('accepts the server filters (F-135) and rejects wrong values', () => {
     const ok = { status: 'any', cities: ['الرياض'], end_from: '2031-01-01', rent_min: 1000 }
     expect(parseResults({ tool: 'list_contracts', rows: [row(1)], filters: ok })).toEqual({
       tool: 'list_contracts',
@@ -456,7 +466,6 @@ describe('parseResults', () => {
       filters: { status: 'any', cities: ['الرياض'], endFrom: '2031-01-01', rentMin: 1000 },
     })
     const bad = [
-      { status: 'any', tenant: 'شركة' },
       { status: 7 },
       { status: 'any', end_from: '2031-13-01' },
       { status: 'any', cities: [1] },

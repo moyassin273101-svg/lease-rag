@@ -115,7 +115,7 @@ type TargetSearch =
  */
 function renewedAlready(kind: UploadKind, contract: Contract): boolean {
   // A confirmed renewal that starts later leaves the status as it is (bulk-import-design.md, 5.0).
-  return kind === 'renewal' && (contract.status === 'renewed' || contract.renewedBy !== null)
+  return kind === 'renewal' && (contract.status === 'renewed' || contract.renewalConfirmed)
 }
 
 interface TargetPickerProps {

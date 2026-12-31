@@ -44,6 +44,8 @@ function contract(number: string, city = RIYADH, status = 'active') {
     effective_to: '2024-12-31',
     unconfirmed: [],
     city,
+    renewed_by: null,
+    renewal_confirmed: false,
   }
 }
 

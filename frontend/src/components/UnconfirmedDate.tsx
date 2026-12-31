@@ -2,6 +2,8 @@ import type { Contract, UnconfirmedDate } from '../api/contracts'
 import { formatDate } from '../utils/format'
 
 export const UNCONFIRMED_LABEL = 'مستخرج آليًا — غير مؤكد'
+/** The filter for the contracts with that mark, on both lists. */
+export const ONLY_END_UNKNOWN = 'تاريخ النهاية غير معروف فقط'
 export const END_UNKNOWN = 'تاريخ النهاية غير معروف'
 
 /** A contract date, marked when it was extracted and no person has confirmed it (F-139). */

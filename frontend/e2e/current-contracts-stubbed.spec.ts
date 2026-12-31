@@ -12,13 +12,20 @@ const CONVERSATION = '00000000-0000-4000-8000-00000000c001'
 const WHEN = '2026-12-28T09:00:00Z'
 const idOf = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${String(n)}`
 
-const contract = (n: number, status: string, change: Record<string, unknown> = {}) => ({
+interface Row {
+  readonly status: string
+  readonly contract_number: string
+  readonly effective_to: string | null
+}
+
+const contract = (n: number, status: string, change: Record<string, unknown> = {}): Row => ({
   id: idOf(n),
   contract_number: `SYN-600${String(n)}`,
   showroom_name: null,
   city: RIYADH,
   status,
   renewed_by: null,
+  renewal_confirmed: false,
   effective_from: '2025-01-01',
   effective_to: '2027-12-31',
   unconfirmed: [],
@@ -50,10 +57,11 @@ const CONTRACTS = [
   contract(3, 'not_started', { effective_from: '2028-01-01', effective_to: '2029-12-31' }),
   contract(4, 'expired', {
     effective_to: '2026-06-30',
-    renewed_by: { contract_id: idOf(3), contract_number: 'SYN-6003' },
+    renewed_by: { contract_id: idOf(3), contract_number: 'SYN-6003', starts_on: '2028-01-01' },
+    renewal_confirmed: true,
   }),
-  contract(5, 'renewed', { effective_to: '2025-12-31' }),
-  contract(6, 'expired', { effective_to: '2026-03-31', archived: true }),
+  contract(5, 'renewed', { effective_to: '2025-12-31', renewal_confirmed: true }),
+  contract(6, 'expired', { effective_to: '2026-03-31', renewal_confirmed: true, archived: true }),
 ]
 const VIEWS: Readonly<Record<string, readonly string[]>> = {
   current: ['active'],
@@ -99,6 +107,7 @@ async function stubApi(page: Page, contracts = CONTRACTS): Promise<unknown[]> {
           const items = contracts.filter(
             (item) =>
               view.includes(item.status) &&
+              (url.searchParams.get('end_unknown') === null || item.effective_to === null) &&
               (status === null || item.status === status) &&
               item.contract_number.includes(url.searchParams.get('q') ?? ''),
           )
@@ -183,7 +192,17 @@ test('the readers’ list: three views by keyboard, right to left; axe (stubbed 
   // The first tab is the rightmost one, and the left arrow goes on from it.
   const [first, last] = [await current.boundingBox(), await archive.boundingBox()]
   expect(first?.x ?? 0).toBeGreaterThan(last?.x ?? Infinity)
+  // The filter for an unknown end date, by keyboard, applied at once.
   await page.getByRole('button', { name: 'بحث في القائمة' }).focus()
+  await page.keyboard.press('Tab')
+  const filter = page.getByRole('checkbox', { name: 'تاريخ النهاية غير معروف فقط' })
+  await expect(filter).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('SYN-6002')
+  expect(await axe(page), 'end date unknown').toEqual([])
+  await page.keyboard.press('Space')
+  await expect(rows).toHaveCount(2)
   await page.keyboard.press('Tab')
   await expect(current).toBeFocused()
   await page.keyboard.press('ArrowLeft')
@@ -196,7 +215,9 @@ test('the readers’ list: three views by keyboard, right to left; axe (stubbed 
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('Space')
   await expect(rows).toHaveCount(3)
-  await expect(rows.first()).toContainText('يوجد تجديد مؤكد')
+  await expect(rows.first()).toContainText('يبدأ التجديد في ١ يناير ٢٠٢٨')
+  // A renewal this user cannot read: only that it is confirmed.
+  await expect(rows.nth(2)).toContainText('يوجد تجديد مؤكد')
   await expect(rows.first().getByRole('link', { name: 'SYN-6003' })).toBeVisible()
   expect(await axe(page), 'archive').toEqual([])
 

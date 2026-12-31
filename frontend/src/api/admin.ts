@@ -196,16 +196,14 @@ function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
 /** A malformed ID is never sent: it gets the same answer the server gives an unknown one. */
 const NOT_FOUND = Promise.resolve({ kind: 'notFound' } as const)
 
-/** Exactly `{login_name, temporary_password}`; the password is kept only by the caller's dialog. */
+/** `{login_name, temporary_password}`; the password is kept only by the caller's dialog. */
 export function parseTemporaryPassword(body: unknown): TemporaryPassword | null {
   if (!isRecord(body)) {
     return null
   }
-  const keys = Object.keys(body)
   const loginName = body['login_name']
   const temporaryPassword = body['temporary_password']
   if (
-    keys.length !== 2 ||
     !isString(loginName) ||
     !LOGIN_NAME.test(loginName) ||
     !isString(temporaryPassword) ||

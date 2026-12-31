@@ -28,7 +28,8 @@ const CONFIRMED = {
   unconfirmed: [],
   city: RIYADH,
   status: 'renewed',
-  renewed_by: { contract_id: RENEWING_ID, contract_number: 'SYN-7004' },
+  renewed_by: { contract_id: RENEWING_ID, contract_number: 'SYN-7004', starts_on: '2025-01-01' },
+  renewal_confirmed: true,
   effective_from: '2024-01-01',
   effective_to: '2024-12-31',
   start_hijri: '1445-06-19',
@@ -59,6 +60,7 @@ const PENDING = {
   city: null,
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_from: '2025-01-01',
   effective_to: null,
   unconfirmed: ['effective_from'],
@@ -83,6 +85,7 @@ const REVIEW = {
   contract_number: 'SYN-7003',
   status: 'active',
   renewed_by: null,
+  renewal_confirmed: false,
   effective_to: null,
   end_not_stated: true,
   annual_rent: null,
@@ -374,11 +377,17 @@ describe('admin contracts: query string and parser', () => {
     ['an unknown unconfirmed name', { unconfirmed: ['annual_rent'] }],
     ['a confirmer without a name', { terms_confirmed_by: { id: 'x' } }],
     ['a renewed_by that is not a contract', { renewed_by: { contract_id: 'nope', contract_number: 'SYN-1' } }],
+    ['a renewed_by without its start', { renewed_by: { contract_id: RENEWING_ID, contract_number: 'SYN-1' } }],
+    ['a missing renewal_confirmed', { renewal_confirmed: undefined }],
     ['a negative version', { version: -1 }],
     ['an ID that is not a UUID', { id: '7' }],
     ['a missing created_at', { created_at: null }],
   ])('refuses %s', (_name, change) => {
     expect(parseAdminContract({ ...CONFIRMED, ...change })).toBeNull()
+  })
+
+  it('ignores a key it does not know', () => {
+    expect(parseAdminContract({ ...CONFIRMED, later: { x: 1 } })).toEqual(parseAdminContract(CONFIRMED))
   })
 
   it('accepts the documented item', () => {

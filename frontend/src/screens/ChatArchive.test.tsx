@@ -79,7 +79,7 @@ const DETAIL = {
       created_at: '2026-12-28T09:00:00Z',
       results: [{ tool: 'list_contracts', rows: [ROW] }],
       citations: [
-        { contract_id: CONTRACT, contract_number: 'SYN-2001', city_name: 'الرياض', page: 3 },
+        { contract_id: CONTRACT, contract_number: 'SYN-2001', city_name: 'الرياض', page: 3, status: 'active' },
       ],
     },
     { position: 3, role: 'user', content: 'سؤال ثان قديم', created_at: '2026-12-28T09:05:00Z' },
@@ -579,12 +579,12 @@ describe('reopening a conversation', () => {
     expect(screen.getByRole('heading', { name: 'المحادثة' })).toHaveFocus()
     expect(screen.getByRole('table')).toHaveTextContent('SYN-2001')
     expect(screen.getAllByText(new RegExp(VALUES_AS_OF))).toHaveLength(1)
-    expect(screen.getByText(`${VALUES_AS_OF}: ٢٨ ديسمبر ٢٠٢٦`)).toBeInTheDocument()
+    expect(screen.getByText(`${VALUES_AS_OF}: ٢٨ ديسمبر ٢٠٢٦ — ${STATUS_IS_CURRENT}`)).toBeInTheDocument()
     // The role line and the sentence, nothing else.
     const hidden = screen.getByText(HIDDEN_ANSWER)
     expect(hidden.closest('li')?.children).toHaveLength(2)
 
-    fireEvent.click(button('عرض العقد SYN-2001، صفحة ٣'))
+    fireEvent.click(button('عرض العقد SYN-2001، ساري، صفحة ٣'))
     const panel = screen.getByRole('region', { name: 'صفحة العقد' })
     expect(within(panel).getByRole('link', { name: 'فتح العقد' })).toHaveAttribute(
       'href',
