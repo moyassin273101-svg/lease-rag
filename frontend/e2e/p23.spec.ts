@@ -107,7 +107,11 @@ test('19. the full contracts table: every city for the administrator, filters se
   )
 
   await page.getByRole('navigation', { name: NAV }).getByRole('link', { name: 'الإدارة' }).click()
-  const first = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/admin/contracts')
+  // The page also asks whether there is an upcoming contract (`view=upcoming`); that is not the table.
+  const first = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return url.pathname === '/api/admin/contracts' && url.searchParams.get('view') === 'current'
+  })
   await page.getByRole('link', { name: 'كل العقود', exact: true }).click()
   const answer = await first
   expect(answer.status()).toBe(200)
